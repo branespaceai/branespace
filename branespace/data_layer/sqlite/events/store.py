@@ -1,0 +1,89 @@
+from __future__ import annotations
+
+import sqlite3
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+from branespace.data_layer.sqlite.serialization.json_codec import (
+    JsonCodecError,
+    decode_json,
+    encode_canonical_json,
+)
+from branespace.kernel.domain.events import (
+    Event,
+    EventValidationError,
+    require_non_empty,
+    validate_decoded_payload,
+    validate_payload,
+)
+
+
+class SQLiteEventStore:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def append(
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
+    ) -> Event:
+        normalized_event_type = require_non_empty("event_type", event_type)
+        normalized_source = require_non_empty("source", source)
+        validate_payload(payload)
+        try:
+            payload_json = encode_canonical_json(dict(payload))
+        except JsonCodecError as exc:
+            raise EventValidationError("payload must be JSON-serializable.") from exc
+        event_id = str(uuid.uuid4())
+
+        self._connection.execute(
+            """
+            INSERT INTO events (id, event_type, actor_id, source, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (event_id, normalized_event_type, actor_id, normalized_source, payload_json),
+        )
+        return self._event_by_id(event_id)
+
+    def list_events(self) -> tuple[Event, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+            FROM events
+            ORDER BY sequence
+            """
+        ).fetchall()
+        return tuple(event_from_row(row) for row in rows)
+
+    def _event_by_id(self, event_id: str) -> Event:
+        row = self._connection.execute(
+            """
+            SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+            FROM events
+            WHERE id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+        if row is None:
+            raise EventValidationError(f"Event was not persisted: {event_id}")
+        return event_from_row(row)
+
+
+def event_from_row(row: sqlite3.Row) -> Event:
+    try:
+        payload = validate_decoded_payload(decode_json(row["payload_json"]))
+    except JsonCodecError as exc:
+        raise EventValidationError("payload must decode from valid JSON.") from exc
+    return Event(
+        sequence=row["sequence"],
+        id=row["id"],
+        event_type=row["event_type"],
+        actor_id=row["actor_id"],
+        source=row["source"],
+        payload=payload,
+        created_at=row["created_at"],
+    )

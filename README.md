@@ -1,0 +1,50 @@
+# Branespace
+
+**Your personal AI operating space for agentic, multimodal human-machine collaboration.**
+
+Designed for the agentic, multimodal, and embodied AI era, branespace organizes
+human intent, AI agents, software tools, and physical-world devices into a
+connected semantic space of persistent objects called branes. Through a new
+spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and
+devices visible as part of the same living operating space.
+
+branespace is a local-first AI operating space/substrate, not merely a chatbot.
+The kernel is intentionally small and plugin-oriented: everything important
+becomes a brane, while concrete integrations and feature surfaces belong behind
+plugin and capability boundaries.
+
+## Architecture North Star
+
+branespace is not built around chat, agents, tools, models, files, or plugins as
+separate product silos. Its deeper abstraction is the **brane**: a persistent
+semantic object that can represent a conversation, message, memory, artifact,
+agent run, model, tool, plugin, device, robot, human contact, generated app, or
+future physical-world interface. Plugins do not merely add features to
+branespace; they introduce new kinds of branes, capabilities, relations,
+surfaces, and behaviors into one unified local-first operating space.
+
+The kernel must stay abstract, invisible, and stable. It defines the durable
+event, brane, relation, capability, policy, setting, secret, object, job, run,
+move, plugin, and permission substrate. Everything concrete should arise through
+plugins, projections, runtime adapters, storage backends, channels, UI surfaces,
+or capability providers.
+
+## Development Environment
+
+Branespace currently targets Python 3.14. The repository includes a
+`.python-version` file pinned to Python 3.14.5.
+
+Create and use a local virtual environment:
+
+```sh
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+python -m ruff check .
+python -m ruff format --check .
+python -m unittest discover -s tests -v
+```
+
+If `python3.14` is not available, install Python 3.14 first, then recreate
+`.venv`. The virtual environment is intentionally local and should not be
+checked into source control.

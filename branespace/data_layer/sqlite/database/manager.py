@@ -1,0 +1,331 @@
+from __future__ import annotations
+
+import hashlib
+import re
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from importlib import resources
+from pathlib import Path
+
+MIGRATION_TABLE = "kernel_migrations"
+MIGRATIONS_PACKAGE = "branespace.data_layer.sqlite.migrations"
+DATABASE_BUSY_TIMEOUT_MS = 5_000
+DEFAULT_DB_FILENAME = "branespace.sqlite3"
+MIGRATION_VERSION_PATTERN = re.compile(r"\d{4,}")
+TRANSACTION_CONTROL_KEYWORDS = frozenset(
+    {"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"}
+)
+
+
+class MigrationError(RuntimeError):
+    """Raised when a migration cannot be applied safely."""
+
+
+@dataclass(frozen=True)
+class Migration:
+    version: str
+    name: str
+    sql: str
+
+    @property
+    def checksum(self) -> str:
+        return hashlib.sha256(self.sql.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class AppliedMigration:
+    version: str
+    name: str
+    checksum: str
+    applied_at: str
+
+
+@dataclass(frozen=True)
+class DatabaseInitResult:
+    path: Path
+    applied_count: int
+
+
+def database_path(home: Path) -> Path:
+    return home.expanduser().resolve() / "data" / DEFAULT_DB_FILENAME
+
+
+def connect_database(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(
+        path,
+        isolation_level=None,
+        timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
+    )
+    connection.row_factory = sqlite3.Row
+    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA journal_mode = WAL")
+    return connection
+
+
+def initialize_database(home: Path) -> Path:
+    return initialize_database_with_result(home).path
+
+
+def initialize_database_with_result(home: Path) -> DatabaseInitResult:
+    app_home = home.expanduser().resolve()
+    path = database_path(app_home)
+    connection = connect_database(path)
+    try:
+        applied_count = run_migrations(connection, load_migrations())
+    finally:
+        connection.close()
+    return DatabaseInitResult(path=path, applied_count=applied_count)
+
+
+def load_migrations() -> tuple[Migration, ...]:
+    migration_root = resources.files(MIGRATIONS_PACKAGE)
+    migrations = []
+    for resource in sorted(migration_root.iterdir(), key=lambda item: item.name):
+        if not resource.name.endswith(".sql"):
+            continue
+        version, name = parse_migration_filename(resource.name)
+        migrations.append(
+            Migration(
+                version=version,
+                name=name,
+                sql=resource.read_text(encoding="utf-8"),
+            )
+        )
+    return tuple(migrations)
+
+
+def parse_migration_filename(filename: str) -> tuple[str, str]:
+    stem = filename.removesuffix(".sql")
+    version, separator, name = stem.partition("_")
+    if not version or not separator or not name:
+        raise MigrationError(f"Invalid migration filename: {filename}")
+    return version, name
+
+
+def run_migrations(connection: sqlite3.Connection, migrations: Iterable[Migration]) -> int:
+    ensure_migration_table(connection)
+    ordered_migrations = prepare_migrations(migrations)
+    applied_by_version = {
+        migration.version: migration for migration in applied_migrations(connection)
+    }
+
+    for migration in ordered_migrations:
+        applied = applied_by_version.get(migration.version)
+        if applied is not None:
+            validate_applied_migration_matches(applied, migration)
+
+    applied_count = 0
+    for migration in ordered_migrations:
+        if migration.version in applied_by_version:
+            continue
+        if apply_migration(connection, migration):
+            applied_count += 1
+
+    return applied_count
+
+
+def prepare_migrations(migrations: Iterable[Migration]) -> tuple[Migration, ...]:
+    prepared_migrations = tuple(migrations)
+    seen_versions = set()
+
+    for migration in prepared_migrations:
+        if not migration.version:
+            raise MigrationError("Migration version must not be empty.")
+        if MIGRATION_VERSION_PATTERN.fullmatch(migration.version) is None:
+            raise MigrationError(f"Migration {migration.version} must use zero-padded digits.")
+        if not migration.name:
+            raise MigrationError(f"Migration {migration.version} name must not be empty.")
+        if migration.version in seen_versions:
+            raise MigrationError(f"Duplicate migration version: {migration.version}")
+        seen_versions.add(migration.version)
+
+    return tuple(sorted(prepared_migrations, key=migration_sort_key))
+
+
+def migration_sort_key(migration: Migration) -> tuple[int, str]:
+    return (int(migration.version), migration.version)
+
+
+def apply_migration(connection: sqlite3.Connection, migration: Migration) -> bool:
+    statements = split_sql_statements(migration)
+    validate_migration_statements(migration, statements)
+
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        applied = applied_migration_by_version(connection, migration.version)
+        if applied is not None:
+            validate_applied_migration_matches(applied, migration)
+            connection.execute("COMMIT")
+            return False
+
+        for statement in statements:
+            connection.execute(statement)
+        connection.execute(
+            f"""
+            INSERT INTO {MIGRATION_TABLE} (version, name, checksum)
+            VALUES (?, ?, ?)
+            """,
+            (migration.version, migration.name, migration.checksum),
+        )
+        connection.execute("COMMIT")
+        return True
+    except MigrationError:
+        rollback_active_transaction(connection)
+        raise
+    except sqlite3.Error as exc:
+        rollback_active_transaction(connection)
+        raise MigrationError(f"Migration {migration.version} failed: {exc}") from exc
+
+
+def validate_applied_migration_matches(
+    applied: AppliedMigration,
+    migration: Migration,
+) -> None:
+    if applied.name != migration.name:
+        raise MigrationError(
+            f"Migration {migration.version} name mismatch. "
+            "Refusing to rewrite applied migration history."
+        )
+    if applied.checksum != migration.checksum:
+        raise MigrationError(
+            f"Migration {migration.version} checksum mismatch. "
+            "Refusing to rewrite applied migration history."
+        )
+
+
+def split_sql_statements(migration: Migration) -> tuple[str, ...]:
+    statements = []
+    buffer = []
+
+    for character in migration.sql:
+        buffer.append(character)
+        candidate = "".join(buffer).strip()
+        if sqlite3.complete_statement(candidate):
+            statements.append(candidate)
+            buffer.clear()
+
+    remainder = "".join(buffer).strip()
+    if remainder:
+        raise MigrationError(f"Migration {migration.version} contains incomplete SQL.")
+
+    return tuple(statement for statement in statements if statement)
+
+
+def validate_migration_statements(
+    migration: Migration,
+    statements: tuple[str, ...],
+) -> None:
+    if not statements:
+        raise MigrationError(f"Migration {migration.version} contains no SQL statements.")
+
+    for statement in statements:
+        keyword = first_sql_keyword(statement)
+        if keyword in TRANSACTION_CONTROL_KEYWORDS:
+            raise MigrationError(
+                f"Migration {migration.version} must not manage transactions directly."
+            )
+
+
+def first_sql_keyword(statement: str) -> str:
+    stripped = strip_leading_sql_comments(statement)
+    match = re.match(r"[A-Za-z_]+", stripped)
+    return match.group(0).upper() if match else ""
+
+
+def strip_leading_sql_comments(statement: str) -> str:
+    text = statement.lstrip()
+
+    while text:
+        if text.startswith("--"):
+            newline_index = text.find("\n")
+            if newline_index == -1:
+                return ""
+            text = text[newline_index + 1 :].lstrip()
+            continue
+        if text.startswith("/*"):
+            comment_end = text.find("*/")
+            if comment_end == -1:
+                return text
+            text = text[comment_end + 2 :].lstrip()
+            continue
+        return text
+
+    return ""
+
+
+def rollback_active_transaction(connection: sqlite3.Connection) -> None:
+    if connection.in_transaction:
+        connection.execute("ROLLBACK")
+
+
+def applied_migrations(connection: sqlite3.Connection) -> tuple[AppliedMigration, ...]:
+    if not migration_table_exists(connection):
+        return ()
+
+    rows = connection.execute(
+        f"""
+        SELECT version, name, checksum, applied_at
+        FROM {MIGRATION_TABLE}
+        ORDER BY CAST(version AS INTEGER), version
+        """
+    ).fetchall()
+    return tuple(
+        AppliedMigration(
+            version=row["version"],
+            name=row["name"],
+            checksum=row["checksum"],
+            applied_at=row["applied_at"],
+        )
+        for row in rows
+    )
+
+
+def applied_migration_by_version(
+    connection: sqlite3.Connection,
+    version: str,
+) -> AppliedMigration | None:
+    row = connection.execute(
+        f"""
+        SELECT version, name, checksum, applied_at
+        FROM {MIGRATION_TABLE}
+        WHERE version = ?
+        """,
+        (version,),
+    ).fetchone()
+    if row is None:
+        return None
+    return AppliedMigration(
+        version=row["version"],
+        name=row["name"],
+        checksum=row["checksum"],
+        applied_at=row["applied_at"],
+    )
+
+
+def ensure_migration_table(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {MIGRATION_TABLE} (
+            version TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            checksum TEXT NOT NULL,
+            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+        )
+        """
+    )
+    connection.commit()
+
+
+def migration_table_exists(connection: sqlite3.Connection) -> bool:
+    row = connection.execute(
+        """
+        SELECT 1
+        FROM sqlite_master
+        WHERE type = 'table' AND name = ?
+        """,
+        (MIGRATION_TABLE,),
+    ).fetchone()
+    return row is not None

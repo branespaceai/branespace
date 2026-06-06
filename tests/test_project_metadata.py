@@ -1,0 +1,59 @@
+from __future__ import annotations
+
+import tomllib
+import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+class ProjectMetadataTests(unittest.TestCase):
+    def load_pyproject(self) -> dict[str, object]:
+        return tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+
+    def test_project_requires_python_314(self) -> None:
+        pyproject = (PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+        self.assertIn('requires-python = ">=3.14,<3.15"', pyproject)
+
+    def test_dev_dependencies_include_ruff(self) -> None:
+        pyproject = self.load_pyproject()
+
+        project = pyproject["project"]
+        dev_dependencies = project["optional-dependencies"]["dev"]
+
+        self.assertIn("ruff", dev_dependencies)
+
+    def test_ruff_targets_python_314_with_project_line_lengths(self) -> None:
+        pyproject = self.load_pyproject()
+
+        ruff = pyproject["tool"]["ruff"]
+        lint = ruff["lint"]
+        pycodestyle = lint["pycodestyle"]
+
+        self.assertEqual(ruff["line-length"], 100)
+        self.assertEqual(ruff["target-version"], "py314")
+        self.assertEqual(pycodestyle["max-line-length"], 120)
+
+    def test_ruff_uses_project_lint_and_format_conventions(self) -> None:
+        pyproject = self.load_pyproject()
+
+        ruff = pyproject["tool"]["ruff"]
+        lint = ruff["lint"]
+        formatter = ruff["format"]
+
+        self.assertEqual(lint["select"], ["E", "F", "I", "B", "UP", "SIM"])
+        self.assertEqual(lint["ignore"], ["E111", "E114", "E117"])
+        self.assertEqual(formatter["quote-style"], "double")
+        self.assertEqual(formatter["indent-style"], "space")
+        self.assertEqual(formatter["line-ending"], "auto")
+        self.assertTrue(formatter["docstring-code-format"])
+
+    def test_python_version_file_selects_latest_patch_series(self) -> None:
+        python_version = (PROJECT_ROOT / ".python-version").read_text(encoding="utf-8").strip()
+
+        self.assertEqual(python_version, "3.14.5")
+
+
+if __name__ == "__main__":
+    unittest.main()

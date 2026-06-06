@@ -1,0 +1,192 @@
+# AGENTS.md — branespace.ai Codex Instructions
+
+## Project Identity
+
+**Product name:** branespace.ai  
+**Hero tagline:** Your personal AI operating space for agentic, multimodal human-machine collaboration.
+
+**Core thesis:** Designed for the agentic, multimodal, and embodied AI era, branespace organizes human intent, AI agents, software tools, and physical-world devices into a connected semantic space of persistent objects called branes. Through a new spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and devices visible as part of the same living operating space.
+
+## North Star
+
+branespace.ai is a local-first AI operating space/substrate. It is not merely a chatbot, not merely an agent framework, and not merely a workflow builder. It is a small, plugin-oriented microkernel for persistent semantic objects called branes.
+
+The system should remain architecturally open to future AGI/post-AGI possibilities, multimodal world models, robotics, personal devices, and human/agent cooperation, but product copy should avoid unsupported AGI claims.
+
+## Architectural Mantra
+
+**Small kernel. Durable events. Branes everywhere. Capabilities before actions. Plugins before features.**
+
+## Kernel Invariant
+
+The kernel must stay abstract, invisible, and stable. It is the core from which all project complexity arises through plugins. A stable kernel with minimal long-term change is what keeps the codebase future-proof and allows the entire product experience to be implemented as plugins, projections, capabilities, and branes.
+
+If concrete behavior can be implemented as a plugin, projection, runtime adapter, storage backend, channel, UI surface, or capability provider, keep it out of the kernel. The kernel may define interfaces, registries, state machines, policies, events, and durable primitives; it must not absorb feature behavior merely because doing so is convenient.
+
+## Brane-Centered Plugin Architecture
+
+branespace is not a gateway with plugins added on top, and it is not a chatbot with tools attached. The kernel must be organized around the **brane** abstraction. A brane is a persistent semantic object that can represent conversations, messages, memories, artifacts, tools, plugins, models, jobs, runs, moves, devices, robots, human contacts, generated apps, and future physical-world interfaces.
+
+Plugins must not merely extend the application with isolated features. Plugins should register capabilities, object types, relations, UI surfaces, storage backends, runtimes, channels, or device interfaces that project into the shared brane space. First-party features must follow the same rule. Chat, memory, model providers, browser control, channels, robotics connectors, generated apps, and the 3D scene are not kernel concepts; they are plugin-provided projections over the event, brane, relation, capability, and policy substrate.
+
+Plugins do not simply add features; plugins introduce new ways for branes to exist, relate, act, render, synchronize, and interact with the world.
+
+## Non-Negotiable Principles
+
+1. **Local-first by default.** User data lives locally unless explicitly synced, shared, or offloaded.
+2. **Microkernel first.** The kernel owns abstract primitives. Concrete behavior belongs in plugins.
+3. **Event ledger as truth.** Append-only events are canonical. Tables, indexes, summaries, memories, layouts, and embeddings are projections.
+4. **Everything meaningful is a brane.** Conversations, messages, artifacts, memories, agents, runs, tools, devices, people, robots, plugins, and generated apps should be representable as branes.
+5. **Capability-based security.** Agents and plugins request capabilities. The kernel evaluates policy.
+6. **Secrets are not settings.** API keys and tokens must never be stored as ordinary settings values.
+7. **Durable agentic runtime.** Jobs, runs, and moves must survive UI refreshes and process restarts where possible.
+8. **Plugin boundaries must be real.** First-party features must dogfood the plugin/capability system.
+9. **Code entropy must stay near zero.** In the first 10% of the project, every uncertain abstraction, unnecessary dependency, misplaced responsibility, or shortcut can become structural debt that is difficult or impossible to remove later.
+10. **No premature frontend complexity.** Do not build the 3D scene before the kernel substrate works.
+11. **No premature distributed complexity.** Build one robust local node before device mesh, channels, register, or marketplace.
+
+## Core Kernel Primitives
+
+- Event
+- Brane
+- Relation
+- Capability
+- Policy
+- Job
+- Run
+- Move
+- Plugin
+- Setting
+- Secret reference
+- Object
+- Object location
+
+## Preferred Stack
+
+### Backend
+
+- Python
+- FastAPI or Starlette when HTTP server is needed
+- SQLite as canonical local database
+- Pydantic for schemas
+- pytest for tests
+- ruff for lint/format
+- uv for project/package management when practical
+
+### Frontend, later milestones only
+
+- TypeScript
+- SolidJS
+- Three.js
+- SCSS/CSS variables
+- Web Components for plugin UI boundaries
+- sandboxed iframes for untrusted/generated app surfaces
+
+Do not introduce React, Angular, Redux, Celery, Redis, RabbitMQ, Temporal, or external services unless explicitly requested.
+
+## Coding Rules
+
+- Keep the kernel boring, deterministic, and testable.
+- Prefer small modules with clear interfaces.
+- Add tests with each meaningful change.
+- Run the relevant tests before reporting completion.
+- Avoid adding dependencies without clear justification.
+- Never log secrets.
+- Avoid hiding architectural decisions in incidental code.
+- Before adding anything to the kernel, decide whether it truly belongs in the kernel or should be a plugin, projection, adapter, capability provider, or test-only helper.
+- If a requested change increases kernel scope, prefer the smaller abstraction and document the reason.
+- Use explicit state machines for jobs, runs, moves, plugins, and permissions.
+- Do not implement features that bypass the capability registry.
+- Do not implement AGI marketing copy or claims in product-facing files unless explicitly requested.
+
+## Early-Phase Discipline
+
+Treat the first 10% of branespace as an architecture-defining phase. Move slowly, keep code entropy at the absolute minimum, and avoid speculative structure. A small amount of disorder introduced now can become permanent because later systems will grow around these first boundaries.
+
+When implementing, prefer:
+
+```text
+small explicit primitive > clever abstraction
+plugin boundary > kernel convenience
+durable event > hidden state
+capability request > direct action
+projection > mutation of truth
+testable boring code > impressive but unstable code
+```
+
+If a task feels ambiguous, do not broaden the implementation. Implement the smallest correct slice and leave notes for later milestones.
+
+## Milestone 0 Scope
+
+Implement only the blank kernel/plugin substrate.
+
+Allowed:
+
+- repository scaffold
+- Python package and CLI
+- local data directory initialization
+- SQLite connection and migrations
+- event ledger
+- settings registry
+- secret reference abstraction
+- plugin manifest loader
+- capability registry
+- permission broker
+- object store abstraction
+- jobs/runs/moves tables and services
+- health/status endpoint
+- blank frontend shell only if explicitly requested
+- tests
+
+Not allowed in Milestone 0 unless explicitly requested:
+
+- chat UI
+- model provider calls
+- agents
+- memory extraction
+- embeddings
+- vector search
+- Three.js scene
+- device mesh
+- channel gateways
+- robotics connectors
+- cloud register
+- marketplace
+
+## First Prototype Success Criteria
+
+The first prototype succeeds when this local loop works:
+
+```text
+user/system event
+→ durable event appended
+→ brane or kernel object created
+→ plugin/capability boundary respected
+→ job/run/move created when needed
+→ state is inspectable in SQLite
+→ tests pass
+```
+
+## Positioning Guidance
+
+Use this current public positioning:
+
+> Your personal AI operating space for agentic, multimodal human-machine collaboration.
+
+Use this thesis when describing branespace:
+
+> Designed for the agentic, multimodal, and embodied AI era, branespace organizes human intent, AI agents, software tools, and physical-world devices into a connected semantic space of persistent objects called branes. Through a new spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and devices visible as part of the same living operating space.
+
+Avoid making the primary tagline about AGI. The architecture may be AGI/post-AGI-aware, but public claims should remain grounded.
+
+## Recommended First Codex Task
+
+If asked to start coding from scratch, implement only:
+
+1. `pyproject.toml`
+2. `branespace` package
+3. CLI with `branespace init`, `branespace doctor`, and `branespace dev`
+4. creation of `~/.branespace` directory layout
+5. basic tests
+
+Do not implement frontend, model providers, chat, or 3D scene in the first task.

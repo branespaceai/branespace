@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.bootstrap.paths import BRANESPACE_HOME_DIRS
+from branespace.app.cli.main import main
+from branespace.data_layer.sqlite.database.manager import DEFAULT_DB_FILENAME, MIGRATION_TABLE
+
+
+class BranespaceCliTests(unittest.TestCase):
+    def test_init_creates_expected_directories_and_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(["init", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertIn(str(app_home), stdout)
+            self.assertEqual(stderr, "")
+            self.assertTrue(app_home.is_dir())
+            for relative_dir in BRANESPACE_HOME_DIRS:
+                self.assertTrue((app_home / relative_dir).is_dir(), relative_dir)
+            self.assertTrue((app_home / "data" / DEFAULT_DB_FILENAME).is_file())
+            self.assertIn("SQLite database initialized", stdout)
+            self.assertIn(MIGRATION_TABLE, stdout)
+
+    def test_init_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            first_code, _, _ = self.run_cli(["init", "--home", str(app_home)])
+            second_code, stdout, stderr = self.run_cli(["init", "--home", str(app_home)])
+
+            self.assertEqual(first_code, 0)
+            self.assertEqual(second_code, 0)
+            self.assertIn("already initialized", stdout)
+            self.assertIn("Applied migrations: 0", stdout)
+            self.assertEqual(stderr, "")
+
+    def test_doctor_reports_missing_home_without_creating_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(["doctor", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertIn("not initialized", stdout)
+            self.assertIn("Required Python: 3.14", stdout)
+            expected_target = "supported" if sys.version_info[:2] == (3, 14) else "unsupported"
+            self.assertIn(f"Python target: {expected_target}", stdout)
+            self.assertIn("Virtual environment:", stdout)
+            self.assertEqual(stderr, "")
+            self.assertFalse(app_home.exists())
+
+    def test_dev_command_is_present_without_starting_later_server(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(["dev", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertIn("reserved for a later Milestone 0 step", stdout)
+            self.assertEqual(stderr, "")
+
+    def run_cli(self, args: list[str]) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+
+        with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
+            code = main(args)
+
+        return code, stdout.getvalue(), stderr.getvalue()
+
+
+if __name__ == "__main__":
+    unittest.main()

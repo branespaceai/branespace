@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+from branespace.data_layer.sqlite.serialization.json_codec import (
+    JsonCodecError,
+    decode_json,
+    encode_canonical_json,
+)
+from branespace.kernel.domain.settings import (
+    Setting,
+    SettingsValidationError,
+)
+
+
+class SQLiteSettingsStore:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def set_value(
+        self,
+        *,
+        scope_type: str,
+        scope_id: str,
+        key: str,
+        value: Any,
+    ) -> None:
+        try:
+            value_json = encode_canonical_json(value)
+        except JsonCodecError as exc:
+            raise SettingsValidationError("setting value must be JSON-serializable.") from exc
+
+        self._connection.execute(
+            """
+            INSERT INTO settings (scope_type, scope_id, key, value_json)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(scope_type, scope_id, key) DO UPDATE SET
+                value_json = excluded.value_json,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            """,
+            (scope_type, scope_id, key, value_json),
+        )
+
+    def get(self, *, scope_type: str, scope_id: str, key: str) -> Setting | None:
+        row = self._connection.execute(
+            """
+            SELECT scope_type, scope_id, key, value_json, created_at, updated_at
+            FROM settings
+            WHERE scope_type = ? AND scope_id = ? AND key = ?
+            """,
+            (scope_type, scope_id, key),
+        ).fetchone()
+        if row is None:
+            return None
+        return setting_from_row(row)
+
+
+def setting_from_row(row: sqlite3.Row) -> Setting:
+    try:
+        value = decode_json(row["value_json"])
+    except JsonCodecError as exc:
+        raise SettingsValidationError("setting value must decode from valid JSON.") from exc
+    return Setting(
+        scope_type=row["scope_type"],
+        scope_id=row["scope_id"],
+        key=row["key"],
+        value=value,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )

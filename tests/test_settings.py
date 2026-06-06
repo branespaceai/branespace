@@ -1,0 +1,298 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.app.bootstrap.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.settings.store import SQLiteSettingsStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import (
+    SQLiteUnitOfWork,
+    TransactionError,
+)
+from branespace.kernel.domain.settings import SettingsValidationError
+from branespace.kernel.services.settings.service import SettingsService
+
+
+class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
+    def test_write_and_read_scoped_setting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                setting = repository.set(
+                    scope_type="global",
+                    scope_id="default",
+                    key="theme",
+                    value={"mode": "dark"},
+                    actor_id="system",
+                )
+                loaded = repository.get(
+                    scope_type="global",
+                    scope_id="default",
+                    key="theme",
+                )
+
+            self.assertEqual(setting.value, {"mode": "dark"})
+            self.assertEqual(loaded, setting)
+
+    def test_overwrite_updates_without_duplicating_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                first = repository.set(
+                    scope_type="global",
+                    scope_id="default",
+                    key="theme",
+                    value={"mode": "light"},
+                    actor_id="system",
+                )
+                second = repository.set(
+                    scope_type="global",
+                    scope_id="default",
+                    key="theme",
+                    value={"mode": "dark"},
+                    actor_id="system",
+                )
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+
+            self.assertEqual(row_count, 1)
+            self.assertEqual(first.key, second.key)
+            self.assertEqual(second.value, {"mode": "dark"})
+
+    def test_scope_uniqueness_is_per_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                global_setting = repository.set(
+                    scope_type="global",
+                    scope_id="default",
+                    key="theme",
+                    value={"mode": "dark"},
+                    actor_id="system",
+                )
+                profile_setting = repository.set(
+                    scope_type="profile",
+                    scope_id="profile-1",
+                    key="theme",
+                    value={"mode": "light"},
+                    actor_id="system",
+                )
+
+            self.assertNotEqual(global_setting.scope_type, profile_setting.scope_type)
+            self.assertEqual(global_setting.value, {"mode": "dark"})
+            self.assertEqual(profile_setting.value, {"mode": "light"})
+
+    def test_value_is_stored_as_canonical_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                repository.set(
+                    scope_type="global",
+                    scope_id="default",
+                    key="ordered",
+                    value={"b": 2, "a": 1},
+                    actor_id="system",
+                )
+                raw_value = connection.execute(
+                    """
+                    SELECT value_json
+                    FROM settings
+                    WHERE scope_type = ? AND scope_id = ? AND key = ?
+                    """,
+                    ("global", "default", "ordered"),
+                ).fetchone()[0]
+
+            self.assertEqual(raw_value, json.dumps({"a": 1, "b": 2}, separators=(",", ":")))
+
+    def test_raw_secret_setting_is_rejected_without_writing_row_or_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                with self.assertRaises(SettingsValidationError):
+                    repository.set(
+                        scope_type="plugin",
+                        scope_id="core.models.openai",
+                        key="api_key",
+                        value="sk-raw-secret",
+                        actor_id="system",
+                    )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
+    def test_nested_raw_secret_setting_is_rejected_without_writing_row_or_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                with self.assertRaises(SettingsValidationError):
+                    repository.set(
+                        scope_type="plugin",
+                        scope_id="core.models.openai",
+                        key="provider",
+                        value={"auth": {"api_key": "sk-raw-secret"}},
+                        actor_id="system",
+                    )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
+    def test_secret_reference_setting_is_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                setting = repository.set(
+                    scope_type="plugin",
+                    scope_id="core.models.openai",
+                    key="api_key",
+                    value={"secret_ref": "local:openai-api-key"},
+                    actor_id="system",
+                )
+
+            self.assertEqual(setting.value, {"secret_ref": "local:openai-api-key"})
+
+    def test_setting_write_appends_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                repository.set(
+                    scope_type="global",
+                    scope_id="default",
+                    key="theme",
+                    value={"mode": "dark"},
+                    actor_id="system",
+                )
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].event_type, "kernel.setting.set")
+            self.assertEqual(events[0].actor_id, "system")
+            self.assertEqual(events[0].source, "kernel.settings")
+            self.assertEqual(
+                events[0].payload,
+                {
+                    "scope_type": "global",
+                    "scope_id": "default",
+                    "key": "theme",
+                    "value": {"mode": "dark"},
+                },
+            )
+
+    def test_setting_write_rolls_back_if_event_append_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SettingsService(
+                    settings=SQLiteSettingsStore(connection),
+                    events=FailingEventRepository(),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+
+                with self.assertRaises(RuntimeError):
+                    repository.set(
+                        scope_type="global",
+                        scope_id="default",
+                        key="theme",
+                        value={"mode": "dark"},
+                        actor_id="system",
+                    )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
+    def test_setting_write_does_not_rollback_existing_transaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    with self.assertRaises(TransactionError):
+                        repository.set(
+                            scope_type="global",
+                            scope_id="default",
+                            key="theme",
+                            value={"mode": "dark"},
+                            actor_id="system",
+                        )
+
+                    self.assertTrue(connection.in_transaction)
+                finally:
+                    if connection.in_transaction:
+                        connection.execute("ROLLBACK")
+
+    def test_scope_type_scope_id_and_key_are_required(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                for field_name in ("scope_type", "scope_id", "key"):
+                    kwargs = {
+                        "scope_type": "global",
+                        "scope_id": "default",
+                        "key": "theme",
+                        "value": {"mode": "dark"},
+                        "actor_id": "system",
+                    }
+                    kwargs[field_name] = ""
+                    with self.assertRaises(SettingsValidationError):
+                        repository.set(**kwargs)
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+
+            self.assertEqual(row_count, 0)
+
+    def open_initialized_connection(self, tmpdir: str):
+        app_home = ensure_home(Path(tmpdir) / ".branespace")
+        initialize_database(app_home)
+        return connect_database(database_path(app_home))
+
+    def open_settings_service(self, connection):
+        return SettingsService(
+            settings=SQLiteSettingsStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+
+
+class FailingEventRepository:
+    def append(self, **_kwargs):
+        raise RuntimeError("event append failed")
+
+
+if __name__ == "__main__":
+    unittest.main()

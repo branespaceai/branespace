@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_ROOT = PROJECT_ROOT / "branespace"
+
+
+class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_sqlite_code_lives_only_in_data_layer(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:1] == ("data_layer",):
+                continue
+            text = path.read_text(encoding="utf-8")
+            if "import sqlite3" in text or "from sqlite3" in text:
+                offenders.append(str(relative_path))
+
+        self.assertEqual(offenders, [])
+
+    def test_kernel_does_not_import_data_layer_or_app(self) -> None:
+        forbidden_prefixes = ("branespace.data_layer", "branespace.app")
+        offenders = []
+        for path in (PACKAGE_ROOT / "kernel").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imported_name.startswith(forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_data_layer_does_not_import_app(self) -> None:
+        offenders = []
+        for path in (PACKAGE_ROOT / "data_layer").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imported_name.startswith("branespace.app"):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_infrastructure_package_is_not_used_for_persistence(self) -> None:
+        infrastructure_path = PACKAGE_ROOT / "infrastructure"
+        self.assertEqual(tuple(infrastructure_path.rglob("*.py")), ())
+
+        offenders = []
+        for path in python_source_files():
+            for imported_name in imported_module_names(path):
+                if imported_name.startswith("branespace.infrastructure"):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+
+def python_source_files() -> tuple[Path, ...]:
+    return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def imported_module_names(path: Path) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            names.append(node.module)
+    return tuple(names)
+
+
+if __name__ == "__main__":
+    unittest.main()

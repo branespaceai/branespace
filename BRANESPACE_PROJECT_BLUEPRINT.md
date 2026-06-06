@@ -1,0 +1,618 @@
+# branespace.ai Project Blueprint
+
+**Current hero tagline:**  
+**Your personal AI operating space for agentic, multimodal human-machine collaboration.**
+
+**Current thesis:**  
+Designed for the agentic, multimodal, and embodied AI era, branespace organizes human intent, AI agents, software tools, and physical-world devices into a connected semantic space of persistent objects called branes. Through a new spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and devices visible as part of the same living operating space.
+
+---
+
+## 1. Product Definition
+
+branespace.ai is a local-first AI operating space/substrate. It is not merely a chatbot, agent framework, workflow builder, note app, or UI shell. It is an extensible personal AI environment where conversations, messages, files, generated artifacts, tools, memories, model calls, agent runs, devices, robots, and human relationships become persistent semantic objects called **branes**.
+
+The long-term product direction is forward-looking but grounded:
+
+- local-first ownership and privacy;
+- plugin-oriented extensibility;
+- agentic execution;
+- multimodal input/output;
+- spatial semantic GUI;
+- personal memory with retrieval decay;
+- model/provider/runtime/channel separation;
+- remote job execution across user-owned devices;
+- optional braneID identity layer;
+- robotics/peripheral connectors through plugins;
+- future artifact/plugin/skill economy.
+
+branespace should be architecturally open to AGI/post-AGI futures without claiming to be AGI.
+
+---
+
+## 2. Core Metaphor: Branes
+
+A **brane** is a persistent semantic object with identity, provenance, relations, embeddings, lifecycle state, permissions, and optional behavior.
+
+Examples of branes:
+
+- conversation;
+- message;
+- generated artifact;
+- file;
+- memory;
+- tool;
+- plugin;
+- agent;
+- job;
+- run;
+- move;
+- model;
+- device;
+- robot;
+- sensor stream;
+- human contact;
+- braneID;
+- generated mini-app;
+- workflow / Weave Program.
+
+The spatial GUI is a low-dimensional projection of a higher-dimensional cognitive/computational state. Users do not merely browse chat history; they navigate a living semantic space.
+
+branespace is not built around chat, agents, tools, models, files, or plugins as separate product silos. Its deeper abstraction is the **brane**: a persistent semantic object that can represent a conversation, message, memory, artifact, agent run, model, tool, plugin, device, robot, human contact, generated app, or future physical-world interface. This means plugins do not merely add features to branespace; they introduce new kinds of branes, capabilities, relations, surfaces, and behaviors into a unified local-first operating space. The result is an AI environment where digital work, human intent, machine intelligence, software tools, and embodied devices can all become visible, governable, retrievable, and connected through the same semantic substrate.
+
+---
+
+## 3. Architectural Mantra
+
+> Small kernel. Durable events. Branes everywhere. Capabilities before actions. Plugins before features.
+
+This mantra should guide every early coding decision.
+
+The kernel must stay abstract, invisible, and stable. It is the core from which all project complexity arises through plugins. A stable kernel with minimal long-term change is what keeps the codebase future-proof and allows the entire product experience to be implemented as plugins, projections, capabilities, and branes.
+
+The first 10% of the project is the architecture-defining phase. Code entropy must remain at the absolute minimum. Every uncertain abstraction, unnecessary dependency, misplaced responsibility, or shortcut added now can become structural debt that later systems grow around. In this phase, prefer fewer primitives, clearer boundaries, explicit state machines, and tests over speed or feature breadth.
+
+---
+
+## 4. Non-Negotiable Principles
+
+### 4.1 Local-first by default
+
+User data lives locally unless explicitly synced, shared, or offloaded.
+
+Local-first does not mean local-only. Large artifacts may be mirrored or offloaded to user-selected storage providers such as local sync folders, S3-compatible storage, Cloudflare R2, Azure Blob, Google Cloud Storage, OneDrive, WebDAV, or custom backends.
+
+### 4.2 Microkernel architecture
+
+The kernel owns only abstract primitives and safety boundaries.
+
+The kernel owns:
+
+- event ledger;
+- brane registry;
+- relation registry;
+- plugin manifest loader;
+- capability registry;
+- permission broker;
+- settings registry;
+- secret references/vault integration;
+- object store abstraction;
+- job/run/move queue;
+- internal event bus;
+- durable projections;
+- audit log;
+- minimal HTTP/WebSocket APIs when needed.
+
+Concrete product features are plugins. If concrete behavior can be implemented as a plugin, projection, runtime adapter, storage backend, channel, UI surface, or capability provider, it should stay out of the kernel. The kernel may define interfaces, registries, state machines, policies, events, and durable primitives; it should not absorb feature behavior merely because doing so is convenient.
+
+### 4.3 Event ledger as truth
+
+Raw events are canonical. Other tables are projections, indexes, caches, summaries, layouts, or derived representations.
+
+### 4.4 Capability-based security
+
+Agents and plugins request capabilities. The kernel evaluates policy.
+
+Examples:
+
+- `filesystem.read`
+- `filesystem.write`
+- `shell.exec`
+- `browser.click`
+- `web.search`
+- `model.infer`
+- `artifact.upload`
+- `robot.observe`
+- `robot.actuate`
+- `channel.send_message`
+
+### 4.5 Plugin boundaries are real
+
+First-party features must dogfood the plugin system. The kernel should be able to start with all feature plugins removed and still show a blank shell/health surface.
+
+### 4.6 Settings and secrets are kernel concepts
+
+API keys are secrets, not preferences. Preferences may reference secrets but must not contain secret values.
+
+### 4.7 Durable agentic execution
+
+Long-running tasks must not depend on the browser tab staying open. Jobs, runs, moves, leases, checkpoints, cancellations, and state transitions must be persisted.
+
+### 4.8 Entropy discipline
+
+The early kernel must be protected from drift. Do not add a dependency, table, service, abstraction, or import path unless it strengthens the event/brane/relation/capability/policy substrate. If a feature pressures the kernel to become concrete, extract the smaller interface and push behavior outward into a plugin or projection.
+
+---
+
+## 5. High-Level Architecture
+
+```text
+┌───────────────────────────────────────────────────────────────┐
+│                        Branespace Shell                        │
+│  SolidJS overlays, Three.js semantic sky, plugin UI surfaces   │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                         Channel Layer                          │
+│  local UI, CLI, voice, WhatsApp, iMessage, email, robots, APIs │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                    Capability Microkernel                      │
+│  plugins, permissions, settings, secrets, events, object store │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                         Brane Model                            │
+│  branes, relations, artifacts, memories, profiles, devices     │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                    Causal Weave Runtime                        │
+│  jobs, runs, moves, workers, relation weave, checkpoints       │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                  Context Compiler + Memory                     │
+│  retrieval, decay, summaries, privacy filters, token budgets   │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                         Model Router                           │
+│  provider, model, runtime, cost, privacy, modality routing     │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                          Data Plane                            │
+│  SQLite, object store, vector index, FTS, semantic edges       │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                    Networking + braneID Layer                  │
+│  device mesh, remote jobs, channel gateways, agent-to-agent    │
+└───────────────────────────────────────────────────────────────┘
+                                │
+┌───────────────────────────────────────────────────────────────┐
+│                    Embodiment / Peripheral Layer               │
+│  ROS 2, MQTT, cameras, sensors, robots, smart home, IoT        │
+└───────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 6. Core Kernel Primitives
+
+- **Event:** append-only record that something happened.
+- **Brane:** persistent semantic object.
+- **Relation:** typed, weighted, versioned n-party relation among branes/events/runs/goals/artifacts/devices/etc.
+- **Capability:** named action/resource requested by plugins, agents, runtimes, or channels.
+- **Policy:** rules for privacy, security, budget, identity, channel trust, and physical-world safety.
+- **Job:** inbound unit of work.
+- **Run:** durable agentic process.
+- **Move:** atomic cognitive/action step within a run.
+- **Plugin:** installable extension that registers capabilities, migrations, UI, tools, providers, channels, or runtimes.
+- **Object:** content-addressed blob, usually stored outside SQLite.
+- **Object location:** where a content-addressed object exists locally or remotely.
+
+---
+
+## 7. Data Strategy
+
+### 7.1 SQLite as canonical local database
+
+Use SQLite for canonical local metadata, events, settings, job/run/move state, plugin registry, branes, relations, and projections.
+
+Use WAL mode and careful indexing. Avoid storing large binary artifacts in SQLite.
+
+### 7.2 Content-addressed object store
+
+Use object IDs based on content hash.
+
+```text
+object_id = sha256(content)
+```
+
+Objects may have multiple locations:
+
+- local object store;
+- local cache;
+- sync folder;
+- S3/R2/Azure/GCS/WebDAV/custom storage;
+- encrypted remote mirror.
+
+### 7.3 Vector search abstraction
+
+Start with SQLite + vector extension if available and fast enough. Keep the vector store behind an abstraction. Embeddings and vector indexes are derived projections, never truth.
+
+### 7.4 Semantic projections
+
+The 3D scene should use precomputed semantic edges and layouts. It should not run vector search inside the animation loop.
+
+---
+
+## 8. Initial Local Data Layout
+
+```text
+~/.branespace/
+  branespace.sqlite
+  objects/
+    sha256/
+  object-cache/
+  indexes/
+    vectors/
+    fts/
+    semantic-edges/
+  vault/
+    local-vault.db-or-files
+  plugins/
+    installed/
+    disabled/
+    cache/
+  sandboxes/
+    workspaces/
+  models/
+    manifests/
+    local/
+  logs/
+  exports/
+```
+
+---
+
+## 9. Runtime: Causal Weave
+
+The built-in durable agentic runtime is called **Causal Weave Runtime**.
+
+The mathematical relation structure is called **Relation Weave**.
+
+Runtime loop:
+
+```text
+inbound event
+→ create job
+→ select runtime
+→ create run
+→ compile context
+→ create initial moves
+→ workers claim moves
+→ execute capability/model/tool calls
+→ validate outputs
+→ persist events/checkpoints
+→ update Relation Weave
+→ schedule next moves
+→ complete/suspend/ask user/fail/cancel
+```
+
+Workers emit observations, proposals, artifacts, validations, questions, hazards, or completions. The orchestrator decides which proposals become official next moves.
+
+---
+
+## 10. Weave Programs
+
+A **Weave Program** is a generated or hand-written orchestration artifact.
+
+Rules:
+
+- It is itself a brane.
+- It can be inspected, versioned, reused, branched, and replayed.
+- It cannot directly access dangerous tools.
+- It requests kernel capabilities.
+- It can spawn agents/runs/moves.
+- It checkpoints state.
+- It has explicit budgets and permission scopes.
+
+---
+
+## 11. Memory
+
+Memory types:
+
+- episodic memory: what happened;
+- semantic memory: what is believed to be true;
+- procedural memory: how the user likes things done;
+- affective/priority memory: what matters.
+
+Memory must include provenance, confidence, sensitivity, usage count, last-used time, decay rate, and contradiction tracking.
+
+Forgetting should usually mean **retrieval decay**, not binary deletion.
+
+---
+
+## 12. UI/UX Direction
+
+The UI should feel radically simple but conceptually deep:
+
+- semantic 3D sky/space;
+- prompt input;
+- overlay conversation windows;
+- persistent brane objects;
+- traditional fallback lists;
+- branch icons on messages;
+- run monitor;
+- settings/onboarding;
+- plugin UI surfaces.
+
+Core UX concepts:
+
+- focused-message gravity;
+- semantic neighborhoods;
+- conversation branching;
+- incognito conversations;
+- ephemeral conversations;
+- spatial memory;
+- semantic lenses.
+
+Frontend stack:
+
+- TypeScript;
+- SolidJS;
+- Three.js;
+- SCSS/CSS variables;
+- Web Components for plugin boundaries;
+- sandboxed iframes for untrusted/generated apps.
+
+---
+
+## 13. Channels, Networking, and braneID
+
+Channels are plugins.
+
+Examples:
+
+- local UI;
+- CLI;
+- voice;
+- email;
+- WhatsApp;
+- iMessage;
+- Telegram;
+- Signal;
+- Slack;
+- Discord;
+- Matrix;
+- SMS;
+- webhook;
+- robot telemetry.
+
+Device mesh expectations:
+
+1. User devices can find each other.
+2. Agents can run jobs on other user-owned machines.
+3. Mobile devices can communicate with home branespace.
+4. External channels can reach branespace under restricted permissions.
+5. Trusted people’s agents can cooperate with consent.
+6. Families/teams can share intentional spaces without becoming a social network.
+
+braneID is the identity layer for humans, agents, devices, families, teams, organizations, and shared spaces.
+
+---
+
+## 14. Robotics / Embodiment
+
+Robotics and physical-world connectors are plugins.
+
+Abstract capability types:
+
+- `sensor.observe`
+- `sensor.stream`
+- `actuator.command`
+- `actuator.stop`
+- `robot.telemetry`
+- `robot.plan_motion`
+- `robot.simulate`
+- `robot.execute_motion`
+- `camera.capture`
+- `microphone.listen`
+- `speaker.speak`
+- `device.status`
+- `device.configure`
+
+Physical-world actuation must have stricter permissions than ordinary software automation.
+
+---
+
+## 15. Security Model
+
+Risk classes:
+
+- low;
+- medium;
+- high;
+- critical;
+- physical observe;
+- physical simulate;
+- physical actuate;
+- physical emergency stop.
+
+High-impact actions require explicit approval:
+
+- delete files;
+- send external messages;
+- spend money;
+- commit/push code;
+- install packages globally;
+- access private keys;
+- read browser cookies;
+- run shell outside sandbox;
+- share private data externally;
+- operate another user’s branespace;
+- physical-world actuation.
+
+---
+
+## 16. MVP Milestones
+
+### Milestone 0: Blank kernel / plugin substrate
+
+Deliverables:
+
+- repository scaffold;
+- CLI;
+- local data directory initialization;
+- SQLite connection and migrations;
+- event ledger;
+- settings registry;
+- secret reference abstraction;
+- plugin manifest loader;
+- capability registry;
+- permission broker;
+- object store abstraction;
+- job/run/move tables and services;
+- internal event bus;
+- health/status endpoint;
+- tests.
+
+Do not build chat, models, memory, embeddings, 3D scene, channels, robotics, cloud register, or marketplace in Milestone 0.
+
+### Milestone 1: Core plugins as dogfood
+
+- `core.chat`
+- `core.scene`
+- `core.models.openai`
+- `core.models.ollama`
+- `core.settings`
+- `core.artifacts`
+
+Goal: first conversation, first brane, first model call, first artifact, first 3D object.
+
+### Milestone 2: Semantic space
+
+- embeddings abstraction;
+- semantic edges;
+- layouts;
+- focused-message gravity;
+- conversation branching;
+- incognito conversations.
+
+### Milestone 3: Causal Weave Runtime
+
+- jobs;
+- runs;
+- moves;
+- leases;
+- workers;
+- checkpoints;
+- cancellation;
+- stream reconnect;
+- run monitor UI.
+
+### Milestone 4: Context Compiler + Memory
+
+- retrieval;
+- summaries;
+- memory extraction;
+- memory decay;
+- privacy-aware context policies;
+- user memory editor.
+
+### Milestone 5: Weave Programs
+
+- generated orchestration artifacts;
+- reusable workflows;
+- verifier/reviewer patterns;
+- capability-gated execution.
+
+### Milestone 6: Channels + Device Mesh
+
+- local network discovery;
+- device identities;
+- remote job execution;
+- first channel plugin.
+
+### Milestone 7: Embodiment Connectors
+
+- observe-only robot/device adapter prototype;
+- camera/sensor branes;
+- telemetry branes;
+- strict physical-world permissions.
+
+### Milestone 8: Cloud Register
+
+- braneID;
+- rendezvous;
+- plugin/artifact registry;
+- optional relay;
+- signed packages.
+
+---
+
+## 17. First Codex Implementation Strategy
+
+Do not ask Codex to build branespace in one pass.
+
+Ask for tiny slices:
+
+1. project skeleton + CLI;
+2. local data directory layout;
+3. SQLite connection + migrations;
+4. event ledger;
+5. settings registry;
+6. secret references;
+7. plugin manifest validation;
+8. capability registry;
+9. permission broker;
+10. object store abstraction;
+11. job/run/move primitives;
+12. health endpoint;
+13. tests.
+
+First prompt should explicitly forbid frontend, chat, model calls, agents, embeddings, and 3D scene.
+
+---
+
+## 18. Initial ADRs
+
+- ADR-001: SQLite is the canonical local database.
+- ADR-002: The event ledger is append-only truth.
+- ADR-003: Artifacts are content-addressed files with SQLite metadata.
+- ADR-004: Embeddings are derived projections, not source of truth.
+- ADR-005: The kernel is a plugin/capability microkernel.
+- ADR-006: The built-in agent runtime is the Causal Weave Runtime.
+- ADR-007: External agent frameworks are adapter/plugin boundaries, not internal architecture.
+- ADR-008: Frontend uses TypeScript, SolidJS, Three.js, and framework-neutral plugin UI boundaries.
+- ADR-009: Local-first is default; cloud register is optional.
+- ADR-010: All high-impact actions require capability-gated approval.
+- ADR-011: Every agent run is durable, replayable, cancellable, and auditable.
+- ADR-012: Settings, secrets, model preferences, and profile identity are kernel concepts.
+- ADR-013: API keys are secrets, not preferences.
+- ADR-014: Plugin architecture begins at Milestone 0.
+- ADR-015: Storage is content-addressed and local-first, with multiple object locations.
+- ADR-016: Vector search is abstracted.
+- ADR-017: Channels are plugins.
+- ADR-018: Device mesh supports remote job execution across user-owned branespace nodes.
+- ADR-019: braneID is the identity layer.
+- ADR-020: Robotics/peripherals are embodiment plugins with stricter physical-world permissions.
+- ADR-021: Weave Programs are persisted, inspectable, resumable, capability-gated branes.
+- ADR-022: Conversations support context/memory policies, incognito mode, ephemeral mode, and branching.
+- ADR-023: Plugins project into brane space; they do not merely add isolated features.
+- ADR-024: The first 10% of the project must protect kernel stability and minimize code entropy.
+
+---
+
+## 19. Product North Star
+
+**Your personal AI operating space for agentic, multimodal human-machine collaboration.**
+
+Designed for the agentic, multimodal, and embodied AI era, branespace organizes human intent, AI agents, software tools, and physical-world devices into a connected semantic space of persistent objects called branes. Through a new spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and devices visible as part of the same living operating space.
+
+This north star remains local-first and plugin-oriented: everything important becomes a brane, and the kernel stays small while concrete integrations live behind plugin and capability boundaries. The distinctive edge is not that branespace has plugins; many systems can add plugins. The edge is that plugins project new capabilities, object types, relations, surfaces, devices, runtimes, and behaviors into a shared semantic brane space governed by a small durable kernel.
