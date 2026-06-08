@@ -216,6 +216,42 @@ The early kernel must be protected from drift. Do not add a dependency, table, s
 
 ---
 
+## 6.1 Inter-Plugin Communication Model
+
+Plugin communication is a kernel-level architectural concern. branespace must
+avoid direct plugin-to-plugin coupling. Plugins communicate through the
+Interaction Membrane: a small kernel boundary that mediates events, branes,
+relations, capabilities, projections, policies, and streams.
+
+The sanctioned communication modes are:
+
+1. **Events** - durable facts that something happened.
+2. **Capabilities** - policy-gated requests to do something.
+3. **Branes** - persistent semantic objects that plugins create, enrich, render, or operate on.
+4. **Relations** - typed, weighted, versioned n-party connections among branes, events, runs, tools, devices, policies, and artifacts.
+5. **Projections** - derived read models over canonical truth.
+6. **Streams** - transient high-frequency channels for tokens, audio, video, telemetry, and similar data.
+
+Plugins should depend on contracts, not implementations. A plugin may require a
+capability, brane type, event type, relation type, projection, or stream
+contract. Hard dependencies on specific plugins should be rare and explicitly
+justified.
+
+The kernel should enforce idempotency, causal chain tracking, versioned schemas,
+policy checks, audit events, and loop guards as those subsystems are introduced.
+Automatic plugin reactions should be monotonic whenever possible: they should
+add events, branes, relations, observations, projections, or artifact versions
+rather than silently removing or rewriting truth. Non-monotonic actions such as
+deletion, external messaging, permission revocation, financial actions,
+contradiction resolution, or physical-world actuation require stronger
+coordination and policy.
+
+The goal is to prevent plugin entropy. Plugins do not talk to each other as
+private services; they project new facts, capabilities, relations, and behaviors
+into the shared brane space.
+
+---
+
 ## 7. Data Strategy
 
 ### 7.1 SQLite as canonical local database
@@ -250,11 +286,36 @@ The 3D scene should use precomputed semantic edges and layouts. It should not ru
 
 ---
 
-## 8. Initial Local Data Layout
+## 8. Local Data Layout
+
+### 8.1 Current Milestone 0 layout
+
+The current blank-kernel implementation initializes this layout:
 
 ```text
 ~/.branespace/
-  branespace.sqlite
+  config/
+  data/
+    branespace.sqlite3
+  objects/
+  plugins/
+    installed/
+    enabled/
+  runs/
+  secrets/
+  logs/
+```
+
+SQLite is currently stored at `~/.branespace/data/branespace.sqlite3`.
+
+### 8.2 Future target layout
+
+Later milestones may expand the local layout toward:
+
+```text
+~/.branespace/
+  data/
+    branespace.sqlite3
   objects/
     sha256/
   object-cache/
@@ -278,6 +339,25 @@ The 3D scene should use precomputed semantic edges and layouts. It should not ru
 ```
 
 ---
+
+## 8.3 Source Package Boundaries
+
+The current source layout separates the abstract kernel from persistence adapters:
+
+```text
+branespace/
+  app/                 # CLI, bootstrap, runtime environment inspection
+  kernel/              # domain objects, ports, and use-case services
+    domain/
+    ports/
+    services/
+  data_layer/          # persistence/database adapters only
+    sqlite/
+```
+
+All SQL, SQLite imports, migrations, and database routines must remain inside
+`branespace/data_layer`. The kernel may define ports and services, but must not
+import `app` or `data_layer`.
 
 ## 9. Runtime: Causal Weave
 
@@ -582,30 +662,37 @@ First prompt should explicitly forbid frontend, chat, model calls, agents, embed
 
 ## 18. Initial ADRs
 
-- ADR-001: SQLite is the canonical local database.
+Accepted ADRs currently present:
+
+- ADR-001: SQLite migrations are internal and forward-only.
 - ADR-002: The event ledger is append-only truth.
-- ADR-003: Artifacts are content-addressed files with SQLite metadata.
-- ADR-004: Embeddings are derived projections, not source of truth.
-- ADR-005: The kernel is a plugin/capability microkernel.
-- ADR-006: The built-in agent runtime is the Causal Weave Runtime.
-- ADR-007: External agent frameworks are adapter/plugin boundaries, not internal architecture.
-- ADR-008: Frontend uses TypeScript, SolidJS, Three.js, and framework-neutral plugin UI boundaries.
-- ADR-009: Local-first is default; cloud register is optional.
-- ADR-010: All high-impact actions require capability-gated approval.
-- ADR-011: Every agent run is durable, replayable, cancellable, and auditable.
-- ADR-012: Settings, secrets, model preferences, and profile identity are kernel concepts.
-- ADR-013: API keys are secrets, not preferences.
-- ADR-014: Plugin architecture begins at Milestone 0.
-- ADR-015: Storage is content-addressed and local-first, with multiple object locations.
-- ADR-016: Vector search is abstracted.
-- ADR-017: Channels are plugins.
-- ADR-018: Device mesh supports remote job execution across user-owned branespace nodes.
-- ADR-019: braneID is the identity layer.
-- ADR-020: Robotics/peripherals are embodiment plugins with stricter physical-world permissions.
-- ADR-021: Weave Programs are persisted, inspectable, resumable, capability-gated branes.
-- ADR-022: Conversations support context/memory policies, incognito mode, ephemeral mode, and branching.
-- ADR-023: Plugins project into brane space; they do not merely add isolated features.
-- ADR-024: The first 10% of the project must protect kernel stability and minimize code entropy.
+- ADR-003: Settings are not secrets.
+- ADR-004: Plugin communication is kernel-mediated.
+
+Planned ADR topics:
+
+- Artifacts are content-addressed files with SQLite metadata.
+- Embeddings are derived projections, not source of truth.
+- The kernel is a plugin/capability microkernel.
+- The built-in agent runtime is the Causal Weave Runtime.
+- External agent frameworks are adapter/plugin boundaries, not internal architecture.
+- Frontend uses TypeScript, SolidJS, Three.js, and framework-neutral plugin UI boundaries.
+- Local-first is default; cloud register is optional.
+- All high-impact actions require capability-gated approval.
+- Every agent run is durable, replayable, cancellable, and auditable.
+- Settings, secrets, model preferences, and profile identity are kernel concepts.
+- API keys are secrets, not preferences.
+- Plugin architecture begins at Milestone 0.
+- Storage is content-addressed and local-first, with multiple object locations.
+- Vector search is abstracted.
+- Channels are plugins.
+- Device mesh supports remote job execution across user-owned branespace nodes.
+- braneID is the identity layer.
+- Robotics/peripherals are embodiment plugins with stricter physical-world permissions.
+- Weave Programs are persisted, inspectable, resumable, capability-gated branes.
+- Conversations support context/memory policies, incognito mode, ephemeral mode, and branching.
+- Plugins project into brane space; they do not merely add isolated features.
+- The first 10% of the project must protect kernel stability and minimize code entropy.
 
 ---
 

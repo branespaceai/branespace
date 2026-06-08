@@ -34,6 +34,7 @@ ledger.
 ## Consequences
 
 Settings can be introduced before plugin and model-provider configuration
-without normalizing raw credential storage. A later secret reference/vault stub
-can make the `secret_ref` value meaningful without migrating raw secrets out of
-the settings table.
+without normalizing raw credential storage. The current blank-kernel
+implementation validates `secret_ref` values and provides an empty vault stub;
+a later vault implementation can make those references resolvable without
+migrating raw secrets out of the settings table.

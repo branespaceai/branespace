@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from branespace.kernel.domain.plugins import PluginManifest, PluginManifestValidationError
+from branespace.kernel.services.plugins.manifest_loader import load_plugin_manifest
+
+
+class PluginManifestTests(unittest.TestCase):
+    def test_valid_manifest_mapping_is_normalized(self) -> None:
+        manifest = PluginManifest.from_mapping(valid_manifest_data())
+
+        self.assertEqual(manifest.id, "core.chat")
+        self.assertEqual(manifest.name, "Core Chat")
+        self.assertEqual(manifest.version, "0.1.0")
+        self.assertEqual(manifest.type, "feature")
+        self.assertEqual(manifest.entrypoints, {"python": "core_chat.plugin:Plugin"})
+        self.assertEqual(manifest.capabilities.provides, ("conversation.create",))
+        self.assertEqual(manifest.capabilities.requires, ("model.infer", "memory.retrieve"))
+        self.assertEqual(manifest.permissions, ("model.infer",))
+        self.assertEqual(manifest.migrations, ("migrations/0001_core_chat.sql",))
+        self.assertEqual(manifest.settings_schema, {"type": "object"})
+
+    def test_manifest_requires_all_milestone_zero_fields(self) -> None:
+        required_fields = (
+            "id",
+            "name",
+            "version",
+            "type",
+            "entrypoints",
+            "capabilities",
+            "permissions",
+            "migrations",
+            "settings_schema",
+        )
+
+        for field_name in required_fields:
+            data = valid_manifest_data()
+            data.pop(field_name)
+
+            with (
+                self.subTest(field_name=field_name),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_mapping(data)
+
+    def test_manifest_rejects_unknown_top_level_fields(self) -> None:
+        data = valid_manifest_data()
+        data["depends_on"] = ["core.memory"]
+
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(data)
+
+    def test_manifest_rejects_capabilities_that_are_not_contract_sections(self) -> None:
+        data = valid_manifest_data()
+        data["capabilities"] = ["conversation.create"]
+
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(data)
+
+    def test_manifest_rejects_invalid_identifiers(self) -> None:
+        invalid_values = {
+            "id": "Core Chat",
+            "version": "0.1",
+            "type": "model provider",
+            "permissions": ["Shell.Exec"],
+            "capabilities": {"provides": ["conversation create"], "requires": []},
+        }
+
+        for field_name, value in invalid_values.items():
+            data = valid_manifest_data()
+            data[field_name] = value
+
+            with (
+                self.subTest(field_name=field_name),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_mapping(data)
+
+    def test_manifest_rejects_unsafe_migration_paths(self) -> None:
+        for migration_path in (
+            "/tmp/plugin.sql",
+            "../migrations/0001.sql",
+            "migrations/../0001.sql",
+            "migrations/0001_core_chat.txt",
+        ):
+            data = valid_manifest_data()
+            data["migrations"] = [migration_path]
+
+            with (
+                self.subTest(migration_path=migration_path),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_mapping(data)
+
+    def test_loader_reads_json_manifest_without_importing_entrypoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest_path = Path(tmpdir) / "plugin.json"
+            manifest_path.write_text(json.dumps(valid_manifest_data()), encoding="utf-8")
+
+            manifest = load_plugin_manifest(manifest_path)
+
+        self.assertEqual(manifest.id, "core.chat")
+        self.assertEqual(manifest.entrypoints["python"], "core_chat.plugin:Plugin")
+
+    def test_loader_rejects_non_object_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manifest_path = Path(tmpdir) / "plugin.json"
+            manifest_path.write_text("[]", encoding="utf-8")
+
+            with self.assertRaises(PluginManifestValidationError):
+                load_plugin_manifest(manifest_path)
+
+
+def valid_manifest_data() -> dict[str, object]:
+    return {
+        "id": "core.chat",
+        "name": "Core Chat",
+        "version": "0.1.0",
+        "type": "feature",
+        "entrypoints": {"python": "core_chat.plugin:Plugin"},
+        "capabilities": {
+            "provides": ["conversation.create"],
+            "requires": ["model.infer", "memory.retrieve"],
+        },
+        "permissions": ["model.infer"],
+        "migrations": ["migrations/0001_core_chat.sql"],
+        "settings_schema": {"type": "object"},
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

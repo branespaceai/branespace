@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Any
+
+MANIFEST_FIELDS = frozenset(
+    {
+        "id",
+        "name",
+        "version",
+        "type",
+        "entrypoints",
+        "capabilities",
+        "permissions",
+        "migrations",
+        "settings_schema",
+    }
+)
+CAPABILITY_FIELDS = frozenset({"provides", "requires"})
+IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
+VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+
+
+class PluginManifestValidationError(ValueError):
+    """Raised when a plugin manifest does not match the kernel contract."""
+
+
+@dataclass(frozen=True)
+class PluginCapabilities:
+    provides: tuple[str, ...]
+    requires: tuple[str, ...]
+
+    @classmethod
+    def from_value(cls, value: Any) -> PluginCapabilities:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("capabilities must be an object.")
+
+        keys = set(value.keys())
+        unknown_fields = keys - CAPABILITY_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                f"capabilities contains unknown fields: {format_field_names(unknown_fields)}."
+            )
+
+        return cls(
+            provides=validate_identifier_sequence(
+                field_name="capabilities.provides",
+                value=value.get("provides", ()),
+            ),
+            requires=validate_identifier_sequence(
+                field_name="capabilities.requires",
+                value=value.get("requires", ()),
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class PluginManifest:
+    id: str
+    name: str
+    version: str
+    type: str
+    entrypoints: dict[str, str]
+    capabilities: PluginCapabilities
+    permissions: tuple[str, ...]
+    migrations: tuple[str, ...]
+    settings_schema: Mapping[str, Any]
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("plugin manifest must be an object.")
+
+        validate_manifest_fields(value)
+        plugin_id = validate_identifier("id", value["id"])
+        plugin_name = validate_non_empty_string("name", value["name"])
+        plugin_version = validate_version(value["version"])
+        plugin_type = validate_identifier("type", value["type"])
+
+        return cls(
+            id=plugin_id,
+            name=plugin_name,
+            version=plugin_version,
+            type=plugin_type,
+            entrypoints=validate_entrypoints(value["entrypoints"]),
+            capabilities=PluginCapabilities.from_value(value["capabilities"]),
+            permissions=validate_identifier_sequence("permissions", value["permissions"]),
+            migrations=validate_migrations(value["migrations"]),
+            settings_schema=validate_settings_schema(value["settings_schema"]),
+        )
+
+
+def validate_manifest_fields(value: Mapping[str, Any]) -> None:
+    keys = set(value.keys())
+    missing_fields = MANIFEST_FIELDS - keys
+    if missing_fields:
+        raise PluginManifestValidationError(
+            f"plugin manifest is missing fields: {format_field_names(missing_fields)}."
+        )
+
+    unknown_fields = keys - MANIFEST_FIELDS
+    if unknown_fields:
+        raise PluginManifestValidationError(
+            f"plugin manifest contains unknown fields: {format_field_names(unknown_fields)}."
+        )
+
+
+def validate_entrypoints(value: Any) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise PluginManifestValidationError("entrypoints must be an object.")
+    if not value:
+        raise PluginManifestValidationError("entrypoints must not be empty.")
+
+    entrypoints: dict[str, str] = {}
+    for key, target in value.items():
+        entrypoint_name = validate_identifier("entrypoints key", key)
+        entrypoints[entrypoint_name] = validate_non_empty_string(
+            f"entrypoints.{entrypoint_name}",
+            target,
+        )
+    return entrypoints
+
+
+def validate_identifier_sequence(field_name: str, value: Any) -> tuple[str, ...]:
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise PluginManifestValidationError(f"{field_name} must be a list.")
+    return tuple(validate_identifier(field_name, item) for item in value)
+
+
+def validate_migrations(value: Any) -> tuple[str, ...]:
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise PluginManifestValidationError("migrations must be a list.")
+    return tuple(validate_migration_path(item) for item in value)
+
+
+def validate_migration_path(value: Any) -> str:
+    migration_path = validate_non_empty_string("migrations item", value)
+    path = PurePosixPath(migration_path)
+    if path.is_absolute() or ".." in path.parts:
+        raise PluginManifestValidationError("migration paths must be relative and contained.")
+    if path.suffix != ".sql":
+        raise PluginManifestValidationError("migration paths must point to .sql files.")
+    return migration_path
+
+
+def validate_settings_schema(value: Any) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise PluginManifestValidationError("settings_schema must be an object.")
+    return dict(value)
+
+
+def validate_version(value: Any) -> str:
+    version = validate_non_empty_string("version", value)
+    if not VERSION_PATTERN.fullmatch(version):
+        raise PluginManifestValidationError("version must use numeric x.y.z format.")
+    return version
+
+
+def validate_identifier(field_name: str, value: Any) -> str:
+    identifier = validate_non_empty_string(field_name, value)
+    if not IDENTIFIER_PATTERN.fullmatch(identifier):
+        raise PluginManifestValidationError(f"{field_name} must be a lowercase dotted identifier.")
+    return identifier
+
+
+def validate_non_empty_string(field_name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise PluginManifestValidationError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise PluginManifestValidationError(f"{field_name} must not be empty or padded.")
+    return value
+
+
+def format_field_names(field_names: set[str]) -> str:
+    return ", ".join(sorted(field_names))

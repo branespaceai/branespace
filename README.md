@@ -29,6 +29,27 @@ move, plugin, and permission substrate. Everything concrete should arise through
 plugins, projections, runtime adapters, storage backends, channels, UI surfaces,
 or capability providers.
 
+Plugins communicate through kernel-mediated contracts, not direct imports or
+private service calls. Events, branes, relations, capabilities, projections,
+policies, and streams are the sanctioned interaction primitives.
+
+## Current Architecture
+
+```text
+branespace/
+  app/                 # CLI, bootstrap, runtime environment inspection
+  kernel/              # domain objects, ports, and use-case services
+    domain/
+    ports/
+    services/
+  data_layer/          # persistence/database adapters only
+    sqlite/
+```
+
+All SQL, SQLite imports, migrations, and database routines live under
+`branespace/data_layer`. The kernel defines domain objects, ports, and services;
+it does not import the app or data layer.
+
 ## Development Environment
 
 Branespace currently targets Python 3.14. The repository includes a
@@ -48,3 +69,11 @@ python -m unittest discover -s tests -v
 If `python3.14` is not available, install Python 3.14 first, then recreate
 `.venv`. The virtual environment is intentionally local and should not be
 checked into source control.
+
+Useful CLI smoke checks:
+
+```sh
+python -m branespace doctor
+python -m branespace init --home /tmp/branespace-home
+python -m branespace dev --home /tmp/branespace-home
+```

@@ -4,6 +4,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError
+
 SECRET_KEY_PARTS = ("api_key", "apikey", "password", "secret", "token", "credential")
 SETTING_EVENT_TYPE = "kernel.setting.set"
 SETTING_EVENT_SOURCE = "kernel.settings"
@@ -31,8 +33,9 @@ def require_non_empty(field_name: str, value: str) -> str:
 
 
 def validate_secret_boundary(key: str, value: Any) -> None:
-    if is_secret_key(key) and not is_secret_ref(value):
-        raise_raw_secret_value()
+    if is_secret_key(key):
+        require_secret_ref(value)
+        return
     if is_secret_ref(value):
         return
 
@@ -43,10 +46,15 @@ def reject_nested_raw_secrets(value: Any) -> None:
     if is_secret_ref(value):
         return
 
+    if has_secret_ref_marker(value):
+        require_secret_ref(value)
+        return
+
     if isinstance(value, Mapping):
         for nested_key, nested_value in value.items():
-            if is_secret_key(str(nested_key)) and not is_secret_ref(nested_value):
-                raise_raw_secret_value()
+            if is_secret_key(str(nested_key)):
+                require_secret_ref(nested_value)
+                continue
             reject_nested_raw_secrets(nested_value)
         return
 
@@ -61,15 +69,27 @@ def raise_raw_secret_value() -> None:
     )
 
 
+def require_secret_ref(value: Any) -> None:
+    try:
+        SecretRef.from_settings_value(value)
+    except SecretRefValidationError as exc:
+        raise SettingsValidationError(
+            "secret-like settings must reference a secret, not store a raw value."
+        ) from exc
+
+
+def has_secret_ref_marker(value: Any) -> bool:
+    return isinstance(value, Mapping) and "secret_ref" in value
+
+
 def is_secret_key(key: str) -> bool:
     lowered = key.lower()
     return any(part in lowered for part in SECRET_KEY_PARTS)
 
 
 def is_secret_ref(value: Any) -> bool:
-    if not isinstance(value, Mapping):
+    try:
+        SecretRef.from_settings_value(value)
+    except SecretRefValidationError:
         return False
-    if set(value.keys()) != {"secret_ref"}:
-        return False
-    secret_ref = value["secret_ref"]
-    return isinstance(secret_ref, str) and bool(secret_ref.strip())
+    return True

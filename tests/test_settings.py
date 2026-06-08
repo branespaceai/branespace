@@ -178,6 +178,52 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
 
             self.assertEqual(setting.value, {"secret_ref": "local:openai-api-key"})
 
+    def test_malformed_secret_reference_setting_is_rejected_without_writing_row_or_event(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                with self.assertRaises(SettingsValidationError):
+                    repository.set(
+                        scope_type="plugin",
+                        scope_id="core.models.openai",
+                        key="api_key",
+                        value={"secret_ref": "local:"},
+                        actor_id="system",
+                    )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
+    def test_nested_malformed_secret_reference_is_rejected_without_writing_row_or_event(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                with self.assertRaises(SettingsValidationError):
+                    repository.set(
+                        scope_type="plugin",
+                        scope_id="core.models.openai",
+                        key="provider",
+                        value={"auth": {"api_key": {"secret_ref": "local:"}}},
+                        actor_id="system",
+                    )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
     def test_setting_write_appends_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)

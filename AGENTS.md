@@ -7,6 +7,14 @@
 
 **Core thesis:** Designed for the agentic, multimodal, and embodied AI era, branespace organizes human intent, AI agents, software tools, and physical-world devices into a connected semantic space of persistent objects called branes. Through a new spatial GUI paradigm, it makes conversations, memory, artifacts, agents, and devices visible as part of the same living operating space.
 
+## Read First
+
+Before making changes, read:
+
+1. `BRANESPACE_PROJECT_BLUEPRINT.md`
+2. `README.md`
+3. Relevant ADRs in `docs/adr/`
+
 ## North Star
 
 branespace.ai is a local-first AI operating space/substrate. It is not merely a chatbot, not merely an agent framework, and not merely a workflow builder. It is a small, plugin-oriented microkernel for persistent semantic objects called branes.
@@ -30,6 +38,30 @@ branespace is not a gateway with plugins added on top, and it is not a chatbot w
 Plugins must not merely extend the application with isolated features. Plugins should register capabilities, object types, relations, UI surfaces, storage backends, runtimes, channels, or device interfaces that project into the shared brane space. First-party features must follow the same rule. Chat, memory, model providers, browser control, channels, robotics connectors, generated apps, and the 3D scene are not kernel concepts; they are plugin-provided projections over the event, brane, relation, capability, and policy substrate.
 
 Plugins do not simply add features; plugins introduce new ways for branes to exist, relate, act, render, synchronize, and interact with the world.
+
+## Inter-Plugin Communication
+
+Plugins must not communicate through direct imports, hidden globals, shared mutable state, private service calls, or private knowledge of each other's implementation. Plugin interaction must be mediated by the kernel through stable primitives: events, branes, relations, capabilities, projections, policies, and streams.
+
+A plugin may append events, register or request capabilities, create branes through kernel services, create typed relations, publish or consume projections, subscribe to contract patterns, and emit durable outputs through a kernel-mediated outbox when that subsystem exists.
+
+A plugin must not import another plugin's runtime module directly, call another plugin's internal service directly, mutate another plugin's tables directly, bypass the capability registry, or depend on a concrete provider when a capability contract is sufficient.
+
+Plugin communication is contract-based, not implementation-based. Capabilities, events, brane types, relation types, projections, and streams must be named, versioned where needed, schema-described where appropriate, and policy-gated where risk requires it.
+
+Prefer:
+
+```text
+plugin -> kernel contract -> provider plugin
+```
+
+Avoid:
+
+```text
+plugin -> concrete plugin implementation
+```
+
+When in doubt, communicate by creating durable facts through events, branes, and relations rather than by adding direct calls.
 
 ## Non-Negotiable Principles
 
@@ -69,7 +101,7 @@ Plugins do not simply add features; plugins introduce new ways for branes to exi
 - FastAPI or Starlette when HTTP server is needed
 - SQLite as canonical local database
 - Pydantic for schemas
-- pytest for tests
+- unittest for the current test suite; adopt pytest only deliberately
 - ruff for lint/format
 - uv for project/package management when practical
 
@@ -98,6 +130,29 @@ Do not introduce React, Angular, Redux, Celery, Redis, RabbitMQ, Temporal, or ex
 - Use explicit state machines for jobs, runs, moves, plugins, and permissions.
 - Do not implement features that bypass the capability registry.
 - Do not implement AGI marketing copy or claims in product-facing files unless explicitly requested.
+
+## Package Boundaries
+
+Current source layout:
+
+```text
+branespace/
+  app/                 # CLI, bootstrap, runtime environment inspection
+  kernel/              # domain objects, ports, and use-case services
+    domain/
+    ports/
+    services/
+  data_layer/          # persistence/database adapters only
+    sqlite/
+```
+
+Rules:
+
+- SQL, SQLite imports, migrations, and database routines live only under `branespace/data_layer`.
+- `kernel` must not import `branespace.app` or `branespace.data_layer`.
+- `data_layer` must not import `branespace.app`.
+- `app` is the composition/entrypoint layer that wires kernel services to concrete adapters.
+- Future non-database infrastructure should get its own explicit adapter package rather than being folded into `data_layer`.
 
 ## Early-Phase Discipline
 
