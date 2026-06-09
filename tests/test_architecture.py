@@ -22,7 +22,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_kernel_does_not_import_data_layer_or_app(self) -> None:
-        forbidden_prefixes = ("branespace.data_layer", "branespace.app")
+        forbidden_prefixes = ("branespace.data_layer", "branespace.app", "branespace.adapters")
         offenders = []
         for path in (PACKAGE_ROOT / "kernel").rglob("*.py"):
             for imported_name in imported_module_names(path):
@@ -36,6 +36,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in (PACKAGE_ROOT / "data_layer").rglob("*.py"):
             for imported_name in imported_module_names(path):
                 if imported_name.startswith("branespace.app"):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_adapters_do_not_import_app_or_data_layer(self) -> None:
+        forbidden_prefixes = ("branespace.app", "branespace.data_layer")
+        offenders = []
+        for path in (PACKAGE_ROOT / "adapters").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imported_name.startswith(forbidden_prefixes):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
 
         self.assertEqual(offenders, [])

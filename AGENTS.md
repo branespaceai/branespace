@@ -138,6 +138,7 @@ Current source layout:
 ```text
 branespace/
   app/                 # CLI, bootstrap, runtime environment inspection
+  adapters/            # concrete non-database adapters outside the kernel
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -150,9 +151,11 @@ Rules:
 
 - SQL, SQLite imports, migrations, and database routines live only under `branespace/data_layer`.
 - `kernel` must not import `branespace.app` or `branespace.data_layer`.
+- `kernel` must not import concrete adapters from `branespace.adapters`.
+- `adapters` must not import `branespace.app` or `branespace.data_layer`.
 - `data_layer` must not import `branespace.app`.
 - `app` is the composition/entrypoint layer that wires kernel services to concrete adapters.
-- Future non-database infrastructure should get its own explicit adapter package rather than being folded into `data_layer`.
+- Non-database infrastructure should live under explicit adapter packages rather than being folded into `data_layer`.
 
 ## Early-Phase Discipline
 

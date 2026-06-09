@@ -347,6 +347,7 @@ The current source layout separates the abstract kernel from persistence adapter
 ```text
 branespace/
   app/                 # CLI, bootstrap, runtime environment inspection
+  adapters/            # concrete non-database adapters outside the kernel
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -357,7 +358,8 @@ branespace/
 
 All SQL, SQLite imports, migrations, and database routines must remain inside
 `branespace/data_layer`. The kernel may define ports and services, but must not
-import `app` or `data_layer`.
+import `app`, `adapters`, or `data_layer`. Concrete non-database adapters such
+as the local filesystem object store live under `branespace/adapters`.
 
 ## 9. Runtime: Causal Weave
 

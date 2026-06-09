@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+
+from branespace.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.objects import ObjectId, ObjectIdValidationError, ObjectNotFoundError
+
+
+class ObjectIdTests(unittest.TestCase):
+    def test_object_id_is_sha256_of_content(self) -> None:
+        content = b"brane content"
+
+        object_id = ObjectId.from_bytes(content)
+
+        self.assertEqual(object_id.value, hashlib.sha256(content).hexdigest())
+        self.assertEqual(str(object_id), hashlib.sha256(content).hexdigest())
+
+    def test_object_id_rejects_invalid_digest_values(self) -> None:
+        invalid_values = (
+            "",
+            "abc",
+            "g" * 64,
+            hashlib.sha256(b"content").hexdigest().upper(),
+            f" {hashlib.sha256(b'content').hexdigest()}",
+        )
+
+        for value in invalid_values:
+            with self.subTest(value=value), self.assertRaises(ObjectIdValidationError):
+                ObjectId(value)
+
+
+class LocalObjectStoreTests(unittest.TestCase):
+    def test_put_stores_content_addressed_object_and_get_reads_exact_bytes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+            content = b"exact bytes\x00\x01"
+
+            stored_object = store.put(content)
+
+            self.assertEqual(stored_object.object_id, ObjectId.from_bytes(content))
+            self.assertEqual(stored_object.size_bytes, len(content))
+            self.assertTrue(store.exists(stored_object.object_id))
+            self.assertEqual(store.get(stored_object.object_id), content)
+
+    def test_duplicate_put_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = LocalObjectStore(root=root)
+            content = b"same bytes"
+
+            first = store.put(content)
+            second = store.put(content)
+
+            self.assertEqual(second, first)
+            self.assertEqual(count_files(root), 1)
+
+    def test_different_bytes_produce_different_object_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+
+            first = store.put(b"first")
+            second = store.put(b"second")
+
+            self.assertNotEqual(second.object_id, first.object_id)
+
+    def test_missing_object_fails_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+            missing_object_id = ObjectId.from_bytes(b"missing")
+
+            with self.assertRaises(ObjectNotFoundError):
+                store.get(missing_object_id)
+
+
+def count_files(path: Path) -> int:
+    return sum(1 for item in path.rglob("*") if item.is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
