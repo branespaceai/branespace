@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.runtime import JobState, MoveState, RunState
+from branespace.kernel.services.runtime.service import RuntimeService
+
+
+class RuntimeSQLiteIntegrationTests(unittest.TestCase):
+    def test_create_and_transition_job_run_and_move_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                service = RuntimeService(
+                    runtime=store,
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+
+                job = service.create_job(
+                    job_type="user.request",
+                    payload={"prompt": "hello"},
+                    actor_id="user",
+                )
+                running_job = service.transition_job(
+                    job_id=job.id,
+                    state=JobState.RUNNING,
+                    actor_id="system",
+                )
+                run = service.create_run(job_id=job.id, actor_id="system")
+                running_run = service.transition_run(
+                    run_id=run.id,
+                    state=RunState.RUNNING,
+                    actor_id="system",
+                )
+                move = service.create_move(
+                    run_id=run.id,
+                    move_type="capability.request",
+                    payload={"capability": "model.infer"},
+                    actor_id="system",
+                )
+                running_move = service.transition_move(
+                    move_id=move.id,
+                    state=MoveState.RUNNING,
+                    actor_id="system",
+                )
+
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(running_job.state, JobState.RUNNING)
+            self.assertEqual(running_run.state, RunState.RUNNING)
+            self.assertEqual(running_move.state, MoveState.RUNNING)
+            self.assertEqual(
+                [event.event_type for event in events],
+                [
+                    "kernel.job.created",
+                    "kernel.job.state_changed",
+                    "kernel.run.created",
+                    "kernel.run.state_changed",
+                    "kernel.move.created",
+                    "kernel.move.state_changed",
+                ],
+            )
+
+    def test_moves_are_listed_in_sequence_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                service = RuntimeService(
+                    runtime=store,
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+                run = service.create_run(job_id=job.id, actor_id=None)
+                first = service.create_move(
+                    run_id=run.id, move_type="first", payload={}, actor_id=None
+                )
+                second = service.create_move(
+                    run_id=run.id,
+                    move_type="second",
+                    payload={},
+                    actor_id=None,
+                )
+
+                moves = store.list_moves_for_run(run.id)
+
+            self.assertEqual([move.id for move in moves], [first.id, second.id])
+            self.assertEqual([move.sequence for move in moves], [1, 2])
+
+
+if __name__ == "__main__":
+    unittest.main()

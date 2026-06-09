@@ -1,0 +1,1 @@
+"""SQLite runtime state adapters."""

@@ -1,0 +1,217 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from branespace.kernel.domain.runtime import (
+    JOB_CREATED_EVENT_TYPE,
+    JOB_STATE_CHANGED_EVENT_TYPE,
+    MOVE_CREATED_EVENT_TYPE,
+    MOVE_STATE_CHANGED_EVENT_TYPE,
+    RUN_CREATED_EVENT_TYPE,
+    RUN_STATE_CHANGED_EVENT_TYPE,
+    RUNTIME_EVENT_SOURCE,
+    Job,
+    JobState,
+    Move,
+    MoveState,
+    Run,
+    RunState,
+    RuntimeValidationError,
+    require_non_empty,
+    validate_job_transition,
+    validate_move_transition,
+    validate_payload,
+    validate_run_transition,
+)
+from branespace.kernel.ports.events import EventAppender
+from branespace.kernel.ports.runtime import RuntimeStore
+from branespace.kernel.ports.transactions import TransactionManager
+
+
+class RuntimeService:
+    def __init__(
+        self,
+        *,
+        runtime: RuntimeStore,
+        events: EventAppender,
+        transactions: TransactionManager,
+    ) -> None:
+        self._runtime = runtime
+        self._events = events
+        self._transactions = transactions
+
+    def create_job(
+        self,
+        *,
+        job_type: str,
+        payload: Mapping[str, Any],
+        actor_id: str | None,
+    ) -> Job:
+        normalized_job_type = require_non_empty("job_type", job_type)
+        validate_payload(payload)
+
+        with self._transactions.transaction():
+            job = self._runtime.create_job(job_type=normalized_job_type, payload=payload)
+            self._events.append(
+                event_type=JOB_CREATED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "job_id": job.id,
+                    "job_type": job.job_type,
+                    "state": job.state.value,
+                    "payload": dict(job.payload),
+                },
+            )
+            return job
+
+    def transition_job(
+        self,
+        *,
+        job_id: str,
+        state: JobState,
+        actor_id: str | None,
+    ) -> Job:
+        normalized_job_id = require_non_empty("job_id", job_id)
+
+        with self._transactions.transaction():
+            job = self._required_job(normalized_job_id)
+            validate_job_transition(job.state, state)
+            updated_job = self._runtime.update_job_state(job_id=normalized_job_id, state=state)
+            self._events.append(
+                event_type=JOB_STATE_CHANGED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "job_id": updated_job.id,
+                    "from_state": job.state.value,
+                    "to_state": updated_job.state.value,
+                },
+            )
+            return updated_job
+
+    def create_run(self, *, job_id: str, actor_id: str | None) -> Run:
+        normalized_job_id = require_non_empty("job_id", job_id)
+
+        with self._transactions.transaction():
+            self._required_job(normalized_job_id)
+            run = self._runtime.create_run(job_id=normalized_job_id)
+            self._events.append(
+                event_type=RUN_CREATED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "run_id": run.id,
+                    "job_id": run.job_id,
+                    "state": run.state.value,
+                },
+            )
+            return run
+
+    def transition_run(
+        self,
+        *,
+        run_id: str,
+        state: RunState,
+        actor_id: str | None,
+    ) -> Run:
+        normalized_run_id = require_non_empty("run_id", run_id)
+
+        with self._transactions.transaction():
+            run = self._required_run(normalized_run_id)
+            validate_run_transition(run.state, state)
+            updated_run = self._runtime.update_run_state(run_id=normalized_run_id, state=state)
+            self._events.append(
+                event_type=RUN_STATE_CHANGED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "run_id": updated_run.id,
+                    "job_id": updated_run.job_id,
+                    "from_state": run.state.value,
+                    "to_state": updated_run.state.value,
+                },
+            )
+            return updated_run
+
+    def create_move(
+        self,
+        *,
+        run_id: str,
+        move_type: str,
+        payload: Mapping[str, Any],
+        actor_id: str | None,
+    ) -> Move:
+        normalized_run_id = require_non_empty("run_id", run_id)
+        normalized_move_type = require_non_empty("move_type", move_type)
+        validate_payload(payload)
+
+        with self._transactions.transaction():
+            self._required_run(normalized_run_id)
+            move = self._runtime.create_move(
+                run_id=normalized_run_id,
+                move_type=normalized_move_type,
+                payload=payload,
+            )
+            self._events.append(
+                event_type=MOVE_CREATED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "move_id": move.id,
+                    "run_id": move.run_id,
+                    "sequence": move.sequence,
+                    "move_type": move.move_type,
+                    "state": move.state.value,
+                    "payload": dict(move.payload),
+                },
+            )
+            return move
+
+    def transition_move(
+        self,
+        *,
+        move_id: str,
+        state: MoveState,
+        actor_id: str | None,
+    ) -> Move:
+        normalized_move_id = require_non_empty("move_id", move_id)
+
+        with self._transactions.transaction():
+            move = self._required_move(normalized_move_id)
+            validate_move_transition(move.state, state)
+            updated_move = self._runtime.update_move_state(
+                move_id=normalized_move_id,
+                state=state,
+            )
+            self._events.append(
+                event_type=MOVE_STATE_CHANGED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=RUNTIME_EVENT_SOURCE,
+                payload={
+                    "move_id": updated_move.id,
+                    "run_id": updated_move.run_id,
+                    "from_state": move.state.value,
+                    "to_state": updated_move.state.value,
+                },
+            )
+            return updated_move
+
+    def _required_job(self, job_id: str) -> Job:
+        job = self._runtime.get_job(job_id)
+        if job is None:
+            raise RuntimeValidationError(f"job not found: {job_id}.")
+        return job
+
+    def _required_run(self, run_id: str) -> Run:
+        run = self._runtime.get_run(run_id)
+        if run is None:
+            raise RuntimeValidationError(f"run not found: {run_id}.")
+        return run
+
+    def _required_move(self, move_id: str) -> Move:
+        move = self._runtime.get_move(move_id)
+        if move is None:
+            raise RuntimeValidationError(f"move not found: {move_id}.")
+        return move

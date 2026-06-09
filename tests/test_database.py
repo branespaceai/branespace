@@ -60,10 +60,12 @@ class DatabaseInitializationTests(unittest.TestCase):
                 }
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(tables, {MIGRATION_TABLE, "events", "settings"})
+            self.assertEqual(
+                tables, {MIGRATION_TABLE, "events", "jobs", "moves", "runs", "settings"}
+            )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004"],
+                ["0001", "0002", "0003", "0004", "0005"],
             )
 
     def test_initialize_database_is_idempotent(self) -> None:
@@ -76,10 +78,10 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 4)
+            self.assertEqual(len(migrations), 5)
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004"],
+                ["0001", "0002", "0003", "0004", "0005"],
             )
 
     def test_migration_checksum_mismatch_fails_safely(self) -> None:
