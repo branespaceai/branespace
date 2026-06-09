@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.bootstrap.paths import BRANESPACE_HOME_DIRS
 from branespace.app.cli.main import main
+from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import DEFAULT_DB_FILENAME, MIGRATION_TABLE
 
 

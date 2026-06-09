@@ -346,8 +346,10 @@ The current source layout separates the abstract kernel from persistence adapter
 
 ```text
 branespace/
-  app/                 # CLI, bootstrap, runtime environment inspection
-  adapters/            # concrete non-database adapters outside the kernel
+  app/                 # CLI, process entrypoints, runtime environment inspection
+  bootstrap/           # built-in local bootstrap code required before plugins exist
+    adapters/
+    home/
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -358,8 +360,14 @@ branespace/
 
 All SQL, SQLite imports, migrations, and database routines must remain inside
 `branespace/data_layer`. The kernel may define ports and services, but must not
-import `app`, `adapters`, or `data_layer`. Concrete non-database adapters such
-as the local filesystem object store live under `branespace/adapters`.
+import `app`, `bootstrap`, or `data_layer`.
+
+`branespace/bootstrap` contains built-in local bootstrap implementations needed
+before plugins exist, such as home directory initialization, an empty secret
+vault stub, and the local filesystem object store. Bootstrap is a narrow
+exception, not a concrete integration catalog. Provider-specific storage,
+models, channels, devices, robotics, cloud, and external-service integrations
+belong in plugins.
 
 ## 9. Runtime: Causal Weave
 

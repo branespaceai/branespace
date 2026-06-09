@@ -37,8 +37,10 @@ policies, and streams are the sanctioned interaction primitives.
 
 ```text
 branespace/
-  app/                 # CLI, bootstrap, runtime environment inspection
-  adapters/            # concrete non-database adapters outside the kernel
+  app/                 # CLI, process entrypoints, runtime environment inspection
+  bootstrap/           # built-in local bootstrap code required before plugins exist
+    adapters/
+    home/
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -49,7 +51,9 @@ branespace/
 
 All SQL, SQLite imports, migrations, and database routines live under
 `branespace/data_layer`. The kernel defines domain objects, ports, and services;
-it does not import the app, adapters, or data layer.
+it does not import the app, bootstrap code, or data layer. Bootstrap code is
+reserved for blank local-node startup before plugins exist; provider-specific
+integrations belong in plugins.
 
 ## Development Environment
 

@@ -21,8 +21,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_kernel_does_not_import_data_layer_or_app(self) -> None:
-        forbidden_prefixes = ("branespace.data_layer", "branespace.app", "branespace.adapters")
+    def test_kernel_does_not_import_concrete_layers(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.bootstrap",
+            "branespace.data_layer",
+        )
         offenders = []
         for path in (PACKAGE_ROOT / "kernel").rglob("*.py"):
             for imported_name in imported_module_names(path):
@@ -31,24 +35,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_data_layer_does_not_import_app(self) -> None:
+    def test_data_layer_does_not_import_app_or_bootstrap(self) -> None:
+        forbidden_prefixes = ("branespace.app", "branespace.bootstrap")
         offenders = []
         for path in (PACKAGE_ROOT / "data_layer").rglob("*.py"):
-            for imported_name in imported_module_names(path):
-                if imported_name.startswith("branespace.app"):
-                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
-
-        self.assertEqual(offenders, [])
-
-    def test_adapters_do_not_import_app_or_data_layer(self) -> None:
-        forbidden_prefixes = ("branespace.app", "branespace.data_layer")
-        offenders = []
-        for path in (PACKAGE_ROOT / "adapters").rglob("*.py"):
             for imported_name in imported_module_names(path):
                 if imported_name.startswith(forbidden_prefixes):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
 
         self.assertEqual(offenders, [])
+
+    def test_bootstrap_does_not_import_app_or_data_layer(self) -> None:
+        forbidden_prefixes = ("branespace.app", "branespace.data_layer")
+        offenders = []
+        for path in (PACKAGE_ROOT / "bootstrap").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imported_name.startswith(forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_top_level_adapters_package_is_not_used_for_bootstrap(self) -> None:
+        adapters_path = PACKAGE_ROOT / "adapters"
+        self.assertEqual(tuple(adapters_path.rglob("*.py")), ())
+
+    def test_app_bootstrap_package_is_not_used(self) -> None:
+        app_bootstrap_path = PACKAGE_ROOT / "app" / "bootstrap"
+        self.assertEqual(tuple(app_bootstrap_path.rglob("*.py")), ())
 
     def test_infrastructure_package_is_not_used_for_persistence(self) -> None:
         infrastructure_path = PACKAGE_ROOT / "infrastructure"

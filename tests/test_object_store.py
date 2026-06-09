@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.adapters.object_store.local.store import LocalObjectStore
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.objects import ObjectId, ObjectIdValidationError, ObjectNotFoundError
 
 

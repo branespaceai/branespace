@@ -6,16 +6,16 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from branespace import __version__
-from branespace.app.bootstrap.paths import (
-    BRANESPACE_HOME_DIRS,
-    ensure_home,
-    expected_directories,
-    resolve_home,
-)
 from branespace.app.runtime.environment import (
     REQUIRED_PYTHON_SERIES,
     is_virtual_environment,
     python_target_status,
+)
+from branespace.bootstrap.home.paths import (
+    BRANESPACE_HOME_DIRS,
+    ensure_home,
+    expected_directories,
+    resolve_home,
 )
 from branespace.data_layer.sqlite.database.manager import (
     MIGRATION_TABLE,

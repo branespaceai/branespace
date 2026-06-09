@@ -137,8 +137,10 @@ Current source layout:
 
 ```text
 branespace/
-  app/                 # CLI, bootstrap, runtime environment inspection
-  adapters/            # concrete non-database adapters outside the kernel
+  app/                 # CLI, process entrypoints, runtime environment inspection
+  bootstrap/           # built-in local bootstrap code required before plugins exist
+    adapters/
+    home/
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -150,12 +152,12 @@ branespace/
 Rules:
 
 - SQL, SQLite imports, migrations, and database routines live only under `branespace/data_layer`.
-- `kernel` must not import `branespace.app` or `branespace.data_layer`.
-- `kernel` must not import concrete adapters from `branespace.adapters`.
-- `adapters` must not import `branespace.app` or `branespace.data_layer`.
-- `data_layer` must not import `branespace.app`.
-- `app` is the composition/entrypoint layer that wires kernel services to concrete adapters.
-- Non-database infrastructure should live under explicit adapter packages rather than being folded into `data_layer`.
+- `kernel` must not import `branespace.app`, `branespace.bootstrap`, or `branespace.data_layer`.
+- `data_layer` must not import `branespace.app` or `branespace.bootstrap`.
+- `bootstrap` may import kernel domain objects and ports, but must not import `branespace.app` or `branespace.data_layer`.
+- `app` is the composition/entrypoint layer that wires kernel services to data-layer and bootstrap implementations.
+- Bootstrap adapters are allowed only for blank local-node startup before plugins exist.
+- Provider-specific integrations such as S3, Azure Blob, R2, WebDAV, model providers, channels, devices, or robotics must be plugins, not bootstrap adapters.
 
 ## Early-Phase Discipline
 

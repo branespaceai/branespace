@@ -1,0 +1,1 @@
+"""Bootstrap home directory helpers."""

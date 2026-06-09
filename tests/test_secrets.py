@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.bootstrap.secrets import EmptySecretVault
+from branespace.bootstrap.adapters.secrets.empty import EmptySecretVault
 from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError
 from branespace.kernel.services.secrets.service import SecretService
 
