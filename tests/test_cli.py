@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home
+from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DEFAULT_DB_FILENAME,
     MIGRATION_TABLE,
@@ -101,6 +101,24 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("reserved for a later Milestone 0 step", stdout)
             self.assertEqual(stderr, "")
+
+    def test_serve_command_wires_loopback_server_without_initializing_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with patch("branespace.app.cli.main.run_server") as run_server:
+                run_server.return_value = 0
+                code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertIn("Starting Branespace HTTP server", stdout)
+            self.assertEqual(stderr, "")
+            self.assertFalse(app_home.exists())
+            run_server.assert_called_once_with(
+                app_home=resolve_home(app_home),
+                host="127.0.0.1",
+                port=8765,
+            )
 
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()

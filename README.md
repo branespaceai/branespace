@@ -82,10 +82,18 @@ If `python3.14` is not available, install Python 3.14 first, then recreate
 `.venv`. The virtual environment is intentionally local and should not be
 checked into source control.
 
+The `dev` extra includes the local HTTP surface test stack. To install only the
+runtime HTTP server dependencies outside a dev environment:
+
+```sh
+python -m pip install -e ".[server]"
+```
+
 Useful CLI smoke checks:
 
 ```sh
 python -m branespace doctor
 python -m branespace init --home /tmp/branespace-home
 python -m branespace dev --home /tmp/branespace-home
+python -m branespace serve --help
 ```

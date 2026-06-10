@@ -11,7 +11,14 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = [
+    "fastapi",
+    "httpx2",
     "ruff",
+    "uvicorn",
+]
+server = [
+    "fastapi",
+    "uvicorn",
 ]
 
 [project.scripts]

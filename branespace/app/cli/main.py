@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import platform
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -12,6 +13,12 @@ from branespace.app.runtime.environment import (
     python_target_status,
 )
 from branespace.app.runtime.status import local_kernel_status
+from branespace.app.server.main import (
+    DEFAULT_SERVER_HOST,
+    DEFAULT_SERVER_PORT,
+    ServerDependencyError,
+    run_server,
+)
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
     ensure_home,
@@ -58,6 +65,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_home_argument(doctor_parser)
     doctor_parser.set_defaults(func=run_doctor)
+
+    serve_parser = subcommands.add_parser(
+        "serve",
+        help="Run the local Branespace HTTP status surface.",
+    )
+    add_home_argument(serve_parser)
+    serve_parser.add_argument(
+        "--host",
+        default=DEFAULT_SERVER_HOST,
+        help="HTTP bind host. Defaults to loopback only.",
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=DEFAULT_SERVER_PORT,
+        help="HTTP bind port.",
+    )
+    serve_parser.set_defaults(func=run_serve)
 
     return parser
 
@@ -136,6 +161,17 @@ def run_doctor(args: argparse.Namespace) -> int:
     for check in status.checks:
         print(f"  - {check.name}: {check.state.value} ({check.detail})")
     return 0
+
+
+def run_serve(args: argparse.Namespace) -> int:
+    app_home = resolve_home(args.home)
+    print(f"Starting Branespace HTTP server at http://{args.host}:{args.port}")
+    print(f"Branespace home: {app_home}")
+    try:
+        return run_server(app_home=app_home, host=args.host, port=args.port)
+    except ServerDependencyError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 def main(argv: Sequence[str] | None = None) -> int:

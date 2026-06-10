@@ -11,9 +11,12 @@ EVENT_TABLE = "events"
 RUNTIME_TABLES = frozenset({"jobs", "runs", "moves"})
 
 
+def local_status_service(app_home: Path) -> StatusService:
+    return StatusService(probes=[LocalNodeStatusProbe(app_home=app_home)])
+
+
 def local_kernel_status(app_home: Path) -> KernelStatus:
-    service = StatusService(probes=[LocalNodeStatusProbe(app_home=app_home)])
-    return service.status()
+    return local_status_service(app_home).status()
 
 
 class LocalNodeStatusProbe:

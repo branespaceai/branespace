@@ -24,6 +24,20 @@ class ProjectMetadataTests(unittest.TestCase):
 
         self.assertIn("ruff", dev_dependencies)
 
+    def test_http_server_dependencies_are_optional_and_testable_in_dev(self) -> None:
+        pyproject = self.load_pyproject()
+
+        project = pyproject["project"]
+        optional_dependencies = project["optional-dependencies"]
+        server_dependencies = optional_dependencies["server"]
+        dev_dependencies = optional_dependencies["dev"]
+
+        self.assertIn("fastapi", server_dependencies)
+        self.assertIn("uvicorn", server_dependencies)
+        self.assertIn("httpx2", dev_dependencies)
+        for dependency in server_dependencies:
+            self.assertIn(dependency, dev_dependencies)
+
     def test_ruff_targets_python_314_with_project_line_lengths(self) -> None:
         pyproject = self.load_pyproject()
 

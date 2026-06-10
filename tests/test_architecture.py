@@ -26,6 +26,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app",
             "branespace.bootstrap",
             "branespace.data_layer",
+            "branespace.surfaces",
         )
         offenders = []
         for path in (PACKAGE_ROOT / "kernel").rglob("*.py"):
@@ -72,6 +73,60 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for imported_name in imported_module_names(path):
                 if imported_name.startswith("branespace.infrastructure"):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_surface_does_not_import_concrete_layers(self) -> None:
+        http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
+        self.assertTrue(http_surface_path.is_dir())
+
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.bootstrap",
+            "branespace.data_layer",
+            "branespace.plugins",
+        )
+        offenders = []
+        for path in http_surface_path.rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imported_name.startswith(forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_surface_root_contains_only_package_marker_files(self) -> None:
+        http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
+        root_files = sorted(
+            path.name
+            for path in http_surface_path.iterdir()
+            if path.is_file() and "__pycache__" not in path.parts
+        )
+
+        self.assertEqual(root_files, ["__init__.py"])
+
+    def test_uvicorn_imports_are_confined_to_app_server(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:2] == ("app", "server"):
+                continue
+            for imported_name in imported_module_names(path):
+                if imported_name == "uvicorn" or imported_name.startswith("uvicorn."):
+                    offenders.append(f"{relative_path} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_framework_imports_are_confined_to_surfaces_or_app_server(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:2] in {("app", "server"), ("surfaces", "http")}:
+                continue
+            for imported_name in imported_module_names(path):
+                if imported_name in {"fastapi", "starlette", "uvicorn"} or imported_name.startswith(
+                    ("fastapi.", "starlette.", "uvicorn.")
+                ):
+                    offenders.append(f"{relative_path} imports {imported_name}")
 
         self.assertEqual(offenders, [])
 
