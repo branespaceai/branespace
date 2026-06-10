@@ -33,7 +33,7 @@ Plugins communicate through kernel-mediated contracts, not direct imports or
 private service calls. Events, branes, relations, capabilities, projections,
 policies, and streams are the sanctioned interaction primitives.
 
-## Current Architecture
+## Current Architecture And Reserved Boundaries
 
 ```text
 branespace/
@@ -41,6 +41,8 @@ branespace/
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
+  surfaces/            # inbound access surfaces such as HTTP when introduced
+    http/
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -51,9 +53,14 @@ branespace/
 
 All SQL, SQLite imports, migrations, and database routines live under
 `branespace/data_layer`. The kernel defines domain objects, ports, and services;
-it does not import the app, bootstrap code, or data layer. Bootstrap code is
-reserved for blank local-node startup before plugins exist; provider-specific
-integrations belong in plugins.
+it does not import the app, bootstrap code, surfaces, or data layer. Bootstrap
+code is reserved for blank local-node startup before plugins exist;
+provider-specific integrations belong in plugins.
+
+Inbound access surfaces such as HTTP belong under `branespace/surfaces`, not in
+the kernel and not in a flat generic adapters package. Process entrypoints under
+`branespace/app` compose surfaces with bootstrap, data-layer, and kernel
+services.
 
 ## Development Environment
 

@@ -133,7 +133,7 @@ Do not introduce React, Angular, Redux, Celery, Redis, RabbitMQ, Temporal, or ex
 
 ## Package Boundaries
 
-Current source layout:
+Current and reserved source layout:
 
 ```text
 branespace/
@@ -141,6 +141,8 @@ branespace/
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
+  surfaces/            # inbound access surfaces such as HTTP when introduced
+    http/
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -152,12 +154,16 @@ branespace/
 Rules:
 
 - SQL, SQLite imports, migrations, and database routines live only under `branespace/data_layer`.
-- `kernel` must not import `branespace.app`, `branespace.bootstrap`, or `branespace.data_layer`.
+- `kernel` must not import `branespace.app`, `branespace.bootstrap`, `branespace.surfaces`, or `branespace.data_layer`.
 - `data_layer` must not import `branespace.app` or `branespace.bootstrap`.
 - `bootstrap` may import kernel domain objects and ports, but must not import `branespace.app` or `branespace.data_layer`.
-- `app` is the composition/entrypoint layer that wires kernel services to data-layer and bootstrap implementations.
+- `surfaces` contains inbound ways to access the local node, such as HTTP, WebSocket, and future shell surfaces.
+- `surfaces/http` may import transport-neutral kernel domain objects, ports, service protocols, and DTO/schema adapters, but must not import `branespace.app`, `branespace.bootstrap`, `branespace.data_layer`, or feature plugins directly.
+- `app` is the composition/entrypoint layer that wires kernel services to data-layer, bootstrap, and surface implementations.
+- `app/server` is the server process composition root when HTTP is introduced.
 - Bootstrap adapters are allowed only for blank local-node startup before plugins exist.
 - Provider-specific integrations such as S3, Azure Blob, R2, WebDAV, model providers, channels, devices, or robotics must be plugins, not bootstrap adapters.
+- HTTP is an inbound surface, not a generic adapter and not kernel architecture.
 
 ## Early-Phase Discipline
 

@@ -101,7 +101,8 @@ The kernel owns:
 - internal event bus;
 - durable projections;
 - audit log;
-- minimal HTTP/WebSocket APIs when needed.
+- transport-neutral service contracts for local surfaces such as CLI, HTTP,
+  WebSocket, and future shells.
 
 Concrete product features are plugins. If concrete behavior can be implemented as a plugin, projection, runtime adapter, storage backend, channel, UI surface, or capability provider, it should stay out of the kernel. The kernel may define interfaces, registries, state machines, policies, events, and durable primitives; it should not absorb feature behavior merely because doing so is convenient.
 
@@ -342,7 +343,8 @@ Later milestones may expand the local layout toward:
 
 ## 8.3 Source Package Boundaries
 
-The current source layout separates the abstract kernel from persistence adapters:
+The source layout separates the abstract kernel from persistence adapters,
+bootstrap-only startup code, inbound surfaces, and process composition:
 
 ```text
 branespace/
@@ -350,6 +352,8 @@ branespace/
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
+  surfaces/            # inbound access surfaces such as HTTP when introduced
+    http/
   kernel/              # domain objects, ports, and use-case services
     domain/
     ports/
@@ -360,7 +364,7 @@ branespace/
 
 All SQL, SQLite imports, migrations, and database routines must remain inside
 `branespace/data_layer`. The kernel may define ports and services, but must not
-import `app`, `bootstrap`, or `data_layer`.
+import `app`, `bootstrap`, `surfaces`, or `data_layer`.
 
 `branespace/bootstrap` contains built-in local bootstrap implementations needed
 before plugins exist, such as home directory initialization, an empty secret
@@ -368,6 +372,18 @@ vault stub, and the local filesystem object store. Bootstrap is a narrow
 exception, not a concrete integration catalog. Provider-specific storage,
 models, channels, devices, robotics, cloud, and external-service integrations
 belong in plugins.
+
+`branespace/surfaces` contains inbound access surfaces into the local node.
+HTTP, WebSocket, future desktop shells, and similar protocol/UI boundaries live
+there when introduced. Surfaces map external input into transport-neutral
+queries, commands, streams, services, or capability boundaries. They must not
+compose SQLite, bootstrap implementations, concrete feature plugins, or worker
+execution directly.
+
+`branespace/app` remains the composition root. Server entrypoints under
+`branespace/app/server` may wire `surfaces/http` to bootstrap, data-layer, and
+kernel services. Uvicorn or similar process runners belong there, not in the
+kernel or route modules.
 
 ## 9. Runtime: Causal Weave
 
@@ -678,6 +694,7 @@ Accepted ADRs currently present:
 - ADR-002: The event ledger is append-only truth.
 - ADR-003: Settings are not secrets.
 - ADR-004: Plugin communication is kernel-mediated.
+- ADR-005: HTTP lives under surfaces.
 
 Planned ADR topics:
 
