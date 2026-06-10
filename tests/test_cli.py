@@ -8,8 +8,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
-from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
-from branespace.data_layer.sqlite.database.manager import DEFAULT_DB_FILENAME, MIGRATION_TABLE
+from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    DEFAULT_DB_FILENAME,
+    MIGRATION_TABLE,
+    database_path,
+)
 
 
 class BranespaceCliTests(unittest.TestCase):
@@ -56,6 +60,37 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("Virtual environment:", stdout)
             self.assertEqual(stderr, "")
             self.assertFalse(app_home.exists())
+
+    def test_doctor_reports_blank_kernel_status_after_init(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(["doctor", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Kernel status: healthy", stdout)
+            self.assertIn("database: pass", stdout)
+            self.assertIn("migrations: pass (5 applied, latest 0005)", stdout)
+            self.assertIn("event ledger: pass", stdout)
+            self.assertIn("runtime tables: pass", stdout)
+            self.assertIn("object store: pass", stdout)
+            self.assertIn("feature plugins: pass (0 enabled)", stdout)
+
+    def test_doctor_does_not_create_database_when_home_exists_without_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            db_path = database_path(app_home)
+            self.assertFalse(db_path.exists())
+
+            code, stdout, stderr = self.run_cli(["doctor", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Kernel status: unhealthy", stdout)
+            self.assertIn("database: fail", stdout)
+            self.assertFalse(db_path.exists())
 
     def test_dev_command_is_present_without_starting_later_server(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

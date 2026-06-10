@@ -11,6 +11,7 @@ from branespace.app.runtime.environment import (
     is_virtual_environment,
     python_target_status,
 )
+from branespace.app.runtime.status import local_kernel_status
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
     ensure_home,
@@ -129,6 +130,11 @@ def run_doctor(args: argparse.Namespace) -> int:
     db_path = database_path(app_home)
     database_state = "present" if db_path.exists() else "not created yet"
     print(f"SQLite database: {database_state}")
+    status = local_kernel_status(app_home)
+    status_label = "healthy" if status.healthy else "unhealthy"
+    print(f"Kernel status: {status_label}")
+    for check in status.checks:
+        print(f"  - {check.name}: {check.state.value} ({check.detail})")
     return 0
 
 

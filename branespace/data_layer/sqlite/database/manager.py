@@ -47,6 +47,17 @@ class DatabaseInitResult:
     applied_count: int
 
 
+@dataclass(frozen=True)
+class DatabaseInspection:
+    path: Path
+    exists: bool
+    reachable: bool
+    applied_count: int
+    latest_migration: str | None
+    tables: frozenset[str]
+    error: str | None = None
+
+
 def database_path(home: Path) -> Path:
     return home.expanduser().resolve() / "data" / DEFAULT_DB_FILENAME
 
@@ -78,6 +89,54 @@ def initialize_database_with_result(home: Path) -> DatabaseInitResult:
     finally:
         connection.close()
     return DatabaseInitResult(path=path, applied_count=applied_count)
+
+
+def inspect_database(path: Path) -> DatabaseInspection:
+    database_file = path.expanduser().resolve()
+    if not database_file.is_file():
+        return DatabaseInspection(
+            path=database_file,
+            exists=False,
+            reachable=False,
+            applied_count=0,
+            latest_migration=None,
+            tables=frozenset(),
+        )
+
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            tables = frozenset(
+                row["name"]
+                for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+            )
+            migrations = applied_migrations(connection)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        return DatabaseInspection(
+            path=database_file,
+            exists=True,
+            reachable=False,
+            applied_count=0,
+            latest_migration=None,
+            tables=frozenset(),
+            error=str(exc),
+        )
+
+    return DatabaseInspection(
+        path=database_file,
+        exists=True,
+        reachable=True,
+        applied_count=len(migrations),
+        latest_migration=migrations[-1].version if migrations else None,
+        tables=tables,
+    )
 
 
 def load_migrations() -> tuple[Migration, ...]:
