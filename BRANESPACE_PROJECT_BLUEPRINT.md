@@ -308,6 +308,8 @@ The current blank-kernel implementation initializes this layout:
 ```
 
 SQLite is currently stored at `~/.branespace/data/branespace.sqlite3`.
+The current Milestone 0 schema includes the event ledger, brane registry,
+relation registry, settings, jobs, runs, and moves.
 
 ### 8.2 Future target layout
 
@@ -352,7 +354,7 @@ branespace/
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
-  surfaces/            # inbound access surfaces such as HTTP when introduced
+  surfaces/            # inbound access surfaces, including the local HTTP surface
     http/
   kernel/              # domain objects, ports, and use-case services
     domain/
@@ -577,6 +579,8 @@ Deliverables:
 - local data directory initialization;
 - SQLite connection and migrations;
 - event ledger;
+- brane registry;
+- relation registry;
 - settings registry;
 - secret reference abstraction;
 - plugin manifest loader;

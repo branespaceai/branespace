@@ -41,7 +41,7 @@ branespace/
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
-  surfaces/            # inbound access surfaces such as HTTP when introduced
+  surfaces/            # inbound access surfaces, including the local HTTP surface
     http/
   kernel/              # domain objects, ports, and use-case services
     domain/
@@ -61,6 +61,10 @@ Inbound access surfaces such as HTTP belong under `branespace/surfaces`, not in
 the kernel and not in a flat generic adapters package. Process entrypoints under
 `branespace/app` compose surfaces with bootstrap, data-layer, and kernel
 services.
+
+Current Milestone 0 status checks cover home directories, database reachability,
+migrations, the event ledger, the brane registry, runtime tables, object-store
+configuration, and the enabled plugin directory.
 
 ## Development Environment
 

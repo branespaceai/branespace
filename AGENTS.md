@@ -141,7 +141,7 @@ branespace/
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
-  surfaces/            # inbound access surfaces such as HTTP when introduced
+  surfaces/            # inbound access surfaces, including the local HTTP surface
     http/
   kernel/              # domain objects, ports, and use-case services
     domain/
@@ -193,6 +193,8 @@ Allowed:
 - local data directory initialization
 - SQLite connection and migrations
 - event ledger
+- brane registry
+- relation registry
 - settings registry
 - secret reference abstraction
 - plugin manifest loader
@@ -200,6 +202,7 @@ Allowed:
 - permission broker
 - object store abstraction
 - jobs/runs/moves tables and services
+- internal event bus
 - health/status endpoint
 - blank frontend shell only if explicitly requested
 - tests
