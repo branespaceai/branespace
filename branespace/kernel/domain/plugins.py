@@ -145,7 +145,13 @@ def validate_entrypoints(value: Any) -> dict[str, str]:
 def validate_identifier_sequence(field_name: str, value: Any) -> tuple[str, ...]:
     if isinstance(value, str) or not isinstance(value, Sequence):
         raise PluginManifestValidationError(f"{field_name} must be a list.")
-    return tuple(validate_identifier(field_name, item) for item in value)
+    identifiers = tuple(validate_identifier(field_name, item) for item in value)
+    duplicates = duplicate_values(identifiers)
+    if duplicates:
+        raise PluginManifestValidationError(
+            f"{field_name} must not contain duplicate identifiers: {format_field_names(duplicates)}."
+        )
+    return identifiers
 
 
 def validate_migrations(value: Any) -> tuple[str, ...]:
@@ -194,3 +200,13 @@ def validate_non_empty_string(field_name: str, value: Any) -> str:
 
 def format_field_names(field_names: set[str]) -> str:
     return ", ".join(sorted(field_names))
+
+
+def duplicate_values(values: Sequence[str]) -> set[str]:
+    seen = set()
+    duplicates = set()
+    for value in values:
+        if value in seen:
+            duplicates.add(value)
+        seen.add(value)
+    return duplicates

@@ -1,14 +1,29 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
 from collections.abc import Mapping
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.events import Event
+from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.events.bus import (
     EventBusDispatchError,
+    EventDispatchScopeError,
     InMemoryEventBus,
     PublishingEventAppender,
+    PublishingTransactionManager,
 )
 
 
@@ -72,20 +87,42 @@ class EventBusTests(unittest.TestCase):
 
 
 class PublishingEventAppenderTests(unittest.TestCase):
-    def test_appends_to_durable_ledger_before_publishing(self) -> None:
+    def test_requires_post_commit_dispatch_scope(self) -> None:
         call_order: list[str] = []
         durable_appender = FakeEventAppender(call_order=call_order)
         bus = FakeEventPublisher(call_order=call_order)
         appender = PublishingEventAppender(events=durable_appender, publisher=bus)
 
-        persisted_event = appender.append(
-            event_type="kernel.job.created",
-            actor_id="system",
-            source="kernel.runtime",
-            payload={"job_id": "job-1"},
+        with self.assertRaises(EventDispatchScopeError):
+            appender.append(
+                event_type="kernel.job.created",
+                actor_id="system",
+                source="kernel.runtime",
+                payload={"job_id": "job-1"},
+            )
+
+        self.assertEqual(call_order, [])
+        self.assertEqual(bus.published, [])
+
+    def test_appends_to_durable_ledger_before_publishing(self) -> None:
+        call_order: list[str] = []
+        durable_appender = FakeEventAppender(call_order=call_order)
+        bus = FakeEventPublisher(call_order=call_order)
+        appender = PublishingEventAppender(events=durable_appender, publisher=bus)
+        transactions = PublishingTransactionManager(
+            transactions=FakeTransactionManager(call_order=call_order),
+            publisher=bus,
         )
 
-        self.assertEqual(call_order, ["append", "publish"])
+        with transactions.transaction():
+            persisted_event = appender.append(
+                event_type="kernel.job.created",
+                actor_id="system",
+                source="kernel.runtime",
+                payload={"job_id": "job-1"},
+            )
+
+        self.assertEqual(call_order, ["begin", "append", "commit", "publish"])
         self.assertEqual(persisted_event.id, "event-1")
         self.assertEqual(bus.published, [persisted_event])
 
@@ -94,8 +131,12 @@ class PublishingEventAppenderTests(unittest.TestCase):
         durable_appender = FakeEventAppender(call_order=call_order, fail=True)
         bus = FakeEventPublisher(call_order=call_order)
         appender = PublishingEventAppender(events=durable_appender, publisher=bus)
+        transactions = PublishingTransactionManager(
+            transactions=FakeTransactionManager(call_order=call_order),
+            publisher=bus,
+        )
 
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(RuntimeError), transactions.transaction():
             appender.append(
                 event_type="kernel.job.created",
                 actor_id="system",
@@ -103,8 +144,59 @@ class PublishingEventAppenderTests(unittest.TestCase):
                 payload={"job_id": "job-1"},
             )
 
-        self.assertEqual(call_order, ["append"])
+        self.assertEqual(call_order, ["begin", "append", "rollback"])
         self.assertEqual(bus.published, [])
+
+    def test_publishes_after_surrounding_transaction_commits(self) -> None:
+        call_order: list[str] = []
+        durable_appender = FakeEventAppender(call_order=call_order)
+        bus = FakeEventPublisher(call_order=call_order)
+        appender = PublishingEventAppender(events=durable_appender, publisher=bus)
+        transactions = PublishingTransactionManager(
+            transactions=FakeTransactionManager(call_order=call_order),
+            publisher=bus,
+        )
+
+        with transactions.transaction():
+            persisted_event = appender.append(
+                event_type="kernel.job.created",
+                actor_id="system",
+                source="kernel.runtime",
+                payload={"job_id": "job-1"},
+            )
+
+        self.assertEqual(call_order, ["begin", "append", "commit", "publish"])
+        self.assertEqual(bus.published, [persisted_event])
+
+    def test_does_not_publish_event_rolled_back_by_surrounding_transaction(self) -> None:
+        published: list[Event] = []
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                publisher = ListEventPublisher(published)
+                service = BraneRegistryService(
+                    branes=FailingBraneStore(),
+                    relations=UnusedRelationStore(),
+                    events=PublishingEventAppender(
+                        events=SQLiteEventStore(connection),
+                        publisher=publisher,
+                    ),
+                    transactions=PublishingTransactionManager(
+                        transactions=SQLiteUnitOfWork(connection),
+                        publisher=publisher,
+                    ),
+                )
+
+                with self.assertRaisesRegex(RuntimeError, "projection failed"):
+                    service.create_brane(brane_type="core.message", actor_id="user")
+
+                persisted_events = SQLiteEventStore(connection).list_events()
+
+        self.assertEqual(published, [])
+        self.assertEqual(persisted_events, ())
 
 
 class FakeEventAppender:
@@ -139,6 +231,62 @@ class FakeEventPublisher:
     def publish(self, event: Event) -> None:
         self._call_order.append("publish")
         self.published.append(event)
+
+
+class FakeTransactionManager:
+    def __init__(self, *, call_order: list[str]) -> None:
+        self._call_order = call_order
+
+    def transaction(self):
+        return FakeTransaction(self._call_order)
+
+
+class FakeTransaction:
+    def __init__(self, call_order: list[str]) -> None:
+        self._call_order = call_order
+
+    def __enter__(self) -> None:
+        self._call_order.append("begin")
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        if exc_type is None:
+            self._call_order.append("commit")
+        else:
+            self._call_order.append("rollback")
+        return None
+
+
+class ListEventPublisher:
+    def __init__(self, published: list[Event]) -> None:
+        self._published = published
+
+    def publish(self, event: Event) -> None:
+        self._published.append(event)
+
+
+class FailingBraneStore:
+    def create_brane(self, **_kwargs: object) -> Brane:
+        raise RuntimeError("projection failed")
+
+    def get_brane(self, _brane_id: str) -> Brane | None:
+        return None
+
+
+class UnusedRelationStore:
+    def create_relation(
+        self,
+        *,
+        relation_id: str,
+        relation_type: str,
+        participants: tuple[RelationParticipant, ...],
+        source_event_id: str,
+        weight: float,
+        schema_version: int,
+    ) -> Relation:
+        raise AssertionError("relation store should not be used")
+
+    def get_relation(self, _relation_id: str) -> Relation | None:
+        return None
 
 
 def event(

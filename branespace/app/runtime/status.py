@@ -29,7 +29,13 @@ class LocalNodeStatusProbe:
         checks = [
             directories_check(self._app_home),
             database_check(db.exists, db.reachable, db.error),
-            migrations_check(db.exists, db.reachable, db.applied_count, db.latest_migration),
+            migrations_check(
+                db.exists,
+                db.reachable,
+                db.applied_count,
+                db.latest_migration,
+                db.migration_problem,
+            ),
             event_ledger_check(db.exists, db.reachable, db.tables),
             brane_registry_check(db.exists, db.reachable, db.tables),
             runtime_tables_check(db.exists, db.reachable, db.tables),
@@ -71,11 +77,14 @@ def migrations_check(
     reachable: bool,
     applied_count: int,
     latest_migration: str | None,
+    migration_problem: str | None,
 ) -> StatusCheck:
     if not exists or not reachable:
         return StatusCheck(name="migrations", state=StatusState.FAIL, detail="database unavailable")
     if applied_count == 0 or latest_migration is None:
         return StatusCheck(name="migrations", state=StatusState.FAIL, detail="none applied")
+    if migration_problem is not None:
+        return StatusCheck(name="migrations", state=StatusState.FAIL, detail=migration_problem)
     return StatusCheck(
         name="migrations",
         state=StatusState.PASS,

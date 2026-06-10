@@ -55,6 +55,7 @@ class DatabaseInspection:
     applied_count: int
     latest_migration: str | None
     tables: frozenset[str]
+    migration_problem: str | None = None
     error: str | None = None
 
 
@@ -104,6 +105,7 @@ def inspect_database(path: Path) -> DatabaseInspection:
         )
 
     try:
+        expected_migrations = load_migrations()
         connection = sqlite3.connect(
             f"file:{database_file}?mode=ro",
             uri=True,
@@ -116,6 +118,10 @@ def inspect_database(path: Path) -> DatabaseInspection:
                 for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
             )
             migrations = applied_migrations(connection)
+            migration_problem = migration_compatibility_problem(
+                applied=migrations,
+                expected=expected_migrations,
+            )
         finally:
             connection.close()
     except sqlite3.Error as exc:
@@ -136,6 +142,7 @@ def inspect_database(path: Path) -> DatabaseInspection:
         applied_count=len(migrations),
         latest_migration=migrations[-1].version if migrations else None,
         tables=tables,
+        migration_problem=migration_problem,
     )
 
 
@@ -253,6 +260,37 @@ def validate_applied_migration_matches(
             f"Migration {migration.version} checksum mismatch. "
             "Refusing to rewrite applied migration history."
         )
+
+
+def migration_compatibility_problem(
+    *,
+    applied: tuple[AppliedMigration, ...],
+    expected: tuple[Migration, ...],
+) -> str | None:
+    expected_by_version = {migration.version: migration for migration in expected}
+    applied_by_version = {migration.version: migration for migration in applied}
+
+    for applied_migration in applied:
+        expected_migration = expected_by_version.get(applied_migration.version)
+        if expected_migration is None:
+            return f"unexpected migration {applied_migration.version}."
+        try:
+            validate_applied_migration_matches(applied_migration, expected_migration)
+        except MigrationError as exc:
+            return str(exc)
+
+    for expected_migration in expected:
+        if expected_migration.version not in applied_by_version:
+            latest_applied = applied[-1].version if applied else "none"
+            expected_latest = expected[-1].version if expected else "none"
+            return (
+                f"missing migration {expected_migration.version}; "
+                f"{len(applied)} applied, latest {latest_applied}; "
+                f"expected {expected_migration.version} through {expected_latest} "
+                f"({len(expected)} total)."
+            )
+
+    return None
 
 
 def split_sql_statements(migration: Migration) -> tuple[str, ...]:

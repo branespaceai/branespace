@@ -1,10 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from branespace.kernel.domain.events import Event, require_non_empty
 from branespace.kernel.ports.events import EventAppender, EventHandler, EventPublisher
+from branespace.kernel.ports.transactions import TransactionManager
+
+_EVENT_DISPATCH_BUFFERS: ContextVar[tuple[EventDispatchBuffer, ...]] = ContextVar(
+    "event_dispatch_buffers",
+    default=(),
+)
 
 
 class EventBusDispatchError(RuntimeError):
@@ -24,6 +32,10 @@ class EventBusDispatchError(RuntimeError):
         super().__init__(
             f"event handler {handler_index} failed for event type {event_type}: {cause}"
         )
+
+
+class EventDispatchScopeError(RuntimeError):
+    """Raised when event publishing is wired without a post-commit dispatch scope."""
 
 
 class InMemoryEventBus:
@@ -63,11 +75,53 @@ class PublishingEventAppender:
         source: str,
         payload: Mapping[str, Any],
     ) -> Event:
+        buffer = active_dispatch_buffer_for(self._publisher)
+        if buffer is None:
+            raise EventDispatchScopeError(
+                "PublishingEventAppender requires PublishingTransactionManager."
+            )
+
         event = self._events.append(
             event_type=event_type,
             actor_id=actor_id,
             source=source,
             payload=payload,
         )
-        self._publisher.publish(event)
+        buffer.events.append(event)
         return event
+
+
+class PublishingTransactionManager:
+    def __init__(self, *, transactions: TransactionManager, publisher: EventPublisher) -> None:
+        self._transactions = transactions
+        self._publisher = publisher
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        buffer = EventDispatchBuffer(publisher=self._publisher)
+        buffers = _EVENT_DISPATCH_BUFFERS.get()
+        token = _EVENT_DISPATCH_BUFFERS.set((*buffers, buffer))
+        events_to_publish: tuple[Event, ...] = ()
+
+        try:
+            with self._transactions.transaction():
+                yield
+            events_to_publish = tuple(buffer.events)
+        finally:
+            _EVENT_DISPATCH_BUFFERS.reset(token)
+
+        for event in events_to_publish:
+            self._publisher.publish(event)
+
+
+class EventDispatchBuffer:
+    def __init__(self, *, publisher: EventPublisher) -> None:
+        self.publisher = publisher
+        self.events: list[Event] = []
+
+
+def active_dispatch_buffer_for(publisher: EventPublisher) -> EventDispatchBuffer | None:
+    for buffer in reversed(_EVENT_DISPATCH_BUFFERS.get()):
+        if buffer.publisher is publisher:
+            return buffer
+    return None

@@ -91,6 +91,33 @@ class PluginManifestTests(unittest.TestCase):
             ):
                 PluginManifest.from_mapping(data)
 
+    def test_manifest_rejects_duplicate_contract_identifiers(self) -> None:
+        duplicate_fields = {
+            "capabilities": {"provides": ["conversation.create", "conversation.create"]},
+            "brane_types": ["core.message", "core.message"],
+            "relation_types": ["derived_from", "derived_from"],
+            "event_types": ["conversation.message.created", "conversation.message.created"],
+            "projections": ["conversation.list", "conversation.list"],
+            "streams": ["conversation.tokens", "conversation.tokens"],
+            "permissions": ["model.infer", "model.infer"],
+        }
+
+        for field_name, value in duplicate_fields.items():
+            data = valid_manifest_data()
+            if field_name == "capabilities":
+                data["capabilities"] = {
+                    **data["capabilities"],
+                    **value,
+                }
+            else:
+                data[field_name] = value
+
+            with (
+                self.subTest(field_name=field_name),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_mapping(data)
+
     def test_manifest_rejects_unsafe_migration_paths(self) -> None:
         for migration_path in (
             "/tmp/plugin.sql",
