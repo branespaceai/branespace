@@ -8,6 +8,7 @@ from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusSta
 from branespace.kernel.services.status.service import StatusService
 
 EVENT_TABLE = "events"
+BRANE_REGISTRY_TABLES = frozenset({"branes", "relations", "relation_participants"})
 RUNTIME_TABLES = frozenset({"jobs", "runs", "moves"})
 
 
@@ -30,6 +31,7 @@ class LocalNodeStatusProbe:
             database_check(db.exists, db.reachable, db.error),
             migrations_check(db.exists, db.reachable, db.applied_count, db.latest_migration),
             event_ledger_check(db.exists, db.reachable, db.tables),
+            brane_registry_check(db.exists, db.reachable, db.tables),
             runtime_tables_check(db.exists, db.reachable, db.tables),
             object_store_check(self._app_home),
             feature_plugins_check(self._app_home),
@@ -89,6 +91,21 @@ def event_ledger_check(exists: bool, reachable: bool, tables: frozenset[str]) ->
     if EVENT_TABLE not in tables:
         return StatusCheck(name="event ledger", state=StatusState.FAIL, detail="table missing")
     return StatusCheck(name="event ledger", state=StatusState.PASS, detail="table present")
+
+
+def brane_registry_check(exists: bool, reachable: bool, tables: frozenset[str]) -> StatusCheck:
+    if not exists or not reachable:
+        return StatusCheck(
+            name="brane registry", state=StatusState.FAIL, detail="database unavailable"
+        )
+    missing = sorted(BRANE_REGISTRY_TABLES - tables)
+    if missing:
+        return StatusCheck(
+            name="brane registry",
+            state=StatusState.FAIL,
+            detail=f"missing {', '.join(missing)}",
+        )
+    return StatusCheck(name="brane registry", state=StatusState.PASS, detail="present")
 
 
 def runtime_tables_check(exists: bool, reachable: bool, tables: frozenset[str]) -> StatusCheck:

@@ -26,6 +26,8 @@ class Setting:
 
 
 def require_non_empty(field_name: str, value: str) -> str:
+    if not isinstance(value, str):
+        raise SettingsValidationError(f"{field_name} must be a string.")
     normalized = value.strip()
     if not normalized:
         raise SettingsValidationError(f"{field_name} must not be empty.")

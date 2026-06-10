@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import unittest
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from typing import Any
+
+from branespace.kernel.domain.branes import (
+    Brane,
+    BraneValidationError,
+    Relation,
+    RelationParticipant,
+)
+from branespace.kernel.domain.events import Event
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+
+class BraneRegistryServiceTests(unittest.TestCase):
+    def test_create_brane_appends_event_and_persists_projection_in_one_transaction(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        brane = service.create_brane(brane_type="core.message", actor_id="user")
+
+        self.assertTrue(brane.id)
+        self.assertEqual(brane.brane_type, "core.message")
+        self.assertEqual(brane.source_event_id, "event-1")
+        self.assertEqual(transactions.calls, ["begin", "commit"])
+        self.assertEqual(events.appended[0]["event_type"], "kernel.brane.created")
+        self.assertEqual(
+            events.appended[0]["payload"],
+            {"brane_id": brane.id, "brane_type": "core.message"},
+        )
+
+    def test_create_relation_requires_existing_branes(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+        brane = service.create_brane(brane_type="core.message", actor_id=None)
+        events.appended.clear()
+        transactions.calls.clear()
+
+        with self.assertRaises(BraneValidationError):
+            service.create_relation(
+                relation_type="derived_from",
+                participants=(
+                    RelationParticipant(role="source", brane_id=brane.id, position=1),
+                    RelationParticipant(role="derived", brane_id="missing", position=2),
+                ),
+                actor_id="system",
+            )
+
+        self.assertEqual(events.appended, [])
+        self.assertEqual(transactions.calls, ["begin", "rollback"])
+
+    def test_create_relation_requires_contiguous_ordered_participant_positions(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+        source = service.create_brane(brane_type="core.message", actor_id=None)
+        derived = service.create_brane(brane_type="core.memory", actor_id=None)
+
+        with self.assertRaises(BraneValidationError):
+            service.create_relation(
+                relation_type="derived_from",
+                participants=(
+                    RelationParticipant(role="derived", brane_id=derived.id, position=2),
+                    RelationParticipant(role="source", brane_id=source.id, position=1),
+                ),
+                actor_id=None,
+            )
+
+    def test_create_relation_appends_event_and_preserves_participant_order(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+        source = service.create_brane(brane_type="core.message", actor_id=None)
+        derived = service.create_brane(brane_type="core.memory", actor_id=None)
+        events.appended.clear()
+
+        relation = service.create_relation(
+            relation_type="derived_from",
+            participants=(
+                RelationParticipant(role="source", brane_id=source.id, position=1),
+                RelationParticipant(role="derived", brane_id=derived.id, position=2),
+            ),
+            actor_id="system",
+        )
+
+        self.assertTrue(relation.id)
+        self.assertEqual(
+            relation.participants,
+            (
+                RelationParticipant(role="source", brane_id=source.id, position=1),
+                RelationParticipant(role="derived", brane_id=derived.id, position=2),
+            ),
+        )
+        self.assertEqual(events.appended[0]["event_type"], "kernel.relation.created")
+        self.assertEqual(
+            events.appended[0]["payload"],
+            {
+                "relation_id": relation.id,
+                "relation_type": "derived_from",
+                "participants": [
+                    {"role": "source", "brane_id": source.id, "position": 1},
+                    {"role": "derived", "brane_id": derived.id, "position": 2},
+                ],
+            },
+        )
+
+
+class FakeBraneRegistry:
+    def __init__(self) -> None:
+        self.branes: dict[str, Brane] = {}
+        self.relations: dict[str, Relation] = {}
+
+    def create_brane(
+        self,
+        *,
+        brane_id: str,
+        brane_type: str,
+        source_event_id: str,
+    ) -> Brane:
+        brane = Brane(
+            id=brane_id,
+            brane_type=brane_type,
+            source_event_id=source_event_id,
+            created_at="2026-06-10T00:00:00.000Z",
+        )
+        self.branes[brane.id] = brane
+        return brane
+
+    def get_brane(self, brane_id: str) -> Brane | None:
+        return self.branes.get(brane_id)
+
+    def create_relation(
+        self,
+        *,
+        relation_id: str,
+        relation_type: str,
+        participants: Sequence[RelationParticipant],
+        source_event_id: str,
+    ) -> Relation:
+        relation = Relation(
+            id=relation_id,
+            relation_type=relation_type,
+            participants=tuple(participants),
+            source_event_id=source_event_id,
+            created_at="2026-06-10T00:00:00.000Z",
+        )
+        self.relations[relation.id] = relation
+        return relation
+
+    def get_relation(self, relation_id: str) -> Relation | None:
+        return self.relations.get(relation_id)
+
+
+class FakeEventAppender:
+    def __init__(self) -> None:
+        self.appended: list[dict[str, Any]] = []
+
+    def append(
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
+    ) -> Event:
+        self.appended.append(
+            {
+                "event_type": event_type,
+                "actor_id": actor_id,
+                "source": source,
+                "payload": dict(payload),
+            }
+        )
+        return Event(
+            sequence=len(self.appended),
+            id=f"event-{len(self.appended)}",
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=dict(payload),
+            created_at="2026-06-10T00:00:00.000Z",
+        )
+
+
+class FakeTransactionManager:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self.calls.append("begin")
+        try:
+            yield
+        except Exception:
+            self.calls.append("rollback")
+            raise
+        else:
+            self.calls.append("commit")
+
+
+if __name__ == "__main__":
+    unittest.main()

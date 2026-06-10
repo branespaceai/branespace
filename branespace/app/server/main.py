@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -15,13 +16,10 @@ class ServerDependencyError(RuntimeError):
 
 
 def create_server_app(*, app_home: Path) -> Any:
-    try:
-        from branespace.surfaces.http.application.asgi import create_asgi_app
-        from branespace.surfaces.http.contracts.services import HttpServices
-    except ImportError as exc:
-        raise ServerDependencyError(
-            f"HTTP server dependencies are not installed. {SERVER_EXTRA_INSTALL_HINT}"
-        ) from exc
+    require_server_dependency("fastapi")
+
+    from branespace.surfaces.http.application.asgi import create_asgi_app
+    from branespace.surfaces.http.contracts.services import HttpServices
 
     services = HttpServices(status_service=local_status_service(app_home))
     return create_asgi_app(services=services)
@@ -33,13 +31,17 @@ def run_server(
     host: str = DEFAULT_SERVER_HOST,
     port: int = DEFAULT_SERVER_PORT,
 ) -> int:
-    try:
-        import uvicorn
-    except ImportError as exc:
-        raise ServerDependencyError(
-            f"HTTP server dependencies are not installed. {SERVER_EXTRA_INSTALL_HINT}"
-        ) from exc
+    require_server_dependency("uvicorn")
+
+    import uvicorn
 
     app = create_server_app(app_home=app_home)
     uvicorn.run(app, host=host, port=port)
     return 0
+
+
+def require_server_dependency(module_name: str) -> None:
+    if find_spec(module_name) is None:
+        raise ServerDependencyError(
+            f"HTTP server dependencies are not installed. {SERVER_EXTRA_INSTALL_HINT}"
+        )

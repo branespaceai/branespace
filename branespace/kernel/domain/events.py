@@ -21,6 +21,8 @@ class Event:
 
 
 def require_non_empty(field_name: str, value: str) -> str:
+    if not isinstance(value, str):
+        raise EventValidationError(f"{field_name} must be a string.")
     normalized = value.strip()
     if not normalized:
         raise EventValidationError(f"{field_name} must not be empty.")

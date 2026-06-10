@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -58,6 +59,10 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 {"name": "database", "state": "pass", "detail": "reachable"},
                 body["checks"],
             )
+            self.assertIn(
+                {"name": "brane registry", "state": "pass", "detail": "present"},
+                body["checks"],
+            )
 
     def test_server_status_endpoint_reports_missing_home_without_creating_data(self) -> None:
         from branespace.app.server.main import create_server_app
@@ -94,6 +99,29 @@ class HttpStatusSurfaceTests(unittest.TestCase):
             if module == "branespace.plugins" or module.startswith("branespace.plugins.")
         )
         self.assertEqual(loaded_plugin_modules, [])
+
+    def test_server_app_does_not_hide_http_surface_import_errors(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        original_import = __import__
+
+        def guarded_import(
+            name: str,
+            globals: dict[str, object] | None = None,
+            locals: dict[str, object] | None = None,
+            fromlist: tuple[str, ...] = (),
+            level: int = 0,
+        ) -> object:
+            if name == "branespace.surfaces.http.application.asgi":
+                raise ImportError("surface import bug")
+            return original_import(name, globals, locals, fromlist, level)
+
+        with (
+            tempfile.TemporaryDirectory() as tmpdir,
+            patch("builtins.__import__", side_effect=guarded_import),
+            self.assertRaisesRegex(ImportError, "surface import bug"),
+        ):
+            create_server_app(app_home=Path(tmpdir) / ".branespace")
 
 
 class StaticStatusService:
