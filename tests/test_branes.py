@@ -10,6 +10,7 @@ from branespace.kernel.domain.branes import (
     BraneValidationError,
     Relation,
     RelationParticipant,
+    RelationTargetType,
 )
 from branespace.kernel.domain.events import Event
 from branespace.kernel.services.branes.service import BraneRegistryService
@@ -57,8 +58,18 @@ class BraneRegistryServiceTests(unittest.TestCase):
             service.create_relation(
                 relation_type="derived_from",
                 participants=(
-                    RelationParticipant(role="source", brane_id=brane.id, position=1),
-                    RelationParticipant(role="derived", brane_id="missing", position=2),
+                    RelationParticipant(
+                        role="source",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=brane.id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="derived",
+                        target_type=RelationTargetType.BRANE,
+                        target_id="missing",
+                        position=2,
+                    ),
                 ),
                 actor_id="system",
             )
@@ -83,13 +94,23 @@ class BraneRegistryServiceTests(unittest.TestCase):
             service.create_relation(
                 relation_type="derived_from",
                 participants=(
-                    RelationParticipant(role="derived", brane_id=derived.id, position=2),
-                    RelationParticipant(role="source", brane_id=source.id, position=1),
+                    RelationParticipant(
+                        role="derived",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=derived.id,
+                        position=2,
+                    ),
+                    RelationParticipant(
+                        role="source",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=source.id,
+                        position=1,
+                    ),
                 ),
                 actor_id=None,
             )
 
-    def test_create_relation_appends_event_and_preserves_participant_order(self) -> None:
+    def test_create_relation_appends_event_and_preserves_contract_metadata(self) -> None:
         store = FakeBraneRegistry()
         events = FakeEventAppender()
         transactions = FakeTransactionManager()
@@ -106,18 +127,42 @@ class BraneRegistryServiceTests(unittest.TestCase):
         relation = service.create_relation(
             relation_type="derived_from",
             participants=(
-                RelationParticipant(role="source", brane_id=source.id, position=1),
-                RelationParticipant(role="derived", brane_id=derived.id, position=2),
+                RelationParticipant(
+                    role="source",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=source.id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="derived",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=derived.id,
+                    position=2,
+                ),
             ),
             actor_id="system",
+            weight=0.75,
+            schema_version=2,
         )
 
         self.assertTrue(relation.id)
+        self.assertEqual(relation.weight, 0.75)
+        self.assertEqual(relation.schema_version, 2)
         self.assertEqual(
             relation.participants,
             (
-                RelationParticipant(role="source", brane_id=source.id, position=1),
-                RelationParticipant(role="derived", brane_id=derived.id, position=2),
+                RelationParticipant(
+                    role="source",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=source.id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="derived",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=derived.id,
+                    position=2,
+                ),
             ),
         )
         self.assertEqual(events.appended[0]["event_type"], "kernel.relation.created")
@@ -126,12 +171,58 @@ class BraneRegistryServiceTests(unittest.TestCase):
             {
                 "relation_id": relation.id,
                 "relation_type": "derived_from",
+                "weight": 0.75,
+                "schema_version": 2,
                 "participants": [
-                    {"role": "source", "brane_id": source.id, "position": 1},
-                    {"role": "derived", "brane_id": derived.id, "position": 2},
+                    {
+                        "role": "source",
+                        "target_type": "brane",
+                        "target_id": source.id,
+                        "position": 1,
+                    },
+                    {
+                        "role": "derived",
+                        "target_type": "brane",
+                        "target_id": derived.id,
+                        "position": 2,
+                    },
                 ],
             },
         )
+
+    def test_create_relation_validates_only_brane_targets_against_brane_store(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+        source = service.create_brane(brane_type="core.message", actor_id=None)
+
+        relation = service.create_relation(
+            relation_type="derived_from",
+            participants=(
+                RelationParticipant(
+                    role="source",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=source.id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="cause",
+                    target_type=RelationTargetType.EVENT,
+                    target_id="event-external",
+                    position=2,
+                ),
+            ),
+            actor_id="system",
+        )
+
+        self.assertEqual(relation.participants[1].target_type, RelationTargetType.EVENT)
+        self.assertEqual(transactions.calls[-1], "commit")
 
 
 class FakeBraneRegistry:
@@ -165,6 +256,8 @@ class FakeBraneRegistry:
         relation_type: str,
         participants: Sequence[RelationParticipant],
         source_event_id: str,
+        weight: float,
+        schema_version: int,
     ) -> Relation:
         relation = Relation(
             id=relation_id,
@@ -172,6 +265,8 @@ class FakeBraneRegistry:
             participants=tuple(participants),
             source_event_id=source_event_id,
             created_at="2026-06-10T00:00:00.000Z",
+            weight=weight,
+            schema_version=schema_version,
         )
         self.relations[relation.id] = relation
         return relation

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -15,7 +16,11 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.branes import RelationParticipant
+from branespace.kernel.domain.branes import (
+    BraneValidationError,
+    RelationParticipant,
+    RelationTargetType,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
@@ -40,10 +45,22 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                 relation = service.create_relation(
                     relation_type="derived_from",
                     participants=(
-                        RelationParticipant(role="source", brane_id=source.id, position=1),
-                        RelationParticipant(role="derived", brane_id=derived.id, position=2),
+                        RelationParticipant(
+                            role="source",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=source.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="derived",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=derived.id,
+                            position=2,
+                        ),
                     ),
                     actor_id="system",
+                    weight=0.5,
+                    schema_version=2,
                 )
 
                 loaded_source = branes.get_brane(source.id)
@@ -80,15 +97,25 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                 relation = service.create_relation(
                     relation_type="derived_from",
                     participants=(
-                        RelationParticipant(role="source", brane_id=first.id, position=1),
-                        RelationParticipant(role="derived", brane_id=second.id, position=2),
+                        RelationParticipant(
+                            role="source",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=first.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="derived",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=second.id,
+                            position=2,
+                        ),
                     ),
                     actor_id=None,
                 )
 
                 rows = connection.execute(
                     """
-                    SELECT relation_id, position, role, brane_id
+                    SELECT relation_id, position, role, target_type, target_id
                     FROM relation_participants
                     ORDER BY relation_id, position
                     """
@@ -97,10 +124,89 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 [tuple(row) for row in rows],
                 [
-                    (relation.id, 1, "source", first.id),
-                    (relation.id, 2, "derived", second.id),
+                    (relation.id, 1, "source", "brane", first.id),
+                    (relation.id, 2, "derived", "brane", second.id),
                 ],
             )
+
+    def test_failed_direct_relation_write_rolls_back_relation_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                event = SQLiteEventStore(connection).append(
+                    event_type="kernel.relation.created",
+                    actor_id="system",
+                    source="kernel.relations",
+                    payload={},
+                )
+                relations = SQLiteRelationStore(connection)
+
+                with self.assertRaises(BraneValidationError):
+                    relations.create_relation(
+                        relation_id="relation-1",
+                        relation_type="derived_from",
+                        participants=(
+                            RelationParticipant(
+                                role="source",
+                                target_type=RelationTargetType.BRANE,
+                                target_id="missing-source",
+                                position=1,
+                            ),
+                            RelationParticipant(
+                                role="derived",
+                                target_type=RelationTargetType.BRANE,
+                                target_id="missing-derived",
+                                position=2,
+                            ),
+                        ),
+                        source_event_id=event.id,
+                    )
+
+                relation_count = connection.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
+                participant_count = connection.execute(
+                    "SELECT COUNT(*) FROM relation_participants"
+                ).fetchone()[0]
+
+            self.assertEqual(relation_count, 0)
+            self.assertEqual(participant_count, 0)
+
+    def test_brane_targets_cannot_be_deleted_while_referenced_by_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = BraneRegistryService(
+                    branes=SQLiteBraneStore(connection),
+                    relations=SQLiteRelationStore(connection),
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                source = service.create_brane(brane_type="core.message", actor_id=None)
+                derived = service.create_brane(brane_type="core.artifact", actor_id=None)
+                service.create_relation(
+                    relation_type="derived_from",
+                    participants=(
+                        RelationParticipant(
+                            role="source",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=source.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="derived",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=derived.id,
+                            position=2,
+                        ),
+                    ),
+                    actor_id=None,
+                )
+
+                with self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute("DELETE FROM branes WHERE id = ?", (source.id,))
 
 
 if __name__ == "__main__":

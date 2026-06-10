@@ -547,10 +547,10 @@ Risk classes:
 - medium;
 - high;
 - critical;
-- physical observe;
-- physical simulate;
-- physical actuate;
-- physical emergency stop.
+- physical.observe;
+- physical.simulate;
+- physical.actuate;
+- physical.emergency_stop.
 
 High-impact actions require explicit approval:
 

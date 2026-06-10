@@ -12,9 +12,12 @@ from branespace.kernel.domain.branes import (
     BraneValidationError,
     Relation,
     RelationParticipant,
+    RelationTargetType,
     relation_participants_payload,
     require_non_empty,
     validate_relation_participants,
+    validate_relation_schema_version,
+    validate_relation_weight,
 )
 from branespace.kernel.ports.branes import BraneStore
 from branespace.kernel.ports.events import EventAppender
@@ -62,16 +65,23 @@ class BraneRegistryService:
         relation_type: str,
         participants: Sequence[RelationParticipant],
         actor_id: str | None,
+        weight: float = 1.0,
+        schema_version: int = 1,
     ) -> Relation:
         normalized_relation_type = require_non_empty("relation_type", relation_type)
         normalized_participants = tuple(participants)
         validate_relation_participants(normalized_participants)
+        normalized_weight = validate_relation_weight(weight)
+        normalized_schema_version = validate_relation_schema_version(schema_version)
         relation_id = new_id()
 
         with self._transactions.transaction():
             for participant in normalized_participants:
-                if self._branes.get_brane(participant.brane_id) is None:
-                    raise BraneValidationError(f"brane not found: {participant.brane_id}.")
+                if (
+                    participant.target_type is RelationTargetType.BRANE
+                    and self._branes.get_brane(participant.target_id) is None
+                ):
+                    raise BraneValidationError(f"brane not found: {participant.target_id}.")
 
             event = self._events.append(
                 event_type=RELATION_CREATED_EVENT_TYPE,
@@ -80,6 +90,8 @@ class BraneRegistryService:
                 payload={
                     "relation_id": relation_id,
                     "relation_type": normalized_relation_type,
+                    "weight": normalized_weight,
+                    "schema_version": normalized_schema_version,
                     "participants": relation_participants_payload(normalized_participants),
                 },
             )
@@ -88,6 +100,8 @@ class BraneRegistryService:
                 relation_type=normalized_relation_type,
                 participants=normalized_participants,
                 source_event_id=event.id,
+                weight=normalized_weight,
+                schema_version=normalized_schema_version,
             )
 
     def get_relation(self, relation_id: str) -> Relation | None:

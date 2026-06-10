@@ -56,7 +56,10 @@ class PermissionBrokerTests(unittest.TestCase):
         cases = (
             (RiskClass.HIGH, "filesystem.write"),
             (RiskClass.CRITICAL, "payment.spend"),
-            (RiskClass.PHYSICAL, "robot.actuate"),
+            (RiskClass.PHYSICAL_OBSERVE, "robot.observe"),
+            (RiskClass.PHYSICAL_SIMULATE, "robot.simulate"),
+            (RiskClass.PHYSICAL_ACTUATE, "robot.actuate"),
+            (RiskClass.PHYSICAL_EMERGENCY_STOP, "robot.emergency_stop"),
         )
 
         for risk_class, capability_name in cases:
@@ -160,6 +163,11 @@ def plugin_manifest(
                 "provides": list(provides),
                 "requires": [],
             },
+            "brane_types": [],
+            "relation_types": [],
+            "event_types": [],
+            "projections": [],
+            "streams": [],
             "permissions": [],
             "migrations": [],
             "settings_schema": {},

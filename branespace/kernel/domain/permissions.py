@@ -9,7 +9,10 @@ class RiskClass(StrEnum):
     MEDIUM = "medium"
     HIGH = "high"
     CRITICAL = "critical"
-    PHYSICAL = "physical"
+    PHYSICAL_OBSERVE = "physical.observe"
+    PHYSICAL_SIMULATE = "physical.simulate"
+    PHYSICAL_ACTUATE = "physical.actuate"
+    PHYSICAL_EMERGENCY_STOP = "physical.emergency_stop"
 
 
 @dataclass(frozen=True)

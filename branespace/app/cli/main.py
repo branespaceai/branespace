@@ -115,10 +115,20 @@ def run_init(args: argparse.Namespace) -> int:
 
 def run_dev(args: argparse.Namespace) -> int:
     app_home = resolve_home(args.home)
-    print("branespace dev is reserved for a later Milestone 0 step.")
-    print("No local HTTP server is started by this skeleton command.")
-    print(f"Branespace home: {app_home}")
-    return 0
+    ensure_home(app_home)
+    database = initialize_database_with_result(app_home)
+    status = local_kernel_status(app_home)
+    status_label = "healthy" if status.healthy else "unhealthy"
+
+    print(f"Branespace development home ready at {app_home}")
+    print(f"SQLite database: {database.path}")
+    print(f"Applied migrations this run: {database.applied_count}")
+    print(f"Kernel status: {status_label}")
+    for check in status.checks:
+        print(f"  - {check.name}: {check.state.value} ({check.detail})")
+    print("No HTTP server started by this command.")
+    print(f"Run local HTTP status surface: branespace serve --home {app_home}")
+    return 0 if status.healthy else 1
 
 
 def run_doctor(args: argparse.Namespace) -> int:

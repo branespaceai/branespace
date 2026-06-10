@@ -20,6 +20,11 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.entrypoints, {"python": "core_chat.plugin:Plugin"})
         self.assertEqual(manifest.capabilities.provides, ("conversation.create",))
         self.assertEqual(manifest.capabilities.requires, ("model.infer", "memory.retrieve"))
+        self.assertEqual(manifest.brane_types, ("core.conversation", "core.message"))
+        self.assertEqual(manifest.relation_types, ("branches_from", "derived_from"))
+        self.assertEqual(manifest.event_types, ("conversation.message.created",))
+        self.assertEqual(manifest.projections, ("conversation.list",))
+        self.assertEqual(manifest.streams, ("conversation.tokens",))
         self.assertEqual(manifest.permissions, ("model.infer",))
         self.assertEqual(manifest.migrations, ("migrations/0001_core_chat.sql",))
         self.assertEqual(manifest.settings_schema, {"type": "object"})
@@ -32,6 +37,11 @@ class PluginManifestTests(unittest.TestCase):
             "type",
             "entrypoints",
             "capabilities",
+            "brane_types",
+            "relation_types",
+            "event_types",
+            "projections",
+            "streams",
             "permissions",
             "migrations",
             "settings_schema",
@@ -66,6 +76,7 @@ class PluginManifestTests(unittest.TestCase):
             "id": "Core Chat",
             "version": "0.1",
             "type": "model provider",
+            "brane_types": ["Core.Message"],
             "permissions": ["Shell.Exec"],
             "capabilities": {"provides": ["conversation create"], "requires": []},
         }
@@ -126,6 +137,11 @@ def valid_manifest_data() -> dict[str, object]:
             "provides": ["conversation.create"],
             "requires": ["model.infer", "memory.retrieve"],
         },
+        "brane_types": ["core.conversation", "core.message"],
+        "relation_types": ["branches_from", "derived_from"],
+        "event_types": ["conversation.message.created"],
+        "projections": ["conversation.list"],
+        "streams": ["conversation.tokens"],
         "permissions": ["model.infer"],
         "migrations": ["migrations/0001_core_chat.sql"],
         "settings_schema": {"type": "object"},

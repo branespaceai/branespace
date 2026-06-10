@@ -76,8 +76,32 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004", "0005", "0006"],
+                ["0001", "0002", "0003", "0004", "0005", "0006", "0007"],
             )
+
+    def test_relation_schema_supports_weighted_versioned_generic_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                relation_columns = {
+                    row["name"]: row
+                    for row in connection.execute("PRAGMA table_info(relations)").fetchall()
+                }
+                participant_columns = {
+                    row["name"]: row
+                    for row in connection.execute(
+                        "PRAGMA table_info(relation_participants)"
+                    ).fetchall()
+                }
+
+            self.assertIn("weight", relation_columns)
+            self.assertIn("schema_version", relation_columns)
+            self.assertIn("target_type", participant_columns)
+            self.assertIn("target_id", participant_columns)
+            self.assertNotIn("brane_id", participant_columns)
 
     def test_initialize_database_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -89,10 +113,10 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 6)
+            self.assertEqual(len(migrations), 7)
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004", "0005", "0006"],
+                ["0001", "0002", "0003", "0004", "0005", "0006", "0007"],
             )
 
     def test_migration_checksum_mismatch_fails_safely(self) -> None:

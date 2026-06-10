@@ -14,6 +14,8 @@ class RelationStore(Protocol):
         relation_type: str,
         participants: Sequence[RelationParticipant],
         source_event_id: str,
+        weight: float = 1.0,
+        schema_version: int = 1,
     ) -> Relation: ...
 
     def get_relation(self, relation_id: str) -> Relation | None: ...

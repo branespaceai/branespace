@@ -72,7 +72,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Kernel status: healthy", stdout)
             self.assertIn("database: pass", stdout)
-            self.assertIn("migrations: pass (6 applied, latest 0006)", stdout)
+            self.assertIn("migrations: pass (7 applied, latest 0007)", stdout)
             self.assertIn("event ledger: pass", stdout)
             self.assertIn("brane registry: pass", stdout)
             self.assertIn("runtime tables: pass", stdout)
@@ -93,15 +93,20 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("database: fail", stdout)
             self.assertFalse(db_path.exists())
 
-    def test_dev_command_is_present_without_starting_later_server(self) -> None:
+    def test_dev_prepares_local_home_database_and_reports_readiness(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
             code, stdout, stderr = self.run_cli(["dev", "--home", str(app_home)])
 
             self.assertEqual(code, 0)
-            self.assertIn("reserved for a later Milestone 0 step", stdout)
             self.assertEqual(stderr, "")
+            self.assertTrue(app_home.is_dir())
+            self.assertTrue((app_home / "data" / DEFAULT_DB_FILENAME).is_file())
+            self.assertIn("Branespace development home ready", stdout)
+            self.assertIn("Kernel status: healthy", stdout)
+            self.assertIn("migrations: pass (7 applied, latest 0007)", stdout)
+            self.assertIn("branespace serve --home", stdout)
 
     def test_serve_command_wires_loopback_server_without_initializing_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

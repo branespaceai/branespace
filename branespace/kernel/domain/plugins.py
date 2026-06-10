@@ -14,6 +14,11 @@ MANIFEST_FIELDS = frozenset(
         "type",
         "entrypoints",
         "capabilities",
+        "brane_types",
+        "relation_types",
+        "event_types",
+        "projections",
+        "streams",
         "permissions",
         "migrations",
         "settings_schema",
@@ -65,6 +70,11 @@ class PluginManifest:
     type: str
     entrypoints: dict[str, str]
     capabilities: PluginCapabilities
+    brane_types: tuple[str, ...]
+    relation_types: tuple[str, ...]
+    event_types: tuple[str, ...]
+    projections: tuple[str, ...]
+    streams: tuple[str, ...]
     permissions: tuple[str, ...]
     migrations: tuple[str, ...]
     settings_schema: Mapping[str, Any]
@@ -87,6 +97,14 @@ class PluginManifest:
             type=plugin_type,
             entrypoints=validate_entrypoints(value["entrypoints"]),
             capabilities=PluginCapabilities.from_value(value["capabilities"]),
+            brane_types=validate_identifier_sequence("brane_types", value["brane_types"]),
+            relation_types=validate_identifier_sequence(
+                "relation_types",
+                value["relation_types"],
+            ),
+            event_types=validate_identifier_sequence("event_types", value["event_types"]),
+            projections=validate_identifier_sequence("projections", value["projections"]),
+            streams=validate_identifier_sequence("streams", value["streams"]),
             permissions=validate_identifier_sequence("permissions", value["permissions"]),
             migrations=validate_migrations(value["migrations"]),
             settings_schema=validate_settings_schema(value["settings_schema"]),
