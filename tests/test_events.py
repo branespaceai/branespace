@@ -86,6 +86,35 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(raw_payload, json.dumps({"a": 1, "b": 2}, separators=(",", ":")))
 
+    def test_payload_arrays_remain_json_list_shaped_when_read(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+
+                event = repository.append(
+                    event_type="payload.test",
+                    actor_id="system",
+                    source="test",
+                    payload={
+                        "items": [1, 2],
+                        "nested": {"items": [{"value": "a"}, {"value": "b"}]},
+                    },
+                )
+
+                with self.assertRaises(AttributeError):
+                    event.payload["items"].append(3)
+                with self.assertRaises(TypeError):
+                    event.payload["nested"]["items"][0]["value"] = "changed"
+
+            self.assertEqual(
+                event.payload,
+                {
+                    "items": [1, 2],
+                    "nested": {"items": [{"value": "a"}, {"value": "b"}]},
+                },
+            )
+
     def test_events_are_append_only_at_database_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)
@@ -127,6 +156,54 @@ class EventRepositoryTests(unittest.TestCase):
                 events = repository.list_events()
 
             self.assertEqual(events, ())
+
+    def test_actor_id_must_be_none_or_non_padded_non_empty_string(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+
+                for actor_id in ("", " user ", 42):
+                    with self.subTest(actor_id=actor_id), self.assertRaises(EventValidationError):
+                        repository.append(
+                            event_type="kernel.started",
+                            actor_id=actor_id,  # type: ignore[arg-type]
+                            source="test",
+                            payload={},
+                        )
+
+                system_event = repository.append(
+                    event_type="kernel.started",
+                    actor_id="system",
+                    source="test",
+                    payload={},
+                )
+                anonymous_event = repository.append(
+                    event_type="kernel.started",
+                    actor_id=None,
+                    source="test",
+                    payload={},
+                )
+
+                events = repository.list_events()
+
+            self.assertEqual(system_event.actor_id, "system")
+            self.assertIsNone(anonymous_event.actor_id)
+            self.assertEqual(events, (system_event, anonymous_event))
+
+    def test_actor_id_shape_is_enforced_at_database_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                for actor_id in ("", " user "):
+                    with self.subTest(actor_id=actor_id), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(
+                            """
+                            INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (f"event-{actor_id!r}", "kernel.started", actor_id, "test", "{}"),
+                        )
 
     def test_event_type_and_source_are_required(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

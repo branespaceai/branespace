@@ -15,6 +15,7 @@ from branespace.kernel.domain.events import (
     EventValidationError,
     require_non_empty,
     validate_decoded_payload,
+    validate_optional_actor_id,
     validate_payload,
 )
 
@@ -32,6 +33,7 @@ class SQLiteEventStore:
         payload: Mapping[str, Any],
     ) -> Event:
         normalized_event_type = require_non_empty("event_type", event_type)
+        normalized_actor_id = validate_optional_actor_id(actor_id)
         normalized_source = require_non_empty("source", source)
         validate_payload(payload)
         try:
@@ -45,7 +47,7 @@ class SQLiteEventStore:
             INSERT INTO events (id, event_type, actor_id, source, payload_json)
             VALUES (?, ?, ?, ?, ?)
             """,
-            (event_id, normalized_event_type, actor_id, normalized_source, payload_json),
+            (event_id, normalized_event_type, normalized_actor_id, normalized_source, payload_json),
         )
         return self._event_by_id(event_id)
 

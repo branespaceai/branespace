@@ -115,10 +115,7 @@ class EventBusTests(unittest.TestCase):
 
         self.assertEqual(observed_payloads[0]["job_id"], "job-1")
         self.assertEqual(observed_payloads[0]["nested"], {"value": "original"})
-        self.assertEqual(
-            tuple(item["value"] for item in observed_payloads[0]["items"]),
-            (1, 2),
-        )
+        self.assertEqual(observed_payloads[0]["items"], [{"value": 1}, {"value": 2}])
 
 
 class PublishingEventAppenderTests(unittest.TestCase):

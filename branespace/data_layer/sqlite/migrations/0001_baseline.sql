@@ -4,7 +4,14 @@ CREATE TABLE events (
     sequence INTEGER PRIMARY KEY,
     id TEXT NOT NULL UNIQUE,
     event_type TEXT NOT NULL CHECK (length(trim(event_type)) > 0),
-    actor_id TEXT,
+    actor_id TEXT CHECK (
+        actor_id IS NULL
+        OR (
+            typeof(actor_id) = 'text'
+            AND length(actor_id) > 0
+            AND actor_id = trim(actor_id)
+        )
+    ),
     source TEXT NOT NULL CHECK (length(trim(source)) > 0),
     payload_json TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
