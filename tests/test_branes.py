@@ -110,6 +110,27 @@ class BraneRegistryServiceTests(unittest.TestCase):
                 actor_id=None,
             )
 
+    def test_create_relation_rejects_non_participant_items_before_transaction(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with self.assertRaises(BraneValidationError):
+            service.create_relation(
+                relation_type="derived_from",
+                participants=("source", "derived"),  # type: ignore[arg-type]
+                actor_id=None,
+            )
+
+        self.assertEqual(events.appended, [])
+        self.assertEqual(transactions.calls, [])
+
     def test_create_relation_appends_event_and_preserves_contract_metadata(self) -> None:
         store = FakeBraneRegistry()
         events = FakeEventAppender()

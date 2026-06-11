@@ -5,6 +5,7 @@ import unittest
 from branespace.kernel.domain.branes import (
     Brane,
     BraneValidationError,
+    Relation,
     RelationParticipant,
     RelationTargetType,
 )
@@ -23,6 +24,18 @@ class DomainValidationTests(unittest.TestCase):
     def test_event_required_string_rejects_padded_values(self) -> None:
         with self.assertRaises(EventValidationError):
             require_event_value("event_type", " kernel.started ")
+
+    def test_event_sequence_rejects_bool(self) -> None:
+        with self.assertRaises(EventValidationError):
+            Event(
+                sequence=True,  # type: ignore[arg-type]
+                id="event-1",
+                event_type="kernel.started",
+                actor_id=None,
+                source="kernel.test",
+                payload={},
+                created_at="2026-06-11T00:00:00.000Z",
+            )
 
     def test_event_payload_must_be_json_object_with_string_keys(self) -> None:
         invalid_payloads = (
@@ -58,6 +71,16 @@ class DomainValidationTests(unittest.TestCase):
                 target_type=RelationTargetType.BRANE,
                 target_id="brane-1",
                 position=1,
+            )
+
+    def test_relation_rejects_non_participant_items(self) -> None:
+        with self.assertRaises(BraneValidationError):
+            Relation(
+                id="relation-1",
+                relation_type="derived_from",
+                participants=("source", "derived"),  # type: ignore[arg-type]
+                source_event_id="event-1",
+                created_at="2026-06-11T00:00:00.000Z",
             )
 
     def test_runtime_domain_normalizes_states_and_freezes_payloads(self) -> None:

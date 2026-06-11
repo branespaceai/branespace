@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.permissions import (
+    PermissionDecision,
     PermissionGrant,
     PermissionRequest,
     PermissionValidationError,
@@ -281,6 +282,24 @@ class PermissionBrokerTests(unittest.TestCase):
                 caller_plugin_id="core.chat",
                 capability_name="filesystem.write",
                 risk_class="critical ",  # type: ignore[arg-type]
+            )
+
+    def test_permission_decision_validates_request_and_allowed_type(self) -> None:
+        with self.assertRaises(PermissionValidationError):
+            PermissionDecision(
+                request="not a permission request",  # type: ignore[arg-type]
+                allowed=True,
+                reason="ok",
+            )
+
+        with self.assertRaises(PermissionValidationError):
+            PermissionDecision(
+                request=PermissionRequest(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.read",
+                ),
+                allowed="yes",  # type: ignore[arg-type]
+                reason="ok",
             )
 
 

@@ -48,6 +48,10 @@ class PermissionDecision:
     reason: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.request, PermissionRequest):
+            raise PermissionValidationError("request must be a PermissionRequest.")
+        if not isinstance(self.allowed, bool):
+            raise PermissionValidationError("allowed must be a bool.")
         require_non_empty("reason", self.reason)
 
 

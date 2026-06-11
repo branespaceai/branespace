@@ -27,7 +27,16 @@ class CapabilityAmbiguityError(CapabilityRegistryError):
 class CapabilityDescriptor:
     name: str
     provider_plugin_id: str
-    risk_class: RiskClass
+    risk_class: RiskClass | str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "name", require_non_empty("name", self.name))
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(self, "risk_class", validate_risk_class(self.risk_class))
 
 
 class CapabilityRegistry:
@@ -122,3 +131,22 @@ class CapabilityRegistry:
 
 def sorted_tuple(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(values))
+
+
+def require_non_empty(field_name: str, value: str) -> str:
+    if not isinstance(value, str):
+        raise CapabilityRegistrationError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise CapabilityRegistrationError(f"{field_name} must not be empty or padded.")
+    return value
+
+
+def validate_risk_class(value: RiskClass | str) -> RiskClass:
+    if isinstance(value, RiskClass):
+        return value
+    if isinstance(value, str):
+        try:
+            return RiskClass(value)
+        except ValueError as exc:
+            raise CapabilityRegistrationError("risk_class is not supported.") from exc
+    raise CapabilityRegistrationError("risk_class must be a string.")

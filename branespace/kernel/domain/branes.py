@@ -117,6 +117,9 @@ def validate_relation_participants(participants: Sequence[RelationParticipant]) 
         raise BraneValidationError("relation participants must be a sequence.")
     if len(participants) < 2:
         raise BraneValidationError("relation must have at least two participants.")
+    for participant in participants:
+        if not isinstance(participant, RelationParticipant):
+            raise BraneValidationError("relation participants must be RelationParticipant values.")
 
     positions = [participant.position for participant in participants]
     if positions != list(range(1, len(participants) + 1)):

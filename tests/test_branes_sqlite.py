@@ -172,6 +172,36 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(relation_count, 0)
             self.assertEqual(participant_count, 0)
 
+    def test_relation_store_rejects_non_participant_items_before_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                event = SQLiteEventStore(connection).append(
+                    event_type="kernel.relation.created",
+                    actor_id="system",
+                    source="kernel.relations",
+                    payload={},
+                )
+                relations = SQLiteRelationStore(connection)
+
+                with self.assertRaises(BraneValidationError):
+                    relations.create_relation(
+                        relation_id="relation-1",
+                        relation_type="derived_from",
+                        participants=("source", "derived"),  # type: ignore[arg-type]
+                        source_event_id=event.id,
+                    )
+
+                relation_count = connection.execute("SELECT COUNT(*) FROM relations").fetchone()[0]
+                participant_count = connection.execute(
+                    "SELECT COUNT(*) FROM relation_participants"
+                ).fetchone()[0]
+
+            self.assertEqual(relation_count, 0)
+            self.assertEqual(participant_count, 0)
+
     def test_brane_targets_cannot_be_deleted_while_referenced_by_relation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

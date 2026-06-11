@@ -26,7 +26,7 @@ class Event:
     created_at: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.sequence, int):
+        if isinstance(self.sequence, bool) or not isinstance(self.sequence, int):
             raise EventValidationError("sequence must be an integer.")
         if self.sequence < 1:
             raise EventValidationError("sequence must be positive.")

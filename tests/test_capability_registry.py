@@ -6,6 +6,7 @@ from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import (
     CapabilityAmbiguityError,
+    CapabilityDescriptor,
     CapabilityNotFoundError,
     CapabilityRegistrationError,
     CapabilityRegistry,
@@ -13,6 +14,37 @@ from branespace.kernel.services.capabilities.registry import (
 
 
 class CapabilityRegistryTests(unittest.TestCase):
+    def test_capability_descriptor_validates_contract_fields(self) -> None:
+        descriptor = CapabilityDescriptor(
+            name="filesystem.read",
+            provider_plugin_id="core.filesystem",
+            risk_class="low",  # type: ignore[arg-type]
+        )
+
+        self.assertIs(descriptor.risk_class, RiskClass.LOW)
+
+        invalid_descriptors = (
+            {
+                "name": " filesystem.read ",
+                "provider_plugin_id": "core.filesystem",
+                "risk_class": RiskClass.LOW,
+            },
+            {
+                "name": "filesystem.read",
+                "provider_plugin_id": "",
+                "risk_class": RiskClass.LOW,
+            },
+            {
+                "name": "filesystem.read",
+                "provider_plugin_id": "core.filesystem",
+                "risk_class": "low ",  # type: ignore[dict-item]
+            },
+        )
+
+        for kwargs in invalid_descriptors:
+            with self.subTest(kwargs=kwargs), self.assertRaises(CapabilityRegistrationError):
+                CapabilityDescriptor(**kwargs)  # type: ignore[arg-type]
+
     def test_registers_provided_and_required_capabilities_from_manifest(self) -> None:
         registry = CapabilityRegistry.from_manifests(
             [

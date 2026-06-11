@@ -7,7 +7,11 @@ from dataclasses import dataclass
 SHA256_HEX_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
-class ObjectIdValidationError(ValueError):
+class ObjectValidationError(ValueError):
+    """Raised when object domain data is malformed."""
+
+
+class ObjectIdValidationError(ObjectValidationError):
     """Raised when an object id is not a valid SHA-256 hex digest."""
 
 
@@ -45,5 +49,9 @@ class StoredObject:
     size_bytes: int
 
     def __post_init__(self) -> None:
+        if not isinstance(self.object_id, ObjectId):
+            raise ObjectValidationError("object_id must be an ObjectId.")
+        if isinstance(self.size_bytes, bool) or not isinstance(self.size_bytes, int):
+            raise ObjectValidationError("size_bytes must be an integer.")
         if self.size_bytes < 0:
-            raise ValueError("size_bytes must not be negative.")
+            raise ObjectValidationError("size_bytes must not be negative.")

@@ -6,7 +6,13 @@ import unittest
 from pathlib import Path
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.kernel.domain.objects import ObjectId, ObjectIdValidationError, ObjectNotFoundError
+from branespace.kernel.domain.objects import (
+    ObjectId,
+    ObjectIdValidationError,
+    ObjectNotFoundError,
+    ObjectValidationError,
+    StoredObject,
+)
 
 
 class ObjectIdTests(unittest.TestCase):
@@ -30,6 +36,21 @@ class ObjectIdTests(unittest.TestCase):
         for value in invalid_values:
             with self.subTest(value=value), self.assertRaises(ObjectIdValidationError):
                 ObjectId(value)
+
+    def test_stored_object_validates_object_id_and_size(self) -> None:
+        object_id = ObjectId.from_bytes(b"content")
+
+        with self.assertRaises(ObjectValidationError):
+            StoredObject(
+                object_id="not an object id",  # type: ignore[arg-type]
+                size_bytes=1,
+            )
+
+        with self.assertRaises(ObjectValidationError):
+            StoredObject(object_id=object_id, size_bytes=True)  # type: ignore[arg-type]
+
+        with self.assertRaises(ObjectValidationError):
+            StoredObject(object_id=object_id, size_bytes=-1)
 
 
 class LocalObjectStoreTests(unittest.TestCase):
