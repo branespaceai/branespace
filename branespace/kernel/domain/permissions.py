@@ -15,11 +15,14 @@ class RiskClass(StrEnum):
     PHYSICAL_EMERGENCY_STOP = "physical.emergency_stop"
 
 
+class PermissionValidationError(ValueError):
+    """Raised when permission contract data is invalid."""
+
+
 @dataclass(frozen=True)
 class PermissionRequest:
     caller_plugin_id: str
     capability_name: str
-    risk_class: RiskClass
 
     def __post_init__(self) -> None:
         require_non_empty("caller_plugin_id", self.caller_plugin_id)
@@ -35,6 +38,7 @@ class PermissionGrant:
     def __post_init__(self) -> None:
         require_non_empty("caller_plugin_id", self.caller_plugin_id)
         require_non_empty("capability_name", self.capability_name)
+        object.__setattr__(self, "risk_class", validate_risk_class(self.risk_class))
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,17 @@ class PermissionDecision:
 
 def require_non_empty(field_name: str, value: str) -> None:
     if not isinstance(value, str):
-        raise TypeError(f"{field_name} must be a string.")
+        raise PermissionValidationError(f"{field_name} must be a string.")
     if value != value.strip() or not value:
-        raise ValueError(f"{field_name} must not be empty or padded.")
+        raise PermissionValidationError(f"{field_name} must not be empty or padded.")
+
+
+def validate_risk_class(value: RiskClass | str) -> RiskClass:
+    if isinstance(value, RiskClass):
+        return value
+    if isinstance(value, str):
+        try:
+            return RiskClass(value)
+        except ValueError as exc:
+            raise PermissionValidationError("risk_class is not supported.") from exc
+    raise PermissionValidationError("risk_class must be a string.")

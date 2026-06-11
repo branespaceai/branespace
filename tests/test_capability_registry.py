@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 
+from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import (
     CapabilityAmbiguityError,
@@ -24,6 +25,10 @@ class CapabilityRegistryTests(unittest.TestCase):
         )
 
         self.assertEqual(registry.providers_for("conversation.create"), ("core.chat",))
+        descriptor = registry.descriptor_for("conversation.create")
+        self.assertEqual(descriptor.name, "conversation.create")
+        self.assertEqual(descriptor.provider_plugin_id, "core.chat")
+        self.assertEqual(descriptor.risk_class, RiskClass.LOW)
         self.assertEqual(registry.providers_for("model.infer"), ())
         self.assertEqual(registry.required_by("model.infer"), ("core.chat",))
         self.assertEqual(registry.required_by("memory.retrieve"), ("core.chat",))
@@ -61,6 +66,8 @@ class CapabilityRegistryTests(unittest.TestCase):
         )
         with self.assertRaises(CapabilityAmbiguityError):
             registry.provider_for("model.infer")
+        with self.assertRaises(CapabilityAmbiguityError):
+            registry.descriptor_for("model.infer")
 
     def test_single_provider_lookup_returns_the_only_provider(self) -> None:
         registry = CapabilityRegistry.from_manifests(
@@ -97,6 +104,7 @@ def plugin_manifest(
     *,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
+    risk_class: RiskClass = RiskClass.LOW,
     entrypoint: str = "missing.module:Plugin",
 ) -> PluginManifest:
     return PluginManifest.from_mapping(
@@ -107,7 +115,10 @@ def plugin_manifest(
             "type": "feature",
             "entrypoints": {"python": entrypoint},
             "capabilities": {
-                "provides": list(provides),
+                "provides": [
+                    {"name": capability_name, "risk_class": risk_class.value}
+                    for capability_name in provides
+                ],
                 "requires": list(requires),
             },
             "brane_types": [],

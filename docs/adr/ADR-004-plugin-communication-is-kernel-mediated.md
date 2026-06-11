@@ -58,6 +58,10 @@ function calls. Later capability descriptors must carry enough metadata for
 schema validation, effect classification, risk classification, idempotency, and
 policy evaluation.
 
+Capability risk is trusted contract metadata. Callers request a capability by
+name; the permission broker derives the effective risk from the registered
+capability descriptor, not from caller-supplied request data.
+
 Events emitted by plugins must eventually carry causal metadata sufficient for
 audit, replay, loop prevention, and idempotent reaction handling.
 

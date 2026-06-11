@@ -47,7 +47,7 @@ A plugin may append events, register or request capabilities, create branes thro
 
 A plugin must not import another plugin's runtime module directly, call another plugin's internal service directly, mutate another plugin's tables directly, bypass the capability registry, or depend on a concrete provider when a capability contract is sufficient.
 
-Plugin communication is contract-based, not implementation-based. Capabilities, events, brane types, relation types, projections, and streams must be named, versioned where needed, schema-described where appropriate, and policy-gated where risk requires it.
+Plugin communication is contract-based, not implementation-based. Capabilities, events, brane types, relation types, projections, and streams must be named, versioned where needed, schema-described where appropriate, and policy-gated where risk requires it. Capability risk must come from the registered capability contract, not from the caller requesting the capability.
 
 Prefer:
 

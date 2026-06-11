@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
+from branespace.kernel.domain.permissions import RiskClass
+
 MANIFEST_FIELDS = frozenset(
     {
         "id",
@@ -25,6 +27,7 @@ MANIFEST_FIELDS = frozenset(
     }
 )
 CAPABILITY_FIELDS = frozenset({"provides", "requires"})
+PROVIDED_CAPABILITY_FIELDS = frozenset({"name", "risk_class"})
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 
@@ -35,7 +38,7 @@ class PluginManifestValidationError(ValueError):
 
 @dataclass(frozen=True)
 class PluginCapabilities:
-    provides: tuple[str, ...]
+    provides: tuple[ProvidedCapability, ...]
     requires: tuple[str, ...]
 
     @classmethod
@@ -51,14 +54,42 @@ class PluginCapabilities:
             )
 
         return cls(
-            provides=validate_identifier_sequence(
-                field_name="capabilities.provides",
-                value=value.get("provides", ()),
-            ),
+            provides=validate_provided_capabilities(value.get("provides", ())),
             requires=validate_identifier_sequence(
                 field_name="capabilities.requires",
                 value=value.get("requires", ()),
             ),
+        )
+
+
+@dataclass(frozen=True)
+class ProvidedCapability:
+    name: str
+    risk_class: RiskClass
+
+    @classmethod
+    def from_value(cls, value: Any) -> ProvidedCapability:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("capabilities.provides items must be objects.")
+
+        keys = set(value.keys())
+        missing_fields = PROVIDED_CAPABILITY_FIELDS - keys
+        if missing_fields:
+            raise PluginManifestValidationError(
+                "capabilities.provides item is missing fields: "
+                f"{format_field_names(missing_fields)}."
+            )
+
+        unknown_fields = keys - PROVIDED_CAPABILITY_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                "capabilities.provides item contains unknown fields: "
+                f"{format_field_names(unknown_fields)}."
+            )
+
+        return cls(
+            name=validate_identifier("capabilities.provides.name", value["name"]),
+            risk_class=validate_capability_risk_class(value["risk_class"]),
         )
 
 
@@ -152,6 +183,29 @@ def validate_identifier_sequence(field_name: str, value: Any) -> tuple[str, ...]
             f"{field_name} must not contain duplicate identifiers: {format_field_names(duplicates)}."
         )
     return identifiers
+
+
+def validate_provided_capabilities(value: Any) -> tuple[ProvidedCapability, ...]:
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise PluginManifestValidationError("capabilities.provides must be a list.")
+    capabilities = tuple(ProvidedCapability.from_value(item) for item in value)
+    duplicates = duplicate_values([capability.name for capability in capabilities])
+    if duplicates:
+        raise PluginManifestValidationError(
+            "capabilities.provides must not contain duplicate identifiers: "
+            f"{format_field_names(duplicates)}."
+        )
+    return capabilities
+
+
+def validate_capability_risk_class(value: Any) -> RiskClass:
+    risk_class = validate_non_empty_string("capabilities.provides.risk_class", value)
+    try:
+        return RiskClass(risk_class)
+    except ValueError as exc:
+        raise PluginManifestValidationError(
+            "capabilities.provides.risk_class is not supported."
+        ) from exc
 
 
 def validate_migrations(value: Any) -> tuple[str, ...]:

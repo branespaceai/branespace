@@ -18,7 +18,8 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.version, "0.1.0")
         self.assertEqual(manifest.type, "feature")
         self.assertEqual(manifest.entrypoints, {"python": "core_chat.plugin:Plugin"})
-        self.assertEqual(manifest.capabilities.provides, ("conversation.create",))
+        self.assertEqual(manifest.capabilities.provides[0].name, "conversation.create")
+        self.assertEqual(manifest.capabilities.provides[0].risk_class.value, "low")
         self.assertEqual(manifest.capabilities.requires, ("model.infer", "memory.retrieve"))
         self.assertEqual(manifest.brane_types, ("core.conversation", "core.message"))
         self.assertEqual(manifest.relation_types, ("branches_from", "derived_from"))
@@ -78,7 +79,10 @@ class PluginManifestTests(unittest.TestCase):
             "type": "model provider",
             "brane_types": ["Core.Message"],
             "permissions": ["Shell.Exec"],
-            "capabilities": {"provides": ["conversation create"], "requires": []},
+            "capabilities": {
+                "provides": [{"name": "conversation create", "risk_class": "low"}],
+                "requires": [],
+            },
         }
 
         for field_name, value in invalid_values.items():
@@ -93,7 +97,12 @@ class PluginManifestTests(unittest.TestCase):
 
     def test_manifest_rejects_duplicate_contract_identifiers(self) -> None:
         duplicate_fields = {
-            "capabilities": {"provides": ["conversation.create", "conversation.create"]},
+            "capabilities": {
+                "provides": [
+                    {"name": "conversation.create", "risk_class": "low"},
+                    {"name": "conversation.create", "risk_class": "medium"},
+                ]
+            },
             "brane_types": ["core.message", "core.message"],
             "relation_types": ["derived_from", "derived_from"],
             "event_types": ["conversation.message.created", "conversation.message.created"],
@@ -117,6 +126,26 @@ class PluginManifestTests(unittest.TestCase):
                 self.assertRaises(PluginManifestValidationError),
             ):
                 PluginManifest.from_mapping(data)
+
+    def test_manifest_rejects_provided_capabilities_without_risk_class(self) -> None:
+        data = valid_manifest_data()
+        data["capabilities"] = {
+            "provides": [{"name": "conversation.create"}],
+            "requires": [],
+        }
+
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(data)
+
+    def test_manifest_rejects_unknown_capability_risk_class(self) -> None:
+        data = valid_manifest_data()
+        data["capabilities"] = {
+            "provides": [{"name": "conversation.create", "risk_class": "financial"}],
+            "requires": [],
+        }
+
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(data)
 
     def test_manifest_rejects_unsafe_migration_paths(self) -> None:
         for migration_path in (
@@ -161,7 +190,7 @@ def valid_manifest_data() -> dict[str, object]:
         "type": "feature",
         "entrypoints": {"python": "core_chat.plugin:Plugin"},
         "capabilities": {
-            "provides": ["conversation.create"],
+            "provides": [{"name": "conversation.create", "risk_class": "low"}],
             "requires": ["model.infer", "memory.retrieve"],
         },
         "brane_types": ["core.conversation", "core.message"],
