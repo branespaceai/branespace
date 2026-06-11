@@ -85,6 +85,41 @@ class EventBusTests(unittest.TestCase):
         self.assertIs(received[0], persisted_event)
         self.assertEqual(persisted_event.payload, {"job_id": "job-1"})
 
+    def test_subscribers_cannot_mutate_published_event_payload(self) -> None:
+        bus = InMemoryEventBus()
+        observed_payloads: list[Mapping[str, Any]] = []
+
+        def mutating_handler(received_event: Event) -> None:
+            with self.assertRaises(TypeError):
+                received_event.payload["mutated_by"] = "first"
+            with self.assertRaises(TypeError):
+                received_event.payload["nested"]["value"] = "changed"
+            with self.assertRaises(AttributeError):
+                received_event.payload["items"].append({"value": 3})
+
+        bus.subscribe("kernel.job.created", mutating_handler)
+        bus.subscribe(
+            "kernel.job.created",
+            lambda received_event: observed_payloads.append(received_event.payload),
+        )
+        persisted_event = event(
+            event_type="kernel.job.created",
+            payload={
+                "job_id": "job-1",
+                "nested": {"value": "original"},
+                "items": [{"value": 1}, {"value": 2}],
+            },
+        )
+
+        bus.publish(persisted_event)
+
+        self.assertEqual(observed_payloads[0]["job_id"], "job-1")
+        self.assertEqual(observed_payloads[0]["nested"], {"value": "original"})
+        self.assertEqual(
+            tuple(item["value"] for item in observed_payloads[0]["items"]),
+            (1, 2),
+        )
+
 
 class PublishingEventAppenderTests(unittest.TestCase):
     def test_requires_post_commit_dispatch_scope(self) -> None:

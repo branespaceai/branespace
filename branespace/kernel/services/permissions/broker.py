@@ -34,6 +34,15 @@ class PermissionBroker:
         except CapabilityAmbiguityError:
             return deny(request, "capability has multiple registered providers.")
 
+        if not self._capabilities.has_plugin(request.caller_plugin_id):
+            return deny(request, "caller plugin is not registered.")
+
+        if not self._capabilities.plugin_requires(
+            request.caller_plugin_id,
+            request.capability_name,
+        ):
+            return deny(request, "caller plugin did not declare required capability.")
+
         if matching_grant(request, descriptor) in self._grants:
             return allow(request, "explicit grant matched.")
 

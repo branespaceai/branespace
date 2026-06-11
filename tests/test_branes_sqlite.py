@@ -208,6 +208,56 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                 with self.assertRaises(sqlite3.IntegrityError):
                     connection.execute("DELETE FROM branes WHERE id = ?", (source.id,))
 
+    def test_brane_ids_cannot_be_changed_while_referenced_by_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = BraneRegistryService(
+                    branes=SQLiteBraneStore(connection),
+                    relations=SQLiteRelationStore(connection),
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                source = service.create_brane(brane_type="core.message", actor_id=None)
+                derived = service.create_brane(brane_type="core.artifact", actor_id=None)
+                service.create_relation(
+                    relation_type="derived_from",
+                    participants=(
+                        RelationParticipant(
+                            role="source",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=source.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="derived",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=derived.id,
+                            position=2,
+                        ),
+                    ),
+                    actor_id=None,
+                )
+
+                with self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute(
+                        "UPDATE branes SET id = ? WHERE id = ?",
+                        ("renamed-brane", source.id),
+                    )
+
+                participant_target_id = connection.execute(
+                    """
+                    SELECT target_id
+                    FROM relation_participants
+                    WHERE target_type = 'brane' AND target_id = ?
+                    """,
+                    (source.id,),
+                ).fetchone()[0]
+
+            self.assertEqual(participant_target_id, source.id)
+
 
 if __name__ == "__main__":
     unittest.main()

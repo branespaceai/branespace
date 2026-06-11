@@ -107,11 +107,17 @@ class CapabilityRegistry:
     def required_by(self, capability_name: str) -> tuple[str, ...]:
         return sorted_tuple(self._requirements_by_capability.get(capability_name, ()))
 
+    def has_plugin(self, plugin_id: str) -> bool:
+        return plugin_id in self._plugin_ids
+
     def provided_by_plugin(self, plugin_id: str) -> tuple[str, ...]:
         return sorted_tuple(self._provided_by_plugin.get(plugin_id, ()))
 
     def required_by_plugin(self, plugin_id: str) -> tuple[str, ...]:
         return sorted_tuple(self._required_by_plugin.get(plugin_id, ()))
+
+    def plugin_requires(self, plugin_id: str, capability_name: str) -> bool:
+        return capability_name in self._required_by_plugin.get(plugin_id, ())
 
 
 def sorted_tuple(values: Iterable[str]) -> tuple[str, ...]:

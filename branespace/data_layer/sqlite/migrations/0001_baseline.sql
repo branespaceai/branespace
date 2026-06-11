@@ -151,3 +151,15 @@ WHEN EXISTS (
 BEGIN
     SELECT RAISE(ABORT, 'brane is referenced by relation participant');
 END;
+
+CREATE TRIGGER branes_relation_participants_update_guard
+BEFORE UPDATE OF id ON branes
+WHEN EXISTS (
+    SELECT 1
+    FROM relation_participants
+    WHERE target_type = 'brane'
+        AND target_id = OLD.id
+)
+BEGIN
+    SELECT RAISE(ABORT, 'brane is referenced by relation participant');
+END;

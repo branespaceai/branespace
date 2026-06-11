@@ -37,6 +37,11 @@ class CapabilityRegistryTests(unittest.TestCase):
             registry.required_by_plugin("core.chat"),
             ("memory.retrieve", "model.infer"),
         )
+        self.assertTrue(registry.has_plugin("core.chat"))
+        self.assertFalse(registry.has_plugin("missing.plugin"))
+        self.assertTrue(registry.plugin_requires("core.chat", "model.infer"))
+        self.assertFalse(registry.plugin_requires("core.chat", "filesystem.read"))
+        self.assertFalse(registry.plugin_requires("missing.plugin", "model.infer"))
 
     def test_missing_provider_lookup_fails_cleanly(self) -> None:
         registry = CapabilityRegistry.from_manifests(
