@@ -78,7 +78,7 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"],
+                ["0001"],
             )
 
     def test_relation_schema_supports_weighted_versioned_generic_targets(self) -> None:
@@ -115,128 +115,26 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 8)
-            self.assertEqual(
-                [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004", "0005", "0006", "0007", "0008"],
+            self.assertEqual(len(migrations), 1)
+            self.assertEqual([migration.version for migration in migrations], ["0001"])
+
+    def test_old_pre_squash_migration_history_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "test.sqlite3"
+            retired_migration = Migration(
+                version="0002",
+                name="events",
+                sql="SELECT 1;",
             )
 
-    def test_core_schema_invariant_migration_preserves_existing_valid_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                run_migrations(connection, load_migrations()[:-1])
-                event_id = seed_event(connection)
-                seed_runtime_rows(connection)
-                connection.execute(
-                    """
-                    INSERT INTO branes (id, brane_type, source_event_id)
-                    VALUES (?, ?, ?), (?, ?, ?)
-                    """,
-                    (
-                        "brane-1",
-                        "core.message",
-                        event_id,
-                        "brane-2",
-                        "core.artifact",
-                        event_id,
-                    ),
-                )
-                connection.execute(
-                    """
-                    INSERT INTO relations (
-                        id,
-                        relation_type,
-                        source_event_id,
-                        weight,
-                        schema_version
-                    )
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    ("relation-1", "derived_from", event_id, 0.5, 2),
-                )
-                connection.executemany(
-                    """
-                    INSERT INTO relation_participants (
-                        relation_id,
-                        position,
-                        role,
-                        target_type,
-                        target_id
-                    )
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        ("relation-1", 1, "source", "brane", "brane-1"),
-                        ("relation-1", 2, "derived", "brane", "brane-2"),
-                    ),
-                )
-
-                applied_count = run_migrations(connection, load_migrations())
-                migrations = applied_migrations(connection)
-                persisted_counts = {
-                    table_name: connection.execute(f"SELECT COUNT(*) FROM {table_name}").fetchone()[
-                        0
-                    ]
-                    for table_name in (
-                        "jobs",
-                        "runs",
-                        "moves",
-                        "branes",
-                        "relations",
-                        "relation_participants",
-                    )
-                }
-                relation = connection.execute(
-                    """
-                    SELECT weight, schema_version
-                    FROM relations
-                    WHERE id = ?
-                    """,
-                    ("relation-1",),
-                ).fetchone()
-
-            self.assertEqual(applied_count, 1)
-            self.assertEqual(migrations[-1].version, "0008")
-            self.assertEqual(
-                persisted_counts,
-                {
-                    "jobs": 1,
-                    "runs": 1,
-                    "moves": 1,
-                    "branes": 2,
-                    "relations": 1,
-                    "relation_participants": 2,
-                },
-            )
-            self.assertEqual(relation["weight"], 0.5)
-            self.assertEqual(relation["schema_version"], 2)
-
-    def test_core_schema_invariant_migration_rejects_existing_invalid_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                run_migrations(connection, load_migrations()[:-1])
-                event_id = seed_event(connection)
-                connection.execute(
-                    """
-                    INSERT INTO branes (id, brane_type, source_event_id)
-                    VALUES (?, ?, ?)
-                    """,
-                    ("invalid-brane", "   ", event_id),
-                )
-
-                with self.assertRaises(MigrationError):
+            with closing(connect_database(db_path)) as connection:
+                run_migrations(connection, [retired_migration])
+                with self.assertRaisesRegex(MigrationError, "unexpected migration 0002"):
                     run_migrations(connection, load_migrations())
 
                 migrations = applied_migrations(connection)
-                brane_count = connection.execute("SELECT COUNT(*) FROM branes").fetchone()[0]
 
-            self.assertEqual(migrations[-1].version, "0007")
-            self.assertNotIn("0008", [migration.version for migration in migrations])
-            self.assertEqual(brane_count, 1)
+            self.assertEqual([migration.version for migration in migrations], ["0002"])
 
     def test_brane_relation_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -629,30 +527,6 @@ def seed_event(connection) -> str:
         ("event-1", "kernel.test", "test", "{}"),
     )
     return "event-1"
-
-
-def seed_runtime_rows(connection) -> None:
-    connection.execute(
-        """
-        INSERT INTO jobs (id, job_type, state, payload_json)
-        VALUES (?, ?, ?, ?)
-        """,
-        ("job-1", "user.request", "queued", "{}"),
-    )
-    connection.execute(
-        """
-        INSERT INTO runs (id, job_id, state)
-        VALUES (?, ?, ?)
-        """,
-        ("run-1", "job-1", "queued"),
-    )
-    connection.execute(
-        """
-        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        ("move-1", "run-1", 1, "capability.request", "pending", "{}"),
-    )
 
 
 if __name__ == "__main__":

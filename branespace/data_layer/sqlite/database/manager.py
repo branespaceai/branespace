@@ -177,6 +177,14 @@ def run_migrations(connection: sqlite3.Connection, migrations: Iterable[Migratio
     applied_by_version = {
         migration.version: migration for migration in applied_migrations(connection)
     }
+    ordered_by_version = {migration.version: migration for migration in ordered_migrations}
+
+    for applied in applied_by_version.values():
+        if applied.version not in ordered_by_version:
+            raise MigrationError(
+                f"unexpected migration {applied.version}. "
+                "Refusing to continue with unknown migration history."
+            )
 
     for migration in ordered_migrations:
         applied = applied_by_version.get(migration.version)
