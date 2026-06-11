@@ -23,14 +23,14 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
             with closing(connect_database(database_path(app_home))) as connection:
-                run_migrations(connection, load_migrations()[:6])
+                run_migrations(connection, load_migrations()[:-1])
 
             status = local_kernel_status(app_home)
             migrations = check_named(status.checks, "migrations")
 
         self.assertFalse(status.healthy)
         self.assertEqual(migrations.state, StatusState.FAIL)
-        self.assertIn("expected 0007", migrations.detail)
+        self.assertIn("expected 0008", migrations.detail)
 
     def test_kernel_migration_checksum_drift_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -40,7 +40,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
                     "UPDATE kernel_migrations SET checksum = ? WHERE version = ?",
-                    ("bad-checksum", "0007"),
+                    ("bad-checksum", "0008"),
                 )
 
             status = local_kernel_status(app_home)
