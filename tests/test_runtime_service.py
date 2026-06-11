@@ -57,10 +57,47 @@ class RuntimeServiceTests(unittest.TestCase):
         self.assertEqual(events.appended, [])
         self.assertEqual(transactions.calls, ["begin", "rollback"])
 
+    def test_transition_job_normalizes_string_state_before_store_update(self) -> None:
+        store = FakeRuntimeStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = RuntimeService(runtime=store, events=events, transactions=transactions)
+        job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+
+        updated_job = service.transition_job(
+            job_id=job.id,
+            state="running",  # type: ignore[arg-type]
+            actor_id="system",
+        )
+
+        self.assertIs(updated_job.state, JobState.RUNNING)
+        self.assertIs(store.last_update_state, JobState.RUNNING)
+        self.assertEqual(events.appended[-1]["payload"]["to_state"], "running")
+
+    def test_transition_job_rejects_invalid_string_state_before_transaction(self) -> None:
+        store = FakeRuntimeStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = RuntimeService(runtime=store, events=events, transactions=transactions)
+        service.create_job(job_type="user.request", payload={}, actor_id=None)
+        transactions.calls.clear()
+        events.appended.clear()
+
+        with self.assertRaises(RuntimeValidationError):
+            service.transition_job(
+                job_id="job-1",
+                state="started",  # type: ignore[arg-type]
+                actor_id="system",
+            )
+
+        self.assertEqual(transactions.calls, [])
+        self.assertEqual(events.appended, [])
+
 
 class FakeRuntimeStore:
     def __init__(self) -> None:
         self.jobs: dict[str, Job] = {}
+        self.last_update_state: JobState | None = None
 
     def create_job(self, *, job_type: str, payload: Mapping[str, Any]) -> Job:
         job = Job(
@@ -78,6 +115,7 @@ class FakeRuntimeStore:
         return self.jobs.get(job_id)
 
     def update_job_state(self, *, job_id: str, state: JobState) -> Job:
+        self.last_update_state = state
         job = self.jobs[job_id]
         updated = Job(
             id=job.id,

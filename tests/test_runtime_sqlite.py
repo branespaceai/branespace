@@ -77,6 +77,48 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
                 ],
             )
 
+    def test_transition_states_accept_domain_string_values_on_sqlite_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                service = RuntimeService(
+                    runtime=store,
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+
+                job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+                run = service.create_run(job_id=job.id, actor_id=None)
+                move = service.create_move(
+                    run_id=run.id,
+                    move_type="capability.request",
+                    payload={},
+                    actor_id=None,
+                )
+
+                running_job = service.transition_job(
+                    job_id=job.id,
+                    state="running",  # type: ignore[arg-type]
+                    actor_id=None,
+                )
+                running_run = service.transition_run(
+                    run_id=run.id,
+                    state="running",  # type: ignore[arg-type]
+                    actor_id=None,
+                )
+                running_move = service.transition_move(
+                    move_id=move.id,
+                    state="running",  # type: ignore[arg-type]
+                    actor_id=None,
+                )
+
+            self.assertIs(running_job.state, JobState.RUNNING)
+            self.assertIs(running_run.state, RunState.RUNNING)
+            self.assertIs(running_move.state, MoveState.RUNNING)
+
     def test_moves_are_listed_in_sequence_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

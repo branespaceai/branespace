@@ -2,11 +2,36 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.domain.status import (
+    KernelStatus,
+    StatusCheck,
+    StatusState,
+    StatusValidationError,
+)
 from branespace.kernel.services.status.service import StatusService
 
 
 class StatusServiceTests(unittest.TestCase):
+    def test_status_check_normalizes_string_state(self) -> None:
+        check = StatusCheck(name="database", state="pass", detail="reachable")
+
+        status = KernelStatus(checks=(check,))
+
+        self.assertIs(check.state, StatusState.PASS)
+        self.assertTrue(status.healthy)
+
+    def test_status_check_rejects_invalid_state(self) -> None:
+        with self.assertRaises(StatusValidationError):
+            StatusCheck(
+                name="database",
+                state="passing",  # type: ignore[arg-type]
+                detail="reachable",
+            )
+
+    def test_kernel_status_rejects_non_status_checks(self) -> None:
+        with self.assertRaises(StatusValidationError):
+            KernelStatus(checks=("database",))  # type: ignore[arg-type]
+
     def test_status_is_healthy_when_all_checks_pass(self) -> None:
         service = StatusService(
             probes=[

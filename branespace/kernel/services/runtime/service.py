@@ -19,9 +19,12 @@ from branespace.kernel.domain.runtime import (
     RunState,
     RuntimeValidationError,
     require_non_empty,
+    validate_job_state,
     validate_job_transition,
+    validate_move_state_value,
     validate_move_transition,
     validate_payload,
+    validate_run_state_value,
     validate_run_transition,
 )
 from branespace.kernel.ports.events import EventAppender
@@ -70,15 +73,19 @@ class RuntimeService:
         self,
         *,
         job_id: str,
-        state: JobState,
+        state: JobState | str,
         actor_id: str | None,
     ) -> Job:
         normalized_job_id = require_non_empty("job_id", job_id)
+        normalized_state = validate_job_state(state)
 
         with self._transactions.transaction():
             job = self._required_job(normalized_job_id)
-            validate_job_transition(job.state, state)
-            updated_job = self._runtime.update_job_state(job_id=normalized_job_id, state=state)
+            validate_job_transition(job.state, normalized_state)
+            updated_job = self._runtime.update_job_state(
+                job_id=normalized_job_id,
+                state=normalized_state,
+            )
             self._events.append(
                 event_type=JOB_STATE_CHANGED_EVENT_TYPE,
                 actor_id=actor_id,
@@ -113,15 +120,19 @@ class RuntimeService:
         self,
         *,
         run_id: str,
-        state: RunState,
+        state: RunState | str,
         actor_id: str | None,
     ) -> Run:
         normalized_run_id = require_non_empty("run_id", run_id)
+        normalized_state = validate_run_state_value(state)
 
         with self._transactions.transaction():
             run = self._required_run(normalized_run_id)
-            validate_run_transition(run.state, state)
-            updated_run = self._runtime.update_run_state(run_id=normalized_run_id, state=state)
+            validate_run_transition(run.state, normalized_state)
+            updated_run = self._runtime.update_run_state(
+                run_id=normalized_run_id,
+                state=normalized_state,
+            )
             self._events.append(
                 event_type=RUN_STATE_CHANGED_EVENT_TYPE,
                 actor_id=actor_id,
@@ -173,17 +184,18 @@ class RuntimeService:
         self,
         *,
         move_id: str,
-        state: MoveState,
+        state: MoveState | str,
         actor_id: str | None,
     ) -> Move:
         normalized_move_id = require_non_empty("move_id", move_id)
+        normalized_state = validate_move_state_value(state)
 
         with self._transactions.transaction():
             move = self._required_move(normalized_move_id)
-            validate_move_transition(move.state, state)
+            validate_move_transition(move.state, normalized_state)
             updated_move = self._runtime.update_move_state(
                 move_id=normalized_move_id,
-                state=state,
+                state=normalized_state,
             )
             self._events.append(
                 event_type=MOVE_STATE_CHANGED_EVENT_TYPE,
