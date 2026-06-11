@@ -8,7 +8,7 @@ from branespace.kernel.domain.settings import (
     Setting,
     SettingsValidationError,
     require_non_empty,
-    validate_secret_boundary,
+    validate_setting_value,
 )
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.settings import SettingsStore
@@ -39,7 +39,7 @@ class SettingsService:
         normalized_scope_type = require_non_empty("scope_type", scope_type)
         normalized_scope_id = require_non_empty("scope_id", scope_id)
         normalized_key = require_non_empty("key", key)
-        validate_secret_boundary(normalized_key, value)
+        validate_setting_value(normalized_key, value)
 
         with self._transactions.transaction():
             self._settings.set_value(

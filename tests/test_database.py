@@ -176,12 +176,28 @@ class DatabaseInitializationTests(unittest.TestCase):
                         ("   ", "core.message", event_id),
                     ),
                     (
+                        "brane id must not be padded",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        (" brane-padded-id ", "core.message", event_id),
+                    ),
+                    (
                         "brane type must not be blank",
                         """
                         INSERT INTO branes (id, brane_type, source_event_id)
                         VALUES (?, ?, ?)
                         """,
                         ("brane-blank-type", "   ", event_id),
+                    ),
+                    (
+                        "brane type must not be padded",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("brane-padded-type", " core.message ", event_id),
                     ),
                     (
                         "relation id must not be null",
@@ -200,12 +216,28 @@ class DatabaseInitializationTests(unittest.TestCase):
                         ("   ", "derived_from", event_id),
                     ),
                     (
+                        "relation id must not be padded",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        (" relation-padded-id ", "derived_from", event_id),
+                    ),
+                    (
                         "relation type must not be blank",
                         """
                         INSERT INTO relations (id, relation_type, source_event_id)
                         VALUES (?, ?, ?)
                         """,
                         ("relation-blank-type", "   ", event_id),
+                    ),
+                    (
+                        "relation type must not be padded",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("relation-padded-type", " derived_from ", event_id),
                     ),
                     (
                         "participant role must not be blank",
@@ -222,6 +254,20 @@ class DatabaseInitializationTests(unittest.TestCase):
                         ("relation-1", 1, "   ", "brane", "brane-1"),
                     ),
                     (
+                        "participant role must not be padded",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, " source ", "brane", "brane-1"),
+                    ),
+                    (
                         "participant target type must be supported",
                         """
                         INSERT INTO relation_participants (
@@ -234,6 +280,20 @@ class DatabaseInitializationTests(unittest.TestCase):
                         VALUES (?, ?, ?, ?, ?)
                         """,
                         ("relation-1", 1, "source", "unsupported", "target-1"),
+                    ),
+                    (
+                        "participant target id must not be padded",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, "source", "event", " event-1 "),
                     ),
                     (
                         "participant target id must not be blank",
@@ -294,6 +354,22 @@ class DatabaseInitializationTests(unittest.TestCase):
                         ("   ", "user.request", "queued", "{}"),
                     ),
                     (
+                        "job id must not be padded",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (" job-padded-id ", "user.request", "queued", "{}"),
+                    ),
+                    (
+                        "job type must not be padded",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("job-padded-type", " user.request ", "queued", "{}"),
+                    ),
+                    (
                         "run id must not be null",
                         """
                         INSERT INTO runs (id, job_id, state)
@@ -310,6 +386,14 @@ class DatabaseInitializationTests(unittest.TestCase):
                         ("   ", "job-1", "queued"),
                     ),
                     (
+                        "run id must not be padded",
+                        """
+                        INSERT INTO runs (id, job_id, state)
+                        VALUES (?, ?, ?)
+                        """,
+                        (" run-padded-id ", "job-1", "queued"),
+                    ),
+                    (
                         "move id must not be null",
                         """
                         INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
@@ -318,12 +402,115 @@ class DatabaseInitializationTests(unittest.TestCase):
                         (None, "run-1", 1, "capability.request", "pending", "{}"),
                     ),
                     (
+                        "move id must not be padded",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (" move-padded-id ", "run-1", 1, "capability.request", "pending", "{}"),
+                    ),
+                    (
+                        "move type must not be padded",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("move-padded-type", "run-1", 1, " capability.request ", "pending", "{}"),
+                    ),
+                    (
                         "move id must not be blank",
                         """
                         INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
                         VALUES (?, ?, ?, ?, ?, ?)
                         """,
                         ("   ", "run-1", 1, "capability.request", "pending", "{}"),
+                    ),
+                )
+
+                for label, sql, parameters in invalid_writes:
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(sql, parameters)
+
+    def test_json_columns_reject_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                invalid_writes = (
+                    (
+                        "event payload must be valid JSON object",
+                        """
+                        INSERT INTO events (id, event_type, source, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("event-bad-json", "kernel.test", "test", "not-json"),
+                    ),
+                    (
+                        "event payload must not be JSON array",
+                        """
+                        INSERT INTO events (id, event_type, source, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("event-array", "kernel.test", "test", "[]"),
+                    ),
+                    (
+                        "setting value must be valid JSON",
+                        """
+                        INSERT INTO settings (scope_type, scope_id, key, value_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("global", "default", "bad-json", "not-json"),
+                    ),
+                    (
+                        "job payload must be valid JSON object",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("job-bad-json", "user.request", "queued", "not-json"),
+                    ),
+                    (
+                        "job payload must not be JSON scalar",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("job-scalar", "user.request", "queued", "1"),
+                    ),
+                )
+
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    ("job-1", "user.request", "queued", "{}"),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO runs (id, job_id, state)
+                    VALUES (?, ?, ?)
+                    """,
+                    ("run-1", "job-1", "queued"),
+                )
+
+                invalid_writes += (
+                    (
+                        "move payload must be valid JSON object",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("move-bad-json", "run-1", 1, "capability.request", "pending", "not-json"),
+                    ),
+                    (
+                        "move payload must not be JSON array",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("move-array", "run-1", 1, "capability.request", "pending", "[]"),
                     ),
                 )
 

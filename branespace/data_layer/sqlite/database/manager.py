@@ -414,10 +414,14 @@ def ensure_migration_table(connection: sqlite3.Connection) -> None:
     connection.execute(
         f"""
         CREATE TABLE IF NOT EXISTS {MIGRATION_TABLE} (
-            version TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            checksum TEXT NOT NULL,
-            applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+            version TEXT PRIMARY KEY CHECK (length(trim(version)) > 0 AND version = trim(version)),
+            name TEXT NOT NULL CHECK (length(trim(name)) > 0 AND name = trim(name)),
+            checksum TEXT NOT NULL CHECK (length(trim(checksum)) > 0 AND checksum = trim(checksum)),
+            applied_at TEXT NOT NULL CHECK (
+                length(trim(applied_at)) > 0
+                AND applied_at = trim(applied_at)
+            )
+                DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
         )
         """
     )

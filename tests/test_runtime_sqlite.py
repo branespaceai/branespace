@@ -14,7 +14,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.runtime import JobState, MoveState, RunState
+from branespace.kernel.domain.runtime import JobState, MoveState, RunState, RuntimeValidationError
 from branespace.kernel.services.runtime.service import RuntimeService
 
 
@@ -105,6 +105,21 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
 
             self.assertEqual([move.id for move in moves], [first.id, second.id])
             self.assertEqual([move.sequence for move in moves], [1, 2])
+
+    def test_runtime_payloads_reject_non_string_mapping_keys(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+
+                with self.assertRaises(RuntimeValidationError):
+                    store.create_job(job_type="user.request", payload={1: "integer key"})
+
+                row_count = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+
+            self.assertEqual(row_count, 0)
 
 
 if __name__ == "__main__":

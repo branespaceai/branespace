@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
-from types import MappingProxyType
 from typing import Any
+
+from branespace.kernel.domain.json_values import (
+    JsonValueValidationError,
+    freeze_json_like,
+    validate_json_object,
+)
 
 
 class EventValidationError(ValueError):
@@ -37,10 +42,9 @@ class Event:
 def require_non_empty(field_name: str, value: str) -> str:
     if not isinstance(value, str):
         raise EventValidationError(f"{field_name} must be a string.")
-    normalized = value.strip()
-    if not normalized:
-        raise EventValidationError(f"{field_name} must not be empty.")
-    return normalized
+    if value != value.strip() or not value:
+        raise EventValidationError(f"{field_name} must not be empty or padded.")
+    return value
 
 
 def validate_optional_actor_id(value: str | None) -> str | None:
@@ -54,43 +58,17 @@ def validate_optional_actor_id(value: str | None) -> str | None:
 
 
 def validate_payload(payload: Mapping[str, Any]) -> None:
-    if not isinstance(payload, Mapping):
-        raise EventValidationError("payload must be a JSON object.")
+    try:
+        validate_json_object(payload)
+    except JsonValueValidationError as exc:
+        raise EventValidationError("payload must be a JSON object.") from exc
 
 
 def validate_decoded_payload(payload: Any) -> dict[str, Any]:
+    try:
+        validate_json_object(payload)
+    except JsonValueValidationError as exc:
+        raise EventValidationError("payload must decode to a JSON object.") from exc
     if not isinstance(payload, dict):
         raise EventValidationError("payload must decode to a JSON object.")
     return payload
-
-
-def freeze_json_like(value: Any) -> Any:
-    if isinstance(value, Mapping):
-        return MappingProxyType(
-            {key: freeze_json_like(nested_value) for key, nested_value in value.items()}
-        )
-    if isinstance(value, list | tuple):
-        return FrozenJsonArray(freeze_json_like(item) for item in value)
-    return value
-
-
-class FrozenJsonArray(Sequence[Any]):
-    def __init__(self, values: Iterator[Any]) -> None:
-        self._values = tuple(values)
-
-    def __getitem__(self, index: int | slice) -> Any:
-        return self._values[index]
-
-    def __len__(self) -> int:
-        return len(self._values)
-
-    def __iter__(self) -> Iterator[Any]:
-        return iter(self._values)
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, Sequence) and not isinstance(other, str | bytes | bytearray):
-            return tuple(self) == tuple(other)
-        return NotImplemented
-
-    def __repr__(self) -> str:
-        return repr(list(self._values))

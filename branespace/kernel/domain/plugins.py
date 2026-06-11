@@ -4,8 +4,14 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Any
 
+from branespace.kernel.domain.json_values import (
+    JsonValueValidationError,
+    freeze_json_like,
+    validate_json_object,
+)
 from branespace.kernel.domain.permissions import RiskClass
 
 MANIFEST_FIELDS = frozenset(
@@ -99,7 +105,7 @@ class PluginManifest:
     name: str
     version: str
     type: str
-    entrypoints: dict[str, str]
+    entrypoints: Mapping[str, str]
     capabilities: PluginCapabilities
     brane_types: tuple[str, ...]
     relation_types: tuple[str, ...]
@@ -157,7 +163,7 @@ def validate_manifest_fields(value: Mapping[str, Any]) -> None:
         )
 
 
-def validate_entrypoints(value: Any) -> dict[str, str]:
+def validate_entrypoints(value: Any) -> Mapping[str, str]:
     if not isinstance(value, Mapping):
         raise PluginManifestValidationError("entrypoints must be an object.")
     if not value:
@@ -170,7 +176,7 @@ def validate_entrypoints(value: Any) -> dict[str, str]:
             f"entrypoints.{entrypoint_name}",
             target,
         )
-    return entrypoints
+    return MappingProxyType(entrypoints)
 
 
 def validate_identifier_sequence(field_name: str, value: Any) -> tuple[str, ...]:
@@ -225,9 +231,11 @@ def validate_migration_path(value: Any) -> str:
 
 
 def validate_settings_schema(value: Any) -> Mapping[str, Any]:
-    if not isinstance(value, Mapping):
-        raise PluginManifestValidationError("settings_schema must be an object.")
-    return dict(value)
+    try:
+        validate_json_object(value)
+    except JsonValueValidationError as exc:
+        raise PluginManifestValidationError("settings_schema must be a JSON object.") from exc
+    return freeze_json_like(value)
 
 
 def validate_version(value: Any) -> str:

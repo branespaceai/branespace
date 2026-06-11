@@ -120,6 +120,28 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
 
             self.assertEqual(raw_value, json.dumps({"a": 1, "b": 2}, separators=(",", ":")))
 
+    def test_non_string_mapping_keys_are_rejected_without_writing_row_or_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                for value in ({1: "integer key"}, {"nested": {1: "integer key"}}):
+                    with self.subTest(value=value), self.assertRaises(SettingsValidationError):
+                        repository.set(
+                            scope_type="global",
+                            scope_id="default",
+                            key="bad-json",
+                            value=value,
+                            actor_id="system",
+                        )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
     def test_raw_secret_setting_is_rejected_without_writing_row_or_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)
@@ -317,6 +339,15 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
                     kwargs[field_name] = ""
                     with self.assertRaises(SettingsValidationError):
                         repository.set(**kwargs)
+
+                with self.assertRaises(SettingsValidationError):
+                    repository.set(
+                        scope_type=" global ",
+                        scope_id="default",
+                        key="theme",
+                        value={"mode": "dark"},
+                        actor_id="system",
+                    )
 
                 row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
 

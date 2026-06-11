@@ -30,6 +30,14 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.migrations, ("migrations/0001_core_chat.sql",))
         self.assertEqual(manifest.settings_schema, {"type": "object"})
 
+    def test_manifest_mapping_fields_are_immutable(self) -> None:
+        manifest = PluginManifest.from_mapping(valid_manifest_data())
+
+        with self.assertRaises(TypeError):
+            manifest.entrypoints["python"] = "changed.module:Plugin"
+        with self.assertRaises(TypeError):
+            manifest.settings_schema["type"] = "array"
+
     def test_manifest_requires_all_milestone_zero_fields(self) -> None:
         required_fields = (
             "id",

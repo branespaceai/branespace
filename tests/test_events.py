@@ -157,6 +157,25 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, ())
 
+    def test_non_string_payload_keys_are_rejected_without_writing_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+
+                for payload in ({1: "integer key"}, {"nested": {1: "integer key"}}):
+                    with self.subTest(payload=payload), self.assertRaises(EventValidationError):
+                        repository.append(
+                            event_type="bad.payload",
+                            actor_id="system",
+                            source="test",
+                            payload=payload,
+                        )
+
+                events = repository.list_events()
+
+            self.assertEqual(events, ())
+
     def test_actor_id_must_be_none_or_non_padded_non_empty_string(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)
@@ -211,20 +230,20 @@ class EventRepositoryTests(unittest.TestCase):
             with closing(connection):
                 repository = SQLiteEventStore(connection)
 
-                with self.assertRaises(EventValidationError):
-                    repository.append(
-                        event_type="",
-                        actor_id="system",
-                        source="test",
-                        payload={},
-                    )
-                with self.assertRaises(EventValidationError):
-                    repository.append(
-                        event_type="kernel.started",
-                        actor_id="system",
-                        source="",
-                        payload={},
-                    )
+                cases = (
+                    {"event_type": "", "source": "test"},
+                    {"event_type": " kernel.started ", "source": "test"},
+                    {"event_type": "kernel.started", "source": ""},
+                    {"event_type": "kernel.started", "source": " test "},
+                )
+                for case in cases:
+                    with self.subTest(case=case), self.assertRaises(EventValidationError):
+                        repository.append(
+                            event_type=case["event_type"],
+                            actor_id="system",
+                            source=case["source"],
+                            payload={},
+                        )
 
                 events = repository.list_events()
 

@@ -68,6 +68,11 @@ class ProjectMetadataTests(unittest.TestCase):
 
         self.assertEqual(python_version, "3.14.5")
 
+    def test_migration_adr_matches_current_trigger_based_baseline(self) -> None:
+        adr = (PROJECT_ROOT / "docs/adr/ADR-001-sqlite-migrations.md").read_text(encoding="utf-8")
+
+        self.assertNotIn("trigger-heavy SQL scripts", adr)
+
 
 if __name__ == "__main__":
     unittest.main()

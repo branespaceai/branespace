@@ -36,10 +36,14 @@ class Brane:
     created_at: str
 
     def __post_init__(self) -> None:
-        require_non_empty("id", self.id)
-        require_non_empty("brane_type", self.brane_type)
-        require_non_empty("source_event_id", self.source_event_id)
-        require_non_empty("created_at", self.created_at)
+        object.__setattr__(self, "id", require_non_empty("id", self.id))
+        object.__setattr__(self, "brane_type", require_non_empty("brane_type", self.brane_type))
+        object.__setattr__(
+            self,
+            "source_event_id",
+            require_non_empty("source_event_id", self.source_event_id),
+        )
+        object.__setattr__(self, "created_at", require_non_empty("created_at", self.created_at))
 
 
 @dataclass(frozen=True)
@@ -50,13 +54,15 @@ class RelationParticipant:
     position: int
 
     def __post_init__(self) -> None:
-        require_non_empty("role", self.role)
-        require_non_empty("target_id", self.target_id)
+        object.__setattr__(self, "role", require_non_empty("role", self.role))
+        object.__setattr__(self, "target_id", require_non_empty("target_id", self.target_id))
         object.__setattr__(
             self,
             "target_type",
             validate_relation_target_type(self.target_type),
         )
+        if isinstance(self.position, bool) or not isinstance(self.position, int):
+            raise BraneValidationError("relation participant position must be an integer.")
         if self.position < 1:
             raise BraneValidationError("relation participant position must be positive.")
 
@@ -72,11 +78,24 @@ class Relation:
     schema_version: int = 1
 
     def __post_init__(self) -> None:
-        require_non_empty("id", self.id)
-        require_non_empty("relation_type", self.relation_type)
-        validate_relation_participants(self.participants)
-        require_non_empty("source_event_id", self.source_event_id)
-        require_non_empty("created_at", self.created_at)
+        object.__setattr__(self, "id", require_non_empty("id", self.id))
+        object.__setattr__(
+            self,
+            "relation_type",
+            require_non_empty("relation_type", self.relation_type),
+        )
+        try:
+            normalized_participants = tuple(self.participants)
+        except TypeError as exc:
+            raise BraneValidationError("relation participants must be a sequence.") from exc
+        validate_relation_participants(normalized_participants)
+        object.__setattr__(self, "participants", normalized_participants)
+        object.__setattr__(
+            self,
+            "source_event_id",
+            require_non_empty("source_event_id", self.source_event_id),
+        )
+        object.__setattr__(self, "created_at", require_non_empty("created_at", self.created_at))
         object.__setattr__(self, "weight", validate_relation_weight(self.weight))
         object.__setattr__(
             self,
@@ -88,14 +107,13 @@ class Relation:
 def require_non_empty(field_name: str, value: str) -> str:
     if not isinstance(value, str):
         raise BraneValidationError(f"{field_name} must be a string.")
-    normalized = value.strip()
-    if not normalized:
-        raise BraneValidationError(f"{field_name} must not be empty.")
-    return normalized
+    if value != value.strip() or not value:
+        raise BraneValidationError(f"{field_name} must not be empty or padded.")
+    return value
 
 
 def validate_relation_participants(participants: Sequence[RelationParticipant]) -> None:
-    if not isinstance(participants, Sequence):
+    if isinstance(participants, str | bytes | bytearray) or not isinstance(participants, Sequence):
         raise BraneValidationError("relation participants must be a sequence.")
     if len(participants) < 2:
         raise BraneValidationError("relation must have at least two participants.")

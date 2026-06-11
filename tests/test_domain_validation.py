@@ -2,9 +2,16 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.kernel.domain.events import EventValidationError
+from branespace.kernel.domain.branes import (
+    Brane,
+    BraneValidationError,
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.events import require_non_empty as require_event_value
-from branespace.kernel.domain.settings import SettingsValidationError
+from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
+from branespace.kernel.domain.settings import Setting, SettingsValidationError
 from branespace.kernel.domain.settings import require_non_empty as require_setting_value
 
 
@@ -13,9 +20,99 @@ class DomainValidationTests(unittest.TestCase):
         with self.assertRaises(EventValidationError):
             require_event_value("event_type", 42)  # type: ignore[arg-type]
 
+    def test_event_required_string_rejects_padded_values(self) -> None:
+        with self.assertRaises(EventValidationError):
+            require_event_value("event_type", " kernel.started ")
+
+    def test_event_payload_must_be_json_object_with_string_keys(self) -> None:
+        invalid_payloads = (
+            {"not_json": object()},
+            {1: "integer key"},
+            {"nested": {1: "integer key"}},
+        )
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload), self.assertRaises(EventValidationError):
+                Event(
+                    sequence=1,
+                    id="event-1",
+                    event_type="kernel.started",
+                    actor_id=None,
+                    source="kernel.test",
+                    payload=payload,
+                    created_at="2026-06-11T00:00:00.000Z",
+                )
+
+    def test_brane_domain_rejects_padded_identity_values(self) -> None:
+        with self.assertRaises(BraneValidationError):
+            Brane(
+                id=" brane-1 ",
+                brane_type="core.message",
+                source_event_id="event-1",
+                created_at="2026-06-11T00:00:00.000Z",
+            )
+
+        with self.assertRaises(BraneValidationError):
+            RelationParticipant(
+                role=" source ",
+                target_type=RelationTargetType.BRANE,
+                target_id="brane-1",
+                position=1,
+            )
+
+    def test_runtime_domain_normalizes_states_and_freezes_payloads(self) -> None:
+        job = Job(
+            id="job-1",
+            job_type="user.request",
+            state="queued",  # type: ignore[arg-type]
+            payload={"nested": {"value": 1}},
+            created_at="2026-06-11T00:00:00.000Z",
+            updated_at="2026-06-11T00:00:00.000Z",
+        )
+
+        self.assertIs(job.state, JobState.QUEUED)
+        with self.assertRaises(TypeError):
+            job.payload["nested"]["value"] = 2
+
+    def test_runtime_payload_must_be_json_object_with_string_keys(self) -> None:
+        with self.assertRaises(RuntimeValidationError):
+            Job(
+                id="job-1",
+                job_type="user.request",
+                state=JobState.QUEUED,
+                payload={1: "integer key"},
+                created_at="2026-06-11T00:00:00.000Z",
+                updated_at="2026-06-11T00:00:00.000Z",
+            )
+
     def test_setting_required_string_rejects_non_string_with_domain_error(self) -> None:
         with self.assertRaises(SettingsValidationError):
             require_setting_value("key", 42)  # type: ignore[arg-type]
+
+    def test_setting_required_string_rejects_padded_values(self) -> None:
+        with self.assertRaises(SettingsValidationError):
+            require_setting_value("key", " theme ")
+
+    def test_setting_domain_validates_json_value_and_secret_boundary(self) -> None:
+        with self.assertRaises(SettingsValidationError):
+            Setting(
+                scope_type="global",
+                scope_id="default",
+                key="theme",
+                value={1: "integer key"},
+                created_at="2026-06-11T00:00:00.000Z",
+                updated_at="2026-06-11T00:00:00.000Z",
+            )
+
+        with self.assertRaises(SettingsValidationError):
+            Setting(
+                scope_type="plugin",
+                scope_id="core.models.openai",
+                key="api_key",
+                value="sk-raw-secret",
+                created_at="2026-06-11T00:00:00.000Z",
+                updated_at="2026-06-11T00:00:00.000Z",
+            )
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ This avoids an ORM or migration-framework commitment during the blank-kernel
 phase while keeping the migration behavior inspectable and testable.
 
 The runner is not a general-purpose migration framework. It does not currently
-support down migrations, schema autogeneration, trigger-heavy SQL scripts, or a
-developer CLI for migration status. If branespace later needs those features,
-the team should either extend this runner deliberately or adopt a third-party
-tool behind the same kernel boundary.
+support down migrations, schema autogeneration, or a developer CLI for migration
+status. If branespace later needs those features, the team should either extend
+this runner deliberately or adopt a third-party tool behind the same kernel
+boundary.

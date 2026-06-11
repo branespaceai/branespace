@@ -5,6 +5,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
+from branespace.kernel.domain.json_values import (
+    JsonValueValidationError,
+    freeze_json_like,
+    validate_json_object,
+)
+
 RUNTIME_EVENT_SOURCE = "kernel.runtime"
 JOB_CREATED_EVENT_TYPE = "kernel.job.created"
 JOB_STATE_CHANGED_EVENT_TYPE = "kernel.job.state_changed"
@@ -77,9 +83,13 @@ class Job:
     updated_at: str
 
     def __post_init__(self) -> None:
-        require_non_empty("id", self.id)
-        require_non_empty("job_type", self.job_type)
+        object.__setattr__(self, "id", require_non_empty("id", self.id))
+        object.__setattr__(self, "job_type", require_non_empty("job_type", self.job_type))
+        object.__setattr__(self, "state", validate_job_state(self.state))
+        object.__setattr__(self, "created_at", require_non_empty("created_at", self.created_at))
+        object.__setattr__(self, "updated_at", require_non_empty("updated_at", self.updated_at))
         validate_payload(self.payload)
+        object.__setattr__(self, "payload", freeze_json_like(self.payload))
 
 
 @dataclass(frozen=True)
@@ -91,8 +101,11 @@ class Run:
     updated_at: str
 
     def __post_init__(self) -> None:
-        require_non_empty("id", self.id)
-        require_non_empty("job_id", self.job_id)
+        object.__setattr__(self, "id", require_non_empty("id", self.id))
+        object.__setattr__(self, "job_id", require_non_empty("job_id", self.job_id))
+        object.__setattr__(self, "state", validate_run_state_value(self.state))
+        object.__setattr__(self, "created_at", require_non_empty("created_at", self.created_at))
+        object.__setattr__(self, "updated_at", require_non_empty("updated_at", self.updated_at))
 
 
 @dataclass(frozen=True)
@@ -107,12 +120,18 @@ class Move:
     updated_at: str
 
     def __post_init__(self) -> None:
-        require_non_empty("id", self.id)
-        require_non_empty("run_id", self.run_id)
-        require_non_empty("move_type", self.move_type)
+        object.__setattr__(self, "id", require_non_empty("id", self.id))
+        object.__setattr__(self, "run_id", require_non_empty("run_id", self.run_id))
+        object.__setattr__(self, "move_type", require_non_empty("move_type", self.move_type))
+        object.__setattr__(self, "state", validate_move_state_value(self.state))
+        object.__setattr__(self, "created_at", require_non_empty("created_at", self.created_at))
+        object.__setattr__(self, "updated_at", require_non_empty("updated_at", self.updated_at))
+        if isinstance(self.sequence, bool) or not isinstance(self.sequence, int):
+            raise RuntimeValidationError("move sequence must be an integer.")
         if self.sequence < 1:
             raise RuntimeValidationError("move sequence must be positive.")
         validate_payload(self.payload)
+        object.__setattr__(self, "payload", freeze_json_like(self.payload))
 
 
 def validate_job_transition(current: JobState, next_state: JobState) -> None:
@@ -148,5 +167,34 @@ def require_non_empty(field_name: str, value: str) -> str:
 
 
 def validate_payload(value: Mapping[str, Any]) -> None:
-    if not isinstance(value, Mapping):
-        raise RuntimeValidationError("runtime payload must be an object.")
+    try:
+        validate_json_object(value)
+    except JsonValueValidationError as exc:
+        raise RuntimeValidationError("runtime payload must be an object.") from exc
+
+
+def validate_job_state(value: JobState | str) -> JobState:
+    return validate_state("job state", value, JobState)
+
+
+def validate_run_state_value(value: RunState | str) -> RunState:
+    return validate_state("run state", value, RunState)
+
+
+def validate_move_state_value(value: MoveState | str) -> MoveState:
+    return validate_state("move state", value, MoveState)
+
+
+def validate_state[StateT: StrEnum](
+    label: str,
+    value: StateT | str,
+    enum_type: type[StateT],
+) -> StateT:
+    if isinstance(value, enum_type):
+        return value
+    if isinstance(value, str):
+        try:
+            return enum_type(value)
+        except ValueError as exc:
+            raise RuntimeValidationError(f"{label} is not supported.") from exc
+    raise RuntimeValidationError(f"{label} must be a string.")
