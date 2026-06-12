@@ -56,6 +56,19 @@ class DomainValidationTests(unittest.TestCase):
                     created_at="2026-06-11T00:00:00.000Z",
                 )
 
+    def test_event_payload_allows_non_secret_token_accounting_fields(self) -> None:
+        event = Event(
+            sequence=1,
+            id="event-1",
+            event_type="kernel.started",
+            actor_id=None,
+            source="kernel.test",
+            payload={"token_budget": 4096, "tokens_used": 128, "max_tokens": 512},
+            created_at="2026-06-11T00:00:00.000Z",
+        )
+
+        self.assertEqual(event.payload["token_budget"], 4096)
+
     def test_brane_domain_rejects_padded_identity_values(self) -> None:
         with self.assertRaises(BraneValidationError):
             Brane(
@@ -126,6 +139,17 @@ class DomainValidationTests(unittest.TestCase):
                 created_at="2026-06-11T00:00:00.000Z",
                 updated_at="2026-06-11T00:00:00.000Z",
             )
+
+        setting = Setting(
+            scope_type="runtime",
+            scope_id="default",
+            key="token_budget",
+            value=4096,
+            created_at="2026-06-11T00:00:00.000Z",
+            updated_at="2026-06-11T00:00:00.000Z",
+        )
+
+        self.assertEqual(setting.value, 4096)
 
         with self.assertRaises(SettingsValidationError):
             Setting(

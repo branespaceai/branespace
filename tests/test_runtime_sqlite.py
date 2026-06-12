@@ -163,6 +163,48 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
 
             self.assertEqual(row_count, 0)
 
+    def test_runtime_store_rejects_raw_secret_job_payload_without_writing_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+
+                with self.assertRaises(RuntimeValidationError):
+                    store.create_job(
+                        job_type="user.request",
+                        payload={"auth": {"access_token": "raw-token"}},
+                    )
+
+                row_count = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+
+            self.assertEqual(row_count, 0)
+
+    def test_runtime_store_rejects_raw_secret_move_payload_without_writing_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                job = store.create_job(
+                    job_type="user.request",
+                    payload={"token_budget": 4096},
+                )
+                run = store.create_run(job_id=job.id)
+
+                with self.assertRaises(RuntimeValidationError):
+                    store.create_move(
+                        run_id=run.id,
+                        move_type="capability.request",
+                        payload={"api_key": "raw-secret"},
+                    )
+
+                row_count = connection.execute("SELECT COUNT(*) FROM moves").fetchone()[0]
+
+            self.assertEqual(row_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

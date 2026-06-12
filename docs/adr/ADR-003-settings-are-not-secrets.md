@@ -28,8 +28,8 @@ Secret-like setting keys such as `api_key`, `password`, `token`, `secret`, or
 This reserves the secret boundary before a real vault exists.
 
 The same rule is applied recursively through JSON-like objects and arrays so
-nested raw secrets are not accidentally persisted into settings or the event
-ledger.
+nested raw secrets are not accidentally persisted into settings, the event
+ledger, or durable runtime payloads.
 
 ## Consequences
 

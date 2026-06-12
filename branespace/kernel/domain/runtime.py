@@ -10,6 +10,10 @@ from branespace.kernel.domain.json_values import (
     freeze_json_like,
     validate_json_object,
 )
+from branespace.kernel.domain.secrets import (
+    SecretValueValidationError,
+    validate_no_raw_secret_values,
+)
 
 RUNTIME_EVENT_SOURCE = "kernel.runtime"
 JOB_CREATED_EVENT_TYPE = "kernel.job.created"
@@ -171,6 +175,10 @@ def validate_payload(value: Mapping[str, Any]) -> None:
         validate_json_object(value)
     except JsonValueValidationError as exc:
         raise RuntimeValidationError("runtime payload must be an object.") from exc
+    try:
+        validate_no_raw_secret_values(value)
+    except SecretValueValidationError as exc:
+        raise RuntimeValidationError("runtime payload must not contain raw secret values.") from exc
 
 
 def validate_job_state(value: JobState | str) -> JobState:

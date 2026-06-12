@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 
 from branespace.bootstrap.adapters.secrets.empty import EmptySecretVault
-from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError
+from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError, is_secret_key
 from branespace.kernel.services.secrets.service import SecretService
 
 
@@ -43,6 +43,35 @@ class SecretRefTests(unittest.TestCase):
         ):
             with self.subTest(value=value), self.assertRaises(SecretRefValidationError):
                 SecretRef.from_settings_value(value)
+
+    def test_secret_key_detection_rejects_only_explicit_credential_names(self) -> None:
+        rejected_keys = (
+            "api_key",
+            "apikey",
+            "password",
+            "secret",
+            "token",
+            "access_token",
+            "refresh_token",
+            "id_token",
+            "client_secret",
+            "credential",
+        )
+        allowed_keys = (
+            "token_budget",
+            "tokens_used",
+            "max_tokens",
+            "credentialed_profile",
+            "secretary_contact",
+        )
+
+        for key in rejected_keys:
+            with self.subTest(key=key):
+                self.assertTrue(is_secret_key(key))
+
+        for key in allowed_keys:
+            with self.subTest(key=key):
+                self.assertFalse(is_secret_key(key))
 
 
 class SecretServiceTests(unittest.TestCase):

@@ -4,7 +4,20 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-SECRET_KEY_PARTS = ("api_key", "apikey", "password", "secret", "token", "credential")
+SECRET_KEYS = frozenset(
+    {
+        "api_key",
+        "apikey",
+        "password",
+        "secret",
+        "token",
+        "access_token",
+        "refresh_token",
+        "id_token",
+        "client_secret",
+        "credential",
+    }
+)
 
 
 class SecretRefValidationError(ValueError):
@@ -116,8 +129,7 @@ def has_secret_ref_marker(value: Any) -> bool:
 
 
 def is_secret_key(key: str) -> bool:
-    lowered = key.lower()
-    return any(part in lowered for part in SECRET_KEY_PARTS)
+    return key.lower() in SECRET_KEYS
 
 
 def is_secret_ref_value(value: Any) -> bool:
