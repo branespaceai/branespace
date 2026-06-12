@@ -518,6 +518,34 @@ class DatabaseInitializationTests(unittest.TestCase):
                     with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
                         connection.execute(sql, parameters)
 
+    def test_event_sequence_must_be_positive_at_database_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                for sequence in (0, -1):
+                    with self.subTest(sequence=sequence), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(
+                            """
+                            INSERT INTO events (
+                                sequence,
+                                id,
+                                event_type,
+                                source,
+                                payload_json
+                            )
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (
+                                sequence,
+                                f"event-{sequence}",
+                                "kernel.test",
+                                "test",
+                                "{}",
+                            ),
+                        )
+
     def test_migration_checksum_mismatch_fails_safely(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.sqlite3"

@@ -157,6 +157,45 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, ())
 
+    def test_raw_secret_payload_is_rejected_without_writing_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+
+                invalid_payloads = (
+                    {"api_key": "sk-raw-secret"},
+                    {"auth": {"token": "raw-token"}},
+                    {"auth": {"api_key": {"secret_ref": "local:"}}},
+                )
+                for payload in invalid_payloads:
+                    with self.subTest(payload=payload), self.assertRaises(EventValidationError):
+                        repository.append(
+                            event_type="secret.payload",
+                            actor_id="system",
+                            source="test",
+                            payload=payload,
+                        )
+
+                events = repository.list_events()
+
+            self.assertEqual(events, ())
+
+    def test_secret_reference_payload_is_allowed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+
+                event = repository.append(
+                    event_type="secret.payload",
+                    actor_id="system",
+                    source="test",
+                    payload={"api_key": {"secret_ref": "local:openai-api-key"}},
+                )
+
+            self.assertEqual(event.payload, {"api_key": {"secret_ref": "local:openai-api-key"}})
+
     def test_non_string_payload_keys_are_rejected_without_writing_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)

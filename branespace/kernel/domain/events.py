@@ -9,6 +9,10 @@ from branespace.kernel.domain.json_values import (
     freeze_json_like,
     validate_json_object,
 )
+from branespace.kernel.domain.secrets import (
+    SecretValueValidationError,
+    validate_no_raw_secret_values,
+)
 
 
 class EventValidationError(ValueError):
@@ -62,6 +66,10 @@ def validate_payload(payload: Mapping[str, Any]) -> None:
         validate_json_object(payload)
     except JsonValueValidationError as exc:
         raise EventValidationError("payload must be a JSON object.") from exc
+    try:
+        validate_no_raw_secret_values(payload)
+    except SecretValueValidationError as exc:
+        raise EventValidationError("payload must not contain raw secret values.") from exc
 
 
 def validate_decoded_payload(payload: Any) -> dict[str, Any]:

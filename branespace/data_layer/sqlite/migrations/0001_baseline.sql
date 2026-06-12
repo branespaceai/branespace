@@ -1,7 +1,7 @@
 -- Squashed Milestone 0 baseline schema for the blank kernel.
 
 CREATE TABLE events (
-    sequence INTEGER PRIMARY KEY,
+    sequence INTEGER PRIMARY KEY CHECK (sequence > 0),
     id TEXT NOT NULL UNIQUE CHECK (length(trim(id)) > 0 AND id = trim(id)),
     event_type TEXT NOT NULL CHECK (
         length(trim(event_type)) > 0

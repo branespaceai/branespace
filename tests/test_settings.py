@@ -163,6 +163,24 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(row_count, 0)
             self.assertEqual(events, ())
 
+    def test_direct_settings_store_rejects_raw_secret_without_writing_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                store = SQLiteSettingsStore(connection)
+
+                with self.assertRaises(SettingsValidationError):
+                    store.set_value(
+                        scope_type="plugin",
+                        scope_id="core.models.openai",
+                        key="api_key",
+                        value="sk-raw-secret",
+                    )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+
+            self.assertEqual(row_count, 0)
+
     def test_nested_raw_secret_setting_is_rejected_without_writing_row_or_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)

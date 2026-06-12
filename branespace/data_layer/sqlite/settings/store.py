@@ -11,6 +11,8 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
 from branespace.kernel.domain.settings import (
     Setting,
     SettingsValidationError,
+    require_non_empty,
+    validate_setting_value,
 )
 
 
@@ -26,6 +28,10 @@ class SQLiteSettingsStore:
         key: str,
         value: Any,
     ) -> None:
+        normalized_scope_type = require_non_empty("scope_type", scope_type)
+        normalized_scope_id = require_non_empty("scope_id", scope_id)
+        normalized_key = require_non_empty("key", key)
+        validate_setting_value(normalized_key, value)
         try:
             value_json = encode_canonical_json(value)
         except JsonCodecError as exc:
@@ -39,7 +45,7 @@ class SQLiteSettingsStore:
                 value_json = excluded.value_json,
                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
             """,
-            (scope_type, scope_id, key, value_json),
+            (normalized_scope_type, normalized_scope_id, normalized_key, value_json),
         )
 
     def get(self, *, scope_type: str, scope_id: str, key: str) -> Setting | None:

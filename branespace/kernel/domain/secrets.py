@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+SECRET_KEY_PARTS = ("api_key", "apikey", "password", "secret", "token", "credential")
 
 
 class SecretRefValidationError(ValueError):
     """Raised when a secret reference is malformed."""
+
+
+class SecretValueValidationError(ValueError):
+    """Raised when durable JSON-like values contain raw secret-shaped data."""
 
 
 @dataclass(frozen=True)
@@ -66,3 +72,57 @@ def validate_segment(label: str, value: str) -> None:
         raise SecretRefValidationError(f"secret ref {label} must not be empty or padded.")
     if any(character.isspace() for character in value):
         raise SecretRefValidationError(f"secret ref {label} must not contain whitespace.")
+
+
+def validate_secret_value_for_key(key: str, value: Any) -> None:
+    if is_secret_key(key):
+        require_secret_ref_value(value)
+        return
+    validate_no_raw_secret_values(value)
+
+
+def validate_no_raw_secret_values(value: Any) -> None:
+    if is_secret_ref_value(value):
+        return
+
+    if has_secret_ref_marker(value):
+        require_secret_ref_value(value)
+        return
+
+    if isinstance(value, Mapping):
+        for nested_key, nested_value in value.items():
+            if is_secret_key(str(nested_key)):
+                require_secret_ref_value(nested_value)
+                continue
+            validate_no_raw_secret_values(nested_value)
+        return
+
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        for nested_value in value:
+            validate_no_raw_secret_values(nested_value)
+
+
+def require_secret_ref_value(value: Any) -> None:
+    try:
+        SecretRef.from_settings_value(value)
+    except SecretRefValidationError as exc:
+        raise SecretValueValidationError(
+            "secret-like values must reference a secret, not store a raw value."
+        ) from exc
+
+
+def has_secret_ref_marker(value: Any) -> bool:
+    return isinstance(value, Mapping) and "secret_ref" in value
+
+
+def is_secret_key(key: str) -> bool:
+    lowered = key.lower()
+    return any(part in lowered for part in SECRET_KEY_PARTS)
+
+
+def is_secret_ref_value(value: Any) -> bool:
+    try:
+        SecretRef.from_settings_value(value)
+    except SecretRefValidationError:
+        return False
+    return True
