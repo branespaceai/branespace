@@ -120,7 +120,7 @@ Do not add `branespace/assets/shell/` in this slice.
 The shell should define local DTO types for the current HTTP status response:
 
 ```ts
-export type StatusState = "pass" | "fail";
+export type StatusState = "pass" | "warn" | "fail";
 
 export interface StatusCheck {
   name: string;
@@ -135,7 +135,9 @@ export interface KernelStatus {
 ```
 
 These types are manually maintained for now. OpenAPI generation is a later
-option, not part of this slice.
+option, not part of this slice. The `warn` value is included because the
+backend status domain currently supports `pass`, `warn`, and `fail` even though
+the initialized local-node response usually contains only `pass`.
 
 ## API Bridge
 
@@ -189,6 +191,9 @@ The UI should be quiet, operational, and status-oriented:
 - show an explicit connection error when the HTTP node is not reachable;
 - include empty `SurfaceHost` and `OverlayHost` infrastructure without visible
   fake plugin features.
+
+The status panel should use tiny accessibility attributes where they naturally
+fit: `aria-busy` while loading and `aria-live="polite"` for status updates.
 
 Do not add a hero section, large decorative graphics, 3D background, chat panel,
 memory panel, model selector, plugin marketplace, settings editor, or simulated
@@ -247,6 +252,8 @@ the first shell scaffold unless a concrete rendering risk requires it.
 `shell/web/vite.config.ts` should configure a development proxy for `/api`.
 The proxy target should default to `http://127.0.0.1:8774` and be overridable
 through an environment variable such as `BRANESPACE_API_TARGET`.
+The dev server should set `strictPort: true` so port conflicts fail visibly
+instead of silently moving the shell to another port.
 
 ## Backend Relationship
 

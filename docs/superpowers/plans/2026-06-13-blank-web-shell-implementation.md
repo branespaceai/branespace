@@ -212,6 +212,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: "127.0.0.1",
       port: 5173,
+      strictPort: true,
       proxy: {
         "/api": {
           target: apiTarget,
@@ -266,6 +267,8 @@ Create `shell/web/src/styles/tokens.css`:
   --shell-border: #d8dde4;
   --shell-pass: #147d4f;
   --shell-pass-bg: #e8f6ef;
+  --shell-warn: #9a5b00;
+  --shell-warn-bg: #fff5db;
   --shell-fail: #b42318;
   --shell-fail-bg: #fff0ed;
   --shell-focus: #1d5fd1;
@@ -390,6 +393,11 @@ Create `shell/web/src/styles/layout.css`:
   color: var(--shell-pass);
 }
 
+.status-badge--warn {
+  background: var(--shell-warn-bg);
+  color: var(--shell-warn);
+}
+
 .status-badge--fail {
   background: var(--shell-fail-bg);
   color: var(--shell-fail);
@@ -454,6 +462,10 @@ Create `shell/web/src/styles/layout.css`:
 
 .status-row--pass .status-dot {
   background: var(--shell-pass);
+}
+
+.status-row--warn .status-dot {
+  background: var(--shell-warn);
 }
 
 .status-row--fail .status-dot {
@@ -541,7 +553,11 @@ export function ShellRoot() {
         </div>
       </header>
       <main class="shell-main">
-        <section class="status-panel" aria-labelledby="status-title">
+        <section
+          class="status-panel"
+          aria-busy={loading()}
+          aria-labelledby="status-title"
+        >
           <div class="status-panel__header">
             <div>
               <h1 class="status-title" id="status-title">
@@ -673,7 +689,7 @@ git commit -m "Scaffold blank web shell host"
 Create `shell/web/src/contracts/status.ts`:
 
 ```ts
-export type StatusState = "pass" | "fail";
+export type StatusState = "pass" | "warn" | "fail";
 
 export interface StatusCheck {
   name: string;
@@ -793,7 +809,7 @@ function parseStatusCheck(payload: unknown): StatusCheck {
     throw new Error("Status check name must be a string.");
   }
   if (!isStatusState(payload.state)) {
-    throw new Error("Status check state must be pass or fail.");
+    throw new Error("Status check state must be pass, warn, or fail.");
   }
   if (typeof payload.detail !== "string") {
     throw new Error("Status check detail must be a string.");
@@ -807,7 +823,7 @@ function parseStatusCheck(payload: unknown): StatusCheck {
 }
 
 function isStatusState(value: unknown): value is StatusState {
-  return value === "pass" || value === "fail";
+  return value === "pass" || value === "warn" || value === "fail";
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -919,19 +935,29 @@ export function ShellRoot() {
 
           <Show when={error()}>
             {(message) => (
-              <div class="status-message status-message--error" role="alert">
+              <div
+                class="status-message status-message--error"
+                aria-live="polite"
+                role="alert"
+              >
                 {message()}
               </div>
             )}
           </Show>
 
           <Show when={!error() && loading() && !status()}>
-            <div class="status-message">Checking status</div>
+            <div class="status-message" aria-live="polite">
+              Checking status
+            </div>
           </Show>
 
           <Show when={!error() && status()}>
             {(snapshot) => (
-              <ul class="status-list" aria-label="Kernel status checks">
+              <ul
+                class="status-list"
+                aria-label="Kernel status checks"
+                aria-live="polite"
+              >
                 <For each={snapshot().checks}>
                   {(check) => (
                     <li class={`status-row status-row--${check.state}`}>
@@ -1234,6 +1260,8 @@ Review must confirm:
 - `shell/web` is source-only;
 - browser calls are same-origin by default;
 - Vite proxy is development-only;
+- Vite uses `strictPort: true`;
+- frontend status contract accepts `pass`, `warn`, and `fail`;
 - shell has no durable frontend truth;
 - shell does not import Python, plugins, SQLite, migrations, or runtime provider code;
 - no backend changes were added;
