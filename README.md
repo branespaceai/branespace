@@ -49,6 +49,9 @@ branespace/
     services/
   data_layer/          # persistence/database adapters only
     sqlite/
+
+plugins/               # repo-local plugin source catalog; not a Python package
+shell/                 # future human-facing shells, including shell/web
 ```
 
 All SQL, SQLite imports, migrations, and database routines live under
@@ -61,6 +64,15 @@ Inbound access surfaces such as HTTP belong under `branespace/surfaces`, not in
 the kernel and not in a flat generic adapters package. Process entrypoints under
 `branespace/app` compose surfaces with bootstrap, data-layer, and kernel
 services.
+
+Top-level `plugins/` is a repo-local plugin source catalog. It must not contain
+`plugins/__init__.py`; branespace source modules must not import `plugins` or
+`plugins.*`. Source discovery reads `plugin.json` files as data from explicitly
+supplied roots and does not import plugin runtime modules.
+
+Top-level `shell/` is reserved for future human-facing shell source such as
+`shell/web`. The shell is not part of the Python package and must not own
+durable truth.
 
 Current Milestone 0 status checks cover home directories, database reachability,
 migrations, the event ledger, the brane registry, runtime tables, object-store

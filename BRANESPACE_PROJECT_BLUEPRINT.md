@@ -367,6 +367,9 @@ branespace/
     services/
   data_layer/          # persistence/database adapters only
     sqlite/
+
+plugins/               # repo-local plugin source catalog; not a Python package
+shell/                 # future human-facing shells, including shell/web
 ```
 
 All SQL, SQLite imports, migrations, and database routines must remain inside
@@ -391,6 +394,16 @@ execution directly.
 `branespace/app/server` may wire `surfaces/http` to bootstrap, data-layer, and
 kernel services. Uvicorn or similar process runners belong there, not in the
 kernel or route modules.
+
+Top-level `plugins/` is a repo-local plugin source catalog. It is not a Python
+package and must not contain `plugins/__init__.py`. Branespace source modules
+must not import `plugins` or `plugins.*`. Source discovery reads `plugin.json`
+files as data from explicitly supplied roots and must not import plugin runtime
+modules.
+
+Top-level `shell/` is reserved for future human-facing shell source such as
+`shell/web`. The Web Shell is not part of the Python package, not the kernel,
+and not durable truth.
 
 ## 9. Runtime: Causal Weave
 

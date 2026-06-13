@@ -149,6 +149,9 @@ branespace/
     services/
   data_layer/          # persistence/database adapters only
     sqlite/
+
+plugins/               # repo-local plugin source catalog; not a Python package
+shell/                 # future human-facing shells, including shell/web
 ```
 
 Rules:
@@ -161,6 +164,9 @@ Rules:
 - `surfaces/http` may import transport-neutral kernel domain objects, ports, service protocols, and DTO/schema adapters, but must not import `branespace.app`, `branespace.bootstrap`, `branespace.data_layer`, or feature plugins directly.
 - `app` is the composition/entrypoint layer that wires kernel services to data-layer, bootstrap, and surface implementations.
 - `app/server` is the server process composition root when HTTP is introduced.
+- Top-level `plugins/` is a repo-local source catalog. It must not contain `plugins/__init__.py`; branespace source modules must not import `plugins` or `plugins.*`.
+- Plugin source discovery reads `plugin.json` files as data from explicitly supplied roots and must not import plugin runtime modules.
+- Top-level `shell/` is reserved for future human-facing shell source such as `shell/web`; shell source is not part of the Python package.
 - Bootstrap adapters are allowed only for blank local-node startup before plugins exist.
 - Provider-specific integrations such as S3, Azure Blob, R2, WebDAV, model providers, channels, devices, or robotics must be plugins, not bootstrap adapters.
 - HTTP is an inbound surface, not a generic adapter and not kernel architecture.

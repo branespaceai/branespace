@@ -30,6 +30,33 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.migrations, ("migrations/0001_core_chat.sql",))
         self.assertEqual(manifest.settings_schema, {"type": "object"})
 
+    def test_source_manifest_validation_allows_empty_entrypoints(self) -> None:
+        data = valid_manifest_data()
+        data["id"] = "ai.branespace.core.settings"
+        data["entrypoints"] = {}
+        data["capabilities"] = {"provides": [], "requires": []}
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(manifest.id, "ai.branespace.core.settings")
+        self.assertEqual(manifest.entrypoints, {})
+
+    def test_activation_manifest_validation_still_requires_entrypoints(self) -> None:
+        data = valid_manifest_data()
+        data["entrypoints"] = {}
+
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(data)
+
+    def test_type_is_non_authoritative_metadata(self) -> None:
+        data = valid_manifest_data()
+        data["type"] = "feature"
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(manifest.type, "feature")
+        self.assertEqual(manifest.capabilities.provides[0].name, "conversation.create")
+
     def test_manifest_mapping_fields_are_immutable(self) -> None:
         manifest = PluginManifest.from_mapping(valid_manifest_data())
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any
@@ -36,6 +37,11 @@ CAPABILITY_FIELDS = frozenset({"provides", "requires"})
 PROVIDED_CAPABILITY_FIELDS = frozenset({"name", "risk_class"})
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+
+
+class ManifestValidationPhase(StrEnum):
+    SOURCE = "source"
+    ACTIVATION = "activation"
 
 
 class PluginManifestValidationError(ValueError):
@@ -118,6 +124,19 @@ class PluginManifest:
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
+        return cls.from_mapping_for_phase(value, phase=ManifestValidationPhase.ACTIVATION)
+
+    @classmethod
+    def from_source_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
+        return cls.from_mapping_for_phase(value, phase=ManifestValidationPhase.SOURCE)
+
+    @classmethod
+    def from_mapping_for_phase(
+        cls,
+        value: Mapping[str, Any],
+        *,
+        phase: ManifestValidationPhase,
+    ) -> PluginManifest:
         if not isinstance(value, Mapping):
             raise PluginManifestValidationError("plugin manifest must be an object.")
 
@@ -132,7 +151,10 @@ class PluginManifest:
             name=plugin_name,
             version=plugin_version,
             type=plugin_type,
-            entrypoints=validate_entrypoints(value["entrypoints"]),
+            entrypoints=validate_entrypoints(
+                value["entrypoints"],
+                allow_empty=phase is ManifestValidationPhase.SOURCE,
+            ),
             capabilities=PluginCapabilities.from_value(value["capabilities"]),
             brane_types=validate_identifier_sequence("brane_types", value["brane_types"]),
             relation_types=validate_identifier_sequence(
@@ -163,10 +185,10 @@ def validate_manifest_fields(value: Mapping[str, Any]) -> None:
         )
 
 
-def validate_entrypoints(value: Any) -> Mapping[str, str]:
+def validate_entrypoints(value: Any, *, allow_empty: bool = False) -> Mapping[str, str]:
     if not isinstance(value, Mapping):
         raise PluginManifestValidationError("entrypoints must be an object.")
-    if not value:
+    if not value and not allow_empty:
         raise PluginManifestValidationError("entrypoints must not be empty.")
 
     entrypoints: dict[str, str] = {}

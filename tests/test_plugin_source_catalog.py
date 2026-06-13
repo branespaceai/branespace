@@ -1,0 +1,198 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.kernel.services.capabilities.registry import CapabilityRegistry
+from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+class PluginSourceCatalogTests(unittest.TestCase):
+    def test_source_record_is_source_discovered_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            write_manifest(
+                root / "core.settings" / "plugin.json",
+                plugin_id="ai.branespace.core.settings",
+            )
+
+            discovery = discover_source_plugins([root])
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(discovery.records), 1)
+        record = discovery.records[0]
+        self.assertEqual(record.manifest.id, "ai.branespace.core.settings")
+        self.assertEqual(
+            record.lifecycle_states,
+            frozenset({PluginLifecycleState.SOURCE_DISCOVERED}),
+        )
+        self.assertNotIn(PluginLifecycleState.INSTALLED, record.lifecycle_states)
+        self.assertNotIn(PluginLifecycleState.ENABLED, record.lifecycle_states)
+        self.assertNotIn(PluginLifecycleState.ACTIVATED, record.lifecycle_states)
+        self.assertNotIn(PluginLifecycleState.RUNTIME_LOADED, record.lifecycle_states)
+
+    def test_discovery_uses_only_explicit_source_roots(self) -> None:
+        discovery = discover_source_plugins([])
+
+        self.assertEqual(discovery.records, ())
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+
+    def test_discovery_reads_root_child_plugin_json_only_in_sorted_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            first_root = Path(tmpdir) / "b_root"
+            second_root = Path(tmpdir) / "a_root"
+            write_manifest(first_root / "z.plugin" / "plugin.json", plugin_id="ai.branespace.z")
+            write_manifest(first_root / "a.plugin" / "plugin.json", plugin_id="ai.branespace.a")
+            write_manifest(second_root / "m.plugin" / "plugin.json", plugin_id="ai.branespace.m")
+            write_manifest(
+                second_root / "nested" / "ignored.plugin" / "plugin.json",
+                plugin_id="ai.branespace.ignored",
+            )
+
+            discovery = discover_source_plugins([first_root, second_root])
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(
+            [record.manifest.id for record in discovery.records],
+            ["ai.branespace.m", "ai.branespace.a", "ai.branespace.z"],
+        )
+
+    def test_invalid_manifests_are_collected_as_clean_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            invalid_manifest = root / "broken.plugin" / "plugin.json"
+            invalid_manifest.parent.mkdir(parents=True)
+            invalid_manifest.write_text("[]", encoding="utf-8")
+
+            discovery = discover_source_plugins([root])
+
+        self.assertEqual(discovery.records, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(discovery.errors), 1)
+        self.assertEqual(discovery.errors[0].manifest_path, str(invalid_manifest))
+        self.assertIn("plugin manifest must be a JSON object", discovery.errors[0].message)
+
+    def test_duplicate_canonical_ids_are_collected_as_conflicts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            write_manifest(
+                root / "one.plugin" / "plugin.json",
+                plugin_id="ai.branespace.duplicate",
+            )
+            write_manifest(
+                root / "two.plugin" / "plugin.json",
+                plugin_id="ai.branespace.duplicate",
+            )
+
+            discovery = discover_source_plugins([root])
+
+        self.assertEqual(discovery.records, ())
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(len(discovery.conflicts), 1)
+        self.assertEqual(discovery.conflicts[0].canonical_id, "ai.branespace.duplicate")
+        self.assertEqual(len(discovery.conflicts[0].manifest_paths), 2)
+
+    def test_source_discovery_does_not_import_runtime_entrypoints(self) -> None:
+        module_name = "fixture_runtime_should_not_import"
+        sys.modules.pop(module_name, None)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            runtime_module = Path(tmpdir) / f"{module_name}.py"
+            runtime_module.write_text(
+                "raise AssertionError('runtime imported')\n", encoding="utf-8"
+            )
+            write_manifest(
+                root / "runtime.plugin" / "plugin.json",
+                plugin_id="ai.branespace.runtime_fixture",
+                entrypoints={"python": f"{module_name}:Plugin"},
+            )
+            sys.path.insert(0, tmpdir)
+            try:
+                discovery = discover_source_plugins([root])
+            finally:
+                sys.path.remove(tmpdir)
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(
+            [record.manifest.id for record in discovery.records],
+            ["ai.branespace.runtime_fixture"],
+        )
+        self.assertNotIn(module_name, sys.modules)
+
+    def test_declared_source_capabilities_are_not_active_providers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            write_manifest(
+                root / "fake.plugin" / "plugin.json",
+                plugin_id="ai.branespace.fixture.fake",
+                provides=("fixture.fake.run",),
+            )
+
+            discovery = discover_source_plugins([root])
+
+        active_registry = CapabilityRegistry()
+        self.assertEqual(
+            discovery.records[0].manifest.capabilities.provides[0].name,
+            "fixture.fake.run",
+        )
+        self.assertEqual(active_registry.providers_for("fixture.fake.run"), ())
+
+    def test_repository_core_settings_manifest_is_source_discoverable(self) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+
+        discovered_ids = {record.manifest.id for record in discovery.records}
+
+        self.assertIn("ai.branespace.core.settings", discovered_ids)
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+
+
+def write_manifest(
+    path: Path,
+    *,
+    plugin_id: str,
+    provides: tuple[str, ...] = (),
+    entrypoints: dict[str, str] | None = None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            {
+                "id": plugin_id,
+                "name": plugin_id,
+                "version": "0.1.0",
+                "type": "feature",
+                "entrypoints": entrypoints if entrypoints is not None else {},
+                "capabilities": {
+                    "provides": [
+                        {"name": capability_name, "risk_class": "low"}
+                        for capability_name in provides
+                    ],
+                    "requires": [],
+                },
+                "brane_types": [],
+                "relation_types": [],
+                "event_types": [],
+                "projections": [],
+                "streams": [],
+                "permissions": [],
+                "migrations": [],
+                "settings_schema": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

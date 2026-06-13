@@ -81,6 +81,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertTrue(http_surface_path.is_dir())
 
         forbidden_prefixes = (
+            "plugins",
             "branespace.app",
             "branespace.bootstrap",
             "branespace.data_layer",
@@ -89,7 +90,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
         for path in http_surface_path.rglob("*.py"):
             for imported_name in imported_module_names(path):
-                if imported_name.startswith(forbidden_prefixes):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_top_level_plugins_is_source_catalog_not_python_package(self) -> None:
+        plugins_path = PROJECT_ROOT / "plugins"
+        self.assertTrue(plugins_path.is_dir())
+        self.assertFalse((plugins_path / "__init__.py").exists())
+
+    def test_branespace_source_does_not_import_top_level_plugins(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            for imported_name in imported_module_names(path):
+                if imported_name == "plugins" or imported_name.startswith("plugins."):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
 
         self.assertEqual(offenders, [])
@@ -145,6 +160,13 @@ def imported_module_names(path: Path) -> tuple[str, ...]:
         if isinstance(node, ast.ImportFrom) and node.module is not None:
             names.append(node.module)
     return tuple(names)
+
+
+def imports_forbidden_prefix(imported_name: str, forbidden_prefixes: tuple[str, ...]) -> bool:
+    return any(
+        imported_name == prefix or imported_name.startswith(f"{prefix}.")
+        for prefix in forbidden_prefixes
+    )
 
 
 if __name__ == "__main__":
