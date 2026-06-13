@@ -6,6 +6,12 @@ from pathlib import Path
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
+from branespace.data_layer.sqlite.plugins.store import (
+    PLUGIN_LIFECYCLE_TABLE,
+    PluginLifecycleReadError,
+    read_plugin_lifecycle_records,
+)
+from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
@@ -56,10 +62,14 @@ class LocalNodeStatusProbe:
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
 
     def checks(self) -> tuple[StatusCheck, ...]:
-        db = inspect_database(database_path(self._app_home))
+        db_path = database_path(self._app_home)
+        db = inspect_database(db_path)
         source_discovery = discover_source_plugins(self._plugin_source_roots)
         capability_catalog = CapabilityCatalog.from_manifests(
             record.manifest for record in source_discovery.records
+        )
+        lifecycle_records, lifecycle_error = plugin_lifecycle_records(
+            db_path, db.exists, db.reachable, db.tables
         )
         checks = [
             directories_check(self._app_home),
@@ -76,8 +86,12 @@ class LocalNodeStatusProbe:
             runtime_tables_check(db.exists, db.reachable, db.tables),
             object_store_check(self._app_home),
             source_plugin_manifests_check(source_discovery),
-            installed_plugins_check(self._app_home),
-            enabled_plugins_check(self._app_home),
+            installed_plugins_check(
+                db.exists, db.reachable, db.tables, lifecycle_records, lifecycle_error
+            ),
+            enabled_plugins_check(
+                db.exists, db.reachable, db.tables, lifecycle_records, lifecycle_error
+            ),
             activated_plugins_check(),
             runtime_loaded_plugins_check(),
             declared_capabilities_check(capability_catalog),
@@ -194,27 +208,80 @@ def source_plugin_manifests_check(discovery: SourcePluginDiscovery) -> StatusChe
     )
 
 
-def installed_plugins_check(app_home: Path) -> StatusCheck:
-    installed_dir = app_home / "plugins" / "installed"
-    if not installed_dir.is_dir():
+def plugin_lifecycle_records(
+    db_path: Path,
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+) -> tuple[tuple[PluginLifecycleRecord, ...], str | None]:
+    if not exists or not reachable or PLUGIN_LIFECYCLE_TABLE not in tables:
+        return (), None
+    try:
+        return read_plugin_lifecycle_records(db_path), None
+    except PluginLifecycleReadError as exc:
+        return (), str(exc)
+
+
+def installed_plugins_check(
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+    lifecycle_records: tuple[PluginLifecycleRecord, ...],
+    lifecycle_error: str | None,
+) -> StatusCheck:
+    if not exists or not reachable:
         return StatusCheck(
-            name="installed plugins", state=StatusState.FAIL, detail="installed dir missing"
+            name="installed plugins",
+            state=StatusState.FAIL,
+            detail="database unavailable",
         )
-    installed_count = sum(1 for item in installed_dir.iterdir())
+    if PLUGIN_LIFECYCLE_TABLE not in tables:
+        return StatusCheck(
+            name="installed plugins",
+            state=StatusState.FAIL,
+            detail="table missing",
+        )
+    if lifecycle_error is not None:
+        return StatusCheck(
+            name="installed plugins",
+            state=StatusState.FAIL,
+            detail=f"registry invalid: {lifecycle_error}",
+        )
     return StatusCheck(
         name="installed plugins",
         state=StatusState.PASS,
-        detail=f"{installed_count} installed",
+        detail=f"{len(lifecycle_records)} installed",
     )
 
 
-def enabled_plugins_check(app_home: Path) -> StatusCheck:
-    enabled_dir = app_home / "plugins" / "enabled"
-    if not enabled_dir.is_dir():
+def enabled_plugins_check(
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+    lifecycle_records: tuple[PluginLifecycleRecord, ...],
+    lifecycle_error: str | None,
+) -> StatusCheck:
+    if not exists or not reachable:
         return StatusCheck(
-            name="enabled plugins", state=StatusState.FAIL, detail="enabled dir missing"
+            name="enabled plugins",
+            state=StatusState.FAIL,
+            detail="database unavailable",
         )
-    enabled_count = sum(1 for item in enabled_dir.iterdir())
+    if PLUGIN_LIFECYCLE_TABLE not in tables:
+        return StatusCheck(
+            name="enabled plugins",
+            state=StatusState.FAIL,
+            detail="table missing",
+        )
+    if lifecycle_error is not None:
+        return StatusCheck(
+            name="enabled plugins",
+            state=StatusState.FAIL,
+            detail=f"registry invalid: {lifecycle_error}",
+        )
+    enabled_count = sum(
+        1 for record in lifecycle_records if record.state is PluginLifecycleState.ENABLED
+    )
     return StatusCheck(
         name="enabled plugins",
         state=StatusState.PASS,

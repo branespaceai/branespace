@@ -37,6 +37,10 @@ CAPABILITY_FIELDS = frozenset({"provides", "requires"})
 PROVIDED_CAPABILITY_FIELDS = frozenset({"name", "risk_class"})
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+PLUGIN_EVENT_SOURCE = "kernel.plugins"
+PLUGIN_INSTALLED_EVENT_TYPE = "kernel.plugin.installed"
+PLUGIN_ENABLED_EVENT_TYPE = "kernel.plugin.enabled"
+PLUGIN_DISABLED_EVENT_TYPE = "kernel.plugin.disabled"
 
 
 class ManifestValidationPhase(StrEnum):
@@ -44,8 +48,71 @@ class ManifestValidationPhase(StrEnum):
     ACTIVATION = "activation"
 
 
+class PluginLifecycleState(StrEnum):
+    SOURCE_DISCOVERED = "source_discovered"
+    INSTALLED = "installed"
+    ENABLED = "enabled"
+    ACTIVATED = "activated"
+    RUNTIME_LOADED = "runtime_loaded"
+    DISABLED = "disabled"
+    FAILED = "failed"
+
+
+DURABLE_PLUGIN_LIFECYCLE_STATES = frozenset(
+    {
+        PluginLifecycleState.INSTALLED,
+        PluginLifecycleState.ENABLED,
+        PluginLifecycleState.DISABLED,
+    }
+)
+
+
 class PluginManifestValidationError(ValueError):
     """Raised when a plugin manifest does not match the kernel contract."""
+
+
+class PluginLifecycleValidationError(ValueError):
+    """Raised when durable plugin lifecycle data violates kernel invariants."""
+
+
+@dataclass(frozen=True)
+class PluginLifecycleRecord:
+    plugin_id: str
+    name: str
+    version: str
+    state: PluginLifecycleState
+    source_root: str
+    manifest_path: str
+    installed_at: str
+    updated_at: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "plugin_id", validate_lifecycle_identifier("plugin_id", self.plugin_id)
+        )
+        object.__setattr__(self, "name", validate_lifecycle_string("name", self.name))
+        object.__setattr__(self, "version", validate_lifecycle_version(self.version))
+        object.__setattr__(self, "state", validate_durable_plugin_lifecycle_state(self.state))
+        object.__setattr__(
+            self,
+            "source_root",
+            validate_lifecycle_string("source_root", self.source_root),
+        )
+        object.__setattr__(
+            self,
+            "manifest_path",
+            validate_lifecycle_string("manifest_path", self.manifest_path),
+        )
+        object.__setattr__(
+            self,
+            "installed_at",
+            validate_lifecycle_string("installed_at", self.installed_at),
+        )
+        object.__setattr__(
+            self,
+            "updated_at",
+            validate_lifecycle_string("updated_at", self.updated_at),
+        )
 
 
 @dataclass(frozen=True)
@@ -280,6 +347,52 @@ def validate_non_empty_string(field_name: str, value: Any) -> str:
     if value != value.strip() or not value:
         raise PluginManifestValidationError(f"{field_name} must not be empty or padded.")
     return value
+
+
+def validate_lifecycle_string(field_name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise PluginLifecycleValidationError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise PluginLifecycleValidationError(f"{field_name} must not be empty or padded.")
+    return value
+
+
+def validate_lifecycle_identifier(field_name: str, value: Any) -> str:
+    identifier = validate_lifecycle_string(field_name, value)
+    if not IDENTIFIER_PATTERN.fullmatch(identifier):
+        raise PluginLifecycleValidationError(f"{field_name} must be a lowercase dotted identifier.")
+    return identifier
+
+
+def validate_lifecycle_version(value: Any) -> str:
+    version = validate_lifecycle_string("version", value)
+    if not VERSION_PATTERN.fullmatch(version):
+        raise PluginLifecycleValidationError("version must use numeric x.y.z format.")
+    return version
+
+
+def validate_plugin_lifecycle_state(value: PluginLifecycleState | str) -> PluginLifecycleState:
+    if isinstance(value, PluginLifecycleState):
+        return value
+    if isinstance(value, str):
+        try:
+            return PluginLifecycleState(value)
+        except ValueError as exc:
+            raise PluginLifecycleValidationError(
+                "plugin lifecycle state is not supported."
+            ) from exc
+    raise PluginLifecycleValidationError("plugin lifecycle state must be a string.")
+
+
+def validate_durable_plugin_lifecycle_state(
+    value: PluginLifecycleState | str,
+) -> PluginLifecycleState:
+    state = validate_plugin_lifecycle_state(value)
+    if state not in DURABLE_PLUGIN_LIFECYCLE_STATES:
+        raise PluginLifecycleValidationError(
+            f"plugin lifecycle state is not durable: {state.value}."
+        )
+    return state
 
 
 def format_field_names(field_names: set[str]) -> str:

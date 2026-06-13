@@ -15,6 +15,8 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
     run_migrations,
 )
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.kernel.domain.plugins import PluginLifecycleState
 from branespace.kernel.domain.status import StatusState
 
 
@@ -23,7 +25,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             retired_migration = Migration(
-                version="0002",
+                version="0003",
                 name="events",
                 sql="SELECT 1;",
             )
@@ -36,7 +38,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(migrations.state, StatusState.FAIL)
-        self.assertIn("unexpected migration 0002", migrations.detail)
+        self.assertIn("unexpected migration 0003", migrations.detail)
 
     def test_kernel_migration_checksum_drift_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -115,6 +117,77 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         self.assertFalse(status.healthy)
         self.assertEqual(source_manifests.state, StatusState.FAIL)
         self.assertEqual(source_manifests.detail, "0 discovered, 1 invalid, 0 conflicts")
+
+    def test_status_reports_durable_installed_and_enabled_plugin_counts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                installed = store.install(
+                    plugin_id="ai.branespace.fixture.installed",
+                    name="Installed Plugin",
+                    version="0.1.0",
+                    source_root="/fixture/plugins",
+                    manifest_path="/fixture/plugins/installed/plugin.json",
+                )
+                enabled = store.install(
+                    plugin_id="ai.branespace.fixture.enabled",
+                    name="Enabled Plugin",
+                    version="0.1.0",
+                    source_root="/fixture/plugins",
+                    manifest_path="/fixture/plugins/enabled/plugin.json",
+                )
+                store.update_state(plugin_id=enabled.plugin_id, state=PluginLifecycleState.ENABLED)
+
+            status = local_kernel_status(app_home)
+            installed_plugins = check_named(status.checks, "installed plugins")
+            enabled_plugins = check_named(status.checks, "enabled plugins")
+
+        self.assertEqual(installed.state, PluginLifecycleState.INSTALLED)
+        self.assertEqual(installed_plugins.state, StatusState.PASS)
+        self.assertEqual(installed_plugins.detail, "2 installed")
+        self.assertEqual(enabled_plugins.state, StatusState.PASS)
+        self.assertEqual(enabled_plugins.detail, "1 enabled")
+
+    def test_invalid_plugin_lifecycle_row_makes_status_unhealthy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO plugin_lifecycle (
+                        plugin_id,
+                        name,
+                        version,
+                        state,
+                        source_root,
+                        manifest_path
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "INVALID",
+                        "Invalid Plugin",
+                        "0.1.0",
+                        "installed",
+                        "/fixture/plugins",
+                        "/fixture/plugins/invalid/plugin.json",
+                    ),
+                )
+
+            status = local_kernel_status(app_home)
+            installed_plugins = check_named(status.checks, "installed plugins")
+            enabled_plugins = check_named(status.checks, "enabled plugins")
+
+        self.assertFalse(status.healthy)
+        self.assertEqual(installed_plugins.state, StatusState.FAIL)
+        self.assertIn("registry invalid", installed_plugins.detail)
+        self.assertEqual(enabled_plugins.state, StatusState.FAIL)
+        self.assertIn("registry invalid", enabled_plugins.detail)
 
 
 def check_named(checks, name: str):

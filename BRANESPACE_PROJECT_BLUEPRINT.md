@@ -408,6 +408,11 @@ declared capability catalog counts, and active capability provider counts.
 Status must not infer source roots from the repository root, and source
 manifest declarations must not become active capability providers.
 
+Installed, enabled, and disabled plugin states are durable local-node lifecycle
+state. They are not inferred from source catalog directories. Activation and
+runtime-loaded state remain future runtime concerns and must not be implied by
+installation or enablement.
+
 Top-level `shell/` is reserved for future human-facing shell source such as
 `shell/web`. The Web Shell is not part of the Python package, not the kernel,
 and not durable truth.

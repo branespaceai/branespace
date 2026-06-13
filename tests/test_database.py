@@ -70,6 +70,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "events",
                     "jobs",
                     "moves",
+                    "plugin_lifecycle",
                     "relation_participants",
                     "relations",
                     "runs",
@@ -78,7 +79,7 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001"],
+                ["0001", "0002"],
             )
 
     def test_relation_schema_supports_weighted_versioned_generic_targets(self) -> None:
@@ -115,26 +116,26 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 1)
-            self.assertEqual([migration.version for migration in migrations], ["0001"])
+            self.assertEqual(len(migrations), 2)
+            self.assertEqual([migration.version for migration in migrations], ["0001", "0002"])
 
     def test_old_pre_squash_migration_history_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.sqlite3"
             retired_migration = Migration(
-                version="0002",
+                version="0003",
                 name="events",
                 sql="SELECT 1;",
             )
 
             with closing(connect_database(db_path)) as connection:
                 run_migrations(connection, [retired_migration])
-                with self.assertRaisesRegex(MigrationError, "unexpected migration 0002"):
+                with self.assertRaisesRegex(MigrationError, "unexpected migration 0003"):
                     run_migrations(connection, load_migrations())
 
                 migrations = applied_migrations(connection)
 
-            self.assertEqual([migration.version for migration in migrations], ["0002"])
+            self.assertEqual([migration.version for migration in migrations], ["0003"])
 
     def test_brane_relation_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -424,6 +425,113 @@ class DatabaseInitializationTests(unittest.TestCase):
                         VALUES (?, ?, ?, ?, ?, ?)
                         """,
                         ("   ", "run-1", 1, "capability.request", "pending", "{}"),
+                    ),
+                )
+
+                for label, sql, parameters in invalid_writes:
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(sql, parameters)
+
+    def test_plugin_lifecycle_schema_rejects_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                valid_insert = """
+                    INSERT INTO plugin_lifecycle (
+                        plugin_id,
+                        name,
+                        version,
+                        state,
+                        source_root,
+                        manifest_path
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """
+                connection.execute(
+                    valid_insert,
+                    (
+                        "ai.branespace.fixture.valid",
+                        "Fixture",
+                        "0.1.0",
+                        "installed",
+                        "/fixture/plugins",
+                        "/fixture/plugins/fixture/plugin.json",
+                    ),
+                )
+                invalid_writes = (
+                    (
+                        "plugin id must not be null",
+                        valid_insert,
+                        (
+                            None,
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin id must not be blank",
+                        valid_insert,
+                        (
+                            "   ",
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin id must not be padded",
+                        valid_insert,
+                        (
+                            " ai.branespace.fixture.padded ",
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin lifecycle state must be durable only",
+                        valid_insert,
+                        (
+                            "ai.branespace.fixture.activated",
+                            "Fixture",
+                            "0.1.0",
+                            "activated",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin lifecycle state must not be source discovered",
+                        valid_insert,
+                        (
+                            "ai.branespace.fixture.source",
+                            "Fixture",
+                            "0.1.0",
+                            "source_discovered",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "manifest path must not be padded",
+                        valid_insert,
+                        (
+                            "ai.branespace.fixture.path",
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            " /fixture/plugins/fixture/plugin.json ",
+                        ),
                     ),
                 )
 

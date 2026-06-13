@@ -1,20 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
 
-from branespace.kernel.domain.plugins import PluginManifest
-
-
-class PluginLifecycleState(StrEnum):
-    SOURCE_DISCOVERED = "source_discovered"
-    INSTALLED = "installed"
-    ENABLED = "enabled"
-    ACTIVATED = "activated"
-    RUNTIME_LOADED = "runtime_loaded"
-    DISABLED = "disabled"
-    FAILED = "failed"
-
+from branespace.kernel.domain.plugins import PluginLifecycleState, PluginManifest
 
 SOURCE_DISCOVERED_ONLY = frozenset({PluginLifecycleState.SOURCE_DISCOVERED})
 
