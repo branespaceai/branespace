@@ -83,6 +83,7 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertIn("installed plugins: pass (0 installed)", stdout)
             self.assertIn("enabled plugins: pass (0 enabled)", stdout)
+            self.assertIn("activation preflight: pass (0 eligible, 0 blocked)", stdout)
             self.assertIn("activated plugins: pass (0 activated)", stdout)
             self.assertIn("runtime-loaded plugins: pass (0 runtime loaded)", stdout)
             self.assertIn(
@@ -135,6 +136,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Kernel status: unhealthy", stdout)
             self.assertIn("database: fail", stdout)
+            self.assertIn("activation preflight: fail (database unavailable)", stdout)
             self.assertFalse(db_path.exists())
 
     def test_dev_prepares_local_home_database_and_reports_readiness(self) -> None:

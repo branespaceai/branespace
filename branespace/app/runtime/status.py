@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugin_sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 from branespace.data_layer.sqlite.plugins.store import (
@@ -16,6 +19,10 @@ from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusSta
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
     CapabilityDeclarationDirection,
+)
+from branespace.kernel.services.plugins.activation_preflight import (
+    PluginActivationPreflightReport,
+    build_activation_preflight_report,
 )
 from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 from branespace.kernel.services.status.service import StatusService
@@ -71,6 +78,12 @@ class LocalNodeStatusProbe:
         lifecycle_records, lifecycle_error = plugin_lifecycle_records(
             db_path, db.exists, db.reachable, db.tables
         )
+        activation_candidates = discover_activation_manifest_candidates(source_discovery)
+        activation_preflight_report = build_activation_preflight_report(
+            lifecycle_records=lifecycle_records,
+            activation_candidates=activation_candidates,
+            source_conflicts=source_discovery.conflicts,
+        )
         checks = [
             directories_check(self._app_home),
             database_check(db.exists, db.reachable, db.error),
@@ -91,6 +104,13 @@ class LocalNodeStatusProbe:
             ),
             enabled_plugins_check(
                 db.exists, db.reachable, db.tables, lifecycle_records, lifecycle_error
+            ),
+            activation_preflight_check(
+                db.exists,
+                db.reachable,
+                db.tables,
+                lifecycle_error,
+                activation_preflight_report,
             ),
             activated_plugins_check(),
             runtime_loaded_plugins_check(),
@@ -286,6 +306,41 @@ def enabled_plugins_check(
         name="enabled plugins",
         state=StatusState.PASS,
         detail=f"{enabled_count} enabled",
+    )
+
+
+def activation_preflight_check(
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+    lifecycle_error: str | None,
+    report: PluginActivationPreflightReport,
+) -> StatusCheck:
+    if not exists or not reachable:
+        return StatusCheck(
+            name="activation preflight",
+            state=StatusState.FAIL,
+            detail="database unavailable",
+        )
+    if PLUGIN_LIFECYCLE_TABLE not in tables:
+        return StatusCheck(
+            name="activation preflight",
+            state=StatusState.FAIL,
+            detail="table missing",
+        )
+    if lifecycle_error is not None:
+        return StatusCheck(
+            name="activation preflight",
+            state=StatusState.FAIL,
+            detail=f"registry invalid: {lifecycle_error}",
+        )
+
+    detail = f"{report.eligible_count} eligible, {report.blocked_count} blocked"
+    state = StatusState.FAIL if report.blocked_count > 0 else StatusState.PASS
+    return StatusCheck(
+        name="activation preflight",
+        state=state,
+        detail=detail,
     )
 
 

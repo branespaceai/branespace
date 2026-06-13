@@ -151,6 +151,147 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         self.assertEqual(enabled_plugins.state, StatusState.PASS)
         self.assertEqual(enabled_plugins.detail, "1 enabled")
 
+    def test_activation_preflight_passes_when_no_plugins_are_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            status = local_kernel_status(app_home)
+            activation_preflight = check_named(status.checks, "activation preflight")
+            check_names = [check.name for check in status.checks]
+
+        self.assertTrue(status.healthy)
+        self.assertEqual(activation_preflight.state, StatusState.PASS)
+        self.assertEqual(activation_preflight.detail, "0 eligible, 0 blocked")
+        self.assertLess(
+            check_names.index("enabled plugins"),
+            check_names.index("activation preflight"),
+        )
+        self.assertLess(
+            check_names.index("activation preflight"),
+            check_names.index("activated plugins"),
+        )
+
+    def test_activation_preflight_reports_eligible_enabled_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.enabled"
+            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                store.install(
+                    plugin_id=plugin_id,
+                    name="Enabled Plugin",
+                    version="0.1.0",
+                    source_root=str(plugin_source_root),
+                    manifest_path=str(manifest_path),
+                )
+                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+
+            status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
+            activation_preflight = check_named(status.checks, "activation preflight")
+            active_providers = check_named(status.checks, "active capability providers")
+
+        self.assertTrue(status.healthy)
+        self.assertEqual(activation_preflight.state, StatusState.PASS)
+        self.assertEqual(activation_preflight.detail, "1 eligible, 0 blocked")
+        self.assertEqual(active_providers.detail, "0 active providers")
+
+    def test_activation_preflight_blocks_enabled_plugin_without_activation_entrypoint(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.blocked"
+            manifest_path = plugin_source_root / "fixture.blocked" / "plugin.json"
+            write_manifest(manifest_path, plugin_id=plugin_id, entrypoints={})
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                store.install(
+                    plugin_id=plugin_id,
+                    name="Blocked Plugin",
+                    version="0.1.0",
+                    source_root=str(plugin_source_root),
+                    manifest_path=str(manifest_path),
+                )
+                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+
+            status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
+            activation_preflight = check_named(status.checks, "activation preflight")
+            activated_plugins = check_named(status.checks, "activated plugins")
+            runtime_loaded_plugins = check_named(status.checks, "runtime-loaded plugins")
+
+        self.assertFalse(status.healthy)
+        self.assertEqual(activation_preflight.state, StatusState.FAIL)
+        self.assertEqual(activation_preflight.detail, "0 eligible, 1 blocked")
+        self.assertEqual(activated_plugins.detail, "0 activated")
+        self.assertEqual(runtime_loaded_plugins.detail, "0 runtime loaded")
+
+    def test_activation_preflight_blocks_enabled_plugin_with_source_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.conflicted"
+            manifest_path = plugin_source_root / "fixture.conflicted-a" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            write_manifest(
+                plugin_source_root / "fixture.conflicted-b" / "plugin.json",
+                plugin_id=plugin_id,
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                store.install(
+                    plugin_id=plugin_id,
+                    name="Conflicted Plugin",
+                    version="0.1.0",
+                    source_root=str(plugin_source_root),
+                    manifest_path=str(manifest_path),
+                )
+                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+
+            status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
+            source_manifests = check_named(status.checks, "source plugin manifests")
+            activation_preflight = check_named(status.checks, "activation preflight")
+
+        self.assertFalse(status.healthy)
+        self.assertEqual(source_manifests.detail, "0 discovered, 0 invalid, 1 conflicts")
+        self.assertEqual(activation_preflight.state, StatusState.FAIL)
+        self.assertEqual(activation_preflight.detail, "0 eligible, 1 blocked")
+
+    def test_activation_preflight_reports_missing_lifecycle_table(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            with closing(connect_database(database_path(app_home))):
+                pass
+
+            status = local_kernel_status(app_home)
+            activation_preflight = check_named(status.checks, "activation preflight")
+
+        self.assertFalse(status.healthy)
+        self.assertEqual(activation_preflight.state, StatusState.FAIL)
+        self.assertEqual(activation_preflight.detail, "table missing")
+
     def test_invalid_plugin_lifecycle_row_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -182,12 +323,15 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
             status = local_kernel_status(app_home)
             installed_plugins = check_named(status.checks, "installed plugins")
             enabled_plugins = check_named(status.checks, "enabled plugins")
+            activation_preflight = check_named(status.checks, "activation preflight")
 
         self.assertFalse(status.healthy)
         self.assertEqual(installed_plugins.state, StatusState.FAIL)
         self.assertIn("registry invalid", installed_plugins.detail)
         self.assertEqual(enabled_plugins.state, StatusState.FAIL)
         self.assertIn("registry invalid", enabled_plugins.detail)
+        self.assertEqual(activation_preflight.state, StatusState.FAIL)
+        self.assertIn("registry invalid", activation_preflight.detail)
 
 
 def check_named(checks, name: str):
@@ -203,6 +347,7 @@ def write_manifest(
     plugin_id: str,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
+    entrypoints: dict[str, str] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -212,7 +357,7 @@ def write_manifest(
                 "name": plugin_id,
                 "version": "0.1.0",
                 "type": "feature",
-                "entrypoints": {},
+                "entrypoints": entrypoints if entrypoints is not None else {},
                 "capabilities": {
                     "provides": [
                         {
