@@ -10,3 +10,8 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+
+# Web Shell
+shell/web/node_modules/
+shell/web/dist/
+shell/web/.vite/

@@ -1,0 +1,214 @@
+#root {
+  min-height: 100vh;
+}
+
+.shell-root {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+.shell-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 72px;
+  padding: 16px clamp(20px, 4vw, 48px);
+  border-bottom: 1px solid var(--shell-border);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(14px);
+}
+
+.shell-brand {
+  min-width: 0;
+}
+
+.shell-name {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.shell-tagline {
+  margin: 4px 0 0;
+  max-width: 62rem;
+  color: var(--shell-muted);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.shell-main {
+  width: min(100%, 1120px);
+  margin: 0 auto;
+  padding: 28px clamp(20px, 4vw, 48px) 48px;
+}
+
+.status-panel {
+  border: 1px solid var(--shell-border);
+  border-radius: 8px;
+  background: var(--shell-panel);
+  box-shadow: var(--shell-shadow);
+}
+
+.status-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.status-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.status-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--shell-muted);
+  font-size: 0.9rem;
+}
+
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.status-badge--pass {
+  background: var(--shell-pass-bg);
+  color: var(--shell-pass);
+}
+
+.status-badge--warn {
+  background: var(--shell-warn-bg);
+  color: var(--shell-warn);
+}
+
+.status-badge--fail {
+  background: var(--shell-fail-bg);
+  color: var(--shell-fail);
+}
+
+.status-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shell-button {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--shell-border);
+  border-radius: 6px;
+  background: #ffffff;
+  color: var(--shell-text);
+  cursor: pointer;
+}
+
+.shell-button:hover {
+  background: var(--shell-panel-subtle);
+}
+
+.shell-button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--shell-focus), transparent 72%);
+  outline-offset: 2px;
+}
+
+.shell-button:disabled {
+  cursor: wait;
+  opacity: 0.62;
+}
+
+.status-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.status-row {
+  display: grid;
+  grid-template-columns: 12px minmax(160px, 0.8fr) minmax(0, 1.2fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.status-row:last-child {
+  border-bottom: 0;
+}
+
+.status-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+}
+
+.status-row--pass .status-dot {
+  background: var(--shell-pass);
+}
+
+.status-row--warn .status-dot {
+  background: var(--shell-warn);
+}
+
+.status-row--fail .status-dot {
+  background: var(--shell-fail);
+}
+
+.status-check-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 650;
+}
+
+.status-check-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--shell-muted);
+}
+
+.status-message {
+  padding: 22px 20px;
+  color: var(--shell-muted);
+}
+
+.status-message--error {
+  color: var(--shell-fail);
+  background: var(--shell-fail-bg);
+}
+
+.surface-host,
+.overlay-host {
+  display: contents;
+}
+
+@media (max-width: 720px) {
+  .shell-header,
+  .status-panel__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .status-row {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .status-check-detail {
+    grid-column: 2;
+  }
+}
