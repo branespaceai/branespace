@@ -1,0 +1,61 @@
+export type ApiClientErrorKind = "http" | "invalid_json" | "network";
+
+export class ApiClientError extends Error {
+  readonly kind: ApiClientErrorKind;
+  readonly status: number | undefined;
+
+  constructor(message: string, kind: ApiClientErrorKind, status?: number) {
+    super(message);
+    this.name = "ApiClientError";
+    this.kind = kind;
+    this.status = status;
+  }
+}
+
+export interface JsonRequestOptions {
+  apiBase?: string;
+  signal?: AbortSignal;
+}
+
+export async function fetchJson<T>(
+  path: string,
+  options: JsonRequestOptions = {},
+): Promise<T> {
+  const url = requestUrl(path, options.apiBase);
+  let response: Response;
+
+  try {
+    response = await fetch(url, {
+      headers: {
+        Accept: "application/json",
+      },
+      signal: options.signal,
+    });
+  } catch {
+    throw new ApiClientError("Unable to reach the local branespace node.", "network");
+  }
+
+  if (!response.ok) {
+    throw new ApiClientError(
+      `The local branespace node returned HTTP ${response.status}.`,
+      "http",
+      response.status,
+    );
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiClientError(
+      "The local branespace node returned invalid JSON.",
+      "invalid_json",
+      response.status,
+    );
+  }
+}
+
+function requestUrl(path: string, apiBase = ""): string {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  const normalizedBase = apiBase.trim().replace(/\/+$/, "");
+  return `${normalizedBase}${normalizedPath}`;
+}
