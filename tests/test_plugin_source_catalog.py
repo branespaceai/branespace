@@ -6,7 +6,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugin_sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.kernel.services.capabilities.registry import CapabilityRegistry
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
@@ -127,6 +130,57 @@ class PluginSourceCatalogTests(unittest.TestCase):
             [record.manifest.id for record in discovery.records],
             ["ai.branespace.runtime_fixture"],
         )
+        self.assertNotIn(module_name, sys.modules)
+
+    def test_activation_candidate_revalidates_source_manifest_for_activation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            write_manifest(
+                root / "source_only.plugin" / "plugin.json",
+                plugin_id="ai.branespace.source_only",
+                entrypoints={},
+            )
+
+            discovery = discover_source_plugins([root])
+            candidates = discover_activation_manifest_candidates(discovery)
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate.plugin_id, "ai.branespace.source_only")
+        self.assertIsNone(candidate.manifest)
+        self.assertIsNotNone(candidate.validation_error)
+        self.assertIn("entrypoints must not be empty", candidate.validation_error)
+
+    def test_activation_candidate_does_not_import_runtime_entrypoint(self) -> None:
+        module_name = "fixture_activation_runtime_should_not_import"
+        sys.modules.pop(module_name, None)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            runtime_module = Path(tmpdir) / f"{module_name}.py"
+            runtime_module.write_text(
+                "raise AssertionError('runtime imported')\n", encoding="utf-8"
+            )
+            write_manifest(
+                root / "runtime.plugin" / "plugin.json",
+                plugin_id="ai.branespace.activation_runtime_fixture",
+                entrypoints={"python": f"{module_name}:Plugin"},
+            )
+            sys.path.insert(0, tmpdir)
+            try:
+                discovery = discover_source_plugins([root])
+                candidates = discover_activation_manifest_candidates(discovery)
+            finally:
+                sys.path.remove(tmpdir)
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertEqual(candidate.plugin_id, "ai.branespace.activation_runtime_fixture")
+        self.assertIsNotNone(candidate.manifest)
+        self.assertIsNone(candidate.validation_error)
         self.assertNotIn(module_name, sys.modules)
 
     def test_declared_source_capabilities_are_not_active_providers(self) -> None:

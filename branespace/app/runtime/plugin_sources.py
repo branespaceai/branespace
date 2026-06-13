@@ -8,6 +8,7 @@ from branespace.kernel.domain.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,
 )
+from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
 from branespace.kernel.services.plugins.manifest_loader import load_plugin_manifest
 from branespace.kernel.services.plugins.source_catalog import (
     SourceManifestConflict,
@@ -66,6 +67,37 @@ def discover_source_plugins(source_roots: Iterable[str | Path]) -> SourcePluginD
         errors=tuple(errors),
         conflicts=tuple(conflicts),
     )
+
+
+def discover_activation_manifest_candidates(
+    source_discovery: SourcePluginDiscovery,
+) -> tuple[ActivationManifestCandidate, ...]:
+    candidates: list[ActivationManifestCandidate] = []
+    for record in source_discovery.records:
+        try:
+            manifest = load_plugin_manifest(
+                record.manifest_path,
+                phase=ManifestValidationPhase.ACTIVATION,
+            )
+        except (OSError, PluginManifestValidationError) as exc:
+            candidates.append(
+                ActivationManifestCandidate(
+                    plugin_id=record.manifest.id,
+                    manifest_path=record.manifest_path,
+                    validation_error=str(exc),
+                )
+            )
+            continue
+
+        candidates.append(
+            ActivationManifestCandidate(
+                plugin_id=record.manifest.id,
+                manifest_path=record.manifest_path,
+                manifest=manifest,
+            )
+        )
+
+    return tuple(candidates)
 
 
 def source_manifest_paths(root: Path) -> tuple[Path, ...]:
