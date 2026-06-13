@@ -74,9 +74,12 @@ Top-level `shell/` is reserved for future human-facing shell source such as
 `shell/web`. The shell is not part of the Python package and must not own
 durable truth.
 
-Current Milestone 0 status checks cover home directories, database reachability,
-migrations, the event ledger, the brane registry, runtime tables, object-store
-configuration, and the enabled plugin directory.
+Current status checks cover home directories, database reachability, migrations,
+the event ledger, the brane registry, runtime tables, object-store
+configuration, explicitly supplied plugin source manifests, installed/enabled
+plugin directories, inert activation/runtime-loaded counts, declared capability
+catalog counts, and active capability provider counts. Source catalog roots are
+never inferred from the repository root.
 
 ## Development Environment
 

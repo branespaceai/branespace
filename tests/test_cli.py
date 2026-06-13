@@ -4,6 +4,7 @@ import io
 import sys
 import tempfile
 import unittest
+from json import dumps
 from pathlib import Path
 from unittest.mock import patch
 
@@ -77,7 +78,50 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("brane registry: pass", stdout)
             self.assertIn("runtime tables: pass", stdout)
             self.assertIn("object store: pass", stdout)
-            self.assertIn("feature plugins: pass (0 enabled)", stdout)
+            self.assertIn(
+                "source plugin manifests: pass (0 discovered, 0 invalid, 0 conflicts)", stdout
+            )
+            self.assertIn("installed plugins: pass (0 installed)", stdout)
+            self.assertIn("enabled plugins: pass (0 enabled)", stdout)
+            self.assertIn("activated plugins: pass (0 activated)", stdout)
+            self.assertIn("runtime-loaded plugins: pass (0 runtime loaded)", stdout)
+            self.assertIn(
+                "declared capabilities: pass (0 declared (0 provides, 0 requires))", stdout
+            )
+            self.assertIn("active capability providers: pass (0 active providers)", stdout)
+
+    def test_doctor_reports_explicit_plugin_source_catalog_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.provider" / "plugin.json",
+                plugin_id="ai.branespace.fixture.provider",
+                provides=("fixture.echo",),
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "doctor",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Kernel status: healthy", stdout)
+            self.assertIn(
+                "source plugin manifests: pass (1 discovered, 0 invalid, 0 conflicts)", stdout
+            )
+            self.assertIn(
+                "declared capabilities: pass (1 declared (1 provides, 0 requires))", stdout
+            )
+            self.assertIn("active capability providers: pass (0 active providers)", stdout)
 
     def test_doctor_does_not_create_database_when_home_exists_without_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -124,6 +168,35 @@ class BranespaceCliTests(unittest.TestCase):
                 app_home=resolve_home(app_home),
                 host="127.0.0.1",
                 port=8765,
+                plugin_source_roots=(),
+            )
+
+    def test_serve_command_passes_explicit_plugin_source_roots(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+
+            with patch("branespace.app.cli.main.run_server") as run_server:
+                run_server.return_value = 0
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "serve",
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(plugin_source_root),
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertIn("Starting Branespace HTTP server", stdout)
+            self.assertEqual(stderr, "")
+            run_server.assert_called_once_with(
+                app_home=resolve_home(app_home),
+                host="127.0.0.1",
+                port=8765,
+                plugin_source_roots=(plugin_source_root,),
             )
 
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
@@ -134,6 +207,46 @@ class BranespaceCliTests(unittest.TestCase):
             code = main(args)
 
         return code, stdout.getvalue(), stderr.getvalue()
+
+
+def write_manifest(
+    path: Path,
+    *,
+    plugin_id: str,
+    provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        dumps(
+            {
+                "id": plugin_id,
+                "name": plugin_id,
+                "version": "0.1.0",
+                "type": "feature",
+                "entrypoints": {},
+                "capabilities": {
+                    "provides": [
+                        {
+                            "name": name,
+                            "risk_class": "low",
+                        }
+                        for name in provides
+                    ],
+                    "requires": list(requires),
+                },
+                "brane_types": [],
+                "relation_types": [],
+                "event_types": [],
+                "projections": [],
+                "streams": [],
+                "permissions": [],
+                "migrations": [],
+                "settings_schema": {},
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":

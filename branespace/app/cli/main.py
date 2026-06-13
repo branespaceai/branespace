@@ -57,6 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Prepare for the local development server.",
     )
     add_home_argument(dev_parser)
+    add_plugin_source_roots_argument(dev_parser)
     dev_parser.set_defaults(func=run_dev)
 
     doctor_parser = subcommands.add_parser(
@@ -64,6 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Report local Branespace environment status.",
     )
     add_home_argument(doctor_parser)
+    add_plugin_source_roots_argument(doctor_parser)
     doctor_parser.set_defaults(func=run_doctor)
 
     serve_parser = subcommands.add_parser(
@@ -71,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Run the local Branespace HTTP status surface.",
     )
     add_home_argument(serve_parser)
+    add_plugin_source_roots_argument(serve_parser)
     serve_parser.add_argument(
         "--host",
         default=DEFAULT_SERVER_HOST,
@@ -96,6 +99,21 @@ def add_home_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_plugin_source_roots_argument(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--plugin-source-root",
+        dest="plugin_source_roots",
+        action="append",
+        type=Path,
+        default=None,
+        help="Explicit plugin source catalog root to inspect. May be repeated.",
+    )
+
+
+def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
+    return tuple(args.plugin_source_roots or ())
+
+
 def run_init(args: argparse.Namespace) -> int:
     app_home = resolve_home(args.home)
     already_initialized = app_home.exists()
@@ -117,7 +135,10 @@ def run_dev(args: argparse.Namespace) -> int:
     app_home = resolve_home(args.home)
     ensure_home(app_home)
     database = initialize_database_with_result(app_home)
-    status = local_kernel_status(app_home)
+    status = local_kernel_status(
+        app_home,
+        plugin_source_roots=plugin_source_roots_from_args(args),
+    )
     status_label = "healthy" if status.healthy else "unhealthy"
 
     print(f"Branespace development home ready at {app_home}")
@@ -165,7 +186,10 @@ def run_doctor(args: argparse.Namespace) -> int:
     db_path = database_path(app_home)
     database_state = "present" if db_path.exists() else "not created yet"
     print(f"SQLite database: {database_state}")
-    status = local_kernel_status(app_home)
+    status = local_kernel_status(
+        app_home,
+        plugin_source_roots=plugin_source_roots_from_args(args),
+    )
     status_label = "healthy" if status.healthy else "unhealthy"
     print(f"Kernel status: {status_label}")
     for check in status.checks:
@@ -178,7 +202,12 @@ def run_serve(args: argparse.Namespace) -> int:
     print(f"Starting Branespace HTTP server at http://{args.host}:{args.port}")
     print(f"Branespace home: {app_home}")
     try:
-        return run_server(app_home=app_home, host=args.host, port=args.port)
+        return run_server(
+            app_home=app_home,
+            host=args.host,
+            port=args.port,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
     except ServerDependencyError as exc:
         print(str(exc), file=sys.stderr)
         return 1

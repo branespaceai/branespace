@@ -401,6 +401,13 @@ must not import `plugins` or `plugins.*`. Source discovery reads `plugin.json`
 files as data from explicitly supplied roots and must not import plugin runtime
 modules.
 
+Status/doctor composition may inspect explicitly supplied plugin source roots
+and report source-discovered manifest counts, invalid manifests, duplicate
+canonical IDs, installed/enabled/activated/runtime-loaded lifecycle counts,
+declared capability catalog counts, and active capability provider counts.
+Status must not infer source roots from the repository root, and source
+manifest declarations must not become active capability providers.
+
 Top-level `shell/` is reserved for future human-facing shell source such as
 `shell/web`. The Web Shell is not part of the Python package, not the kernel,
 and not durable truth.

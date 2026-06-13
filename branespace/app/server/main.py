@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -15,13 +16,22 @@ class ServerDependencyError(RuntimeError):
     pass
 
 
-def create_server_app(*, app_home: Path) -> Any:
+def create_server_app(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[str | Path] = (),
+) -> Any:
     require_server_dependency("fastapi")
 
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.contracts.services import HttpServices
 
-    services = HttpServices(status_service=local_status_service(app_home))
+    services = HttpServices(
+        status_service=local_status_service(
+            app_home,
+            plugin_source_roots=plugin_source_roots,
+        )
+    )
     return create_asgi_app(services=services)
 
 
@@ -30,12 +40,16 @@ def run_server(
     app_home: Path,
     host: str = DEFAULT_SERVER_HOST,
     port: int = DEFAULT_SERVER_PORT,
+    plugin_source_roots: Iterable[str | Path] = (),
 ) -> int:
     require_server_dependency("uvicorn")
 
     import uvicorn
 
-    app = create_server_app(app_home=app_home)
+    app = create_server_app(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
     uvicorn.run(app, host=host, port=port)
     return 0
 

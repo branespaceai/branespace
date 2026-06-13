@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from json import dumps
 from pathlib import Path
 from unittest.mock import patch
 
@@ -63,6 +64,64 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 {"name": "brane registry", "state": "pass", "detail": "present"},
                 body["checks"],
             )
+            self.assertIn(
+                {
+                    "name": "source plugin manifests",
+                    "state": "pass",
+                    "detail": "0 discovered, 0 invalid, 0 conflicts",
+                },
+                body["checks"],
+            )
+
+    def test_server_status_endpoint_reports_explicit_plugin_source_catalog(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.provider" / "plugin.json",
+                plugin_id="ai.branespace.fixture.provider",
+                provides=("fixture.echo",),
+            )
+            ensure_home(app_home)
+            initialize_database_with_result(app_home)
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get("/api/v1/status")
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertTrue(body["healthy"])
+            self.assertIn(
+                {
+                    "name": "source plugin manifests",
+                    "state": "pass",
+                    "detail": "1 discovered, 0 invalid, 0 conflicts",
+                },
+                body["checks"],
+            )
+            self.assertIn(
+                {
+                    "name": "declared capabilities",
+                    "state": "pass",
+                    "detail": "1 declared (1 provides, 0 requires)",
+                },
+                body["checks"],
+            )
+            self.assertIn(
+                {
+                    "name": "active capability providers",
+                    "state": "pass",
+                    "detail": "0 active providers",
+                },
+                body["checks"],
+            )
 
     def test_server_status_endpoint_reports_missing_home_without_creating_data(self) -> None:
         from branespace.app.server.main import create_server_app
@@ -96,7 +155,10 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         loaded_plugin_modules = sorted(
             module
             for module in set(sys.modules) - before_modules
-            if module == "branespace.plugins" or module.startswith("branespace.plugins.")
+            if module == "plugins"
+            or module.startswith("plugins.")
+            or module == "branespace.plugins"
+            or module.startswith("branespace.plugins.")
         )
         self.assertEqual(loaded_plugin_modules, [])
 
@@ -130,6 +192,46 @@ class StaticStatusService:
 
     def status(self) -> KernelStatus:
         return self._status
+
+
+def write_manifest(
+    path: Path,
+    *,
+    plugin_id: str,
+    provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        dumps(
+            {
+                "id": plugin_id,
+                "name": plugin_id,
+                "version": "0.1.0",
+                "type": "feature",
+                "entrypoints": {},
+                "capabilities": {
+                    "provides": [
+                        {
+                            "name": name,
+                            "risk_class": "low",
+                        }
+                        for name in provides
+                    ],
+                    "requires": list(requires),
+                },
+                "brane_types": [],
+                "relation_types": [],
+                "event_types": [],
+                "projections": [],
+                "streams": [],
+                "permissions": [],
+                "migrations": [],
+                "settings_schema": {},
+            }
+        ),
+        encoding="utf-8",
+    )
 
 
 if __name__ == "__main__":

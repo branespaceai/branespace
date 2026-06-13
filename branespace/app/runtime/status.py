@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.services.capabilities.catalog import (
+    CapabilityCatalog,
+    CapabilityDeclarationDirection,
+)
+from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 from branespace.kernel.services.status.service import StatusService
 
 EVENT_TABLE = "events"
@@ -12,20 +19,48 @@ BRANE_REGISTRY_TABLES = frozenset({"branes", "relations", "relation_participants
 RUNTIME_TABLES = frozenset({"jobs", "runs", "moves"})
 
 
-def local_status_service(app_home: Path) -> StatusService:
-    return StatusService(probes=[LocalNodeStatusProbe(app_home=app_home)])
+def local_status_service(
+    app_home: Path,
+    *,
+    plugin_source_roots: Iterable[str | Path] = (),
+) -> StatusService:
+    return StatusService(
+        probes=[
+            LocalNodeStatusProbe(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+            )
+        ]
+    )
 
 
-def local_kernel_status(app_home: Path) -> KernelStatus:
-    return local_status_service(app_home).status()
+def local_kernel_status(
+    app_home: Path,
+    *,
+    plugin_source_roots: Iterable[str | Path] = (),
+) -> KernelStatus:
+    return local_status_service(
+        app_home,
+        plugin_source_roots=plugin_source_roots,
+    ).status()
 
 
 class LocalNodeStatusProbe:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path] = (),
+    ) -> None:
         self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
 
     def checks(self) -> tuple[StatusCheck, ...]:
         db = inspect_database(database_path(self._app_home))
+        source_discovery = discover_source_plugins(self._plugin_source_roots)
+        capability_catalog = CapabilityCatalog.from_manifests(
+            record.manifest for record in source_discovery.records
+        )
         checks = [
             directories_check(self._app_home),
             database_check(db.exists, db.reachable, db.error),
@@ -40,7 +75,13 @@ class LocalNodeStatusProbe:
             brane_registry_check(db.exists, db.reachable, db.tables),
             runtime_tables_check(db.exists, db.reachable, db.tables),
             object_store_check(self._app_home),
-            feature_plugins_check(self._app_home),
+            source_plugin_manifests_check(source_discovery),
+            installed_plugins_check(self._app_home),
+            enabled_plugins_check(self._app_home),
+            activated_plugins_check(),
+            runtime_loaded_plugins_check(),
+            declared_capabilities_check(capability_catalog),
+            active_capability_providers_check(),
         ]
         return tuple(checks)
 
@@ -138,15 +179,89 @@ def object_store_check(app_home: Path) -> StatusCheck:
     return StatusCheck(name="object store", state=StatusState.PASS, detail="configured")
 
 
-def feature_plugins_check(app_home: Path) -> StatusCheck:
+def source_plugin_manifests_check(discovery: SourcePluginDiscovery) -> StatusCheck:
+    error_count = len(discovery.errors)
+    conflict_count = len(discovery.conflicts)
+    state = StatusState.FAIL if error_count or conflict_count else StatusState.PASS
+    return StatusCheck(
+        name="source plugin manifests",
+        state=state,
+        detail=(
+            f"{len(discovery.records)} discovered, "
+            f"{error_count} invalid, "
+            f"{conflict_count} conflicts"
+        ),
+    )
+
+
+def installed_plugins_check(app_home: Path) -> StatusCheck:
+    installed_dir = app_home / "plugins" / "installed"
+    if not installed_dir.is_dir():
+        return StatusCheck(
+            name="installed plugins", state=StatusState.FAIL, detail="installed dir missing"
+        )
+    installed_count = sum(1 for item in installed_dir.iterdir())
+    return StatusCheck(
+        name="installed plugins",
+        state=StatusState.PASS,
+        detail=f"{installed_count} installed",
+    )
+
+
+def enabled_plugins_check(app_home: Path) -> StatusCheck:
     enabled_dir = app_home / "plugins" / "enabled"
     if not enabled_dir.is_dir():
         return StatusCheck(
-            name="feature plugins", state=StatusState.FAIL, detail="enabled dir missing"
+            name="enabled plugins", state=StatusState.FAIL, detail="enabled dir missing"
         )
     enabled_count = sum(1 for item in enabled_dir.iterdir())
     return StatusCheck(
-        name="feature plugins",
+        name="enabled plugins",
         state=StatusState.PASS,
         detail=f"{enabled_count} enabled",
+    )
+
+
+def activated_plugins_check() -> StatusCheck:
+    return StatusCheck(
+        name="activated plugins",
+        state=StatusState.PASS,
+        detail="0 activated",
+    )
+
+
+def runtime_loaded_plugins_check() -> StatusCheck:
+    return StatusCheck(
+        name="runtime-loaded plugins",
+        state=StatusState.PASS,
+        detail="0 runtime loaded",
+    )
+
+
+def declared_capabilities_check(catalog: CapabilityCatalog) -> StatusCheck:
+    declarations = catalog.declarations()
+    provides_count = sum(
+        1
+        for declaration in declarations
+        if declaration.direction is CapabilityDeclarationDirection.PROVIDES
+    )
+    requires_count = sum(
+        1
+        for declaration in declarations
+        if declaration.direction is CapabilityDeclarationDirection.REQUIRES
+    )
+    return StatusCheck(
+        name="declared capabilities",
+        state=StatusState.PASS,
+        detail=(
+            f"{len(declarations)} declared ({provides_count} provides, {requires_count} requires)"
+        ),
+    )
+
+
+def active_capability_providers_check() -> StatusCheck:
+    return StatusCheck(
+        name="active capability providers",
+        state=StatusState.PASS,
+        detail="0 active providers",
     )

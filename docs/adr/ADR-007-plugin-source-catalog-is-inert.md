@@ -49,3 +49,7 @@ providers and must not affect permission decisions.
 Filesystem scanning stays out of the kernel. The kernel may validate manifest
 data and define catalog objects; application composition code supplies roots,
 scans paths, reads JSON files, and calls kernel validation.
+
+Status surfaces may report source catalog counts only for explicitly supplied
+roots. They must not infer repository source roots, activate plugins, load
+runtime modules, or register declared capabilities as active providers.
