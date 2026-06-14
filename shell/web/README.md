@@ -12,21 +12,64 @@ packaging.
 
 ## Development
 
-Start a local branespace node:
+From the repository root, initialize a stable development home once:
 
 ```sh
-python -m branespace init --home /tmp/branespace-shell-smoke
-python -m branespace serve --home /tmp/branespace-shell-smoke --host 127.0.0.1 --port 8774
+python -m branespace init --home "$HOME/.branespace-dev"
+python -m branespace doctor --home "$HOME/.branespace-dev" --plugin-source-root plugins
 ```
 
-Start the shell:
+Start the local branespace HTTP node:
 
 ```sh
-BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm run dev
+python -m branespace serve \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins \
+  --host 127.0.0.1 \
+  --port 8774
 ```
 
-The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to the
-Python node during development.
+Install Node dependencies once, then start the Web Shell in another terminal:
+
+```sh
+npm --prefix shell/web install
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev
+```
+
+Open Chrome at `http://127.0.0.1:5173/`.
+
+The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to
+`BRANESPACE_API_TARGET` during development. This variable is read by
+`vite.config.ts`, not by browser runtime code, so it does not need a `VITE_`
+prefix.
+
+Vite uses port `5173` with `strictPort: true`. If the port is already occupied,
+stop the old dev server or pass a different port explicitly:
+
+```sh
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev -- --port 5174
+```
+
+## JetBrains / PyCharm
+
+Use two run configurations:
+
+1. Python module configuration:
+   - Name: `branespace serve for web dev`
+   - Module: `branespace`
+   - Parameters:
+     `serve --home /Users/<you>/.branespace-dev --plugin-source-root plugins --host 127.0.0.1 --port 8774`
+   - Working directory: repository root
+   - Environment: `PYTHONUNBUFFERED=1`
+
+2. npm configuration:
+   - Name: `start web dev`
+   - `package.json`: `shell/web/package.json`
+   - Command: `run`
+   - Script: `dev`
+   - Environment: `BRANESPACE_API_TARGET=http://127.0.0.1:8774`
+
+Run the Python configuration first, then the npm configuration.
 
 ## Future Packaging
 

@@ -116,3 +116,76 @@ python -m branespace init --home /tmp/branespace-home
 python -m branespace dev --home /tmp/branespace-home
 python -m branespace serve --help
 ```
+
+## Local Web Shell Development
+
+The Web Shell currently runs as a two-process local development loop:
+
+```text
+Chrome
+-> Vite Web Shell at 127.0.0.1:5173
+-> /api proxy
+-> Branespace HTTP node at 127.0.0.1:8774
+-> local Branespace home
+```
+
+Use a stable development home so the status surface does not reset when
+temporary directories are cleaned:
+
+```sh
+python -m branespace init --home "$HOME/.branespace-dev"
+python -m branespace doctor --home "$HOME/.branespace-dev" --plugin-source-root plugins
+```
+
+Start the Python HTTP node from the repository root:
+
+```sh
+python -m branespace serve \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins \
+  --host 127.0.0.1 \
+  --port 8774
+```
+
+Install Node dependencies once, then start the Web Shell in another terminal:
+
+```sh
+npm --prefix shell/web install
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev
+```
+
+Open Chrome at:
+
+```text
+http://127.0.0.1:5173/
+```
+
+The Web Shell calls same-origin `/api/v1/status`; Vite proxies `/api` to
+`BRANESPACE_API_TARGET`. The variable is read by `shell/web/vite.config.ts`, not
+by browser runtime code, so it does not need a `VITE_` prefix.
+
+If the shell reports missing directories or a missing database, verify that
+`init`, `doctor`, and `serve` all use the same `--home` path. The `serve`
+command intentionally does not create missing homes or databases.
+
+### JetBrains / PyCharm
+
+The recommended IDE loop is the same two-process setup:
+
+1. Create a Python run configuration named `branespace serve for web dev`.
+   - Module: `branespace`
+   - Parameters:
+     `serve --home /Users/<you>/.branespace-dev --plugin-source-root plugins --host 127.0.0.1 --port 8774`
+   - Working directory: repository root
+   - Environment: `PYTHONUNBUFFERED=1`
+
+2. Create an npm run configuration named `start web dev`.
+   - `package.json`: `shell/web/package.json`
+   - Command: `run`
+   - Script: `dev`
+   - Node runtime: project Node.js
+   - Package manager: project npm
+   - Environment: `BRANESPACE_API_TARGET=http://127.0.0.1:8774`
+
+Run the Python configuration first, then the npm configuration. Debug the shell
+in Chrome at `http://127.0.0.1:5173/`.
