@@ -126,6 +126,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_cli_does_not_compose_plugin_list_dependencies(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        forbidden_symbols = (
+            "discover_source_plugins",
+            "PluginLifecycleReadError",
+            "read_plugin_lifecycle_records",
+            "PluginLifecycleRecord",
+            "PluginLifecycleState",
+            "SourcePluginRecord",
+        )
+
+        offenders = [
+            imported_symbol
+            for imported_symbol in imported_symbol_names(cli_path)
+            if imported_symbol in forbidden_symbols
+        ]
+
+        self.assertEqual(offenders, [])
+
     def test_http_surface_root_contains_only_package_marker_files(self) -> None:
         http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
         root_files = sorted(

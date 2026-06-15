@@ -9,10 +9,59 @@ from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.plugins.store import (
+    PluginLifecycleReadError,
+    SQLitePluginLifecycleStore,
+    read_plugin_lifecycle_records,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.plugins import PluginLifecycleState, PluginLifecycleValidationError
+from branespace.kernel.domain.plugins import (
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+    PluginLifecycleValidationError,
+)
 from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
+from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+
+
+@dataclass(frozen=True)
+class PluginSourceErrorResult:
+    manifest_path: str
+    message: str
+
+
+@dataclass(frozen=True)
+class PluginSourceConflictResult:
+    canonical_id: str
+    manifest_paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class PluginListEntry:
+    plugin_id: str
+    name: str
+    version: str
+    source_discovered: bool
+    manifest_path: str | None
+    installed: bool | None
+    lifecycle_state: str | None
+    enabled: bool | None
+    activated: bool = False
+    runtime_loaded: bool = False
+
+
+@dataclass(frozen=True)
+class PluginListResult:
+    app_home: Path
+    source_roots: tuple[Path, ...]
+    source_discovered_count: int
+    source_error_count: int
+    source_conflict_count: int
+    source_errors: tuple[PluginSourceErrorResult, ...]
+    source_conflicts: tuple[PluginSourceConflictResult, ...]
+    lifecycle_record_count: int
+    lifecycle_error: str | None
+    entries: tuple[PluginListEntry, ...]
 
 
 @dataclass(frozen=True)
@@ -27,6 +76,54 @@ class PluginInstallResult:
 
 class PluginInstallError(RuntimeError):
     """Raised when a plugin cannot be installed through application composition."""
+
+
+def list_plugins(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+) -> PluginListResult:
+    app_home = resolve_home(home)
+    source_roots = tuple(plugin_source_roots)
+    discovery = discover_source_plugins(source_roots)
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+
+    source_by_id = {record.manifest.id: record for record in discovery.records}
+    lifecycle_by_id = {record.plugin_id: record for record in lifecycle_records}
+    plugin_ids = tuple(sorted(set(source_by_id) | set(lifecycle_by_id)))
+
+    return PluginListResult(
+        app_home=app_home,
+        source_roots=source_roots,
+        source_discovered_count=len(discovery.records),
+        source_error_count=len(discovery.errors),
+        source_conflict_count=len(discovery.conflicts),
+        source_errors=tuple(
+            PluginSourceErrorResult(
+                manifest_path=error.manifest_path,
+                message=error.message,
+            )
+            for error in discovery.errors
+        ),
+        source_conflicts=tuple(
+            PluginSourceConflictResult(
+                canonical_id=conflict.canonical_id,
+                manifest_paths=conflict.manifest_paths,
+            )
+            for conflict in discovery.conflicts
+        ),
+        lifecycle_record_count=len(lifecycle_records),
+        lifecycle_error=lifecycle_error,
+        entries=tuple(
+            plugin_list_entry(
+                plugin_id=plugin_id,
+                source_record=source_by_id.get(plugin_id),
+                lifecycle_record=lifecycle_by_id.get(plugin_id),
+                lifecycle_unavailable=lifecycle_error is not None,
+            )
+            for plugin_id in plugin_ids
+        ),
+    )
 
 
 def install_plugin(
@@ -67,3 +164,66 @@ def install_plugin(
         enabled=record.state is PluginLifecycleState.ENABLED,
         already_installed=already_installed,
     )
+
+
+def lifecycle_records_for_home(
+    app_home: Path,
+) -> tuple[tuple[PluginLifecycleRecord, ...], str | None]:
+    db_path = database_path(app_home)
+    if not db_path.exists():
+        return (), "database missing"
+    try:
+        return read_plugin_lifecycle_records(db_path), None
+    except PluginLifecycleReadError as exc:
+        return (), str(exc)
+
+
+def plugin_list_entry(
+    *,
+    plugin_id: str,
+    source_record: SourcePluginRecord | None,
+    lifecycle_record: PluginLifecycleRecord | None,
+    lifecycle_unavailable: bool,
+) -> PluginListEntry:
+    if lifecycle_unavailable:
+        installed = None
+        enabled = None
+    elif lifecycle_record is None:
+        installed = False
+        enabled = False
+    else:
+        installed = True
+        enabled = lifecycle_record.state is PluginLifecycleState.ENABLED
+
+    return PluginListEntry(
+        plugin_id=plugin_id,
+        name=plugin_name(source_record, lifecycle_record),
+        version=plugin_version(source_record, lifecycle_record),
+        source_discovered=source_record is not None,
+        manifest_path=None if source_record is None else source_record.manifest_path,
+        installed=installed,
+        lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
+        enabled=enabled,
+    )
+
+
+def plugin_name(
+    source_record: SourcePluginRecord | None,
+    lifecycle_record: PluginLifecycleRecord | None,
+) -> str:
+    if source_record is not None:
+        return source_record.manifest.name
+    if lifecycle_record is not None:
+        return lifecycle_record.name
+    return "unknown"
+
+
+def plugin_version(
+    source_record: SourcePluginRecord | None,
+    lifecycle_record: PluginLifecycleRecord | None,
+) -> str:
+    if source_record is not None:
+        return source_record.manifest.version
+    if lifecycle_record is not None:
+        return lifecycle_record.version
+    return "unknown"
