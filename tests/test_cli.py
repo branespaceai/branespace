@@ -628,6 +628,193 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("Branespace home is not initialized", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_plugins_preflight_reports_eligible_and_skipped_durable_plugins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
+            installed_manifest = plugin_source_root / "fixture.installed" / "plugin.json"
+            write_manifest(
+                enabled_manifest,
+                plugin_id="ai.branespace.fixture.enabled",
+                name="Enabled Plugin",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            write_manifest(
+                installed_manifest,
+                plugin_id="ai.branespace.fixture.installed",
+                name="Installed Plugin",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id="ai.branespace.fixture.enabled",
+                name="Enabled Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(enabled_manifest),
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id="ai.branespace.fixture.installed",
+                name="Installed Plugin",
+                source_root=str(plugin_source_root),
+                manifest_path=str(installed_manifest),
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Source manifests: 2 discovered, 0 invalid, 0 conflicts", stdout)
+            self.assertIn("Lifecycle registry: 2 durable records", stdout)
+            self.assertIn("Activation preflight: 1 eligible, 0 blocked, 1 skipped", stdout)
+            self.assertIn("ai.branespace.fixture.enabled", stdout)
+            self.assertIn("  name: Enabled Plugin", stdout)
+            self.assertIn("  lifecycle_state: enabled", stdout)
+            self.assertIn("  preflight: eligible", stdout)
+            self.assertIn("  manifest_version: 0.1.0", stdout)
+            self.assertIn(f"  manifest: {enabled_manifest}", stdout)
+            self.assertIn("ai.branespace.fixture.installed", stdout)
+            self.assertIn("  name: Installed Plugin", stdout)
+            self.assertIn("  lifecycle_state: installed", stdout)
+            self.assertIn("  preflight: skipped", stdout)
+
+    def test_plugins_preflight_reports_blocked_enabled_plugin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "fixture.blocked" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.fixture.blocked",
+                name="Blocked Plugin",
+                entrypoints={},
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id="ai.branespace.fixture.blocked",
+                name="Blocked Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Activation preflight: 0 eligible, 1 blocked, 0 skipped", stdout)
+            self.assertIn("ai.branespace.fixture.blocked", stdout)
+            self.assertIn("  lifecycle_state: enabled", stdout)
+            self.assertIn("  preflight: blocked", stdout)
+            self.assertIn(f"  manifest: {manifest_path}", stdout)
+            self.assertIn("  blockers:", stdout)
+            self.assertIn(
+                "    - activation_manifest_invalid: entrypoints must not be empty.", stdout
+            )
+
+    def test_plugins_preflight_reports_source_conflict_blocker(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.conflicted"
+            first_manifest = plugin_source_root / "fixture.conflicted-a" / "plugin.json"
+            second_manifest = plugin_source_root / "fixture.conflicted-b" / "plugin.json"
+            write_manifest(
+                first_manifest,
+                plugin_id=plugin_id,
+                name="Conflicted Plugin",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            write_manifest(
+                second_manifest,
+                plugin_id=plugin_id,
+                name="Conflicted Plugin",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Conflicted Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(first_manifest),
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Source manifests: 0 discovered, 0 invalid, 1 conflicts", stdout)
+            self.assertIn(f"  conflict: {plugin_id}", stdout)
+            self.assertIn(f"    - {first_manifest}", stdout)
+            self.assertIn(f"    - {second_manifest}", stdout)
+            self.assertIn("Activation preflight: 0 eligible, 1 blocked, 0 skipped", stdout)
+            self.assertIn("  preflight: blocked", stdout)
+            self.assertIn("    - source_manifest_conflict:", stdout)
+
+    def test_plugins_preflight_reports_missing_database_without_initializing_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.provider" / "plugin.json",
+                plugin_id="ai.branespace.fixture.provider",
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Source manifests: 1 discovered, 0 invalid, 0 conflicts", stdout)
+            self.assertIn("Lifecycle registry: unavailable (database missing)", stdout)
+            self.assertIn("Activation preflight: unavailable (database missing)", stdout)
+            self.assertFalse(app_home.exists())
+
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -656,16 +843,19 @@ def install_lifecycle_record(
     app_home: Path,
     *,
     plugin_id: str,
+    name: str = "Fixture Provider",
     state: PluginLifecycleState = PluginLifecycleState.INSTALLED,
+    source_root: str = "/fixture/plugins",
+    manifest_path: str = "/fixture/plugins/fixture.provider/plugin.json",
 ) -> None:
     with closing(connect_database(database_path(app_home))) as connection:
         store = SQLitePluginLifecycleStore(connection)
         store.install(
             plugin_id=plugin_id,
-            name="Fixture Provider",
+            name=name,
             version="0.1.0",
-            source_root="/fixture/plugins",
-            manifest_path="/fixture/plugins/fixture.provider/plugin.json",
+            source_root=source_root,
+            manifest_path=manifest_path,
         )
         if state is not PluginLifecycleState.INSTALLED:
             store.update_state(plugin_id=plugin_id, state=state)
@@ -678,6 +868,7 @@ def write_manifest(
     name: str | None = None,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
+    entrypoints: dict[str, str] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -687,7 +878,7 @@ def write_manifest(
                 "name": name or plugin_id,
                 "version": "0.1.0",
                 "type": "feature",
-                "entrypoints": {},
+                "entrypoints": entrypoints or {},
                 "capabilities": {
                     "provides": [
                         {

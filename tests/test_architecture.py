@@ -163,6 +163,38 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_cli_does_not_compose_plugin_preflight_dependencies(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        forbidden_symbols = (
+            "build_activation_preflight_report",
+            "discover_activation_manifest_candidates",
+            "discover_source_plugins",
+            "read_plugin_lifecycle_records",
+            "ActivationManifestCandidate",
+            "PluginActivationPreflightReport",
+            "PluginActivationPreflightRecord",
+            "PluginLifecycleReadError",
+        )
+
+        offenders = [
+            imported_symbol
+            for imported_symbol in imported_symbol_names(cli_path)
+            if imported_symbol in forbidden_symbols
+        ]
+
+        self.assertEqual(offenders, [])
+
+    def test_plugin_app_service_has_separated_package_modules(self) -> None:
+        plugin_service_file = PACKAGE_ROOT / "app" / "services" / "plugins.py"
+        plugin_service_package = PACKAGE_ROOT / "app" / "services" / "plugins"
+
+        self.assertFalse(plugin_service_file.exists())
+        self.assertTrue(plugin_service_package.is_dir())
+        self.assertTrue((plugin_service_package / "__init__.py").is_file())
+        self.assertTrue((plugin_service_package / "dtos.py").is_file())
+        self.assertTrue((plugin_service_package / "queries.py").is_file())
+        self.assertTrue((plugin_service_package / "commands.py").is_file())
+
     def test_http_surface_root_contains_only_package_marker_files(self) -> None:
         http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
         root_files = sorted(

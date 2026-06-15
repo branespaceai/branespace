@@ -24,10 +24,13 @@ from branespace.app.services.plugins import (
     PluginLifecycleChangeError,
     PluginLifecycleChangeResult,
     PluginListEntry,
+    PluginPreflightEntry,
+    PluginPreflightResult,
     disable_plugin,
     enable_plugin,
     install_plugin,
     list_plugins,
+    preflight_plugins,
 )
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
@@ -112,6 +115,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_home_argument(plugins_list_parser)
     add_plugin_source_roots_argument(plugins_list_parser)
     plugins_list_parser.set_defaults(func=run_plugins_list)
+
+    plugins_preflight_parser = plugin_subcommands.add_parser(
+        "preflight",
+        help="Report read-only activation preflight diagnostics for durable plugins.",
+    )
+    add_home_argument(plugins_preflight_parser)
+    add_plugin_source_roots_argument(plugins_preflight_parser)
+    plugins_preflight_parser.set_defaults(func=run_plugins_preflight)
 
     plugins_install_parser = plugin_subcommands.add_parser(
         "install",
@@ -309,6 +320,16 @@ def run_plugins_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_plugins_preflight(args: argparse.Namespace) -> int:
+    result = preflight_plugins(
+        home=args.home,
+        plugin_source_roots=plugin_source_roots_from_args(args),
+    )
+
+    print_plugin_preflight_result(result)
+    return 0
+
+
 def run_plugins_install(args: argparse.Namespace) -> int:
     try:
         result = install_plugin(
@@ -378,6 +399,69 @@ def print_plugin_lifecycle_change_result(result: PluginLifecycleChangeResult) ->
     print(f"enabled: {enabled}")
     print("activated: no")
     print("runtime_loaded: no")
+
+
+def print_plugin_preflight_result(result: PluginPreflightResult) -> None:
+    print(f"Branespace home: {result.app_home}")
+    if result.source_roots:
+        print("Plugin source roots:")
+        for source_root in result.source_roots:
+            print(f"  - {source_root}")
+    else:
+        print("Plugin source roots: none")
+
+    print(
+        "Source manifests: "
+        f"{result.source_discovered_count} discovered, "
+        f"{result.source_error_count} invalid, "
+        f"{result.source_conflict_count} conflicts"
+    )
+    for error in result.source_errors:
+        print(f"  invalid: {error.manifest_path} ({error.message})")
+    for conflict in result.source_conflicts:
+        print(f"  conflict: {conflict.canonical_id}")
+        for manifest_path in conflict.manifest_paths:
+            print(f"    - {manifest_path}")
+
+    if result.lifecycle_error is None:
+        print(
+            "Lifecycle registry: "
+            f"{result.lifecycle_record_count} durable {record_word(result.lifecycle_record_count)}"
+        )
+        print(
+            "Activation preflight: "
+            f"{result.eligible_count} eligible, "
+            f"{result.blocked_count} blocked, "
+            f"{result.skipped_count} skipped"
+        )
+    else:
+        print(f"Lifecycle registry: unavailable ({result.lifecycle_error})")
+        print(f"Activation preflight: unavailable ({result.lifecycle_error})")
+        return
+
+    if not result.entries:
+        print("No durable plugins found.")
+        return
+
+    print("Plugins:")
+    for entry in result.entries:
+        print_plugin_preflight_entry(entry)
+
+
+def print_plugin_preflight_entry(entry: PluginPreflightEntry) -> None:
+    print(entry.plugin_id)
+    print(f"  name: {entry.name}")
+    print(f"  lifecycle_state: {entry.lifecycle_state}")
+    print(f"  lifecycle_version: {entry.lifecycle_version}")
+    print(f"  preflight: {entry.preflight_state}")
+    manifest_version = entry.manifest_version or "none"
+    manifest_path = entry.manifest_path or "none"
+    print(f"  manifest_version: {manifest_version}")
+    print(f"  manifest: {manifest_path}")
+    if entry.blockers:
+        print("  blockers:")
+        for blocker in entry.blockers:
+            print(f"    - {blocker.code}: {blocker.detail}")
 
 
 def print_plugin_entry(entry: PluginListEntry) -> None:
