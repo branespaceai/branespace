@@ -17,8 +17,9 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
-from branespace.kernel.domain.plugins import PluginLifecycleState
+from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 
 
 class BranespaceCliTests(unittest.TestCase):
@@ -294,6 +295,180 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("  enabled: unavailable", stdout)
             self.assertFalse(app_home.exists())
 
+    def test_plugins_install_persists_lifecycle_record_and_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Installed plugin: ai.branespace.fixture.provider", stdout)
+            self.assertIn("state: installed", stdout)
+            self.assertIn("enabled: no", stdout)
+            self.assertIn("activated: no", stdout)
+            self.assertIn("runtime_loaded: no", stdout)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].plugin_id, "ai.branespace.fixture.provider")
+            self.assertEqual(records[0].name, "Fixture Provider")
+            self.assertEqual(records[0].state, PluginLifecycleState.INSTALLED)
+            self.assertEqual(records[0].source_root, str(plugin_source_root))
+            self.assertEqual(records[0].manifest_path, str(manifest_path))
+            self.assertEqual(event_types, ("kernel.plugin.installed",))
+
+    def test_plugins_install_is_idempotent_without_duplicate_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.provider" / "plugin.json",
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+
+            first_code, _, first_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+            second_code, second_stdout, second_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(first_code, 0)
+            self.assertEqual(first_stderr, "")
+            self.assertEqual(second_code, 0)
+            self.assertEqual(second_stderr, "")
+            self.assertIn(
+                "Plugin already installed: ai.branespace.fixture.provider",
+                second_stdout,
+            )
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(event_types, ("kernel.plugin.installed",))
+
+    def test_plugins_install_requires_initialized_database_without_creating_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.provider" / "plugin.json",
+                plugin_id="ai.branespace.fixture.provider",
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("Branespace home is not initialized", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_plugins_install_rejects_unclean_source_catalog_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            invalid_manifest_path = plugin_source_root / "broken" / "plugin.json"
+            invalid_manifest_path.parent.mkdir(parents=True)
+            invalid_manifest_path.write_text("[]", encoding="utf-8")
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("source catalog has errors", stderr)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(records, ())
+            self.assertEqual(event_types, ())
+
+    def test_plugins_install_rejects_missing_source_plugin_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.available" / "plugin.json",
+                plugin_id="ai.branespace.fixture.available",
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.missing",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("source plugin not found: ai.branespace.fixture.missing", stderr)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(records, ())
+            self.assertEqual(event_types, ())
+
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -305,6 +480,17 @@ class BranespaceCliTests(unittest.TestCase):
                 code = int(exc.code)
 
         return code, stdout.getvalue(), stderr.getvalue()
+
+
+def lifecycle_records_and_event_types(
+    app_home: Path,
+) -> tuple[tuple[PluginLifecycleRecord, ...], tuple[str, ...]]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        records = SQLitePluginLifecycleStore(connection).list_records()
+        event_types = tuple(
+            event.event_type for event in SQLiteEventStore(connection).list_events()
+        )
+    return records, event_types
 
 
 def write_manifest(

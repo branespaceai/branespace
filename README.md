@@ -116,6 +116,7 @@ python -m branespace init --home /tmp/branespace-home
 python -m branespace dev --home /tmp/branespace-home
 python -m branespace serve --help
 python -m branespace plugins list --home /tmp/branespace-home --plugin-source-root plugins
+python -m branespace plugins install ai.branespace.core.settings --home /tmp/branespace-home --plugin-source-root plugins
 ```
 
 ## Local Web Shell Development
@@ -177,6 +178,18 @@ python -m branespace plugins list \
   --home "$HOME/.branespace-dev" \
   --plugin-source-root plugins
 ```
+
+To install a source-discovered plugin into the durable local lifecycle registry:
+
+```sh
+python -m branespace plugins install ai.branespace.core.settings \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins
+```
+
+This records `installed` state and appends the corresponding kernel event only.
+It does not enable, activate, runtime-load, run migrations, register active
+capability providers, grant permissions, or import plugin runtime code.
 
 ### JetBrains / PyCharm
 
