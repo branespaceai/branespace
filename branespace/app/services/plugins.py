@@ -74,8 +74,22 @@ class PluginInstallResult:
     already_installed: bool
 
 
+@dataclass(frozen=True)
+class PluginLifecycleChangeResult:
+    plugin_id: str
+    name: str
+    version: str
+    state: str
+    enabled: bool
+    changed: bool
+
+
 class PluginInstallError(RuntimeError):
     """Raised when a plugin cannot be installed through application composition."""
+
+
+class PluginLifecycleChangeError(RuntimeError):
+    """Raised when a plugin lifecycle transition cannot be applied."""
 
 
 def list_plugins(
@@ -163,6 +177,78 @@ def install_plugin(
         state=record.state.value,
         enabled=record.state is PluginLifecycleState.ENABLED,
         already_installed=already_installed,
+    )
+
+
+def enable_plugin(
+    *,
+    home: Path | None,
+    plugin_id: str,
+    actor_id: str | None = None,
+) -> PluginLifecycleChangeResult:
+    return _change_plugin_lifecycle_state(
+        home=home,
+        plugin_id=plugin_id,
+        actor_id=actor_id,
+        target_state=PluginLifecycleState.ENABLED,
+    )
+
+
+def disable_plugin(
+    *,
+    home: Path | None,
+    plugin_id: str,
+    actor_id: str | None = None,
+) -> PluginLifecycleChangeResult:
+    return _change_plugin_lifecycle_state(
+        home=home,
+        plugin_id=plugin_id,
+        actor_id=actor_id,
+        target_state=PluginLifecycleState.DISABLED,
+    )
+
+
+def _change_plugin_lifecycle_state(
+    *,
+    home: Path | None,
+    plugin_id: str,
+    actor_id: str | None,
+    target_state: PluginLifecycleState,
+) -> PluginLifecycleChangeResult:
+    app_home = resolve_home(home)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        raise PluginLifecycleChangeError(
+            "Branespace home is not initialized; run `branespace init` first."
+        )
+
+    try:
+        with closing(connect_database(db_path)) as connection:
+            lifecycle = SQLitePluginLifecycleStore(connection)
+            before = lifecycle.get(plugin_id)
+            service = PluginLifecycleService(
+                lifecycle=lifecycle,
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            if target_state is PluginLifecycleState.ENABLED:
+                record = service.enable_plugin(plugin_id=plugin_id, actor_id=actor_id)
+            elif target_state is PluginLifecycleState.DISABLED:
+                record = service.disable_plugin(plugin_id=plugin_id, actor_id=actor_id)
+            else:
+                raise PluginLifecycleChangeError(
+                    f"unsupported durable lifecycle target: {target_state.value}."
+                )
+    except PluginLifecycleValidationError as exc:
+        raise PluginLifecycleChangeError(str(exc)) from exc
+
+    return PluginLifecycleChangeResult(
+        plugin_id=record.plugin_id,
+        name=record.name,
+        version=record.version,
+        state=record.state.value,
+        enabled=record.state is PluginLifecycleState.ENABLED,
+        changed=before is not None and before.state is not record.state,
     )
 
 

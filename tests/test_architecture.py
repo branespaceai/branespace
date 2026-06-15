@@ -126,6 +126,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_cli_does_not_compose_plugin_lifecycle_change_dependencies(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        forbidden_symbols = (
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "SQLiteUnitOfWork",
+            "PluginLifecycleService",
+            "PluginLifecycleValidationError",
+        )
+
+        offenders = [
+            imported_symbol
+            for imported_symbol in imported_symbol_names(cli_path)
+            if imported_symbol in forbidden_symbols
+        ]
+
+        self.assertEqual(offenders, [])
+
     def test_cli_does_not_compose_plugin_list_dependencies(self) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
         forbidden_symbols = (

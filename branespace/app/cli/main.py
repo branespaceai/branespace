@@ -21,7 +21,11 @@ from branespace.app.server.main import (
 )
 from branespace.app.services.plugins import (
     PluginInstallError,
+    PluginLifecycleChangeError,
+    PluginLifecycleChangeResult,
     PluginListEntry,
+    disable_plugin,
+    enable_plugin,
     install_plugin,
     list_plugins,
 )
@@ -117,6 +121,22 @@ def build_parser() -> argparse.ArgumentParser:
     add_home_argument(plugins_install_parser)
     add_plugin_source_roots_argument(plugins_install_parser)
     plugins_install_parser.set_defaults(func=run_plugins_install)
+
+    plugins_enable_parser = plugin_subcommands.add_parser(
+        "enable",
+        help="Record durable local intent to enable an installed plugin.",
+    )
+    plugins_enable_parser.add_argument("plugin_id", help="Canonical plugin id to enable.")
+    add_home_argument(plugins_enable_parser)
+    plugins_enable_parser.set_defaults(func=run_plugins_enable)
+
+    plugins_disable_parser = plugin_subcommands.add_parser(
+        "disable",
+        help="Record durable local intent to disable an enabled plugin.",
+    )
+    plugins_disable_parser.add_argument("plugin_id", help="Canonical plugin id to disable.")
+    add_home_argument(plugins_disable_parser)
+    plugins_disable_parser.set_defaults(func=run_plugins_disable)
 
     return parser
 
@@ -312,6 +332,52 @@ def run_plugins_install(args: argparse.Namespace) -> int:
     print("activated: no")
     print("runtime_loaded: no")
     return 0
+
+
+def run_plugins_enable(args: argparse.Namespace) -> int:
+    try:
+        result = enable_plugin(
+            home=args.home,
+            plugin_id=args.plugin_id,
+        )
+    except PluginLifecycleChangeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if result.changed:
+        print(f"Enabled plugin: {result.plugin_id}")
+    else:
+        print(f"Plugin already enabled: {result.plugin_id}")
+    print_plugin_lifecycle_change_result(result)
+    return 0
+
+
+def run_plugins_disable(args: argparse.Namespace) -> int:
+    try:
+        result = disable_plugin(
+            home=args.home,
+            plugin_id=args.plugin_id,
+        )
+    except PluginLifecycleChangeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if result.changed:
+        print(f"Disabled plugin: {result.plugin_id}")
+    else:
+        print(f"Plugin already disabled: {result.plugin_id}")
+    print_plugin_lifecycle_change_result(result)
+    return 0
+
+
+def print_plugin_lifecycle_change_result(result: PluginLifecycleChangeResult) -> None:
+    print(f"name: {result.name}")
+    print(f"version: {result.version}")
+    print(f"state: {result.state}")
+    enabled = "yes" if result.enabled else "no"
+    print(f"enabled: {enabled}")
+    print("activated: no")
+    print("runtime_loaded: no")
 
 
 def print_plugin_entry(entry: PluginListEntry) -> None:

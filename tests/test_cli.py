@@ -469,6 +469,165 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(records, ())
             self.assertEqual(event_types, ())
 
+    def test_plugins_enable_persists_enabled_state_and_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(app_home, plugin_id="ai.branespace.fixture.provider")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "enable",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Enabled plugin: ai.branespace.fixture.provider", stdout)
+            self.assertIn("state: enabled", stdout)
+            self.assertIn("enabled: yes", stdout)
+            self.assertIn("activated: no", stdout)
+            self.assertIn("runtime_loaded: no", stdout)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].state, PluginLifecycleState.ENABLED)
+            self.assertEqual(event_types, ("kernel.plugin.enabled",))
+
+    def test_plugins_enable_is_idempotent_without_duplicate_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id="ai.branespace.fixture.provider",
+                state=PluginLifecycleState.ENABLED,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "enable",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Plugin already enabled: ai.branespace.fixture.provider", stdout)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].state, PluginLifecycleState.ENABLED)
+            self.assertEqual(event_types, ())
+
+    def test_plugins_disable_persists_disabled_state_and_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id="ai.branespace.fixture.provider",
+                state=PluginLifecycleState.ENABLED,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "disable",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Disabled plugin: ai.branespace.fixture.provider", stdout)
+            self.assertIn("state: disabled", stdout)
+            self.assertIn("enabled: no", stdout)
+            self.assertIn("activated: no", stdout)
+            self.assertIn("runtime_loaded: no", stdout)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].state, PluginLifecycleState.DISABLED)
+            self.assertEqual(event_types, ("kernel.plugin.disabled",))
+
+    def test_plugins_disable_installed_plugin_is_idempotent_without_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(app_home, plugin_id="ai.branespace.fixture.provider")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "disable",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Plugin already disabled: ai.branespace.fixture.provider", stdout)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].state, PluginLifecycleState.INSTALLED)
+            self.assertEqual(event_types, ())
+
+    def test_plugins_enable_missing_plugin_fails_without_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "enable",
+                    "ai.branespace.fixture.missing",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("plugin is not installed: ai.branespace.fixture.missing", stderr)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(records, ())
+            self.assertEqual(event_types, ())
+
+    def test_plugins_enable_requires_initialized_database_without_creating_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "enable",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("Branespace home is not initialized", stderr)
+            self.assertFalse(app_home.exists())
+
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -491,6 +650,25 @@ def lifecycle_records_and_event_types(
             event.event_type for event in SQLiteEventStore(connection).list_events()
         )
     return records, event_types
+
+
+def install_lifecycle_record(
+    app_home: Path,
+    *,
+    plugin_id: str,
+    state: PluginLifecycleState = PluginLifecycleState.INSTALLED,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        store = SQLitePluginLifecycleStore(connection)
+        store.install(
+            plugin_id=plugin_id,
+            name="Fixture Provider",
+            version="0.1.0",
+            source_root="/fixture/plugins",
+            manifest_path="/fixture/plugins/fixture.provider/plugin.json",
+        )
+        if state is not PluginLifecycleState.INSTALLED:
+            store.update_state(plugin_id=plugin_id, state=state)
 
 
 def write_manifest(
