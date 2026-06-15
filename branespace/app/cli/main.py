@@ -12,6 +12,7 @@ from branespace.app.runtime.environment import (
     is_virtual_environment,
     python_target_status,
 )
+from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.runtime.status import local_kernel_status
 from branespace.app.server.main import (
     DEFAULT_SERVER_HOST,
@@ -30,6 +31,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database_with_result,
 )
+from branespace.data_layer.sqlite.plugins.store import (
+    PluginLifecycleReadError,
+    read_plugin_lifecycle_records,
+)
+from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
+from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -86,6 +93,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="HTTP bind port.",
     )
     serve_parser.set_defaults(func=run_serve)
+
+    plugins_parser = subcommands.add_parser(
+        "plugins",
+        help="Inspect local plugin source and lifecycle state.",
+    )
+    plugin_subcommands = plugins_parser.add_subparsers(
+        dest="plugin_command",
+        required=True,
+    )
+    plugins_list_parser = plugin_subcommands.add_parser(
+        "list",
+        help="List source-discovered and durable plugin lifecycle state.",
+    )
+    add_home_argument(plugins_list_parser)
+    add_plugin_source_roots_argument(plugins_list_parser)
+    plugins_list_parser.set_defaults(func=run_plugins_list)
 
     return parser
 
@@ -211,6 +234,128 @@ def run_serve(args: argparse.Namespace) -> int:
     except ServerDependencyError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+
+
+def run_plugins_list(args: argparse.Namespace) -> int:
+    app_home = resolve_home(args.home)
+    source_roots = plugin_source_roots_from_args(args)
+    discovery = discover_source_plugins(source_roots)
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+
+    print(f"Branespace home: {app_home}")
+    if source_roots:
+        print("Plugin source roots:")
+        for source_root in source_roots:
+            print(f"  - {source_root}")
+    else:
+        print("Plugin source roots: none")
+
+    print(
+        "Source manifests: "
+        f"{len(discovery.records)} discovered, "
+        f"{len(discovery.errors)} invalid, "
+        f"{len(discovery.conflicts)} conflicts"
+    )
+    for error in discovery.errors:
+        print(f"  invalid: {error.manifest_path} ({error.message})")
+    for conflict in discovery.conflicts:
+        print(f"  conflict: {conflict.canonical_id}")
+        for manifest_path in conflict.manifest_paths:
+            print(f"    - {manifest_path}")
+
+    if lifecycle_error is None:
+        print(
+            f"Lifecycle registry: {len(lifecycle_records)} durable {record_word(lifecycle_records)}"
+        )
+    else:
+        print(f"Lifecycle registry: unavailable ({lifecycle_error})")
+
+    source_by_id = {record.manifest.id: record for record in discovery.records}
+    lifecycle_by_id = {record.plugin_id: record for record in lifecycle_records}
+    plugin_ids = tuple(sorted(set(source_by_id) | set(lifecycle_by_id)))
+    if not plugin_ids:
+        print("No plugins found.")
+        return 0
+
+    print("Plugins:")
+    for plugin_id in plugin_ids:
+        print_plugin_entry(
+            plugin_id=plugin_id,
+            source_record=source_by_id.get(plugin_id),
+            lifecycle_record=lifecycle_by_id.get(plugin_id),
+            lifecycle_unavailable=lifecycle_error is not None,
+        )
+    return 0
+
+
+def lifecycle_records_for_home(
+    app_home: Path,
+) -> tuple[tuple[PluginLifecycleRecord, ...], str | None]:
+    db_path = database_path(app_home)
+    if not db_path.exists():
+        return (), "database missing"
+    try:
+        return read_plugin_lifecycle_records(db_path), None
+    except PluginLifecycleReadError as exc:
+        return (), str(exc)
+
+
+def print_plugin_entry(
+    *,
+    plugin_id: str,
+    source_record: SourcePluginRecord | None,
+    lifecycle_record: PluginLifecycleRecord | None,
+    lifecycle_unavailable: bool,
+) -> None:
+    print(plugin_id)
+    print(f"  name: {plugin_name(source_record, lifecycle_record)}")
+    print(f"  version: {plugin_version(source_record, lifecycle_record)}")
+    if source_record is None:
+        print("  source: not discovered")
+    else:
+        print("  source: discovered")
+        print(f"  manifest: {source_record.manifest_path}")
+
+    if lifecycle_unavailable:
+        print("  installed: unavailable")
+        print("  enabled: unavailable")
+    elif lifecycle_record is None:
+        print("  installed: no")
+        print("  enabled: no")
+    else:
+        print("  installed: yes")
+        print(f"  lifecycle_state: {lifecycle_record.state.value}")
+        enabled = "yes" if lifecycle_record.state is PluginLifecycleState.ENABLED else "no"
+        print(f"  enabled: {enabled}")
+
+    print("  activated: no")
+    print("  runtime_loaded: no")
+
+
+def plugin_name(
+    source_record: SourcePluginRecord | None,
+    lifecycle_record: PluginLifecycleRecord | None,
+) -> str:
+    if source_record is not None:
+        return source_record.manifest.name
+    if lifecycle_record is not None:
+        return lifecycle_record.name
+    return "unknown"
+
+
+def plugin_version(
+    source_record: SourcePluginRecord | None,
+    lifecycle_record: PluginLifecycleRecord | None,
+) -> str:
+    if source_record is not None:
+        return source_record.manifest.version
+    if lifecycle_record is not None:
+        return lifecycle_record.version
+    return "unknown"
+
+
+def record_word(records: Sequence[PluginLifecycleRecord]) -> str:
+    return "record" if len(records) == 1 else "records"
 
 
 def main(argv: Sequence[str] | None = None) -> int:

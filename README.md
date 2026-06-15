@@ -115,6 +115,7 @@ python -m branespace doctor
 python -m branespace init --home /tmp/branespace-home
 python -m branespace dev --home /tmp/branespace-home
 python -m branespace serve --help
+python -m branespace plugins list --home /tmp/branespace-home --plugin-source-root plugins
 ```
 
 ## Local Web Shell Development
@@ -167,6 +168,15 @@ by browser runtime code, so it does not need a `VITE_` prefix.
 If the shell reports missing directories or a missing database, verify that
 `init`, `doctor`, and `serve` all use the same `--home` path. The `serve`
 command intentionally does not create missing homes or databases.
+
+To inspect source-discovered plugin manifests beside durable local lifecycle
+state without installing, enabling, activating, or loading plugins:
+
+```sh
+python -m branespace plugins list \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins
+```
 
 ### JetBrains / PyCharm
 

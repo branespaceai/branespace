@@ -4,6 +4,7 @@ import io
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from json import dumps
 from pathlib import Path
 from unittest.mock import patch
@@ -13,8 +14,11 @@ from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, r
 from branespace.data_layer.sqlite.database.manager import (
     DEFAULT_DB_FILENAME,
     MIGRATION_TABLE,
+    connect_database,
     database_path,
 )
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.kernel.domain.plugins import PluginLifecycleState
 
 
 class BranespaceCliTests(unittest.TestCase):
@@ -201,12 +205,104 @@ class BranespaceCliTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
+    def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            enabled_manifest = plugin_source_root / "fixture.provider" / "plugin.json"
+            source_only_manifest = plugin_source_root / "fixture.source_only" / "plugin.json"
+            write_manifest(
+                enabled_manifest,
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+            )
+            write_manifest(
+                source_only_manifest,
+                plugin_id="ai.branespace.fixture.source_only",
+                name="Source Only",
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                store.install(
+                    plugin_id="ai.branespace.fixture.provider",
+                    name="Fixture Provider",
+                    version="0.1.0",
+                    source_root=str(plugin_source_root),
+                    manifest_path=str(enabled_manifest),
+                )
+                store.update_state(
+                    plugin_id="ai.branespace.fixture.provider",
+                    state=PluginLifecycleState.ENABLED,
+                )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "list",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Source manifests: 2 discovered, 0 invalid, 0 conflicts", stdout)
+            self.assertIn("Lifecycle registry: 1 durable record", stdout)
+            self.assertIn("ai.branespace.fixture.provider", stdout)
+            self.assertIn("  source: discovered", stdout)
+            self.assertIn("  installed: yes", stdout)
+            self.assertIn("  enabled: yes", stdout)
+            self.assertIn("  activated: no", stdout)
+            self.assertIn("  runtime_loaded: no", stdout)
+            self.assertIn("ai.branespace.fixture.source_only", stdout)
+            self.assertIn("  name: Source Only", stdout)
+            self.assertIn("  installed: no", stdout)
+            self.assertIn("  enabled: no", stdout)
+
+    def test_plugins_list_does_not_initialize_missing_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            write_manifest(
+                plugin_source_root / "fixture.provider" / "plugin.json",
+                plugin_id="ai.branespace.fixture.provider",
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "list",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Source manifests: 1 discovered, 0 invalid, 0 conflicts", stdout)
+            self.assertIn("Lifecycle registry: unavailable (database missing)", stdout)
+            self.assertIn("ai.branespace.fixture.provider", stdout)
+            self.assertIn("  source: discovered", stdout)
+            self.assertIn("  installed: unavailable", stdout)
+            self.assertIn("  enabled: unavailable", stdout)
+            self.assertFalse(app_home.exists())
+
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
         stderr = io.StringIO()
 
         with patch("sys.stdout", stdout), patch("sys.stderr", stderr):
-            code = main(args)
+            try:
+                code = main(args)
+            except SystemExit as exc:
+                code = int(exc.code)
 
         return code, stdout.getvalue(), stderr.getvalue()
 
@@ -215,6 +311,7 @@ def write_manifest(
     path: Path,
     *,
     plugin_id: str,
+    name: str | None = None,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
 ) -> None:
@@ -223,7 +320,7 @@ def write_manifest(
         dumps(
             {
                 "id": plugin_id,
-                "name": plugin_id,
+                "name": name or plugin_id,
                 "version": "0.1.0",
                 "type": "feature",
                 "entrypoints": {},
