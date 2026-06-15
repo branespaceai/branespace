@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.status import local_status_service
+from branespace.app.server.plugin_preflight import AppPluginPreflightReader
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -22,6 +23,7 @@ def create_server_app(
     plugin_source_roots: Iterable[str | Path] = (),
 ) -> Any:
     require_server_dependency("fastapi")
+    source_roots = tuple(plugin_source_roots)
 
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.contracts.services import HttpServices
@@ -29,8 +31,12 @@ def create_server_app(
     services = HttpServices(
         status_service=local_status_service(
             app_home,
-            plugin_source_roots=plugin_source_roots,
-        )
+            plugin_source_roots=source_roots,
+        ),
+        plugin_preflight_reader=AppPluginPreflightReader(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
     )
     return create_asgi_app(services=services)
 

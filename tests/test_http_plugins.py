@@ -1,0 +1,139 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from json import dumps
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.kernel.domain.plugins import PluginLifecycleState
+
+
+class HttpPluginSurfaceTests(unittest.TestCase):
+    def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
+            plugin_id = "ai.branespace.fixture.enabled"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Enabled Plugin",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Enabled Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get("/api/v1/plugins/preflight")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "source_roots": [str(plugin_source_root)],
+                    "source_discovered_count": 1,
+                    "source_error_count": 0,
+                    "source_conflict_count": 0,
+                    "source_errors": [],
+                    "source_conflicts": [],
+                    "lifecycle_record_count": 1,
+                    "lifecycle_error": None,
+                    "eligible_count": 1,
+                    "blocked_count": 0,
+                    "skipped_count": 0,
+                    "entries": [
+                        {
+                            "plugin_id": plugin_id,
+                            "name": "Enabled Plugin",
+                            "lifecycle_state": "enabled",
+                            "lifecycle_version": "0.1.0",
+                            "preflight_state": "eligible",
+                            "manifest_version": "0.1.0",
+                            "manifest_path": str(manifest_path),
+                            "blockers": [],
+                        }
+                    ],
+                },
+            )
+
+
+def install_lifecycle_record(
+    app_home: Path,
+    *,
+    plugin_id: str,
+    name: str,
+    state: PluginLifecycleState,
+    source_root: str,
+    manifest_path: str,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        store = SQLitePluginLifecycleStore(connection)
+        store.install(
+            plugin_id=plugin_id,
+            name=name,
+            version="0.1.0",
+            source_root=source_root,
+            manifest_path=manifest_path,
+        )
+        store.update_state(plugin_id=plugin_id, state=state)
+
+
+def write_manifest(
+    path: Path,
+    *,
+    plugin_id: str,
+    name: str,
+    entrypoints: dict[str, str],
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        dumps(
+            {
+                "id": plugin_id,
+                "name": name,
+                "version": "0.1.0",
+                "type": "feature",
+                "entrypoints": entrypoints,
+                "capabilities": {"provides": [], "requires": []},
+                "brane_types": [],
+                "relation_types": [],
+                "event_types": [],
+                "projections": [],
+                "streams": [],
+                "permissions": [],
+                "migrations": [],
+                "settings_schema": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()
