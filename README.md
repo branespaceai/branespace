@@ -37,7 +37,8 @@ policies, and streams are the sanctioned interaction primitives.
 
 ```text
 branespace/
-  app/                 # CLI, process entrypoints, runtime environment inspection
+  app/                 # CLI, app services, process entrypoints, runtime inspection
+    services/          # transport-neutral application service composition
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
@@ -64,6 +65,11 @@ Inbound access surfaces such as HTTP belong under `branespace/surfaces`, not in
 the kernel and not in a flat generic adapters package. Process entrypoints under
 `branespace/app` compose surfaces with bootstrap, data-layer, and kernel
 services.
+
+`branespace/app/services` contains application services: transport-neutral
+composition functions that wire concrete adapters, runtime discovery,
+transactions, and kernel services into callable operations. They do not own
+kernel/domain rules and do not format CLI or HTTP responses.
 
 Top-level `plugins/` is a repo-local plugin source catalog. It must not contain
 `plugins/__init__.py`; branespace source modules must not import `plugins` or

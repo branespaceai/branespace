@@ -4,7 +4,6 @@ import argparse
 import platform
 import sys
 from collections.abc import Sequence
-from contextlib import closing
 from pathlib import Path
 
 from branespace import __version__
@@ -21,6 +20,7 @@ from branespace.app.server.main import (
     ServerDependencyError,
     run_server,
 )
+from branespace.app.services.plugins import PluginInstallError, install_plugin
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
     ensure_home,
@@ -29,23 +29,14 @@ from branespace.bootstrap.home.paths import (
 )
 from branespace.data_layer.sqlite.database.manager import (
     MIGRATION_TABLE,
-    connect_database,
     database_path,
     initialize_database_with_result,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
-    SQLitePluginLifecycleStore,
     read_plugin_lifecycle_records,
 )
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.plugins import (
-    PluginLifecycleRecord,
-    PluginLifecycleState,
-    PluginLifecycleValidationError,
-)
-from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
+from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 
@@ -308,42 +299,24 @@ def run_plugins_list(args: argparse.Namespace) -> int:
 
 
 def run_plugins_install(args: argparse.Namespace) -> int:
-    app_home = resolve_home(args.home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        print(
-            "Branespace home is not initialized; run `branespace init` first.",
-            file=sys.stderr,
-        )
-        return 1
-
-    discovery = discover_source_plugins(plugin_source_roots_from_args(args))
     try:
-        with closing(connect_database(db_path)) as connection:
-            lifecycle = SQLitePluginLifecycleStore(connection)
-            already_installed = lifecycle.get(args.plugin_id) is not None
-            service = PluginLifecycleService(
-                lifecycle=lifecycle,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            )
-            record = service.install_from_source_catalog(
-                plugin_id=args.plugin_id,
-                source_catalog=discovery,
-                actor_id=None,
-            )
-    except PluginLifecycleValidationError as exc:
+        result = install_plugin(
+            home=args.home,
+            plugin_id=args.plugin_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except PluginInstallError as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
-    if already_installed:
-        print(f"Plugin already installed: {record.plugin_id}")
+    if result.already_installed:
+        print(f"Plugin already installed: {result.plugin_id}")
     else:
-        print(f"Installed plugin: {record.plugin_id}")
-    print(f"name: {record.name}")
-    print(f"version: {record.version}")
-    print(f"state: {record.state.value}")
-    enabled = "yes" if record.state is PluginLifecycleState.ENABLED else "no"
+        print(f"Installed plugin: {result.plugin_id}")
+    print(f"name: {result.name}")
+    print(f"version: {result.version}")
+    print(f"state: {result.state}")
+    enabled = "yes" if result.enabled else "no"
     print(f"enabled: {enabled}")
     print("activated: no")
     print("runtime_loaded: no")

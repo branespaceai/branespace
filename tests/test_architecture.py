@@ -109,6 +109,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_cli_does_not_compose_plugin_lifecycle_install_dependencies(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        forbidden_symbols = (
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "SQLiteUnitOfWork",
+            "PluginLifecycleService",
+        )
+
+        offenders = [
+            imported_symbol
+            for imported_symbol in imported_symbol_names(cli_path)
+            if imported_symbol in forbidden_symbols
+        ]
+
+        self.assertEqual(offenders, [])
+
     def test_http_surface_root_contains_only_package_marker_files(self) -> None:
         http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
         root_files = sorted(
@@ -159,6 +176,18 @@ def imported_module_names(path: Path) -> tuple[str, ...]:
             continue
         if isinstance(node, ast.ImportFrom) and node.module is not None:
             names.append(node.module)
+    return tuple(names)
+
+
+def imported_symbol_names(path: Path) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.extend(alias.asname or alias.name.partition(".")[0] for alias in node.names)
+            continue
+        if isinstance(node, ast.ImportFrom):
+            names.extend(alias.asname or alias.name for alias in node.names)
     return tuple(names)
 
 

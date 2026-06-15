@@ -137,7 +137,8 @@ Current and reserved source layout:
 
 ```text
 branespace/
-  app/                 # CLI, process entrypoints, runtime environment inspection
+  app/                 # CLI, app services, process entrypoints, runtime inspection
+    services/          # transport-neutral application service composition
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
@@ -163,6 +164,7 @@ Rules:
 - `surfaces` contains inbound ways to access the local node, such as HTTP, WebSocket, and future shell surfaces.
 - `surfaces/http` may import transport-neutral kernel domain objects, ports, service protocols, and DTO/schema adapters, but must not import `branespace.app`, `branespace.bootstrap`, `branespace.data_layer`, or feature plugins directly.
 - `app` is the composition/entrypoint layer that wires kernel services to data-layer, bootstrap, and surface implementations.
+- `app/services` contains transport-neutral application services. These services may compose concrete adapters, runtime discovery, transactions, and kernel services into callable operations, but must not own kernel/domain rules or format CLI/HTTP responses.
 - `app/server` is the server process composition root when HTTP is introduced.
 - Top-level `plugins/` is a repo-local source catalog. It must not contain `plugins/__init__.py`; branespace source modules must not import `plugins` or `plugins.*`.
 - Plugin source discovery reads `plugin.json` files as data from explicitly supplied roots and must not import plugin runtime modules.

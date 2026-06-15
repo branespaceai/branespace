@@ -355,7 +355,8 @@ bootstrap-only startup code, inbound surfaces, and process composition:
 
 ```text
 branespace/
-  app/                 # CLI, process entrypoints, runtime environment inspection
+  app/                 # CLI, app services, process entrypoints, runtime inspection
+    services/          # transport-neutral application service composition
   bootstrap/           # built-in local bootstrap code required before plugins exist
     adapters/
     home/
@@ -390,9 +391,12 @@ queries, commands, streams, services, or capability boundaries. They must not
 compose SQLite, bootstrap implementations, concrete feature plugins, or worker
 execution directly.
 
-`branespace/app` remains the composition root. Server entrypoints under
-`branespace/app/server` may wire `surfaces/http` to bootstrap, data-layer, and
-kernel services. Uvicorn or similar process runners belong there, not in the
+`branespace/app` remains the composition root. Application services under
+`branespace/app/services` may wire concrete adapters, runtime discovery,
+transactions, and kernel services into transport-neutral operations. They must
+not own kernel/domain rules or format CLI/HTTP responses. Server entrypoints
+under `branespace/app/server` may wire `surfaces/http` to bootstrap, data-layer,
+and kernel services. Uvicorn or similar process runners belong there, not in the
 kernel or route modules.
 
 Top-level `plugins/` is a repo-local plugin source catalog. It is not a Python
