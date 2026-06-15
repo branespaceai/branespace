@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.status import local_status_service
+from branespace.app.server.plugin_list import AppPluginListReader
 from branespace.app.server.plugin_preflight import AppPluginPreflightReader
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -31,6 +32,10 @@ def create_server_app(
     services = HttpServices(
         status_service=local_status_service(
             app_home,
+            plugin_source_roots=source_roots,
+        ),
+        plugin_list_reader=AppPluginListReader(
+            app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         plugin_preflight_reader=AppPluginPreflightReader(

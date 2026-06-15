@@ -19,6 +19,88 @@ from branespace.kernel.domain.plugins import PluginLifecycleState
 
 
 class HttpPluginSurfaceTests(unittest.TestCase):
+    def test_plugins_endpoint_projects_source_and_durable_lifecycle_state(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
+            source_only_manifest = plugin_source_root / "fixture.source_only" / "plugin.json"
+            enabled_plugin_id = "ai.branespace.fixture.enabled"
+            source_only_plugin_id = "ai.branespace.fixture.source_only"
+            write_manifest(
+                enabled_manifest,
+                plugin_id=enabled_plugin_id,
+                name="Enabled Plugin",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            write_manifest(
+                source_only_manifest,
+                plugin_id=source_only_plugin_id,
+                name="Source Only Plugin",
+                entrypoints={},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=enabled_plugin_id,
+                name="Enabled Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(enabled_manifest),
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get("/api/v1/plugins")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "source_roots": [str(plugin_source_root)],
+                    "source_discovered_count": 2,
+                    "source_error_count": 0,
+                    "source_conflict_count": 0,
+                    "source_errors": [],
+                    "source_conflicts": [],
+                    "lifecycle_record_count": 1,
+                    "lifecycle_error": None,
+                    "entries": [
+                        {
+                            "plugin_id": enabled_plugin_id,
+                            "name": "Enabled Plugin",
+                            "version": "0.1.0",
+                            "source_discovered": True,
+                            "manifest_path": str(enabled_manifest),
+                            "installed": True,
+                            "lifecycle_state": "enabled",
+                            "enabled": True,
+                            "activated": False,
+                            "runtime_loaded": False,
+                        },
+                        {
+                            "plugin_id": source_only_plugin_id,
+                            "name": "Source Only Plugin",
+                            "version": "0.1.0",
+                            "source_discovered": True,
+                            "manifest_path": str(source_only_manifest),
+                            "installed": False,
+                            "lifecycle_state": None,
+                            "enabled": False,
+                            "activated": False,
+                            "runtime_loaded": False,
+                        },
+                    ],
+                },
+            )
+
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app
 
