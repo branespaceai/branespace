@@ -45,6 +45,16 @@ class LocalObjectStore:
             raise ObjectStoreIntegrityError(f"stored object is corrupt: {object_id}.")
         return content
 
+    def inspect(self, object_id: ObjectId) -> StoredObject:
+        object_path = self._path_for(object_id)
+        if not object_path.is_file():
+            raise ObjectNotFoundError(f"object not found: {object_id}.")
+
+        content = object_path.read_bytes()
+        if ObjectId.from_bytes(content) != object_id:
+            raise ObjectStoreIntegrityError(f"stored object is corrupt: {object_id}.")
+        return StoredObject(object_id=object_id, size_bytes=len(content))
+
     def exists(self, object_id: ObjectId) -> bool:
         return self._path_for(object_id).is_file()
 

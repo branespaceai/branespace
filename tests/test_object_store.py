@@ -95,6 +95,24 @@ class LocalObjectStoreTests(unittest.TestCase):
             with self.assertRaises(ObjectNotFoundError):
                 store.get(missing_object_id)
 
+    def test_inspect_returns_metadata_without_returning_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+            content = b"inspectable bytes"
+            stored_object = store.put(content)
+
+            inspected_object = store.inspect(stored_object.object_id)
+
+            self.assertEqual(inspected_object, stored_object)
+
+    def test_inspect_missing_object_fails_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+            missing_object_id = ObjectId.from_bytes(b"missing metadata")
+
+            with self.assertRaises(ObjectNotFoundError):
+                store.inspect(missing_object_id)
+
 
 def count_files(path: Path) -> int:
     return sum(1 for item in path.rglob("*") if item.is_file())
