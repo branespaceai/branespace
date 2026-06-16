@@ -51,7 +51,6 @@ class PermissionGrantListResponse(BaseModel):
             limit=projection.limit,
             returned_count=projection.returned_count,
             grants=tuple(
-                PermissionGrantResponse.from_projection(grant)
-                for grant in projection.grants
+                PermissionGrantResponse.from_projection(grant) for grant in projection.grants
             ),
         )

@@ -65,6 +65,10 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 body["checks"],
             )
             self.assertIn(
+                {"name": "permission grants", "state": "pass", "detail": "0 grants"},
+                body["checks"],
+            )
+            self.assertIn(
                 {
                     "name": "source plugin manifests",
                     "state": "pass",

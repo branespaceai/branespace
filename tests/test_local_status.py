@@ -15,9 +15,14 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
     run_migrations,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginLifecycleState
 from branespace.kernel.domain.status import StatusState
+from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 
 class LocalNodeStatusProbeTests(unittest.TestCase):
@@ -150,6 +155,45 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         self.assertEqual(installed_plugins.detail, "2 installed")
         self.assertEqual(enabled_plugins.state, StatusState.PASS)
         self.assertEqual(enabled_plugins.detail, "1 enabled")
+
+    def test_status_reports_durable_permission_grant_count_without_preflight_coupling(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+
+            status = local_kernel_status(app_home)
+            permission_grants = check_named(status.checks, "permission grants")
+            activation_preflight = check_named(status.checks, "activation preflight")
+            active_providers = check_named(status.checks, "active capability providers")
+            check_names = [check.name for check in status.checks]
+
+        self.assertTrue(status.healthy)
+        self.assertEqual(permission_grants.state, StatusState.PASS)
+        self.assertEqual(permission_grants.detail, "2 grants")
+        self.assertEqual(activation_preflight.detail, "0 eligible, 0 blocked")
+        self.assertEqual(active_providers.detail, "0 active providers")
+        self.assertLess(
+            check_names.index("enabled plugins"),
+            check_names.index("permission grants"),
+        )
+        self.assertLess(
+            check_names.index("permission grants"),
+            check_names.index("activation preflight"),
+        )
 
     def test_activation_preflight_passes_when_no_plugins_are_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -339,6 +383,26 @@ def check_named(checks, name: str):
         if check.name == name:
             return check
     raise AssertionError(f"status check not found: {name}")
+
+
+def grant_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
 
 
 def write_manifest(

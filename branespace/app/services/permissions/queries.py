@@ -93,9 +93,7 @@ def validate_limit(value: int) -> int:
     if value < 1:
         raise PermissionValidationError("limit must be positive.")
     if value > MAX_PERMISSION_GRANT_LIMIT:
-        raise PermissionValidationError(
-            f"limit must not exceed {MAX_PERMISSION_GRANT_LIMIT}."
-        )
+        raise PermissionValidationError(f"limit must not exceed {MAX_PERMISSION_GRANT_LIMIT}.")
     return value
 
 

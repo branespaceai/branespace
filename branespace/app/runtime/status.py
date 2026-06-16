@@ -9,6 +9,11 @@ from branespace.app.runtime.plugin_sources import (
 )
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
+from branespace.data_layer.sqlite.permissions.store import (
+    PERMISSION_GRANTS_TABLE,
+    PermissionGrantReadError,
+    read_permission_grants,
+)
 from branespace.data_layer.sqlite.plugins.store import (
     PLUGIN_LIFECYCLE_TABLE,
     PluginLifecycleReadError,
@@ -78,6 +83,12 @@ class LocalNodeStatusProbe:
         lifecycle_records, lifecycle_error = plugin_lifecycle_records(
             db_path, db.exists, db.reachable, db.tables
         )
+        permission_grant_count, permission_grant_error = permission_grant_count_result(
+            db_path,
+            db.exists,
+            db.reachable,
+            db.tables,
+        )
         activation_candidates = discover_activation_manifest_candidates(source_discovery)
         activation_preflight_report = build_activation_preflight_report(
             lifecycle_records=lifecycle_records,
@@ -104,6 +115,13 @@ class LocalNodeStatusProbe:
             ),
             enabled_plugins_check(
                 db.exists, db.reachable, db.tables, lifecycle_records, lifecycle_error
+            ),
+            permission_grants_check(
+                db.exists,
+                db.reachable,
+                db.tables,
+                permission_grant_count,
+                permission_grant_error,
             ),
             activation_preflight_check(
                 db.exists,
@@ -307,6 +325,56 @@ def enabled_plugins_check(
         state=StatusState.PASS,
         detail=f"{enabled_count} enabled",
     )
+
+
+def permission_grant_count_result(
+    db_path: Path,
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+) -> tuple[int, str | None]:
+    if not exists or not reachable or PERMISSION_GRANTS_TABLE not in tables:
+        return 0, None
+    try:
+        return len(read_permission_grants(db_path)), None
+    except PermissionGrantReadError as exc:
+        return 0, str(exc)
+
+
+def permission_grants_check(
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+    grant_count: int,
+    grant_error: str | None,
+) -> StatusCheck:
+    if not exists or not reachable:
+        return StatusCheck(
+            name="permission grants",
+            state=StatusState.FAIL,
+            detail="database unavailable",
+        )
+    if PERMISSION_GRANTS_TABLE not in tables:
+        return StatusCheck(
+            name="permission grants",
+            state=StatusState.FAIL,
+            detail="table missing",
+        )
+    if grant_error is not None:
+        return StatusCheck(
+            name="permission grants",
+            state=StatusState.FAIL,
+            detail=f"registry invalid: {grant_error}",
+        )
+    return StatusCheck(
+        name="permission grants",
+        state=StatusState.PASS,
+        detail=f"{grant_count} {grant_word(grant_count)}",
+    )
+
+
+def grant_word(count: int) -> str:
+    return "grant" if count == 1 else "grants"
 
 
 def activation_preflight_check(

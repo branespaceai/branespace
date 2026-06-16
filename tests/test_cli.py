@@ -92,6 +92,7 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertIn("installed plugins: pass (0 installed)", stdout)
             self.assertIn("enabled plugins: pass (0 enabled)", stdout)
+            self.assertIn("permission grants: pass (0 grants)", stdout)
             self.assertIn("activation preflight: pass (0 eligible, 0 blocked)", stdout)
             self.assertIn("activated plugins: pass (0 activated)", stdout)
             self.assertIn("runtime-loaded plugins: pass (0 runtime loaded)", stdout)

@@ -216,18 +216,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_app_services_use_explicit_package_layout(self) -> None:
         service_root = PACKAGE_ROOT / "app" / "services"
         root_modules = sorted(
-            path.name
-            for path in service_root.glob("*.py")
-            if path.name != "__init__.py"
+            path.name for path in service_root.glob("*.py") if path.name != "__init__.py"
         )
 
         missing_modules = []
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         for service_package in sorted(
-            path
-            for path in service_root.iterdir()
-            if path.is_dir() and path.name != "__pycache__"
+            path for path in service_root.iterdir() if path.is_dir() and path.name != "__pycache__"
         ):
             module_names = {path.name for path in service_package.glob("*.py")}
             relative_package = service_package.relative_to(PACKAGE_ROOT)

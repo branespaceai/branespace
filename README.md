@@ -83,9 +83,10 @@ durable truth.
 Current status checks cover home directories, database reachability, migrations,
 the event ledger, the brane registry, runtime tables, object-store
 configuration, explicitly supplied plugin source manifests, installed/enabled
-plugin lifecycle registry counts, inert activation/runtime-loaded counts,
-declared capability catalog counts, and active capability provider counts.
-Source catalog roots are never inferred from the repository root.
+plugin lifecycle registry counts, durable permission grant counts, inert
+activation/runtime-loaded counts, declared capability catalog counts, and active
+capability provider counts. Source catalog roots are never inferred from the
+repository root.
 
 ## Development Environment
 
