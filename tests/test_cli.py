@@ -18,8 +18,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClass
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
+from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 
 class BranespaceCliTests(unittest.TestCase):
@@ -293,6 +297,84 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("  source: discovered", stdout)
             self.assertIn("  installed: unavailable", stdout)
             self.assertIn("  enabled: unavailable", stdout)
+            self.assertFalse(app_home.exists())
+
+    def test_permission_grants_list_reports_bounded_filtered_grants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            expected = grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.agent",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "list",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--limit",
+                    "1",
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn(f"Branespace home: {resolve_home(app_home)}", stdout)
+            self.assertIn("Filters:", stdout)
+            self.assertIn("  caller_plugin_id: core.chat", stdout)
+            self.assertIn("  capability_name: all", stdout)
+            self.assertIn("Permission grants: 1 returned (limit 1)", stdout)
+            self.assertIn("Grants:", stdout)
+            self.assertIn(expected.caller_plugin_id, stdout)
+            self.assertIn(f"  capability: {expected.capability_name}", stdout)
+            self.assertIn(f"  risk_class: {expected.risk_class.value}", stdout)
+            self.assertIn("  granted_by: system", stdout)
+            self.assertIn(f"  granted_at: {expected.granted_at}", stdout)
+            self.assertNotIn("filesystem.write", stdout)
+            self.assertNotIn("core.agent", stdout)
+
+    def test_permission_grants_list_reports_missing_database_without_creating_home(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "list",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    "filesystem.read",
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn(f"Branespace home: {resolve_home(app_home)}", stdout)
+            self.assertIn("  caller_plugin_id: all", stdout)
+            self.assertIn("  capability_name: filesystem.read", stdout)
+            self.assertIn("Permission grant registry: unavailable (database missing)", stdout)
+            self.assertNotIn("Grants:", stdout)
             self.assertFalse(app_home.exists())
 
     def test_plugins_install_persists_lifecycle_record_and_event(self) -> None:
@@ -859,6 +941,26 @@ def install_lifecycle_record(
         )
         if state is not PluginLifecycleState.INSTALLED:
             store.update_state(plugin_id=plugin_id, state=state)
+
+
+def grant_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> PermissionGrantRecord:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
 
 
 def write_manifest(

@@ -192,6 +192,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_cli_does_not_compose_permission_grant_dependencies(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        forbidden_symbols = (
+            "PermissionGrantReadError",
+            "PermissionGrantRecord",
+            "PermissionGrantService",
+            "RiskClass",
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "SQLiteUnitOfWork",
+            "read_permission_grants",
+        )
+
+        offenders = [
+            imported_symbol
+            for imported_symbol in imported_symbol_names(cli_path)
+            if imported_symbol in forbidden_symbols
+        ]
+
+        self.assertEqual(offenders, [])
+
     def test_app_services_use_explicit_package_layout(self) -> None:
         service_root = PACKAGE_ROOT / "app" / "services"
         root_modules = sorted(

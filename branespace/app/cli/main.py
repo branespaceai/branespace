@@ -19,6 +19,11 @@ from branespace.app.server.main import (
     ServerDependencyError,
     run_server,
 )
+from branespace.app.services.permissions import (
+    PermissionGrantListResult,
+    PermissionGrantResult,
+    list_permission_grants,
+)
 from branespace.app.services.plugins import (
     PluginInstallError,
     PluginLifecycleChangeError,
@@ -148,6 +153,37 @@ def build_parser() -> argparse.ArgumentParser:
     plugins_disable_parser.add_argument("plugin_id", help="Canonical plugin id to disable.")
     add_home_argument(plugins_disable_parser)
     plugins_disable_parser.set_defaults(func=run_plugins_disable)
+
+    permission_grants_parser = subcommands.add_parser(
+        "permission-grants",
+        help="Inspect durable local permission grant state.",
+    )
+    permission_grant_subcommands = permission_grants_parser.add_subparsers(
+        dest="permission_grants_command",
+        required=True,
+    )
+    permission_grants_list_parser = permission_grant_subcommands.add_parser(
+        "list",
+        help="List durable local permission grants.",
+    )
+    add_home_argument(permission_grants_list_parser)
+    permission_grants_list_parser.add_argument(
+        "--caller-plugin-id",
+        default=None,
+        help="Filter grants by caller plugin id.",
+    )
+    permission_grants_list_parser.add_argument(
+        "--capability-name",
+        default=None,
+        help="Filter grants by capability name.",
+    )
+    permission_grants_list_parser.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum grants to return. Defaults to 50.",
+    )
+    permission_grants_list_parser.set_defaults(func=run_permission_grants_list)
 
     return parser
 
@@ -389,6 +425,50 @@ def run_plugins_disable(args: argparse.Namespace) -> int:
         print(f"Plugin already disabled: {result.plugin_id}")
     print_plugin_lifecycle_change_result(result)
     return 0
+
+
+def run_permission_grants_list(args: argparse.Namespace) -> int:
+    try:
+        result = list_permission_grants(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+            limit=args.limit,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_permission_grant_list_result(result)
+    return 0
+
+
+def print_permission_grant_list_result(result: PermissionGrantListResult) -> None:
+    print(f"Branespace home: {result.app_home}")
+    print("Filters:")
+    print(f"  caller_plugin_id: {result.caller_plugin_id or 'all'}")
+    print(f"  capability_name: {result.capability_name or 'all'}")
+
+    if result.database_error is not None:
+        print(f"Permission grant registry: unavailable ({result.database_error})")
+        return
+
+    print(f"Permission grants: {result.returned_count} returned (limit {result.limit})")
+    if not result.grants:
+        print("No permission grants found.")
+        return
+
+    print("Grants:")
+    for grant in result.grants:
+        print_permission_grant(grant)
+
+
+def print_permission_grant(grant: PermissionGrantResult) -> None:
+    print(grant.caller_plugin_id)
+    print(f"  capability: {grant.capability_name}")
+    print(f"  risk_class: {grant.risk_class}")
+    print(f"  granted_by: {grant.granted_by or 'unknown'}")
+    print(f"  granted_at: {grant.granted_at}")
 
 
 def print_plugin_lifecycle_change_result(result: PluginLifecycleChangeResult) -> None:
