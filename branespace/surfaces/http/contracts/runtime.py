@@ -24,5 +24,28 @@ class JobListProjection:
     jobs: tuple[JobProjection, ...]
 
 
+@dataclass(frozen=True)
+class RunProjection:
+    id: str
+    job_id: str
+    state: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class RunListProjection:
+    app_home: str
+    database_error: str | None
+    job_id: str
+    limit: int
+    returned_count: int
+    runs: tuple[RunProjection, ...]
+
+
 class RuntimeJobReader(Protocol):
     def list_jobs(self, *, limit: int) -> JobListProjection: ...
+
+
+class RuntimeRunReader(Protocol):
+    def list_runs(self, *, job_id: str, limit: int) -> RunListProjection: ...

@@ -2,14 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.runtime import JobListResult, list_jobs
+from branespace.app.services.runtime import JobListResult, RunListResult, list_jobs, list_runs
 from branespace.surfaces.http.contracts.runtime import (
     JobListProjection,
     JobProjection,
+    RunListProjection,
+    RunProjection,
 )
 
 
-class AppRuntimeJobReader:
+class AppRuntimeReader:
     def __init__(self, *, app_home: Path) -> None:
         self._app_home = app_home
 
@@ -17,6 +19,15 @@ class AppRuntimeJobReader:
         return job_list_projection_from_result(
             list_jobs(
                 home=self._app_home,
+                limit=limit,
+            )
+        )
+
+    def list_runs(self, *, job_id: str, limit: int) -> RunListProjection:
+        return run_list_projection_from_result(
+            list_runs(
+                home=self._app_home,
+                job_id=job_id,
                 limit=limit,
             )
         )
@@ -38,5 +49,25 @@ def job_list_projection_from_result(result: JobListResult) -> JobListProjection:
                 updated_at=job.updated_at,
             )
             for job in result.jobs
+        ),
+    )
+
+
+def run_list_projection_from_result(result: RunListResult) -> RunListProjection:
+    return RunListProjection(
+        app_home=str(result.app_home),
+        database_error=result.database_error,
+        job_id=result.job_id,
+        limit=result.limit,
+        returned_count=result.returned_count,
+        runs=tuple(
+            RunProjection(
+                id=run.id,
+                job_id=run.job_id,
+                state=run.state,
+                created_at=run.created_at,
+                updated_at=run.updated_at,
+            )
+            for run in result.runs
         ),
     )

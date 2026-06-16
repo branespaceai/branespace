@@ -229,6 +229,38 @@ def read_jobs(
     return tuple(job_from_row(row) for row in rows)
 
 
+def read_runs_for_job(
+    path: Path,
+    *,
+    job_id: str,
+    limit: int,
+) -> tuple[Run, ...]:
+    database_file = path.expanduser().resolve()
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                """
+                SELECT id, job_id, state, created_at, updated_at
+                FROM runs
+                WHERE job_id = ?
+                ORDER BY created_at, id
+                LIMIT ?
+                """,
+                (job_id, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RuntimeReadError(str(exc)) from exc
+    return tuple(run_from_row(row) for row in rows)
+
+
 def encode_runtime_payload(payload: Mapping[str, Any]) -> str:
     validate_payload(payload)
     try:

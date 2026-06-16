@@ -4,10 +4,14 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.runtime.store import RuntimeReadError, read_jobs
-from branespace.kernel.domain.runtime import Job
+from branespace.data_layer.sqlite.runtime.store import (
+    RuntimeReadError,
+    read_jobs,
+    read_runs_for_job,
+)
+from branespace.kernel.domain.runtime import Job, Run, require_non_empty
 
-from .dtos import JobListResult, JobResult
+from .dtos import JobListResult, JobResult, RunListResult, RunResult
 
 DEFAULT_JOB_LIMIT = 50
 MAX_JOB_LIMIT = 100
@@ -52,6 +56,54 @@ def list_jobs(
     )
 
 
+def list_runs(
+    *,
+    home: Path | None,
+    job_id: str,
+    limit: int = DEFAULT_JOB_LIMIT,
+) -> RunListResult:
+    app_home = resolve_home(home)
+    normalized_job_id = require_non_empty("job_id", job_id)
+    normalized_limit = validate_limit(limit)
+    db_path = database_path(app_home)
+
+    if not db_path.is_file():
+        return RunListResult(
+            app_home=app_home,
+            database_error="database missing",
+            job_id=normalized_job_id,
+            limit=normalized_limit,
+            returned_count=0,
+            runs=(),
+        )
+
+    try:
+        runs = read_runs_for_job(
+            db_path,
+            job_id=normalized_job_id,
+            limit=normalized_limit,
+        )
+    except RuntimeReadError as exc:
+        return RunListResult(
+            app_home=app_home,
+            database_error=str(exc),
+            job_id=normalized_job_id,
+            limit=normalized_limit,
+            returned_count=0,
+            runs=(),
+        )
+
+    run_results = tuple(run_result(run) for run in runs)
+    return RunListResult(
+        app_home=app_home,
+        database_error=None,
+        job_id=normalized_job_id,
+        limit=normalized_limit,
+        returned_count=len(run_results),
+        runs=run_results,
+    )
+
+
 def validate_limit(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("limit must be an integer.")
@@ -70,4 +122,14 @@ def job_result(job: Job) -> JobResult:
         payload=job.payload,
         created_at=job.created_at,
         updated_at=job.updated_at,
+    )
+
+
+def run_result(run: Run) -> RunResult:
+    return RunResult(
+        id=run.id,
+        job_id=run.job_id,
+        state=run.state.value,
+        created_at=run.created_at,
+        updated_at=run.updated_at,
     )

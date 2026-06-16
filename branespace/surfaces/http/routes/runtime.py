@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
-from branespace.surfaces.http.schemas.runtime import JobListResponse
+from branespace.surfaces.http.schemas.runtime import JobListResponse, RunListResponse
 
 router = APIRouter(prefix="/api/v1", tags=["runtime"])
 
@@ -23,3 +23,23 @@ def get_jobs(
             detail="Runtime job service was not configured.",
         )
     return JobListResponse.from_projection(reader.list_jobs(limit=limit))
+
+
+@router.get("/runs", response_model=RunListResponse)
+def get_runs(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    job_id: Annotated[str, Query(min_length=1)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> RunListResponse:
+    reader = services.runtime_run_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Runtime run service was not configured.",
+        )
+    return RunListResponse.from_projection(
+        reader.list_runs(
+            job_id=job_id,
+            limit=limit,
+        )
+    )

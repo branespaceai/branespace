@@ -8,6 +8,8 @@ from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.surfaces.http.contracts.runtime import (
     JobListProjection,
     JobProjection,
+    RunListProjection,
+    RunProjection,
 )
 
 
@@ -46,6 +48,44 @@ class JobListResponse(BaseModel):
             limit=projection.limit,
             returned_count=projection.returned_count,
             jobs=tuple(JobResponse.from_projection(job) for job in projection.jobs),
+        )
+
+
+class RunResponse(BaseModel):
+    id: str
+    job_id: str
+    state: str
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_projection(cls, run: RunProjection) -> RunResponse:
+        return cls(
+            id=run.id,
+            job_id=run.job_id,
+            state=run.state,
+            created_at=run.created_at,
+            updated_at=run.updated_at,
+        )
+
+
+class RunListResponse(BaseModel):
+    app_home: str
+    database_error: str | None
+    job_id: str
+    limit: int
+    returned_count: int
+    runs: tuple[RunResponse, ...]
+
+    @classmethod
+    def from_projection(cls, projection: RunListProjection) -> RunListResponse:
+        return cls(
+            app_home=projection.app_home,
+            database_error=projection.database_error,
+            job_id=projection.job_id,
+            limit=projection.limit,
+            returned_count=projection.returned_count,
+            runs=tuple(RunResponse.from_projection(run) for run in projection.runs),
         )
 
 

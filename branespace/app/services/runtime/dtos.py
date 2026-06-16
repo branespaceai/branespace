@@ -23,3 +23,22 @@ class JobListResult:
     limit: int
     returned_count: int
     jobs: tuple[JobResult, ...]
+
+
+@dataclass(frozen=True)
+class RunResult:
+    id: str
+    job_id: str
+    state: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class RunListResult:
+    app_home: Path
+    database_error: str | None
+    job_id: str
+    limit: int
+    returned_count: int
+    runs: tuple[RunResult, ...]
