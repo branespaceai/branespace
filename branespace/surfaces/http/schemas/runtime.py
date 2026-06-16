@@ -8,6 +8,8 @@ from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.surfaces.http.contracts.runtime import (
     JobListProjection,
     JobProjection,
+    MoveListProjection,
+    MoveProjection,
     RunListProjection,
     RunProjection,
 )
@@ -27,7 +29,7 @@ class JobResponse(BaseModel):
             id=job.id,
             job_type=job.job_type,
             state=job.state,
-            payload=plain_payload(job.payload),
+            payload=plain_payload(job.payload, label="job"),
             created_at=job.created_at,
             updated_at=job.updated_at,
         )
@@ -89,8 +91,52 @@ class RunListResponse(BaseModel):
         )
 
 
-def plain_payload(payload: Any) -> dict[str, Any]:
+class MoveResponse(BaseModel):
+    id: str
+    run_id: str
+    sequence: int
+    move_type: str
+    state: str
+    payload: dict[str, Any]
+    created_at: str
+    updated_at: str
+
+    @classmethod
+    def from_projection(cls, move: MoveProjection) -> MoveResponse:
+        return cls(
+            id=move.id,
+            run_id=move.run_id,
+            sequence=move.sequence,
+            move_type=move.move_type,
+            state=move.state,
+            payload=plain_payload(move.payload, label="move"),
+            created_at=move.created_at,
+            updated_at=move.updated_at,
+        )
+
+
+class MoveListResponse(BaseModel):
+    app_home: str
+    database_error: str | None
+    run_id: str
+    limit: int
+    returned_count: int
+    moves: tuple[MoveResponse, ...]
+
+    @classmethod
+    def from_projection(cls, projection: MoveListProjection) -> MoveListResponse:
+        return cls(
+            app_home=projection.app_home,
+            database_error=projection.database_error,
+            run_id=projection.run_id,
+            limit=projection.limit,
+            returned_count=projection.returned_count,
+            moves=tuple(MoveResponse.from_projection(move) for move in projection.moves),
+        )
+
+
+def plain_payload(payload: Any, *, label: str) -> dict[str, Any]:
     compatible = to_json_compatible(payload)
     if not isinstance(compatible, dict):
-        raise ValueError("job payload must be a JSON object.")
+        raise ValueError(f"{label} payload must be a JSON object.")
     return compatible

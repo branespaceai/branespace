@@ -9,7 +9,11 @@ from branespace.surfaces.http.contracts.capabilities import CapabilityCatalogRea
 from branespace.surfaces.http.contracts.events import EventLedgerReader
 from branespace.surfaces.http.contracts.plugins import PluginListReader, PluginPreflightReader
 from branespace.surfaces.http.contracts.relations import RelationRegistryReader
-from branespace.surfaces.http.contracts.runtime import RuntimeJobReader, RuntimeRunReader
+from branespace.surfaces.http.contracts.runtime import (
+    RuntimeJobReader,
+    RuntimeMoveReader,
+    RuntimeRunReader,
+)
 
 
 class StatusReader(Protocol):
@@ -26,4 +30,5 @@ class HttpServices:
     plugin_preflight_reader: PluginPreflightReader | None = None
     relation_registry_reader: RelationRegistryReader | None = None
     runtime_job_reader: RuntimeJobReader | None = None
+    runtime_move_reader: RuntimeMoveReader | None = None
     runtime_run_reader: RuntimeRunReader | None = None

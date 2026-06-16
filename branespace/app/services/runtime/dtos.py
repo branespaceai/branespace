@@ -42,3 +42,25 @@ class RunListResult:
     limit: int
     returned_count: int
     runs: tuple[RunResult, ...]
+
+
+@dataclass(frozen=True)
+class MoveResult:
+    id: str
+    run_id: str
+    sequence: int
+    move_type: str
+    state: str
+    payload: Mapping[str, Any]
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class MoveListResult:
+    app_home: Path
+    database_error: str | None
+    run_id: str
+    limit: int
+    returned_count: int
+    moves: tuple[MoveResult, ...]

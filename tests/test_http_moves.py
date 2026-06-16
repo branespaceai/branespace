@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.runtime import Job, Move, MoveState, Run
+from branespace.kernel.services.runtime.service import RuntimeService
+
+
+class HttpMoveSurfaceTests(unittest.TestCase):
+    def test_moves_endpoint_returns_bounded_run_scoped_runtime_slice(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            job = create_job(app_home)
+            run = create_run(app_home, job_id=job.id)
+            unrelated_run = create_run(app_home, job_id=job.id)
+            first = create_move(
+                app_home,
+                run_id=run.id,
+                move_type="capability.request",
+                payload={"capability": "model.infer"},
+            )
+            second = create_move(
+                app_home,
+                run_id=run.id,
+                move_type="object.write",
+                payload={"object_id": "object-1"},
+            )
+            create_move(
+                app_home,
+                run_id=run.id,
+                move_type="artifact.emit",
+                payload={},
+            )
+            create_move(
+                app_home,
+                run_id=unrelated_run.id,
+                move_type="unrelated",
+                payload={},
+            )
+            running_second = transition_move(
+                app_home,
+                move_id=second.id,
+                state=MoveState.RUNNING,
+            )
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/moves",
+                params={"run_id": run.id, "limit": 2},
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "database_error": None,
+                    "run_id": run.id,
+                    "limit": 2,
+                    "returned_count": 2,
+                    "moves": [
+                        move_response(first),
+                        move_response(running_second),
+                    ],
+                },
+            )
+
+    def test_moves_endpoint_reports_missing_database_without_creating_it(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/moves",
+                params={"run_id": "missing-run"},
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "database_error": "database missing",
+                    "run_id": "missing-run",
+                    "limit": 50,
+                    "returned_count": 0,
+                    "moves": [],
+                },
+            )
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_moves_endpoint_requires_run_id_query_parameter(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/moves")
+
+            self.assertEqual(response.status_code, 422)
+
+
+def create_job(app_home: Path) -> Job:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return runtime_service(connection).create_job(
+            job_type="user.request",
+            payload={},
+            actor_id="system",
+        )
+
+
+def create_run(app_home: Path, *, job_id: str) -> Run:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return runtime_service(connection).create_run(
+            job_id=job_id,
+            actor_id="system",
+        )
+
+
+def create_move(
+    app_home: Path,
+    *,
+    run_id: str,
+    move_type: str,
+    payload: dict[str, object],
+) -> Move:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return runtime_service(connection).create_move(
+            run_id=run_id,
+            move_type=move_type,
+            payload=payload,
+            actor_id="system",
+        )
+
+
+def transition_move(app_home: Path, *, move_id: str, state: MoveState) -> Move:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return runtime_service(connection).transition_move(
+            move_id=move_id,
+            state=state,
+            actor_id="system",
+        )
+
+
+def runtime_service(connection) -> RuntimeService:
+    return RuntimeService(
+        runtime=SQLiteRuntimeStore(connection),
+        events=SQLiteEventStore(connection),
+        transactions=SQLiteUnitOfWork(connection),
+    )
+
+
+def move_response(move: Move) -> dict[str, object]:
+    payload = to_json_compatible(move.payload)
+    if not isinstance(payload, dict):
+        raise AssertionError("move payload must be a JSON object")
+    return {
+        "id": move.id,
+        "run_id": move.run_id,
+        "sequence": move.sequence,
+        "move_type": move.move_type,
+        "state": move.state.value,
+        "payload": payload,
+        "created_at": move.created_at,
+        "updated_at": move.updated_at,
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

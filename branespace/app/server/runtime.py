@@ -2,10 +2,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.runtime import JobListResult, RunListResult, list_jobs, list_runs
+from branespace.app.services.runtime import (
+    JobListResult,
+    MoveListResult,
+    RunListResult,
+    list_jobs,
+    list_moves,
+    list_runs,
+)
 from branespace.surfaces.http.contracts.runtime import (
     JobListProjection,
     JobProjection,
+    MoveListProjection,
+    MoveProjection,
     RunListProjection,
     RunProjection,
 )
@@ -28,6 +37,15 @@ class AppRuntimeReader:
             list_runs(
                 home=self._app_home,
                 job_id=job_id,
+                limit=limit,
+            )
+        )
+
+    def list_moves(self, *, run_id: str, limit: int) -> MoveListProjection:
+        return move_list_projection_from_result(
+            list_moves(
+                home=self._app_home,
+                run_id=run_id,
                 limit=limit,
             )
         )
@@ -69,5 +87,28 @@ def run_list_projection_from_result(result: RunListResult) -> RunListProjection:
                 updated_at=run.updated_at,
             )
             for run in result.runs
+        ),
+    )
+
+
+def move_list_projection_from_result(result: MoveListResult) -> MoveListProjection:
+    return MoveListProjection(
+        app_home=str(result.app_home),
+        database_error=result.database_error,
+        run_id=result.run_id,
+        limit=result.limit,
+        returned_count=result.returned_count,
+        moves=tuple(
+            MoveProjection(
+                id=move.id,
+                run_id=move.run_id,
+                sequence=move.sequence,
+                move_type=move.move_type,
+                state=move.state,
+                payload=move.payload,
+                created_at=move.created_at,
+                updated_at=move.updated_at,
+            )
+            for move in result.moves
         ),
     )

@@ -55,6 +55,7 @@ def create_server_app(
         ),
         relation_registry_reader=AppRelationRegistryReader(app_home=app_home),
         runtime_job_reader=runtime_reader,
+        runtime_move_reader=runtime_reader,
         runtime_run_reader=runtime_reader,
     )
     return create_asgi_app(services=services)

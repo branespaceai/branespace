@@ -7,20 +7,21 @@ from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.runtime.store import (
     RuntimeReadError,
     read_jobs,
+    read_moves_for_run,
     read_runs_for_job,
 )
-from branespace.kernel.domain.runtime import Job, Run, require_non_empty
+from branespace.kernel.domain.runtime import Job, Move, Run, require_non_empty
 
-from .dtos import JobListResult, JobResult, RunListResult, RunResult
+from .dtos import JobListResult, JobResult, MoveListResult, MoveResult, RunListResult, RunResult
 
-DEFAULT_JOB_LIMIT = 50
-MAX_JOB_LIMIT = 100
+DEFAULT_RUNTIME_LIMIT = 50
+MAX_RUNTIME_LIMIT = 100
 
 
 def list_jobs(
     *,
     home: Path | None,
-    limit: int = DEFAULT_JOB_LIMIT,
+    limit: int = DEFAULT_RUNTIME_LIMIT,
 ) -> JobListResult:
     app_home = resolve_home(home)
     normalized_limit = validate_limit(limit)
@@ -60,7 +61,7 @@ def list_runs(
     *,
     home: Path | None,
     job_id: str,
-    limit: int = DEFAULT_JOB_LIMIT,
+    limit: int = DEFAULT_RUNTIME_LIMIT,
 ) -> RunListResult:
     app_home = resolve_home(home)
     normalized_job_id = require_non_empty("job_id", job_id)
@@ -104,13 +105,61 @@ def list_runs(
     )
 
 
+def list_moves(
+    *,
+    home: Path | None,
+    run_id: str,
+    limit: int = DEFAULT_RUNTIME_LIMIT,
+) -> MoveListResult:
+    app_home = resolve_home(home)
+    normalized_run_id = require_non_empty("run_id", run_id)
+    normalized_limit = validate_limit(limit)
+    db_path = database_path(app_home)
+
+    if not db_path.is_file():
+        return MoveListResult(
+            app_home=app_home,
+            database_error="database missing",
+            run_id=normalized_run_id,
+            limit=normalized_limit,
+            returned_count=0,
+            moves=(),
+        )
+
+    try:
+        moves = read_moves_for_run(
+            db_path,
+            run_id=normalized_run_id,
+            limit=normalized_limit,
+        )
+    except RuntimeReadError as exc:
+        return MoveListResult(
+            app_home=app_home,
+            database_error=str(exc),
+            run_id=normalized_run_id,
+            limit=normalized_limit,
+            returned_count=0,
+            moves=(),
+        )
+
+    move_results = tuple(move_result(move) for move in moves)
+    return MoveListResult(
+        app_home=app_home,
+        database_error=None,
+        run_id=normalized_run_id,
+        limit=normalized_limit,
+        returned_count=len(move_results),
+        moves=move_results,
+    )
+
+
 def validate_limit(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("limit must be an integer.")
     if value < 1:
         raise ValueError("limit must be positive.")
-    if value > MAX_JOB_LIMIT:
-        raise ValueError(f"limit must not exceed {MAX_JOB_LIMIT}.")
+    if value > MAX_RUNTIME_LIMIT:
+        raise ValueError(f"limit must not exceed {MAX_RUNTIME_LIMIT}.")
     return value
 
 
@@ -132,4 +181,17 @@ def run_result(run: Run) -> RunResult:
         state=run.state.value,
         created_at=run.created_at,
         updated_at=run.updated_at,
+    )
+
+
+def move_result(move: Move) -> MoveResult:
+    return MoveResult(
+        id=move.id,
+        run_id=move.run_id,
+        sequence=move.sequence,
+        move_type=move.move_type,
+        state=move.state.value,
+        payload=move.payload,
+        created_at=move.created_at,
+        updated_at=move.updated_at,
     )

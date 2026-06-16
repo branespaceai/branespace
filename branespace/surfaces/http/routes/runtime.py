@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
-from branespace.surfaces.http.schemas.runtime import JobListResponse, RunListResponse
+from branespace.surfaces.http.schemas.runtime import (
+    JobListResponse,
+    MoveListResponse,
+    RunListResponse,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["runtime"])
 
@@ -40,6 +44,26 @@ def get_runs(
     return RunListResponse.from_projection(
         reader.list_runs(
             job_id=job_id,
+            limit=limit,
+        )
+    )
+
+
+@router.get("/moves", response_model=MoveListResponse)
+def get_moves(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    run_id: Annotated[str, Query(min_length=1)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> MoveListResponse:
+    reader = services.runtime_move_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Runtime move service was not configured.",
+        )
+    return MoveListResponse.from_projection(
+        reader.list_moves(
+            run_id=run_id,
             limit=limit,
         )
     )
