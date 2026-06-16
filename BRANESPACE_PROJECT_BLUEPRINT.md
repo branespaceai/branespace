@@ -243,6 +243,9 @@ capability by name; they do not provide the effective risk class for the request
 The kernel derives policy from the registered descriptor so callers cannot
 downgrade high-impact actions by mislabeling them as low-risk.
 
+Plugin manifests do not grant permissions. Capability requirements declare
+request intent only; durable permission grants are local-node policy state.
+
 The kernel should enforce idempotency, causal chain tracking, versioned schemas,
 policy checks, audit events, and loop guards as those subsystems are introduced.
 Automatic plugin reactions should be monotonic whenever possible: they should

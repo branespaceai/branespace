@@ -343,7 +343,6 @@ def plugin_manifest(
             "event_types": [],
             "projections": [],
             "streams": [],
-            "permissions": [],
             "migrations": [],
             "settings_schema": {},
         }

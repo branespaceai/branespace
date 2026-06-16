@@ -26,7 +26,6 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.event_types, ("conversation.message.created",))
         self.assertEqual(manifest.projections, ("conversation.list",))
         self.assertEqual(manifest.streams, ("conversation.tokens",))
-        self.assertEqual(manifest.permissions, ("model.infer",))
         self.assertEqual(manifest.migrations, ("migrations/0001_core_chat.sql",))
         self.assertEqual(manifest.settings_schema, {"type": "object"})
 
@@ -78,7 +77,6 @@ class PluginManifestTests(unittest.TestCase):
             "event_types",
             "projections",
             "streams",
-            "permissions",
             "migrations",
             "settings_schema",
         )
@@ -100,6 +98,13 @@ class PluginManifestTests(unittest.TestCase):
         with self.assertRaises(PluginManifestValidationError):
             PluginManifest.from_mapping(data)
 
+    def test_manifest_rejects_top_level_permissions_field(self) -> None:
+        data = valid_manifest_data()
+        data["permissions"] = ["model.infer"]
+
+        with self.assertRaises(PluginManifestValidationError):
+            PluginManifest.from_mapping(data)
+
     def test_manifest_rejects_capabilities_that_are_not_contract_sections(self) -> None:
         data = valid_manifest_data()
         data["capabilities"] = ["conversation.create"]
@@ -113,7 +118,6 @@ class PluginManifestTests(unittest.TestCase):
             "version": "0.1",
             "type": "model provider",
             "brane_types": ["Core.Message"],
-            "permissions": ["Shell.Exec"],
             "capabilities": {
                 "provides": [{"name": "conversation create", "risk_class": "low"}],
                 "requires": [],
@@ -143,7 +147,6 @@ class PluginManifestTests(unittest.TestCase):
             "event_types": ["conversation.message.created", "conversation.message.created"],
             "projections": ["conversation.list", "conversation.list"],
             "streams": ["conversation.tokens", "conversation.tokens"],
-            "permissions": ["model.infer", "model.infer"],
         }
 
         for field_name, value in duplicate_fields.items():
@@ -233,7 +236,6 @@ def valid_manifest_data() -> dict[str, object]:
         "event_types": ["conversation.message.created"],
         "projections": ["conversation.list"],
         "streams": ["conversation.tokens"],
-        "permissions": ["model.infer"],
         "migrations": ["migrations/0001_core_chat.sql"],
         "settings_schema": {"type": "object"},
     }

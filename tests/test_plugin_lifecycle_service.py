@@ -379,7 +379,6 @@ def plugin_manifest(*, plugin_id: str, name: str, version: str) -> PluginManifes
             "event_types": [],
             "projections": [],
             "streams": [],
-            "permissions": [],
             "migrations": [],
             "settings_schema": {},
         }

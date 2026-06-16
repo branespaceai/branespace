@@ -41,8 +41,9 @@ reaction scheduling are later concerns.
 
 Plugins publish contracts, not internal classes. A plugin may declare provided
 or required capabilities, brane types, relation types, event types, projections,
-streams, settings schemas, migrations, and permissions. Hard dependencies on a
-specific plugin are rare and require explicit justification.
+streams, settings schemas, and migrations. Plugin manifests do not declare
+permission grants; durable permission grants are local-node policy state. Hard
+dependencies on a specific plugin are rare and require explicit justification.
 
 Automatic plugin reactions should be monotonic whenever possible: they should
 add events, branes, relations, observations, artifact versions, or checkpoints
