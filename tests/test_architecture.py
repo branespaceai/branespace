@@ -36,8 +36,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_data_layer_does_not_import_app_or_bootstrap(self) -> None:
-        forbidden_prefixes = ("branespace.app", "branespace.bootstrap")
+    def test_data_layer_does_not_import_app_bootstrap_or_surfaces(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.bootstrap",
+            "branespace.surfaces",
+        )
         offenders = []
         for path in (PACKAGE_ROOT / "data_layer").rglob("*.py"):
             for imported_name in imported_module_names(path):
@@ -46,8 +50,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_bootstrap_does_not_import_app_or_data_layer(self) -> None:
-        forbidden_prefixes = ("branespace.app", "branespace.data_layer")
+    def test_bootstrap_does_not_import_app_data_layer_or_surfaces(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.data_layer",
+            "branespace.surfaces",
+        )
         offenders = []
         for path in (PACKAGE_ROOT / "bootstrap").rglob("*.py"):
             for imported_name in imported_module_names(path):
@@ -184,16 +192,104 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_plugin_app_service_has_separated_package_modules(self) -> None:
-        plugin_service_file = PACKAGE_ROOT / "app" / "services" / "plugins.py"
-        plugin_service_package = PACKAGE_ROOT / "app" / "services" / "plugins"
+    def test_app_services_use_explicit_package_layout(self) -> None:
+        service_root = PACKAGE_ROOT / "app" / "services"
+        root_modules = sorted(
+            path.name
+            for path in service_root.glob("*.py")
+            if path.name != "__init__.py"
+        )
 
-        self.assertFalse(plugin_service_file.exists())
-        self.assertTrue(plugin_service_package.is_dir())
-        self.assertTrue((plugin_service_package / "__init__.py").is_file())
-        self.assertTrue((plugin_service_package / "dtos.py").is_file())
-        self.assertTrue((plugin_service_package / "queries.py").is_file())
-        self.assertTrue((plugin_service_package / "commands.py").is_file())
+        missing_modules = []
+        unexpected_modules = []
+        allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
+        for service_package in sorted(
+            path
+            for path in service_root.iterdir()
+            if path.is_dir() and path.name != "__pycache__"
+        ):
+            module_names = {path.name for path in service_package.glob("*.py")}
+            relative_package = service_package.relative_to(PACKAGE_ROOT)
+
+            for module_name in sorted({"__init__.py", "dtos.py"} - module_names):
+                missing_modules.append(f"{relative_package}/{module_name}")
+            if not {"queries.py", "commands.py"} & module_names:
+                missing_modules.append(f"{relative_package}/queries.py or commands.py")
+
+            for module_name in sorted(module_names - allowed_modules):
+                unexpected_modules.append(f"{relative_package}/{module_name}")
+
+        self.assertEqual(root_modules, [])
+        self.assertEqual(missing_modules, [])
+        self.assertEqual(unexpected_modules, [])
+
+    def test_app_service_dtos_are_transport_and_adapter_neutral(self) -> None:
+        forbidden_prefixes = (
+            "branespace",
+            "fastapi",
+            "starlette",
+            "uvicorn",
+            "pydantic",
+            "sqlite3",
+            "plugins",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"):
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_app_services_do_not_import_surfaces_server_or_cli(self) -> None:
+        forbidden_prefixes = (
+            "branespace.surfaces",
+            "branespace.app.server",
+            "branespace.app.cli",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "app" / "services").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_contracts_are_framework_and_adapter_neutral(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.bootstrap",
+            "branespace.data_layer",
+            "branespace.plugins",
+            "fastapi",
+            "starlette",
+            "uvicorn",
+            "pydantic",
+            "plugins",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "surfaces" / "http" / "contracts").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_surface_remains_read_only_until_command_policy_exists(self) -> None:
+        mutating_route_decorators = (
+            "@router.post",
+            "@router.put",
+            "@router.patch",
+            "@router.delete",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"):
+            text = path.read_text(encoding="utf-8")
+            for decorator in mutating_route_decorators:
+                if decorator in text:
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} uses {decorator}")
+
+        self.assertEqual(offenders, [])
 
     def test_http_surface_root_contains_only_package_marker_files(self) -> None:
         http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
