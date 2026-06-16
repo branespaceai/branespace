@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClass
+from branespace.kernel.services.permissions.grants import PermissionGrantService
+
+
+class HttpPermissionGrantSurfaceTests(unittest.TestCase):
+    def test_permission_grants_endpoint_returns_bounded_filtered_grants(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            expected = grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.agent",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants",
+                params={
+                    "caller_plugin_id": "core.chat",
+                    "limit": 1,
+                },
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "database_error": None,
+                    "caller_plugin_id": "core.chat",
+                    "capability_name": None,
+                    "limit": 1,
+                    "returned_count": 1,
+                    "grants": [grant_response(expected)],
+                },
+            )
+
+    def test_permission_grants_endpoint_reports_missing_database_without_creating_it(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants",
+                params={"capability_name": "filesystem.read"},
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "database_error": "database missing",
+                    "caller_plugin_id": None,
+                    "capability_name": "filesystem.read",
+                    "limit": 50,
+                    "returned_count": 0,
+                    "grants": [],
+                },
+            )
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_permission_grants_endpoint_rejects_invalid_limit(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants",
+                params={"limit": 0},
+            )
+
+            self.assertEqual(response.status_code, 422)
+
+
+def grant_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> PermissionGrantRecord:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
+
+
+def grant_response(grant: PermissionGrantRecord) -> dict[str, object]:
+    return {
+        "caller_plugin_id": grant.caller_plugin_id,
+        "capability_name": grant.capability_name,
+        "risk_class": grant.risk_class.value,
+        "granted_by": grant.granted_by,
+        "granted_at": grant.granted_at,
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()

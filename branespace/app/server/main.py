@@ -10,6 +10,7 @@ from branespace.app.server.branes import AppBraneRegistryReader
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
 from branespace.app.server.events import AppEventLedgerReader
 from branespace.app.server.objects import AppObjectStoreReader
+from branespace.app.server.permissions import AppPermissionGrantReader
 from branespace.app.server.plugin_list import AppPluginListReader
 from branespace.app.server.plugin_preflight import AppPluginPreflightReader
 from branespace.app.server.relations import AppRelationRegistryReader
@@ -48,6 +49,7 @@ def create_server_app(
         ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
+        permission_grant_reader=AppPermissionGrantReader(app_home=app_home),
         plugin_list_reader=AppPluginListReader(
             app_home=app_home,
             plugin_source_roots=source_roots,

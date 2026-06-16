@@ -1,0 +1,33 @@
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.contracts.services import HttpServices
+from branespace.surfaces.http.schemas.permissions import PermissionGrantListResponse
+
+router = APIRouter(prefix="/api/v1", tags=["permissions"])
+
+
+@router.get("/permission-grants", response_model=PermissionGrantListResponse)
+def get_permission_grants(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    caller_plugin_id: Annotated[str | None, Query(min_length=1)] = None,
+    capability_name: Annotated[str | None, Query(min_length=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> PermissionGrantListResponse:
+    reader = services.permission_grant_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission grant service was not configured.",
+        )
+    return PermissionGrantListResponse.from_projection(
+        reader.list_permission_grants(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            limit=limit,
+        )
+    )

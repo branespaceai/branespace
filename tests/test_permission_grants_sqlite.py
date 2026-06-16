@@ -13,7 +13,10 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.permissions.store import (
+    SQLitePermissionGrantStore,
+    read_permission_grants,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.permissions import PermissionRequest, RiskClass
 from branespace.kernel.services.capabilities.registry import CapabilityRegistry
@@ -120,6 +123,69 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
                             """,
                             values,
                         )
+
+    def test_read_permission_grants_applies_filters_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.agent",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+
+            first_chat_grant = read_permission_grants(
+                database_path(app_home),
+                caller_plugin_id="core.chat",
+                limit=1,
+            )
+            filesystem_read_grants = read_permission_grants(
+                database_path(app_home),
+                capability_name="filesystem.read",
+                limit=10,
+            )
+
+        self.assertEqual(len(first_chat_grant), 1)
+        self.assertEqual(first_chat_grant[0].caller_plugin_id, "core.chat")
+        self.assertEqual(first_chat_grant[0].capability_name, "filesystem.read")
+        self.assertEqual(
+            [grant.caller_plugin_id for grant in filesystem_read_grants],
+            ["core.agent", "core.chat"],
+        )
+
+
+def grant_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
 
 
 if __name__ == "__main__":
