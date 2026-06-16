@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from branespace.data_layer.sqlite.serialization.json_codec import (
@@ -73,6 +74,42 @@ class SQLiteEventStore:
         if row is None:
             raise EventValidationError(f"Event was not persisted: {event_id}")
         return event_from_row(row)
+
+
+class EventReadError(RuntimeError):
+    """Raised when the event ledger cannot be read from SQLite."""
+
+
+def read_events_after(
+    path: Path,
+    *,
+    after_sequence: int,
+    limit: int,
+) -> tuple[Event, ...]:
+    database_file = path.expanduser().resolve()
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                """
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE sequence > ?
+                ORDER BY sequence
+                LIMIT ?
+                """,
+                (after_sequence, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    return tuple(event_from_row(row) for row in rows)
 
 
 def event_from_row(row: sqlite3.Row) -> Event:

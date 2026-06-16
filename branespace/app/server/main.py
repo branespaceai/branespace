@@ -7,6 +7,7 @@ from typing import Any
 
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
+from branespace.app.server.events import AppEventLedgerReader
 from branespace.app.server.plugin_list import AppPluginListReader
 from branespace.app.server.plugin_preflight import AppPluginPreflightReader
 
@@ -38,6 +39,7 @@ def create_server_app(
         capability_catalog_reader=AppCapabilityCatalogReader(
             plugin_source_roots=source_roots,
         ),
+        event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         plugin_list_reader=AppPluginListReader(
             app_home=app_home,
             plugin_source_roots=source_roots,

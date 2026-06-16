@@ -5,6 +5,7 @@ from typing import Protocol
 
 from branespace.kernel.domain.status import KernelStatus
 from branespace.surfaces.http.contracts.capabilities import CapabilityCatalogReader
+from branespace.surfaces.http.contracts.events import EventLedgerReader
 from branespace.surfaces.http.contracts.plugins import PluginListReader, PluginPreflightReader
 
 
@@ -16,5 +17,6 @@ class StatusReader(Protocol):
 class HttpServices:
     status_service: StatusReader
     capability_catalog_reader: CapabilityCatalogReader | None = None
+    event_ledger_reader: EventLedgerReader | None = None
     plugin_list_reader: PluginListReader | None = None
     plugin_preflight_reader: PluginPreflightReader | None = None
