@@ -70,6 +70,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "events",
                     "jobs",
                     "moves",
+                    "permission_grants",
                     "plugin_lifecycle",
                     "relation_participants",
                     "relations",
@@ -79,7 +80,7 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002"],
+                ["0001", "0002", "0003"],
             )
 
     def test_relation_schema_supports_weighted_versioned_generic_targets(self) -> None:
@@ -116,26 +117,29 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 2)
-            self.assertEqual([migration.version for migration in migrations], ["0001", "0002"])
+            self.assertEqual(len(migrations), 3)
+            self.assertEqual(
+                [migration.version for migration in migrations],
+                ["0001", "0002", "0003"],
+            )
 
     def test_old_pre_squash_migration_history_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.sqlite3"
             retired_migration = Migration(
-                version="0003",
+                version="0004",
                 name="events",
                 sql="SELECT 1;",
             )
 
             with closing(connect_database(db_path)) as connection:
                 run_migrations(connection, [retired_migration])
-                with self.assertRaisesRegex(MigrationError, "unexpected migration 0003"):
+                with self.assertRaisesRegex(MigrationError, "unexpected migration 0004"):
                     run_migrations(connection, load_migrations())
 
                 migrations = applied_migrations(connection)
 
-            self.assertEqual([migration.version for migration in migrations], ["0003"])
+            self.assertEqual([migration.version for migration in migrations], ["0004"])
 
     def test_brane_relation_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
