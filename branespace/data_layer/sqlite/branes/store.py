@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 
 from branespace.kernel.domain.branes import Brane, BraneValidationError, require_non_empty
 
@@ -48,6 +49,40 @@ class SQLiteBraneStore:
         if brane is None:
             raise BraneValidationError(f"brane not found: {brane_id}.")
         return brane
+
+
+class BraneReadError(RuntimeError):
+    """Raised when the brane registry cannot be read from SQLite."""
+
+
+def read_branes(
+    path: Path,
+    *,
+    limit: int,
+) -> tuple[Brane, ...]:
+    database_file = path.expanduser().resolve()
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                """
+                SELECT id, brane_type, source_event_id, created_at
+                FROM branes
+                ORDER BY created_at, id
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise BraneReadError(str(exc)) from exc
+    return tuple(brane_from_row(row) for row in rows)
 
 
 def brane_from_row(row: sqlite3.Row) -> Brane:
