@@ -11,6 +11,7 @@ from branespace.app.server.capabilities import AppCapabilityCatalogReader
 from branespace.app.server.events import AppEventLedgerReader
 from branespace.app.server.plugin_list import AppPluginListReader
 from branespace.app.server.plugin_preflight import AppPluginPreflightReader
+from branespace.app.server.relations import AppRelationRegistryReader
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -50,6 +51,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),
+        relation_registry_reader=AppRelationRegistryReader(app_home=app_home),
     )
     return create_asgi_app(services=services)
 

@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.relations.store import (
+    RelationReadError,
+    read_relations_for_target,
+)
+from branespace.kernel.domain.branes import (
+    Relation,
+    RelationParticipant,
+    require_non_empty,
+    validate_relation_target_type,
+)
+
+from .dtos import RelationListResult, RelationParticipantResult, RelationResult
+
+DEFAULT_RELATION_LIMIT = 50
+MAX_RELATION_LIMIT = 100
+
+
+def list_relations(
+    *,
+    home: Path | None,
+    target_type: str,
+    target_id: str,
+    limit: int = DEFAULT_RELATION_LIMIT,
+) -> RelationListResult:
+    app_home = resolve_home(home)
+    normalized_target_type = validate_relation_target_type(target_type).value
+    normalized_target_id = require_non_empty("target_id", target_id)
+    normalized_limit = validate_limit(limit)
+    db_path = database_path(app_home)
+
+    if not db_path.is_file():
+        return RelationListResult(
+            app_home=app_home,
+            database_error="database missing",
+            target_type=normalized_target_type,
+            target_id=normalized_target_id,
+            limit=normalized_limit,
+            returned_count=0,
+            relations=(),
+        )
+
+    try:
+        relations = read_relations_for_target(
+            db_path,
+            target_type=normalized_target_type,
+            target_id=normalized_target_id,
+            limit=normalized_limit,
+        )
+    except RelationReadError as exc:
+        return RelationListResult(
+            app_home=app_home,
+            database_error=str(exc),
+            target_type=normalized_target_type,
+            target_id=normalized_target_id,
+            limit=normalized_limit,
+            returned_count=0,
+            relations=(),
+        )
+
+    relation_results = tuple(relation_result(relation) for relation in relations)
+    return RelationListResult(
+        app_home=app_home,
+        database_error=None,
+        target_type=normalized_target_type,
+        target_id=normalized_target_id,
+        limit=normalized_limit,
+        returned_count=len(relation_results),
+        relations=relation_results,
+    )
+
+
+def validate_limit(value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("limit must be an integer.")
+    if value < 1:
+        raise ValueError("limit must be positive.")
+    if value > MAX_RELATION_LIMIT:
+        raise ValueError(f"limit must not exceed {MAX_RELATION_LIMIT}.")
+    return value
+
+
+def relation_result(relation: Relation) -> RelationResult:
+    return RelationResult(
+        id=relation.id,
+        relation_type=relation.relation_type,
+        source_event_id=relation.source_event_id,
+        created_at=relation.created_at,
+        weight=relation.weight,
+        schema_version=relation.schema_version,
+        participants=tuple(
+            relation_participant_result(participant) for participant in relation.participants
+        ),
+    )
+
+
+def relation_participant_result(
+    participant: RelationParticipant,
+) -> RelationParticipantResult:
+    return RelationParticipantResult(
+        role=participant.role,
+        target_type=participant.target_type.value,
+        target_id=participant.target_id,
+        position=participant.position,
+    )

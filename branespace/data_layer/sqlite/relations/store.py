@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from pathlib import Path
 
 from branespace.kernel.domain.branes import (
     BraneValidationError,
@@ -132,16 +133,70 @@ class SQLiteRelationStore:
         return relation
 
     def _participant_rows(self, relation_id: str) -> tuple[sqlite3.Row, ...]:
-        rows = self._connection.execute(
-            """
-            SELECT role, target_type, target_id, position
-            FROM relation_participants
-            WHERE relation_id = ?
-            ORDER BY position
-            """,
-            (relation_id,),
-        ).fetchall()
-        return tuple(rows)
+        return participant_rows(self._connection, relation_id)
+
+
+class RelationReadError(RuntimeError):
+    """Raised when the relation registry cannot be read from SQLite."""
+
+
+def read_relations_for_target(
+    path: Path,
+    *,
+    target_type: str,
+    target_id: str,
+    limit: int,
+) -> tuple[Relation, ...]:
+    database_file = path.expanduser().resolve()
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT
+                    r.id,
+                    r.relation_type,
+                    r.source_event_id,
+                    r.created_at,
+                    r.weight,
+                    r.schema_version
+                FROM relations AS r
+                JOIN relation_participants AS rp ON rp.relation_id = r.id
+                WHERE rp.target_type = ?
+                    AND rp.target_id = ?
+                ORDER BY r.created_at, r.id
+                LIMIT ?
+                """,
+                (target_type, target_id, limit),
+            ).fetchall()
+            return tuple(
+                relation_from_rows(row, participant_rows(connection, row["id"])) for row in rows
+            )
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
+def participant_rows(
+    connection: sqlite3.Connection,
+    relation_id: str,
+) -> tuple[sqlite3.Row, ...]:
+    rows = connection.execute(
+        """
+        SELECT role, target_type, target_id, position
+        FROM relation_participants
+        WHERE relation_id = ?
+        ORDER BY position
+        """,
+        (relation_id,),
+    ).fetchall()
+    return tuple(rows)
 
 
 def relation_from_rows(
