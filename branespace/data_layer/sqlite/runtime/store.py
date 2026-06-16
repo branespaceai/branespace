@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from branespace.data_layer.sqlite.serialization.json_codec import (
@@ -192,6 +193,40 @@ class SQLiteRuntimeStore:
             (run_id,),
         ).fetchone()
         return int(row[0])
+
+
+class RuntimeReadError(RuntimeError):
+    """Raised when runtime state cannot be read from SQLite."""
+
+
+def read_jobs(
+    path: Path,
+    *,
+    limit: int,
+) -> tuple[Job, ...]:
+    database_file = path.expanduser().resolve()
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                """
+                SELECT id, job_type, state, payload_json, created_at, updated_at
+                FROM jobs
+                ORDER BY created_at, id
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RuntimeReadError(str(exc)) from exc
+    return tuple(job_from_row(row) for row in rows)
 
 
 def encode_runtime_payload(payload: Mapping[str, Any]) -> str:

@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.runtime import Job, JobState
+from branespace.kernel.services.runtime.service import RuntimeService
+
+
+class HttpJobSurfaceTests(unittest.TestCase):
+    def test_jobs_endpoint_returns_bounded_deterministic_runtime_slice(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            first = create_job(
+                app_home,
+                job_type="user.request",
+                payload={"prompt": "first", "meta": {"priority": 1}},
+            )
+            second = create_job(
+                app_home,
+                job_type="capability.request",
+                payload={"capability": "model.infer"},
+            )
+            third = create_job(
+                app_home,
+                job_type="maintenance.index",
+                payload={},
+            )
+            running_first = transition_job(
+                app_home,
+                job_id=first.id,
+                state=JobState.RUNNING,
+            )
+            expected_jobs = tuple(
+                sorted(
+                    (running_first, second, third),
+                    key=lambda job: (job.created_at, job.id),
+                )
+            )[:2]
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/jobs",
+                params={"limit": 2},
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "database_error": None,
+                    "limit": 2,
+                    "returned_count": 2,
+                    "jobs": [job_response(job) for job in expected_jobs],
+                },
+            )
+
+    def test_jobs_endpoint_reports_missing_database_without_creating_it(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/jobs")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json(),
+                {
+                    "app_home": str(app_home),
+                    "database_error": "database missing",
+                    "limit": 50,
+                    "returned_count": 0,
+                    "jobs": [],
+                },
+            )
+            self.assertFalse(database_path(app_home).exists())
+
+
+def create_job(app_home: Path, *, job_type: str, payload: dict[str, object]) -> Job:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return runtime_service(connection).create_job(
+            job_type=job_type,
+            payload=payload,
+            actor_id="system",
+        )
+
+
+def transition_job(app_home: Path, *, job_id: str, state: JobState) -> Job:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return runtime_service(connection).transition_job(
+            job_id=job_id,
+            state=state,
+            actor_id="system",
+        )
+
+
+def runtime_service(connection) -> RuntimeService:
+    return RuntimeService(
+        runtime=SQLiteRuntimeStore(connection),
+        events=SQLiteEventStore(connection),
+        transactions=SQLiteUnitOfWork(connection),
+    )
+
+
+def job_response(job: Job) -> dict[str, object]:
+    payload = to_json_compatible(job.payload)
+    if not isinstance(payload, dict):
+        raise AssertionError("job payload must be a JSON object")
+    return {
+        "id": job.id,
+        "job_type": job.job_type,
+        "state": job.state.value,
+        "payload": payload,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+    }
+
+
+if __name__ == "__main__":
+    unittest.main()
