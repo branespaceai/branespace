@@ -13,6 +13,7 @@ from branespace.app.server.plugin_list import AppPluginListReader
 from branespace.app.server.plugin_preflight import AppPluginPreflightReader
 from branespace.app.server.relations import AppRelationRegistryReader
 from branespace.app.server.runtime import AppRuntimeReader
+from branespace.app.server.settings import AppSettingRegistryReader
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -57,6 +58,7 @@ def create_server_app(
         runtime_job_reader=runtime_reader,
         runtime_move_reader=runtime_reader,
         runtime_run_reader=runtime_reader,
+        setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
     )
     return create_asgi_app(services=services)
 

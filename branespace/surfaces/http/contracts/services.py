@@ -14,6 +14,7 @@ from branespace.surfaces.http.contracts.runtime import (
     RuntimeMoveReader,
     RuntimeRunReader,
 )
+from branespace.surfaces.http.contracts.settings import SettingRegistryReader
 
 
 class StatusReader(Protocol):
@@ -32,3 +33,4 @@ class HttpServices:
     runtime_job_reader: RuntimeJobReader | None = None
     runtime_move_reader: RuntimeMoveReader | None = None
     runtime_run_reader: RuntimeRunReader | None = None
+    setting_registry_reader: SettingRegistryReader | None = None

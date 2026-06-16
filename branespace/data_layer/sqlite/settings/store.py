@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from branespace.data_layer.sqlite.serialization.json_codec import (
@@ -60,6 +61,43 @@ class SQLiteSettingsStore:
         if row is None:
             return None
         return setting_from_row(row)
+
+
+class SettingsReadError(RuntimeError):
+    """Raised when settings cannot be read from SQLite."""
+
+
+def read_settings_for_scope(
+    path: Path,
+    *,
+    scope_type: str,
+    scope_id: str,
+    limit: int,
+) -> tuple[Setting, ...]:
+    database_file = path.expanduser().resolve()
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                """
+                SELECT scope_type, scope_id, key, value_json, created_at, updated_at
+                FROM settings
+                WHERE scope_type = ? AND scope_id = ?
+                ORDER BY key
+                LIMIT ?
+                """,
+                (scope_type, scope_id, limit),
+            ).fetchall()
+            return tuple(setting_from_row(row) for row in rows)
+        finally:
+            connection.close()
+    except (sqlite3.Error, SettingsValidationError) as exc:
+        raise SettingsReadError(str(exc)) from exc
 
 
 def setting_from_row(row: sqlite3.Row) -> Setting:
