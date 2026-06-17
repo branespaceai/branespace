@@ -10,6 +10,9 @@ from branespace.surfaces.http.contracts.events import EventLedgerReader
 from branespace.surfaces.http.contracts.objects import ObjectStoreReader
 from branespace.surfaces.http.contracts.permissions import PermissionGrantReader
 from branespace.surfaces.http.contracts.plugin_contracts import PluginContractCatalogReader
+from branespace.surfaces.http.contracts.plugin_settings_schemas import (
+    PluginSettingsSchemaCatalogReader,
+)
 from branespace.surfaces.http.contracts.plugins import PluginListReader, PluginPreflightReader
 from branespace.surfaces.http.contracts.relations import RelationRegistryReader
 from branespace.surfaces.http.contracts.runtime import (
@@ -33,6 +36,7 @@ class HttpServices:
     object_store_reader: ObjectStoreReader | None = None
     permission_grant_reader: PermissionGrantReader | None = None
     plugin_contract_catalog_reader: PluginContractCatalogReader | None = None
+    plugin_settings_schema_catalog_reader: PluginSettingsSchemaCatalogReader | None = None
     plugin_list_reader: PluginListReader | None = None
     plugin_preflight_reader: PluginPreflightReader | None = None
     relation_registry_reader: RelationRegistryReader | None = None

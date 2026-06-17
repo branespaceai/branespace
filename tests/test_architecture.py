@@ -123,10 +123,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "runtime" / "status.py",
             PACKAGE_ROOT / "app" / "services" / "capabilities" / "queries.py",
             PACKAGE_ROOT / "app" / "services" / "plugin_contracts" / "queries.py",
+            PACKAGE_ROOT / "app" / "services" / "plugin_settings_schemas" / "queries.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "contract_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "lifecycle.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "settings_schema_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "source_catalog.py",
         )
         forbidden_symbols = (
@@ -401,6 +403,44 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for imported_name in imported_module_names(path):
                 if imports_forbidden_prefix(imported_name, forbidden_prefixes):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_plugin_settings_schema_catalog_remains_runtime_and_settings_write_inert(
+        self,
+    ) -> None:
+        catalog_paths = (
+            PACKAGE_ROOT / "app" / "services" / "plugin_settings_schemas" / "queries.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "settings_schema_catalog.py",
+        )
+        forbidden_imports = (
+            "branespace.data_layer",
+            "branespace.kernel.services.settings",
+            "importlib",
+            "runpy",
+            "sqlite3",
+            "subprocess",
+        )
+        forbidden_symbols = (
+            "SettingService",
+            "SQLiteSettingStore",
+            "__import__",
+            "compile",
+            "eval",
+            "exec",
+        )
+
+        offenders = []
+        for path in catalog_paths:
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_imports):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
 
         self.assertEqual(offenders, [])
 

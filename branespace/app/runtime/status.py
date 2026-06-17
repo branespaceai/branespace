@@ -33,6 +33,9 @@ from branespace.kernel.services.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
+from branespace.kernel.services.plugins.settings_schema_catalog import (
+    DeclaredPluginSettingsSchemaCatalog,
+)
 from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 from branespace.kernel.services.status.service import StatusService
 
@@ -85,6 +88,9 @@ class LocalNodeStatusProbe:
             record.manifest for record in source_discovery.records
         )
         plugin_contract_catalog = DeclaredPluginContractCatalog.from_manifests(
+            record.manifest for record in source_discovery.records
+        )
+        settings_schema_catalog = DeclaredPluginSettingsSchemaCatalog.from_manifests(
             record.manifest for record in source_discovery.records
         )
         lifecycle_records, lifecycle_error = plugin_lifecycle_records(
@@ -141,6 +147,7 @@ class LocalNodeStatusProbe:
             runtime_loaded_plugins_check(),
             declared_capabilities_check(capability_catalog),
             declared_plugin_contracts_check(plugin_contract_catalog),
+            declared_settings_schemas_check(settings_schema_catalog),
             active_capability_providers_check(),
         ]
         return tuple(checks)
@@ -480,6 +487,16 @@ def declared_plugin_contracts_check(catalog: DeclaredPluginContractCatalog) -> S
 
 def contract_word(count: int, singular: str) -> str:
     return singular if count == 1 else f"{singular}s"
+
+
+def declared_settings_schemas_check(
+    catalog: DeclaredPluginSettingsSchemaCatalog,
+) -> StatusCheck:
+    return StatusCheck(
+        name="declared settings schemas",
+        state=StatusState.PASS,
+        detail=f"{catalog.count()} declared",
+    )
 
 
 def active_capability_providers_check() -> StatusCheck:

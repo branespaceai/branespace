@@ -105,6 +105,7 @@ class BranespaceCliTests(unittest.TestCase):
                 "0 projections, 0 streams))",
                 stdout,
             )
+            self.assertIn("declared settings schemas: pass (0 declared)", stdout)
             self.assertIn("active capability providers: pass (0 active providers)", stdout)
 
     def test_doctor_reports_explicit_plugin_source_catalog_status(self) -> None:
@@ -121,6 +122,7 @@ class BranespaceCliTests(unittest.TestCase):
                 event_types=("fixture.message.created",),
                 projections=("fixture.conversation.list",),
                 streams=("fixture.tokens",),
+                settings_schema={"type": "object"},
             )
             self.run_cli(["init", "--home", str(app_home)])
 
@@ -149,6 +151,7 @@ class BranespaceCliTests(unittest.TestCase):
                 "1 projection, 1 stream))",
                 stdout,
             )
+            self.assertIn("declared settings schemas: pass (1 declared)", stdout)
             self.assertIn("active capability providers: pass (0 active providers)", stdout)
 
     def test_doctor_does_not_create_database_when_home_exists_without_database(self) -> None:
@@ -994,6 +997,7 @@ def write_manifest(
     projections: tuple[str, ...] = (),
     streams: tuple[str, ...] = (),
     entrypoints: dict[str, str] | None = None,
+    settings_schema: dict[str, object] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -1020,7 +1024,7 @@ def write_manifest(
                 "projections": list(projections),
                 "streams": list(streams),
                 "migrations": [],
-                "settings_schema": {},
+                "settings_schema": settings_schema if settings_schema is not None else {},
             }
         ),
         encoding="utf-8",

@@ -44,9 +44,9 @@ metadata such as `facets` or `categories` as catalog/search/UI hints.
 `plugins/core.settings/plugin.json` can exist safely before runtime code.
 
 Declared capabilities, brane types, relation types, event types, projections,
-and streams may be visible in catalogs, but they do not become active providers,
-active schemas, active projections, active streams, or runtime dispatch
-contracts.
+streams, and settings schemas may be visible in catalogs, but they do not become
+active providers, active schemas, active projections, active streams, active
+setting validators, active settings writes, or runtime dispatch contracts.
 
 Filesystem scanning stays out of the kernel. The kernel may validate manifest
 data and define catalog objects; application composition code supplies roots,
@@ -54,5 +54,5 @@ scans paths, reads JSON files, and calls kernel validation.
 
 Status surfaces may report source catalog counts only for explicitly supplied
 roots. They must not infer repository source roots, activate plugins, load
-runtime modules, register declared capabilities as active providers, or make
-other declared plugin contracts operational.
+runtime modules, register declared capabilities as active providers, write
+settings, or make other declared plugin contracts operational.

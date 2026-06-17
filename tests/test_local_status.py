@@ -90,6 +90,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
                 event_types=("fixture.message.created",),
                 projections=("fixture.conversation.list",),
                 streams=("fixture.tokens",),
+                settings_schema={"type": "object"},
             )
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
@@ -100,6 +101,10 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
             runtime_loaded_plugins = check_named(status.checks, "runtime-loaded plugins")
             declared_capabilities = check_named(status.checks, "declared capabilities")
             declared_contracts = check_named(status.checks, "declared plugin contracts")
+            declared_settings_schemas = check_named(
+                status.checks,
+                "declared settings schemas",
+            )
             active_providers = check_named(status.checks, "active capability providers")
 
         self.assertTrue(status.healthy)
@@ -114,6 +119,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
             declared_contracts.detail,
             "5 declared (1 brane type, 1 relation type, 1 event type, 1 projection, 1 stream)",
         )
+        self.assertEqual(declared_settings_schemas.detail, "1 declared")
         self.assertEqual(active_providers.detail, "0 active providers")
 
     def test_invalid_explicit_plugin_source_manifest_makes_status_unhealthy(self) -> None:
@@ -427,6 +433,7 @@ def write_manifest(
     projections: tuple[str, ...] = (),
     streams: tuple[str, ...] = (),
     entrypoints: dict[str, str] | None = None,
+    settings_schema: dict[str, object] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -453,7 +460,7 @@ def write_manifest(
                 "projections": list(projections),
                 "streams": list(streams),
                 "migrations": [],
-                "settings_schema": {},
+                "settings_schema": settings_schema if settings_schema is not None else {},
             }
         ),
         encoding="utf-8",

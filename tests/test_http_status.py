@@ -88,6 +88,7 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 plugin_source_root / "fixture.provider" / "plugin.json",
                 plugin_id="ai.branespace.fixture.provider",
                 provides=("fixture.echo",),
+                settings_schema={"type": "object"},
             )
             ensure_home(app_home)
             initialize_database_with_result(app_home)
@@ -115,6 +116,14 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                     "name": "declared capabilities",
                     "state": "pass",
                     "detail": "1 declared (1 provides, 0 requires)",
+                },
+                body["checks"],
+            )
+            self.assertIn(
+                {
+                    "name": "declared settings schemas",
+                    "state": "pass",
+                    "detail": "1 declared",
                 },
                 body["checks"],
             )
@@ -204,6 +213,7 @@ def write_manifest(
     plugin_id: str,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
+    settings_schema: dict[str, object] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -230,7 +240,7 @@ def write_manifest(
                 "projections": [],
                 "streams": [],
                 "migrations": [],
-                "settings_schema": {},
+                "settings_schema": settings_schema if settings_schema is not None else {},
             }
         ),
         encoding="utf-8",
