@@ -86,7 +86,9 @@ configuration, explicitly supplied plugin source manifests, installed/enabled
 plugin lifecycle registry counts, durable permission grant counts, inert
 activation/runtime-loaded counts, declared capability catalog counts, and active
 capability provider counts. Source catalog roots are never inferred from the
-repository root.
+repository root. The active provider registry is explicitly named
+`ActiveCapabilityRegistry` to keep it distinct from declared capability
+catalogs.
 
 ## Development Environment
 

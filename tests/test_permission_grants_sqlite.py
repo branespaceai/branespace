@@ -19,7 +19,7 @@ from branespace.data_layer.sqlite.permissions.store import (
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.permissions import PermissionRequest, RiskClass
-from branespace.kernel.services.capabilities.registry import CapabilityRegistry
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.permissions.broker import PermissionBroker
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.test_permission_broker import plugin_manifest
@@ -55,7 +55,7 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
                 events = SQLiteEventStore(connection).list_events()
 
         broker = PermissionBroker(
-            capabilities=CapabilityRegistry.from_manifests(
+            active_capabilities=ActiveCapabilityRegistry.from_active_manifests(
                 [
                     plugin_manifest(
                         "core.filesystem",

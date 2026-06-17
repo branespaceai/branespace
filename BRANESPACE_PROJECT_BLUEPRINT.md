@@ -414,7 +414,9 @@ canonical IDs, installed/enabled/activated/runtime-loaded lifecycle counts,
 durable permission grant counts, declared capability catalog counts, and active
 capability provider counts. Status must not infer source roots from the
 repository root, and source manifest declarations must not become active
-capability providers.
+capability providers. The in-kernel active provider registry is explicitly
+`ActiveCapabilityRegistry`; it must not be populated from source discovery or
+declared capability catalogs.
 
 Installed, enabled, and disabled plugin states are durable local-node lifecycle
 state. They are not inferred from source catalog directories. Activation and

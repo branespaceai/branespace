@@ -9,10 +9,10 @@ from branespace.kernel.domain.permissions import (
     RiskClass,
 )
 from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityRegistry,
     CapabilityAmbiguityError,
     CapabilityDescriptor,
     CapabilityNotFoundError,
-    CapabilityRegistry,
 )
 
 
@@ -20,24 +20,24 @@ class PermissionBroker:
     def __init__(
         self,
         *,
-        capabilities: CapabilityRegistry,
+        active_capabilities: ActiveCapabilityRegistry,
         grants: Iterable[PermissionGrant] = (),
     ) -> None:
-        self._capabilities = capabilities
+        self._active_capabilities = active_capabilities
         self._grants = frozenset(grants)
 
     def decide(self, request: PermissionRequest) -> PermissionDecision:
         try:
-            descriptor = self._capabilities.descriptor_for(request.capability_name)
+            descriptor = self._active_capabilities.descriptor_for(request.capability_name)
         except CapabilityNotFoundError:
             return deny(request, "capability has no registered provider.")
         except CapabilityAmbiguityError:
             return deny(request, "capability has multiple registered providers.")
 
-        if not self._capabilities.has_plugin(request.caller_plugin_id):
+        if not self._active_capabilities.has_plugin(request.caller_plugin_id):
             return deny(request, "caller plugin is not registered.")
 
-        if not self._capabilities.plugin_requires(
+        if not self._active_capabilities.plugin_requires(
             request.caller_plugin_id,
             request.capability_name,
         ):

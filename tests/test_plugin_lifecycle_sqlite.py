@@ -15,7 +15,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.plugins import PluginLifecycleState, PluginManifest
-from branespace.kernel.services.capabilities.registry import CapabilityRegistry
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
 from branespace.kernel.services.plugins.source_catalog import (
     SourcePluginDiscovery,
@@ -128,7 +128,7 @@ class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
                 )
 
                 rows = connection.execute("SELECT COUNT(*) FROM plugin_lifecycle").fetchone()[0]
-                active_registry = CapabilityRegistry()
+                active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(rows, 1)
         self.assertEqual(active_registry.providers_for("fixture.echo"), ())

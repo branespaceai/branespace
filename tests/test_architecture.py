@@ -117,6 +117,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_source_catalog_paths_do_not_populate_active_capability_registry(self) -> None:
+        source_catalog_paths = (
+            PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
+            PACKAGE_ROOT / "app" / "runtime" / "status.py",
+            PACKAGE_ROOT / "app" / "services" / "capabilities" / "queries.py",
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "catalog.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "lifecycle.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "source_catalog.py",
+        )
+        forbidden_symbols = (
+            "ActiveCapabilityRegistry",
+            "from_active_manifests",
+            "register_active_manifest",
+        )
+        offenders = []
+
+        for path in source_catalog_paths:
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
     def test_cli_does_not_compose_plugin_lifecycle_install_dependencies(self) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
         forbidden_symbols = (

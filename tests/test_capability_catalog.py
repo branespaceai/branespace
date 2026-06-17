@@ -6,8 +6,8 @@ from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityRegistry,
     CapabilityNotFoundError,
-    CapabilityRegistry,
 )
 
 
@@ -20,7 +20,7 @@ class CapabilityCatalogTests(unittest.TestCase):
         )
 
         catalog = CapabilityCatalog.from_manifests([manifest])
-        active_registry = CapabilityRegistry()
+        active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(catalog.providers_for("fixture.fake.run"), ("ai.branespace.fixture.fake",))
         self.assertEqual(catalog.required_by("fixture.fake.read"), ("ai.branespace.fixture.fake",))

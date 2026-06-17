@@ -13,7 +13,7 @@ checked-out repository can contain plugin source manifests, but source presence
 must not imply installation, enablement, activation, runtime loading, or active
 capability provider registration.
 
-The existing capability registry represents active providers. Feeding
+The in-kernel `ActiveCapabilityRegistry` represents active providers. Feeding
 source-discovered manifests into that registry would make declared capabilities
 look invokable before lifecycle and policy checks exist.
 

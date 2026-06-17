@@ -58,7 +58,7 @@ directories.
 The kernel owns lifecycle domain objects and service rules. Filesystem scanning
 and SQLite persistence remain outside the kernel.
 
-Capability catalogs and active capability provider registries remain separate.
+Capability catalogs and the `ActiveCapabilityRegistry` remain separate.
 Manifest-declared capabilities may be visible in source/catalog views, but only
 explicit active provider registration can make a capability invokable.
 

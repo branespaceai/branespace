@@ -189,7 +189,7 @@ ActiveCapabilityRegistry
   currently invokable providers
 ```
 
-In code, the existing `CapabilityRegistry` remains the active provider registry for now. It should not be populated from source discovery by default.
+In code, `ActiveCapabilityRegistry` is the active provider registry. It should not be populated from source discovery by default.
 
 The new source catalog path may expose declared capability information, but declared capabilities are not invokable. Permission decisions must continue to use the active provider registry, not the source catalog.
 
@@ -203,7 +203,7 @@ The source catalog can report:
 
 It must not:
 
-- call `CapabilityRegistry.from_manifests(...)` as part of source discovery;
+- call `ActiveCapabilityRegistry.from_active_manifests(...)` as part of source discovery;
 - import plugin runtime code;
 - install, enable, activate, or runtime-load plugins;
 - turn source-declared low-risk capabilities into default-allowed permissions.
@@ -360,7 +360,7 @@ Tests must prove:
 - A source-discovered plugin is not activated by default.
 - A source-discovered plugin is not runtime-loaded by default.
 - Declared capabilities are visible in the catalog but are not active providers by default.
-- A fixture manifest with a declared fake capability remains catalog-only and does not affect `CapabilityRegistry`.
+- A fixture manifest with a declared fake capability remains catalog-only and does not affect `ActiveCapabilityRegistry`.
 - Kernel code does not import concrete layers or top-level plugins.
 - HTTP surfaces do not import concrete feature plugins or top-level plugins.
 

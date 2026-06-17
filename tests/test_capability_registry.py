@@ -5,15 +5,15 @@ import unittest
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityRegistry,
     CapabilityAmbiguityError,
     CapabilityDescriptor,
     CapabilityNotFoundError,
     CapabilityRegistrationError,
-    CapabilityRegistry,
 )
 
 
-class CapabilityRegistryTests(unittest.TestCase):
+class ActiveCapabilityRegistryTests(unittest.TestCase):
     def test_capability_descriptor_validates_contract_fields(self) -> None:
         descriptor = CapabilityDescriptor(
             name="filesystem.read",
@@ -46,7 +46,7 @@ class CapabilityRegistryTests(unittest.TestCase):
                 CapabilityDescriptor(**kwargs)  # type: ignore[arg-type]
 
     def test_registers_provided_and_required_capabilities_from_manifest(self) -> None:
-        registry = CapabilityRegistry.from_manifests(
+        registry = ActiveCapabilityRegistry.from_active_manifests(
             [
                 plugin_manifest(
                     "core.chat",
@@ -76,7 +76,7 @@ class CapabilityRegistryTests(unittest.TestCase):
         self.assertFalse(registry.plugin_requires("missing.plugin", "model.infer"))
 
     def test_missing_provider_lookup_fails_cleanly(self) -> None:
-        registry = CapabilityRegistry.from_manifests(
+        registry = ActiveCapabilityRegistry.from_active_manifests(
             [
                 plugin_manifest(
                     "core.chat",
@@ -90,7 +90,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             registry.provider_for("model.infer")
 
     def test_multiple_providers_are_explicitly_represented_not_chosen_accidentally(self) -> None:
-        registry = CapabilityRegistry.from_manifests(
+        registry = ActiveCapabilityRegistry.from_active_manifests(
             [
                 plugin_manifest("core.models.openai", provides=("model.infer",)),
                 plugin_manifest("core.models.ollama", provides=("model.infer",)),
@@ -107,7 +107,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             registry.descriptor_for("model.infer")
 
     def test_single_provider_lookup_returns_the_only_provider(self) -> None:
-        registry = CapabilityRegistry.from_manifests(
+        registry = ActiveCapabilityRegistry.from_active_manifests(
             [plugin_manifest("core.models.openai", provides=("model.infer",))]
         )
 
@@ -115,7 +115,7 @@ class CapabilityRegistryTests(unittest.TestCase):
 
     def test_duplicate_plugin_ids_are_rejected(self) -> None:
         with self.assertRaises(CapabilityRegistrationError):
-            CapabilityRegistry.from_manifests(
+            ActiveCapabilityRegistry.from_active_manifests(
                 [
                     plugin_manifest("core.chat", provides=("conversation.create",)),
                     plugin_manifest("core.chat", requires=("model.infer",)),
@@ -123,7 +123,7 @@ class CapabilityRegistryTests(unittest.TestCase):
             )
 
     def test_registry_does_not_import_or_execute_manifest_entrypoints(self) -> None:
-        registry = CapabilityRegistry.from_manifests(
+        registry = ActiveCapabilityRegistry.from_active_manifests(
             [
                 plugin_manifest(
                     "core.uninstalled",

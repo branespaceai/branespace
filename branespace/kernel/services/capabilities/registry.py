@@ -7,19 +7,19 @@ from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
 
 
-class CapabilityRegistryError(ValueError):
-    """Base error for capability registry failures."""
+class ActiveCapabilityRegistryError(ValueError):
+    """Base error for active capability registry failures."""
 
 
-class CapabilityRegistrationError(CapabilityRegistryError):
+class CapabilityRegistrationError(ActiveCapabilityRegistryError):
     """Raised when capability declarations cannot be registered safely."""
 
 
-class CapabilityNotFoundError(CapabilityRegistryError):
+class CapabilityNotFoundError(ActiveCapabilityRegistryError):
     """Raised when no provider is registered for a capability."""
 
 
-class CapabilityAmbiguityError(CapabilityRegistryError):
+class CapabilityAmbiguityError(ActiveCapabilityRegistryError):
     """Raised when a single-provider lookup finds multiple providers."""
 
 
@@ -39,7 +39,7 @@ class CapabilityDescriptor:
         object.__setattr__(self, "risk_class", validate_risk_class(self.risk_class))
 
 
-class CapabilityRegistry:
+class ActiveCapabilityRegistry:
     def __init__(self) -> None:
         self._plugin_ids: set[str] = set()
         self._providers_by_capability: dict[str, set[str]] = {}
@@ -49,13 +49,16 @@ class CapabilityRegistry:
         self._required_by_plugin: dict[str, set[str]] = {}
 
     @classmethod
-    def from_manifests(cls, manifests: Iterable[PluginManifest]) -> CapabilityRegistry:
+    def from_active_manifests(
+        cls,
+        manifests: Iterable[PluginManifest],
+    ) -> ActiveCapabilityRegistry:
         registry = cls()
         for manifest in manifests:
-            registry.register_manifest(manifest)
+            registry.register_active_manifest(manifest)
         return registry
 
-    def register_manifest(self, manifest: PluginManifest) -> None:
+    def register_active_manifest(self, manifest: PluginManifest) -> None:
         if manifest.id in self._plugin_ids:
             raise CapabilityRegistrationError(f"plugin is already registered: {manifest.id}.")
 

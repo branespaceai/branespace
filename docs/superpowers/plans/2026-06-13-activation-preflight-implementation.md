@@ -1046,7 +1046,7 @@ or the active implementation branch name, with a clean worktree.
 Run:
 
 ```sh
-rg -n "importlib|__import__|entry_points|runtime_loaded|activated|CapabilityRegistry\\(|register_manifest|migrations/" branespace tests
+rg -n "importlib|__import__|entry_points|runtime_loaded|activated|ActiveCapabilityRegistry\\(|register_active_manifest|migrations/" branespace tests
 ```
 
 Expected:

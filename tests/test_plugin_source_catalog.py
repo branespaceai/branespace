@@ -10,7 +10,7 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.kernel.services.capabilities.registry import CapabilityRegistry
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -194,7 +194,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
 
             discovery = discover_source_plugins([root])
 
-        active_registry = CapabilityRegistry()
+        active_registry = ActiveCapabilityRegistry()
         self.assertEqual(
             discovery.records[0].manifest.capabilities.provides[0].name,
             "fixture.fake.run",

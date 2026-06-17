@@ -4,9 +4,9 @@
 
 **Goal:** Add inert first-party plugin source discovery and documented Web Shell/source-catalog boundaries without adding plugin behavior or frontend code.
 
-**Architecture:** The kernel validates manifest data and defines catalog/domain objects only. `branespace.app.runtime` performs explicitly supplied filesystem source discovery over `root/*/plugin.json`, then returns inert source catalog records. Declared capabilities live in a separate catalog and never populate the active `CapabilityRegistry` unless a future activation step does so explicitly.
+**Architecture:** The kernel validates manifest data and defines catalog/domain objects only. `branespace.app.runtime` performs explicitly supplied filesystem source discovery over `root/*/plugin.json`, then returns inert source catalog records. Declared capabilities live in a separate catalog and never populate `ActiveCapabilityRegistry` unless a future activation step does so explicitly.
 
-**Tech Stack:** Python 3.14, unittest, existing manifest validation, existing capability registry, Markdown ADRs/docs.
+**Tech Stack:** Python 3.14, unittest, existing manifest validation, active capability registry, Markdown ADRs/docs.
 
 ---
 
@@ -410,8 +410,8 @@ from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityRegistry,
     CapabilityNotFoundError,
-    CapabilityRegistry,
 )
 
 
@@ -424,7 +424,7 @@ class CapabilityCatalogTests(unittest.TestCase):
         )
 
         catalog = CapabilityCatalog.from_manifests([manifest])
-        active_registry = CapabilityRegistry()
+        active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(catalog.providers_for("fixture.fake.run"), ("ai.branespace.fixture.fake",))
         self.assertEqual(catalog.required_by("fixture.fake.read"), ("ai.branespace.fixture.fake",))
@@ -646,7 +646,7 @@ import unittest
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
-from branespace.kernel.services.capabilities.registry import CapabilityRegistry
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -1028,7 +1028,7 @@ Add these methods to `PluginSourceCatalogTests`:
 
             discovery = discover_source_plugins([root])
 
-        active_registry = CapabilityRegistry()
+        active_registry = ActiveCapabilityRegistry()
         self.assertEqual(discovery.records[0].manifest.capabilities.provides[0].name, "fixture.fake.run")
         self.assertEqual(active_registry.providers_for("fixture.fake.run"), ())
 ```
@@ -1244,7 +1244,7 @@ Expected: commit succeeds after full verification.
 ## Self-Review Checklist
 
 - The plan keeps filesystem scanning out of the kernel.
-- The plan keeps source-discovered manifests out of `CapabilityRegistry`.
+- The plan keeps source-discovered manifests out of `ActiveCapabilityRegistry`.
 - The plan preserves activation validation by keeping `PluginManifest.from_mapping(...)` strict.
 - The plan uses `PluginManifest.from_source_mapping(...)` for inert source manifests.
 - The plan does not add frontend tooling or shell scaffold.

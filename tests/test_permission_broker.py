@@ -10,14 +10,14 @@ from branespace.kernel.domain.permissions import (
     RiskClass,
 )
 from branespace.kernel.domain.plugins import PluginManifest
-from branespace.kernel.services.capabilities.registry import CapabilityRegistry
+from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.permissions.broker import PermissionBroker
 
 
 class PermissionBrokerTests(unittest.TestCase):
     def test_declared_low_risk_capability_is_allowed_by_default(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.read",
                 caller_requires=("filesystem.read",),
             )
@@ -36,7 +36,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_undeclared_capability_is_denied(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.read",
                 caller_requires=("filesystem.read",),
             )
@@ -54,7 +54,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_medium_risk_capability_is_denied_by_default(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "browser.open",
                 risk_class=RiskClass.MEDIUM,
                 caller_requires=("browser.open",),
@@ -83,7 +83,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
         for risk_class, capability_name in cases:
             broker = PermissionBroker(
-                capabilities=capability_registry(
+                active_capabilities=capability_registry(
                     capability_name,
                     risk_class=risk_class,
                     caller_requires=(capability_name,),
@@ -106,7 +106,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_explicit_grant_allows_declared_capability(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.write",
                 risk_class=RiskClass.HIGH,
                 caller_requires=("filesystem.write",),
@@ -132,7 +132,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_grant_does_not_allow_undeclared_capability(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.read",
                 caller_requires=("filesystem.read",),
             ),
@@ -157,7 +157,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_decisions_are_deterministic_and_inspectable(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.read",
                 caller_requires=("filesystem.read",),
             )
@@ -175,7 +175,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_caller_cannot_downgrade_registered_high_risk_capability(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "payment.spend",
                 risk_class=RiskClass.CRITICAL,
                 caller_requires=("payment.spend",),
@@ -194,7 +194,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_ambiguous_capability_provider_is_denied(self) -> None:
         broker = PermissionBroker(
-            capabilities=CapabilityRegistry.from_manifests(
+            active_capabilities=ActiveCapabilityRegistry.from_active_manifests(
                 [
                     plugin_manifest("core.provider_a", provides=("filesystem.read",)),
                     plugin_manifest("core.provider_b", provides=("filesystem.read",)),
@@ -214,7 +214,7 @@ class PermissionBrokerTests(unittest.TestCase):
         self.assertEqual(decision.reason, "capability has multiple registered providers.")
 
     def test_unknown_caller_is_denied_even_for_low_risk_capability(self) -> None:
-        broker = PermissionBroker(capabilities=capability_registry("filesystem.read"))
+        broker = PermissionBroker(active_capabilities=capability_registry("filesystem.read"))
 
         decision = broker.decide(
             PermissionRequest(
@@ -228,7 +228,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_caller_must_declare_required_capability(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.read",
                 caller_requires=(),
             )
@@ -249,7 +249,7 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_explicit_grant_does_not_bypass_required_capability_declaration(self) -> None:
         broker = PermissionBroker(
-            capabilities=capability_registry(
+            active_capabilities=capability_registry(
                 "filesystem.write",
                 risk_class=RiskClass.HIGH,
                 caller_requires=(),
@@ -308,8 +308,8 @@ def capability_registry(
     *,
     risk_class: RiskClass = RiskClass.LOW,
     caller_requires: tuple[str, ...] = (),
-) -> CapabilityRegistry:
-    return CapabilityRegistry.from_manifests(
+) -> ActiveCapabilityRegistry:
+    return ActiveCapabilityRegistry.from_active_manifests(
         [
             plugin_manifest("core.provider", provides=(capability_name,), risk_class=risk_class),
             plugin_manifest("core.chat", requires=caller_requires),
