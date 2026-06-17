@@ -18,6 +18,7 @@ SOURCE_MANIFEST_CONFLICT = "source_manifest_conflict"
 ACTIVATION_MANIFEST_INVALID = "activation_manifest_invalid"
 MANIFEST_VERSION_MISMATCH = "manifest_version_mismatch"
 REQUIRED_CAPABILITY_UNAVAILABLE = "required_capability_unavailable"
+ACTIVATION_MIGRATION_MISSING = "activation_migration_missing"
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class ActivationManifestCandidate:
     manifest_path: str
     manifest: PluginManifest | None = None
     validation_error: str | None = None
+    missing_migration_paths: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -44,12 +46,22 @@ class ActivationManifestCandidate:
             raise ValueError("activation manifest candidate cannot have manifest and error.")
         if self.manifest is not None and not isinstance(self.manifest, PluginManifest):
             raise ValueError("activation manifest candidate manifest must be a PluginManifest.")
+        if self.validation_error is not None and self.missing_migration_paths:
+            raise ValueError("invalid activation manifest candidate cannot have migration errors.")
         if self.validation_error is not None:
             object.__setattr__(
                 self,
                 "validation_error",
                 validate_lifecycle_string("validation_error", self.validation_error),
             )
+        object.__setattr__(
+            self,
+            "missing_migration_paths",
+            tuple(
+                validate_lifecycle_string("missing_migration_path", path)
+                for path in self.missing_migration_paths
+            ),
+        )
 
 
 @dataclass(frozen=True)
@@ -176,6 +188,7 @@ def activation_valid_manifests_by_id(
             candidate is None
             or candidate.validation_error is not None
             or candidate.manifest is None
+            or candidate.missing_migration_paths
         ):
             continue
         if candidate.manifest.id != lifecycle_record.plugin_id:
@@ -291,6 +304,13 @@ def preflight_record_for_lifecycle_record(
                     ),
                 )
             )
+        elif candidate.missing_migration_paths:
+            blockers.extend(
+                migration_file_blockers(
+                    plugin_id=lifecycle_record.plugin_id,
+                    missing_migration_paths=candidate.missing_migration_paths,
+                )
+            )
         else:
             blockers.extend(
                 required_capability_blockers(
@@ -308,6 +328,20 @@ def preflight_record_for_lifecycle_record(
         lifecycle_version=lifecycle_record.version,
         manifest_version=manifest_version,
         manifest_path=manifest_path,
+    )
+
+
+def migration_file_blockers(
+    *,
+    plugin_id: str,
+    missing_migration_paths: tuple[str, ...],
+) -> tuple[PluginActivationBlocker, ...]:
+    return tuple(
+        PluginActivationBlocker(
+            code=ACTIVATION_MIGRATION_MISSING,
+            detail=f"declared migration file missing for {plugin_id}: {path}.",
+        )
+        for path in missing_migration_paths
     )
 
 

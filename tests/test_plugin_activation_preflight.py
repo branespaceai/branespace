@@ -9,6 +9,7 @@ from branespace.kernel.domain.plugins import (
 )
 from branespace.kernel.services.plugins.activation_preflight import (
     ACTIVATION_MANIFEST_INVALID,
+    ACTIVATION_MIGRATION_MISSING,
     MANIFEST_VERSION_MISMATCH,
     REQUIRED_CAPABILITY_UNAVAILABLE,
     SOURCE_MANIFEST_CONFLICT,
@@ -56,6 +57,32 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertEqual(record.lifecycle_version, "0.1.0")
         self.assertEqual(record.manifest_version, "0.1.0")
         self.assertEqual(record.manifest_path, "/fixture/plugins/fixture/plugin.json")
+
+    def test_enabled_plugin_missing_declared_migration_file_is_blocked(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle_record("ai.branespace.migrating", state="enabled"),),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.migrating",
+                    manifest_path="/fixture/plugins/migrating/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.migrating",
+                        migrations=("migrations/001_init.sql",),
+                    ),
+                    missing_migration_paths=("/fixture/plugins/migrating/migrations/001_init.sql",),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 1)
+        record = report.records[0]
+        self.assertFalse(record.eligible)
+        self.assertEqual(record.manifest_version, "0.1.0")
+        blocker = record.blockers[0]
+        self.assertEqual(blocker.code, ACTIVATION_MIGRATION_MISSING)
+        self.assertIn("/fixture/plugins/migrating/migrations/001_init.sql", blocker.detail)
 
     def test_enabled_plugin_missing_required_capability_is_blocked(self) -> None:
         report = build_activation_preflight_report(
@@ -126,6 +153,45 @@ class PluginActivationPreflightTests(unittest.TestCase):
                 ("ai.branespace.consumer", ()),
                 ("ai.branespace.models.anthropic", ()),
                 ("ai.branespace.models.openai", ()),
+            ],
+        )
+
+    def test_provider_with_missing_migration_does_not_satisfy_downstream_consumer(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(
+                lifecycle_record("ai.branespace.consumer", state="enabled"),
+                lifecycle_record("ai.branespace.provider", state="enabled"),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.consumer",
+                    manifest_path="/fixture/plugins/consumer/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.consumer",
+                        requires=("fixture.answer",),
+                    ),
+                ),
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.provider",
+                    manifest_path="/fixture/plugins/provider/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.provider",
+                        provides=("fixture.answer",),
+                        migrations=("migrations/001_init.sql",),
+                    ),
+                    missing_migration_paths=("/fixture/plugins/provider/migrations/001_init.sql",),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 2)
+        self.assertEqual(
+            [(record.plugin_id, record.blockers[0].code) for record in report.records],
+            [
+                ("ai.branespace.consumer", REQUIRED_CAPABILITY_UNAVAILABLE),
+                ("ai.branespace.provider", ACTIVATION_MIGRATION_MISSING),
             ],
         )
 
@@ -391,6 +457,7 @@ def plugin_manifest(
     version: str = "0.1.0",
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
+    migrations: tuple[str, ...] = (),
 ) -> PluginManifest:
     return PluginManifest.from_mapping(
         {
@@ -410,7 +477,7 @@ def plugin_manifest(
             "event_types": [],
             "projections": [],
             "streams": [],
-            "migrations": [],
+            "migrations": list(migrations),
             "settings_schema": {},
         }
     )

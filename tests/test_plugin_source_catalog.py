@@ -183,6 +183,56 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIsNone(candidate.validation_error)
         self.assertNotIn(module_name, sys.modules)
 
+    def test_activation_candidate_reports_missing_declared_migration_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            manifest_path = root / "migrating.plugin" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.migrating",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+                migrations=("migrations/001_init.sql",),
+            )
+
+            discovery = discover_source_plugins([root])
+            candidates = discover_activation_manifest_candidates(discovery)
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertIsNotNone(candidate.manifest)
+        self.assertIsNone(candidate.validation_error)
+        self.assertEqual(
+            candidate.missing_migration_paths,
+            (str(manifest_path.parent / "migrations" / "001_init.sql"),),
+        )
+
+    def test_activation_candidate_accepts_existing_declared_migration_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir) / "plugins"
+            manifest_path = root / "migrating.plugin" / "plugin.json"
+            migration_path = manifest_path.parent / "migrations" / "001_init.sql"
+            migration_path.parent.mkdir(parents=True)
+            migration_path.write_text("-- migration placeholder\n", encoding="utf-8")
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.migrating",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+                migrations=("migrations/001_init.sql",),
+            )
+
+            discovery = discover_source_plugins([root])
+            candidates = discover_activation_manifest_candidates(discovery)
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(len(candidates), 1)
+        candidate = candidates[0]
+        self.assertIsNotNone(candidate.manifest)
+        self.assertIsNone(candidate.validation_error)
+        self.assertEqual(candidate.missing_migration_paths, ())
+
     def test_declared_source_capabilities_are_not_active_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "plugins"
@@ -217,6 +267,7 @@ def write_manifest(
     plugin_id: str,
     provides: tuple[str, ...] = (),
     entrypoints: dict[str, str] | None = None,
+    migrations: tuple[str, ...] = (),
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -239,7 +290,7 @@ def write_manifest(
                 "event_types": [],
                 "projections": [],
                 "streams": [],
-                "migrations": [],
+                "migrations": list(migrations),
                 "settings_schema": {},
             }
         ),

@@ -94,10 +94,28 @@ def discover_activation_manifest_candidates(
                 plugin_id=record.manifest.id,
                 manifest_path=record.manifest_path,
                 manifest=manifest,
+                missing_migration_paths=missing_migration_paths_for(
+                    manifest_path=Path(record.manifest_path),
+                    migration_paths=manifest.migrations,
+                ),
             )
         )
 
     return tuple(candidates)
+
+
+def missing_migration_paths_for(
+    *,
+    manifest_path: Path,
+    migration_paths: Iterable[str],
+) -> tuple[str, ...]:
+    manifest_dir = manifest_path.parent
+    missing_paths = []
+    for migration_path in migration_paths:
+        candidate_path = manifest_dir / migration_path
+        if not candidate_path.is_file():
+            missing_paths.append(str(candidate_path))
+    return tuple(missing_paths)
 
 
 def source_manifest_paths(root: Path) -> tuple[Path, ...]:
