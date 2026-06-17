@@ -84,9 +84,12 @@ Current status checks cover home directories, database reachability, migrations,
 the event ledger, the brane registry, runtime tables, object-store
 configuration, explicitly supplied plugin source manifests, installed/enabled
 plugin lifecycle registry counts, durable permission grant counts, inert
-activation/runtime-loaded counts, declared capability catalog counts, and active
-capability provider counts. Source catalog roots are never inferred from the
-repository root. The active provider registry is explicitly named
+activation/runtime-loaded counts, declared capability catalog counts, declared
+plugin contract counts, and active capability provider counts. Source catalog
+roots are never inferred from the repository root. Declared brane type, relation
+type, event type, projection, stream, and capability contracts remain catalog
+data; they do not activate plugins, register providers, grant permissions, or
+load runtime modules. The active provider registry is explicitly named
 `ActiveCapabilityRegistry` to keep it distinct from declared capability
 catalogs.
 

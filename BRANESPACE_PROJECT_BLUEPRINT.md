@@ -426,12 +426,14 @@ modules.
 Status/doctor composition may inspect explicitly supplied plugin source roots
 and report source-discovered manifest counts, invalid manifests, duplicate
 canonical IDs, installed/enabled/activated/runtime-loaded lifecycle counts,
-durable permission grant counts, declared capability catalog counts, and active
-capability provider counts. Status must not infer source roots from the
-repository root, and source manifest declarations must not become active
-capability providers. The in-kernel active provider registry is explicitly
-`ActiveCapabilityRegistry`; it must not be populated from source discovery or
-declared capability catalogs.
+durable permission grant counts, declared capability catalog counts, declared
+plugin contract counts, and active capability provider counts. Declared
+capabilities, brane types, relation types, event types, projections, and streams
+are inert catalog data until a later explicit activation/runtime subsystem makes
+them operational. Status must not infer source roots from the repository root,
+and source manifest declarations must not become active capability providers.
+The in-kernel active provider registry is explicitly `ActiveCapabilityRegistry`;
+it must not be populated from source discovery or declared capability catalogs.
 
 Installed, enabled, and disabled plugin states are durable local-node lifecycle
 state. They are not inferred from source catalog directories. Activation and

@@ -29,6 +29,10 @@ from branespace.kernel.services.plugins.activation_preflight import (
     PluginActivationPreflightReport,
     build_activation_preflight_report,
 )
+from branespace.kernel.services.plugins.contract_catalog import (
+    DeclaredPluginContractCatalog,
+    PluginContractKind,
+)
 from branespace.kernel.services.plugins.source_catalog import SourcePluginDiscovery
 from branespace.kernel.services.status.service import StatusService
 
@@ -78,6 +82,9 @@ class LocalNodeStatusProbe:
         db = inspect_database(db_path)
         source_discovery = discover_source_plugins(self._plugin_source_roots)
         capability_catalog = CapabilityCatalog.from_manifests(
+            record.manifest for record in source_discovery.records
+        )
+        plugin_contract_catalog = DeclaredPluginContractCatalog.from_manifests(
             record.manifest for record in source_discovery.records
         )
         lifecycle_records, lifecycle_error = plugin_lifecycle_records(
@@ -133,6 +140,7 @@ class LocalNodeStatusProbe:
             activated_plugins_check(),
             runtime_loaded_plugins_check(),
             declared_capabilities_check(capability_catalog),
+            declared_plugin_contracts_check(plugin_contract_catalog),
             active_capability_providers_check(),
         ]
         return tuple(checks)
@@ -447,6 +455,31 @@ def declared_capabilities_check(catalog: CapabilityCatalog) -> StatusCheck:
             f"{len(declarations)} declared ({provides_count} provides, {requires_count} requires)"
         ),
     )
+
+
+def declared_plugin_contracts_check(catalog: DeclaredPluginContractCatalog) -> StatusCheck:
+    declarations = catalog.declarations()
+    brane_type_count = catalog.count_for_kind(PluginContractKind.BRANE_TYPE)
+    relation_type_count = catalog.count_for_kind(PluginContractKind.RELATION_TYPE)
+    event_type_count = catalog.count_for_kind(PluginContractKind.EVENT_TYPE)
+    projection_count = catalog.count_for_kind(PluginContractKind.PROJECTION)
+    stream_count = catalog.count_for_kind(PluginContractKind.STREAM)
+    return StatusCheck(
+        name="declared plugin contracts",
+        state=StatusState.PASS,
+        detail=(
+            f"{len(declarations)} declared ("
+            f"{brane_type_count} {contract_word(brane_type_count, 'brane type')}, "
+            f"{relation_type_count} {contract_word(relation_type_count, 'relation type')}, "
+            f"{event_type_count} {contract_word(event_type_count, 'event type')}, "
+            f"{projection_count} {contract_word(projection_count, 'projection')}, "
+            f"{stream_count} {contract_word(stream_count, 'stream')})"
+        ),
+    )
+
+
+def contract_word(count: int, singular: str) -> str:
+    return singular if count == 1 else f"{singular}s"
 
 
 def active_capability_providers_check() -> StatusCheck:

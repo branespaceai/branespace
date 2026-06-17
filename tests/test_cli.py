@@ -99,6 +99,12 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn(
                 "declared capabilities: pass (0 declared (0 provides, 0 requires))", stdout
             )
+            self.assertIn(
+                "declared plugin contracts: pass "
+                "(0 declared (0 brane types, 0 relation types, 0 event types, "
+                "0 projections, 0 streams))",
+                stdout,
+            )
             self.assertIn("active capability providers: pass (0 active providers)", stdout)
 
     def test_doctor_reports_explicit_plugin_source_catalog_status(self) -> None:
@@ -110,6 +116,11 @@ class BranespaceCliTests(unittest.TestCase):
                 plugin_source_root / "fixture.provider" / "plugin.json",
                 plugin_id="ai.branespace.fixture.provider",
                 provides=("fixture.echo",),
+                brane_types=("fixture.conversation",),
+                relation_types=("fixture.references",),
+                event_types=("fixture.message.created",),
+                projections=("fixture.conversation.list",),
+                streams=("fixture.tokens",),
             )
             self.run_cli(["init", "--home", str(app_home)])
 
@@ -131,6 +142,12 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertIn(
                 "declared capabilities: pass (1 declared (1 provides, 0 requires))", stdout
+            )
+            self.assertIn(
+                "declared plugin contracts: pass "
+                "(5 declared (1 brane type, 1 relation type, 1 event type, "
+                "1 projection, 1 stream))",
+                stdout,
             )
             self.assertIn("active capability providers: pass (0 active providers)", stdout)
 
@@ -971,6 +988,11 @@ def write_manifest(
     name: str | None = None,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
+    brane_types: tuple[str, ...] = (),
+    relation_types: tuple[str, ...] = (),
+    event_types: tuple[str, ...] = (),
+    projections: tuple[str, ...] = (),
+    streams: tuple[str, ...] = (),
     entrypoints: dict[str, str] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -992,11 +1014,11 @@ def write_manifest(
                     ],
                     "requires": list(requires),
                 },
-                "brane_types": [],
-                "relation_types": [],
-                "event_types": [],
-                "projections": [],
-                "streams": [],
+                "brane_types": list(brane_types),
+                "relation_types": list(relation_types),
+                "event_types": list(event_types),
+                "projections": list(projections),
+                "streams": list(streams),
                 "migrations": [],
                 "settings_schema": {},
             }

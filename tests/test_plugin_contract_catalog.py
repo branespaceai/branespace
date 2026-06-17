@@ -1,0 +1,126 @@
+from __future__ import annotations
+
+import unittest
+
+from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.plugins import PluginManifest
+from branespace.kernel.services.plugins.contract_catalog import (
+    DeclaredPluginContractCatalog,
+    PluginContractKind,
+)
+
+
+class DeclaredPluginContractCatalogTests(unittest.TestCase):
+    def test_catalog_lists_declared_plugin_contracts_without_activation(self) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture.contracts",
+            brane_types=("core.conversation",),
+            relation_types=("core.references",),
+            event_types=("core.message.created",),
+            projections=("core.conversation.list",),
+            streams=("core.tokens",),
+        )
+
+        catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+
+        self.assertEqual(
+            [
+                (declaration.kind, declaration.contract_name, declaration.plugin_id)
+                for declaration in catalog.declarations()
+            ],
+            [
+                (
+                    PluginContractKind.BRANE_TYPE,
+                    "core.conversation",
+                    "ai.branespace.fixture.contracts",
+                ),
+                (
+                    PluginContractKind.RELATION_TYPE,
+                    "core.references",
+                    "ai.branespace.fixture.contracts",
+                ),
+                (
+                    PluginContractKind.EVENT_TYPE,
+                    "core.message.created",
+                    "ai.branespace.fixture.contracts",
+                ),
+                (
+                    PluginContractKind.PROJECTION,
+                    "core.conversation.list",
+                    "ai.branespace.fixture.contracts",
+                ),
+                (
+                    PluginContractKind.STREAM,
+                    "core.tokens",
+                    "ai.branespace.fixture.contracts",
+                ),
+            ],
+        )
+        self.assertEqual(catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 1)
+        self.assertEqual(catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 1)
+        self.assertEqual(catalog.count_for_kind(PluginContractKind.EVENT_TYPE), 1)
+        self.assertEqual(catalog.count_for_kind(PluginContractKind.PROJECTION), 1)
+        self.assertEqual(catalog.count_for_kind(PluginContractKind.STREAM), 1)
+
+    def test_catalog_allows_multiple_plugins_to_declare_same_contract_name(self) -> None:
+        first = plugin_manifest(
+            "ai.branespace.fixture.first",
+            event_types=("core.message.created",),
+        )
+        second = plugin_manifest(
+            "ai.branespace.fixture.second",
+            event_types=("core.message.created",),
+        )
+
+        catalog = DeclaredPluginContractCatalog.from_manifests([second, first])
+
+        self.assertEqual(
+            [
+                (declaration.contract_name, declaration.plugin_id)
+                for declaration in catalog.declarations_for_kind(PluginContractKind.EVENT_TYPE)
+            ],
+            [
+                ("core.message.created", "ai.branespace.fixture.first"),
+                ("core.message.created", "ai.branespace.fixture.second"),
+            ],
+        )
+
+
+def plugin_manifest(
+    plugin_id: str,
+    *,
+    brane_types: tuple[str, ...] = (),
+    relation_types: tuple[str, ...] = (),
+    event_types: tuple[str, ...] = (),
+    projections: tuple[str, ...] = (),
+    streams: tuple[str, ...] = (),
+) -> PluginManifest:
+    return PluginManifest.from_source_mapping(
+        {
+            "id": plugin_id,
+            "name": plugin_id,
+            "version": "0.1.0",
+            "type": "feature",
+            "entrypoints": {},
+            "capabilities": {
+                "provides": [
+                    {
+                        "name": "fixture.noop",
+                        "risk_class": RiskClass.LOW.value,
+                    }
+                ],
+                "requires": [],
+            },
+            "brane_types": list(brane_types),
+            "relation_types": list(relation_types),
+            "event_types": list(event_types),
+            "projections": list(projections),
+            "streams": list(streams),
+            "migrations": [],
+            "settings_schema": {},
+        }
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()
