@@ -144,6 +144,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_activation_preflight_dependency_solver_uses_bounded_iteration(self) -> None:
+        preflight_path = (
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py"
+        )
+        tree = ast.parse(preflight_path.read_text(encoding="utf-8"))
+        offenders = [
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.While)
+            and isinstance(node.test, ast.Constant)
+            and node.test.value is True
+        ]
+
+        self.assertEqual(offenders, [])
+
     def test_cli_does_not_compose_plugin_lifecycle_install_dependencies(self) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
         forbidden_symbols = (

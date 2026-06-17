@@ -10,6 +10,7 @@ from branespace.kernel.domain.plugins import (
 from branespace.kernel.services.plugins.activation_preflight import (
     ACTIVATION_MANIFEST_INVALID,
     MANIFEST_VERSION_MISMATCH,
+    REQUIRED_CAPABILITY_UNAVAILABLE,
     SOURCE_MANIFEST_CONFLICT,
     SOURCE_MANIFEST_MISSING,
     ActivationManifestCandidate,
@@ -19,6 +20,18 @@ from branespace.kernel.services.plugins.source_catalog import SourceManifestConf
 
 
 class PluginActivationPreflightTests(unittest.TestCase):
+    def test_empty_preflight_report_has_no_records(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(),
+            activation_candidates=(),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.records, ())
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 0)
+        self.assertEqual(report.skipped_count, 0)
+
     def test_enabled_plugin_with_valid_activation_manifest_is_eligible(self) -> None:
         report = build_activation_preflight_report(
             lifecycle_records=(lifecycle_record("ai.branespace.fixture", state="enabled"),),
@@ -43,6 +56,189 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertEqual(record.lifecycle_version, "0.1.0")
         self.assertEqual(record.manifest_version, "0.1.0")
         self.assertEqual(record.manifest_path, "/fixture/plugins/fixture/plugin.json")
+
+    def test_enabled_plugin_missing_required_capability_is_blocked(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle_record("ai.branespace.consumer", state="enabled"),),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.consumer",
+                    manifest_path="/fixture/plugins/consumer/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.consumer",
+                        requires=("llm.chat.generate",),
+                    ),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 1)
+        record = report.records[0]
+        self.assertFalse(record.eligible)
+        blocker = record.blockers[0]
+        self.assertEqual(blocker.code, REQUIRED_CAPABILITY_UNAVAILABLE)
+        self.assertIn("llm.chat.generate", blocker.detail)
+
+    def test_multiple_valid_providers_satisfy_required_capability_without_routing(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(
+                lifecycle_record("ai.branespace.consumer", state="enabled"),
+                lifecycle_record("ai.branespace.models.anthropic", state="enabled"),
+                lifecycle_record("ai.branespace.models.openai", state="enabled"),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.consumer",
+                    manifest_path="/fixture/plugins/consumer/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.consumer",
+                        requires=("llm.chat.generate",),
+                    ),
+                ),
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.models.anthropic",
+                    manifest_path="/fixture/plugins/anthropic/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.models.anthropic",
+                        provides=("llm.chat.generate",),
+                    ),
+                ),
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.models.openai",
+                    manifest_path="/fixture/plugins/openai/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.models.openai",
+                        provides=("llm.chat.generate",),
+                    ),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 3)
+        self.assertEqual(report.blocked_count, 0)
+        self.assertEqual(report.skipped_count, 0)
+        self.assertEqual(
+            [(record.plugin_id, record.blockers) for record in report.records],
+            [
+                ("ai.branespace.consumer", ()),
+                ("ai.branespace.models.anthropic", ()),
+                ("ai.branespace.models.openai", ()),
+            ],
+        )
+
+    def test_self_provided_capability_satisfies_own_requirement(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle_record("ai.branespace.self_hosted", state="enabled"),),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.self_hosted",
+                    manifest_path="/fixture/plugins/self_hosted/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.self_hosted",
+                        provides=("fixture.self_hosted",),
+                        requires=("fixture.self_hosted",),
+                    ),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 1)
+        self.assertEqual(report.blocked_count, 0)
+        self.assertEqual(report.records[0].blockers, ())
+
+    def test_mutual_capability_cycle_is_contract_satisfiable_for_preflight(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(
+                lifecycle_record("ai.branespace.cycle_a", state="enabled"),
+                lifecycle_record("ai.branespace.cycle_b", state="enabled"),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.cycle_a",
+                    manifest_path="/fixture/plugins/cycle_a/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.cycle_a",
+                        provides=("fixture.a",),
+                        requires=("fixture.b",),
+                    ),
+                ),
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.cycle_b",
+                    manifest_path="/fixture/plugins/cycle_b/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.cycle_b",
+                        provides=("fixture.b",),
+                        requires=("fixture.a",),
+                    ),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 2)
+        self.assertEqual(report.blocked_count, 0)
+        self.assertEqual(
+            [(record.plugin_id, record.blockers) for record in report.records],
+            [("ai.branespace.cycle_a", ()), ("ai.branespace.cycle_b", ())],
+        )
+
+    def test_provider_with_missing_requirement_does_not_satisfy_downstream_consumer(
+        self,
+    ) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(
+                lifecycle_record("ai.branespace.consumer", state="enabled"),
+                lifecycle_record("ai.branespace.provider", state="enabled"),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.consumer",
+                    manifest_path="/fixture/plugins/consumer/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.consumer",
+                        requires=("fixture.answer",),
+                    ),
+                ),
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.provider",
+                    manifest_path="/fixture/plugins/provider/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.provider",
+                        provides=("fixture.answer",),
+                        requires=("fixture.missing_backend",),
+                    ),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 2)
+        self.assertEqual(
+            [
+                (record.plugin_id, record.blockers[0].code, record.blockers[0].detail)
+                for record in report.records
+            ],
+            [
+                (
+                    "ai.branespace.consumer",
+                    REQUIRED_CAPABILITY_UNAVAILABLE,
+                    "required capability unavailable for ai.branespace.consumer: fixture.answer.",
+                ),
+                (
+                    "ai.branespace.provider",
+                    REQUIRED_CAPABILITY_UNAVAILABLE,
+                    (
+                        "required capability unavailable for ai.branespace.provider: "
+                        "fixture.missing_backend."
+                    ),
+                ),
+            ],
+        )
 
     def test_installed_and_disabled_plugins_are_skipped_not_blocked(self) -> None:
         report = build_activation_preflight_report(
@@ -189,7 +385,13 @@ def lifecycle_record(
     )
 
 
-def plugin_manifest(plugin_id: str, *, version: str = "0.1.0") -> PluginManifest:
+def plugin_manifest(
+    plugin_id: str,
+    *,
+    version: str = "0.1.0",
+    provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
+) -> PluginManifest:
     return PluginManifest.from_mapping(
         {
             "id": plugin_id,
@@ -197,7 +399,12 @@ def plugin_manifest(plugin_id: str, *, version: str = "0.1.0") -> PluginManifest
             "version": version,
             "type": "feature",
             "entrypoints": {"python": "fixture_runtime:Plugin"},
-            "capabilities": {"provides": [], "requires": []},
+            "capabilities": {
+                "provides": [
+                    {"name": capability_name, "risk_class": "low"} for capability_name in provides
+                ],
+                "requires": list(requires),
+            },
             "brane_types": [],
             "relation_types": [],
             "event_types": [],

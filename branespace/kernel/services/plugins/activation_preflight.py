@@ -17,6 +17,7 @@ SOURCE_MANIFEST_MISSING = "source_manifest_missing"
 SOURCE_MANIFEST_CONFLICT = "source_manifest_conflict"
 ACTIVATION_MANIFEST_INVALID = "activation_manifest_invalid"
 MANIFEST_VERSION_MISMATCH = "manifest_version_mismatch"
+REQUIRED_CAPABILITY_UNAVAILABLE = "required_capability_unavailable"
 
 
 @dataclass(frozen=True)
@@ -136,17 +137,88 @@ def build_activation_preflight_report(
     activation_candidates: Iterable[ActivationManifestCandidate],
     source_conflicts: Iterable[SourceManifestConflict],
 ) -> PluginActivationPreflightReport:
+    lifecycle_records = tuple(lifecycle_records)
     candidates_by_id = {candidate.plugin_id: candidate for candidate in activation_candidates}
     conflicts_by_id = {conflict.canonical_id: conflict for conflict in source_conflicts}
+    manifests_by_id = activation_valid_manifests_by_id(
+        lifecycle_records=lifecycle_records,
+        candidates_by_id=candidates_by_id,
+        conflicts_by_id=conflicts_by_id,
+    )
+    provider_capability_names = dependency_satisfiable_provider_capability_names(manifests_by_id)
     records = tuple(
         preflight_record_for_lifecycle_record(
             lifecycle_record,
             candidate=candidates_by_id.get(lifecycle_record.plugin_id),
             conflict=conflicts_by_id.get(lifecycle_record.plugin_id),
+            provider_capability_names=provider_capability_names,
         )
         for lifecycle_record in sorted(lifecycle_records, key=lambda record: record.plugin_id)
     )
     return PluginActivationPreflightReport(records=records)
+
+
+def activation_valid_manifests_by_id(
+    *,
+    lifecycle_records: Iterable[PluginLifecycleRecord],
+    candidates_by_id: dict[str, ActivationManifestCandidate],
+    conflicts_by_id: dict[str, SourceManifestConflict],
+) -> dict[str, PluginManifest]:
+    manifests: dict[str, PluginManifest] = {}
+    for lifecycle_record in lifecycle_records:
+        if lifecycle_record.state is not PluginLifecycleState.ENABLED:
+            continue
+        if lifecycle_record.plugin_id in conflicts_by_id:
+            continue
+
+        candidate = candidates_by_id.get(lifecycle_record.plugin_id)
+        if (
+            candidate is None
+            or candidate.validation_error is not None
+            or candidate.manifest is None
+        ):
+            continue
+        if candidate.manifest.id != lifecycle_record.plugin_id:
+            continue
+        if candidate.manifest.version != lifecycle_record.version:
+            continue
+
+        manifests[lifecycle_record.plugin_id] = candidate.manifest
+    return manifests
+
+
+def dependency_satisfiable_provider_capability_names(
+    manifests_by_id: dict[str, PluginManifest],
+) -> frozenset[str]:
+    eligible_plugin_ids = set(manifests_by_id)
+    for _ in range(len(manifests_by_id) + 1):
+        provider_capability_names = provider_capability_names_for(
+            eligible_plugin_ids,
+            manifests_by_id,
+        )
+        next_eligible_plugin_ids = {
+            plugin_id
+            for plugin_id in eligible_plugin_ids
+            if all(
+                required_capability in provider_capability_names
+                for required_capability in manifests_by_id[plugin_id].capabilities.requires
+            )
+        }
+        if next_eligible_plugin_ids == eligible_plugin_ids:
+            return provider_capability_names_for(eligible_plugin_ids, manifests_by_id)
+        eligible_plugin_ids = next_eligible_plugin_ids
+    return provider_capability_names_for(eligible_plugin_ids, manifests_by_id)
+
+
+def provider_capability_names_for(
+    plugin_ids: set[str],
+    manifests_by_id: dict[str, PluginManifest],
+) -> frozenset[str]:
+    return frozenset(
+        capability.name
+        for plugin_id in plugin_ids
+        for capability in manifests_by_id[plugin_id].capabilities.provides
+    )
 
 
 def preflight_record_for_lifecycle_record(
@@ -154,6 +226,7 @@ def preflight_record_for_lifecycle_record(
     *,
     candidate: ActivationManifestCandidate | None,
     conflict: SourceManifestConflict | None,
+    provider_capability_names: frozenset[str],
 ) -> PluginActivationPreflightRecord:
     if lifecycle_record.state is not PluginLifecycleState.ENABLED:
         return PluginActivationPreflightRecord(
@@ -218,6 +291,14 @@ def preflight_record_for_lifecycle_record(
                     ),
                 )
             )
+        else:
+            blockers.extend(
+                required_capability_blockers(
+                    plugin_id=lifecycle_record.plugin_id,
+                    manifest=candidate.manifest,
+                    provider_capability_names=provider_capability_names,
+                )
+            )
 
     return PluginActivationPreflightRecord(
         plugin_id=lifecycle_record.plugin_id,
@@ -227,4 +308,20 @@ def preflight_record_for_lifecycle_record(
         lifecycle_version=lifecycle_record.version,
         manifest_version=manifest_version,
         manifest_path=manifest_path,
+    )
+
+
+def required_capability_blockers(
+    *,
+    plugin_id: str,
+    manifest: PluginManifest,
+    provider_capability_names: frozenset[str],
+) -> tuple[PluginActivationBlocker, ...]:
+    return tuple(
+        PluginActivationBlocker(
+            code=REQUIRED_CAPABILITY_UNAVAILABLE,
+            detail=f"required capability unavailable for {plugin_id}: {capability_name}.",
+        )
+        for capability_name in manifest.capabilities.requires
+        if capability_name not in provider_capability_names
     )

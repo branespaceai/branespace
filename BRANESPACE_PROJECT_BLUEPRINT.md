@@ -249,12 +249,17 @@ request intent only; durable permission grants are local-node policy state.
 Capability dependency satisfiability is separate from runtime provider routing.
 Multiple enabled plugins may validly provide the same capability contract, such
 as model inference or chat. Preflight may check that at least one activation-
-valid provider candidate exists, but it must not choose a provider, register
-active providers, grant permissions, or treat multi-provider coexistence as an
-activation error. Future capability routing must support explicit provider
-selection, user/workspace/brane defaults, and role-specific bindings such as
-fast summarization model, strong reasoning model, vision model, embedding model,
-or local-only model for the same consuming plugin.
+valid, dependency-satisfiable provider candidate exists, but it must not choose
+a provider, register active providers, grant permissions, or treat
+multi-provider coexistence as an activation error. A provider candidate whose
+own required capabilities are unavailable must not satisfy downstream consumers.
+Preflight dependency solving is a bounded fixed-point check over the finite set
+of activation-valid candidates. Self-provided requirements and mutual capability
+cycles may be contract-satisfiable in preflight, but that does not prove
+activation order or runtime startup safety. Future capability routing must
+support explicit provider selection, user/workspace/brane defaults, and
+role-specific bindings such as fast summarization model, strong reasoning model,
+vision model, embedding model, or local-only model for the same consuming plugin.
 
 The kernel should enforce idempotency, causal chain tracking, versioned schemas,
 policy checks, audit events, and loop guards as those subsystems are introduced.

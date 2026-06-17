@@ -29,9 +29,16 @@ Capability dependency satisfiability and runtime provider routing are separate
 concerns.
 
 Activation preflight may validate that a required capability has at least one
-enabled, activation-valid provider candidate. It must not choose a provider,
+enabled, activation-valid, dependency-satisfiable provider candidate. A provider
+candidate whose own required capabilities are unavailable must not make
+downstream consumers look eligible. Preflight must not choose a provider,
 populate `ActiveCapabilityRegistry`, grant permissions, import runtime modules,
 or treat multiple valid provider candidates as an error.
+
+Preflight dependency solving is a bounded fixed-point check over the finite set
+of activation-valid candidates. Self-provided requirements and mutual capability
+cycles may be contract-satisfiable at this phase, but that does not prove a
+safe activation order or runtime startup behavior.
 
 Runtime provider selection is a future capability-routing subsystem. It must be
 able to support:
