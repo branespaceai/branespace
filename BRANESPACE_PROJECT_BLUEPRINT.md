@@ -440,10 +440,10 @@ installation or enablement.
 
 Activation preflight may validate inert prerequisites for enabled plugins,
 including activation-phase manifest validity, source identity/version match,
-declared capability dependency satisfiability, and declared migration file
-presence. It must not import runtime modules, run plugin migrations, parse
-plugin SQL, register active capability providers, grant permissions, or record
-activation/runtime-loaded state.
+declared capability dependency satisfiability, and declared plugin migration
+file presence. It must not import runtime modules, read migration contents, run
+plugin migrations, parse plugin SQL, register active capability providers, grant
+permissions, or record activation/runtime-loaded state.
 
 Top-level `shell/` is reserved for future human-facing shell source such as
 `shell/web`. The Web Shell is not part of the Python package, not the kernel,

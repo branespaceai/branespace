@@ -64,6 +64,7 @@ explicit active provider registration can make a capability invokable.
 
 Future plugin activation work must add separate activation/runtime validation
 instead of weakening source manifest validation or treating enablement as
-runtime loading. Activation preflight may verify declared plugin migration files
-exist beside the plugin manifest, but it must not parse, apply, or record those
-migrations before a deliberate activation/migration execution subsystem exists.
+runtime loading. Activation preflight may verify declared plugin migration file
+presence beside the plugin manifest, but it must not read migration contents,
+parse, apply, or record those migrations before a deliberate
+activation/migration execution subsystem exists.

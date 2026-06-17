@@ -159,6 +159,94 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_activation_preflight_remains_filesystem_and_runtime_inert(self) -> None:
+        preflight_path = (
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py"
+        )
+        forbidden_imports = (
+            "importlib",
+            "os",
+            "pathlib",
+            "runpy",
+            "sqlite3",
+            "subprocess",
+        )
+        forbidden_calls = (
+            "__import__",
+            "compile",
+            "eval",
+            "exec",
+            "open",
+        )
+        forbidden_methods = (
+            "exists",
+            "glob",
+            "is_dir",
+            "is_file",
+            "iterdir",
+            "mkdir",
+            "open",
+            "read_bytes",
+            "read_text",
+            "rglob",
+            "unlink",
+            "write_bytes",
+            "write_text",
+        )
+
+        offenders = []
+        for imported_name in imported_module_names(preflight_path):
+            if imports_forbidden_prefix(imported_name, forbidden_imports):
+                offenders.append(
+                    f"{preflight_path.relative_to(PACKAGE_ROOT)} imports {imported_name}"
+                )
+        offenders.extend(
+            forbidden_call_references(
+                preflight_path,
+                forbidden_calls=forbidden_calls,
+                forbidden_methods=forbidden_methods,
+            )
+        )
+
+        self.assertEqual(offenders, [])
+
+    def test_plugin_source_discovery_only_checks_migration_file_presence(self) -> None:
+        source_path = PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py"
+        forbidden_imports = (
+            "importlib",
+            "runpy",
+            "sqlite3",
+            "subprocess",
+        )
+        forbidden_calls = (
+            "__import__",
+            "compile",
+            "eval",
+            "exec",
+            "open",
+        )
+        forbidden_methods = (
+            "open",
+            "read_bytes",
+            "read_text",
+            "write_bytes",
+            "write_text",
+        )
+
+        offenders = []
+        for imported_name in imported_module_names(source_path):
+            if imports_forbidden_prefix(imported_name, forbidden_imports):
+                offenders.append(f"{source_path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+        offenders.extend(
+            forbidden_call_references(
+                source_path,
+                forbidden_calls=forbidden_calls,
+                forbidden_methods=forbidden_methods,
+            )
+        )
+
+        self.assertEqual(offenders, [])
+
     def test_cli_does_not_compose_plugin_lifecycle_install_dependencies(self) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
         forbidden_symbols = (
@@ -413,6 +501,29 @@ def imported_symbol_names(path: Path) -> tuple[str, ...]:
         if isinstance(node, ast.ImportFrom):
             names.extend(alias.asname or alias.name for alias in node.names)
     return tuple(names)
+
+
+def forbidden_call_references(
+    path: Path,
+    *,
+    forbidden_calls: tuple[str, ...],
+    forbidden_methods: tuple[str, ...],
+) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    offenders = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        if isinstance(node.func, ast.Name) and node.func.id in forbidden_calls:
+            offenders.append(
+                f"{path.relative_to(PACKAGE_ROOT)} calls {node.func.id} on line {node.lineno}"
+            )
+            continue
+        if isinstance(node.func, ast.Attribute) and node.func.attr in forbidden_methods:
+            offenders.append(
+                f"{path.relative_to(PACKAGE_ROOT)} calls {node.func.attr} on line {node.lineno}"
+            )
+    return offenders
 
 
 def imports_forbidden_prefix(imported_name: str, forbidden_prefixes: tuple[str, ...]) -> bool:
