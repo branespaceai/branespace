@@ -8,6 +8,7 @@ from branespace.surfaces.http.routes.capabilities import router as capabilities_
 from branespace.surfaces.http.routes.events import router as events_router
 from branespace.surfaces.http.routes.objects import router as objects_router
 from branespace.surfaces.http.routes.permissions import router as permissions_router
+from branespace.surfaces.http.routes.plugin_contracts import router as plugin_contracts_router
 from branespace.surfaces.http.routes.plugins import router as plugins_router
 from branespace.surfaces.http.routes.relations import router as relations_router
 from branespace.surfaces.http.routes.runtime import router as runtime_router
@@ -23,6 +24,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(events_router)
     app.include_router(objects_router)
     app.include_router(permissions_router)
+    app.include_router(plugin_contracts_router)
     app.include_router(plugins_router)
     app.include_router(relations_router)
     app.include_router(runtime_router)

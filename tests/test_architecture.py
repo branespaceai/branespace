@@ -122,8 +122,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
             PACKAGE_ROOT / "app" / "runtime" / "status.py",
             PACKAGE_ROOT / "app" / "services" / "capabilities" / "queries.py",
+            PACKAGE_ROOT / "app" / "services" / "plugin_contracts" / "queries.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "contract_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "lifecycle.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "source_catalog.py",
         )
