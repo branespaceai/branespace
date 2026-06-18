@@ -88,8 +88,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self,
     ) -> None:
         adr = (
-            PROJECT_ROOT
-            / "docs/adr/ADR-012-plugin-activation-is-separate-from-runtime-loading.md"
+            PROJECT_ROOT / "docs/adr/ADR-012-plugin-activation-is-separate-from-runtime-loading.md"
         ).read_text(encoding="utf-8")
         normalized_adr = " ".join(adr.split())
 
