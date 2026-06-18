@@ -67,6 +67,7 @@ class ActivatedPluginContractsTests(unittest.TestCase):
         )
         stale = plugin_manifest("ai.branespace.fixture.stale")
         failed = plugin_manifest("ai.branespace.fixture.failed")
+        missing = plugin_manifest("ai.branespace.fixture.missing")
         invalid_path = "/fixture/plugins/invalid/plugin.json"
 
         records = currently_activated_plugin_manifests(
@@ -95,6 +96,11 @@ class ActivatedPluginContractsTests(unittest.TestCase):
                     "ai.branespace.fixture.invalid",
                     state=PluginLifecycleState.ENABLED,
                     manifest_path=invalid_path,
+                ),
+                lifecycle_record(
+                    "ai.branespace.fixture.missing",
+                    state=PluginLifecycleState.ENABLED,
+                    manifest_path="/fixture/plugins/missing/plugin.json",
                 ),
             ),
             activation_candidates=(
@@ -149,6 +155,12 @@ class ActivatedPluginContractsTests(unittest.TestCase):
                     manifest_path="/fixture/plugins/failed/plugin.json",
                     activated=False,
                     failure_code="activation_manifest_invalid",
+                ),
+                "ai.branespace.fixture.missing": activation_status(
+                    "ai.branespace.fixture.missing",
+                    manifest=missing,
+                    manifest_path="/fixture/plugins/missing/plugin.json",
+                    activated=True,
                 ),
             },
         )
