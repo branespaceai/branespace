@@ -7,6 +7,7 @@ from json import dumps
 from pathlib import Path
 
 from branespace.app.runtime.status import local_kernel_status
+from branespace.app.services.plugins.commands import activate_plugin
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     Migration,
@@ -265,6 +266,45 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         self.assertEqual(activation_preflight.state, StatusState.PASS)
         self.assertEqual(activation_preflight.detail, "1 eligible, 0 blocked")
         self.assertEqual(active_providers.detail, "0 active providers")
+
+    def test_status_reports_activated_plugins_from_matching_activation_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.enabled"
+            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                store.install(
+                    plugin_id=plugin_id,
+                    name="Enabled Plugin",
+                    version="0.1.0",
+                    source_root=str(plugin_source_root),
+                    manifest_path=str(manifest_path),
+                )
+                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=[plugin_source_root],
+            )
+
+            status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
+            activated_plugins = check_named(status.checks, "activated plugins")
+            runtime_loaded_plugins = check_named(status.checks, "runtime-loaded plugins")
+
+        self.assertEqual(activated_plugins.state, StatusState.PASS)
+        self.assertEqual(activated_plugins.detail, "1 activated")
+        self.assertEqual(runtime_loaded_plugins.detail, "0 runtime loaded")
 
     def test_activation_preflight_blocks_enabled_plugin_without_activation_entrypoint(
         self,

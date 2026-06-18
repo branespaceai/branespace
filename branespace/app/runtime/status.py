@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import (
@@ -9,6 +9,7 @@ from branespace.app.runtime.plugin_sources import (
 )
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
+from branespace.data_layer.sqlite.events.store import EventReadError, read_events_by_type
 from branespace.data_layer.sqlite.permissions.store import (
     PERMISSION_GRANTS_TABLE,
     PermissionGrantReadError,
@@ -19,11 +20,21 @@ from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
-from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
+from branespace.kernel.domain.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+)
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
     CapabilityDeclarationDirection,
+)
+from branespace.kernel.services.plugins.activation import (
+    PluginActivationStatus,
+    activation_statuses_from_events,
+    plugin_is_currently_activated,
 )
 from branespace.kernel.services.plugins.activation_preflight import (
     PluginActivationPreflightReport,
@@ -96,6 +107,13 @@ class LocalNodeStatusProbe:
         lifecycle_records, lifecycle_error = plugin_lifecycle_records(
             db_path, db.exists, db.reachable, db.tables
         )
+        activation_statuses = plugin_activation_statuses(
+            db_path,
+            db.exists,
+            db.reachable,
+            db.tables,
+            lifecycle_error,
+        )
         permission_grant_count, permission_grant_error = permission_grant_count_result(
             db_path,
             db.exists,
@@ -143,7 +161,12 @@ class LocalNodeStatusProbe:
                 lifecycle_error,
                 activation_preflight_report,
             ),
-            activated_plugins_check(),
+            activated_plugins_check(
+                lifecycle_records,
+                lifecycle_error,
+                source_discovery,
+                activation_statuses,
+            ),
             runtime_loaded_plugins_check(),
             declared_capabilities_check(capability_catalog),
             declared_plugin_contracts_check(plugin_contract_catalog),
@@ -427,11 +450,60 @@ def activation_preflight_check(
     )
 
 
-def activated_plugins_check() -> StatusCheck:
+def plugin_activation_statuses(
+    db_path: Path,
+    exists: bool,
+    reachable: bool,
+    tables: frozenset[str],
+    lifecycle_error: str | None,
+) -> Mapping[str, PluginActivationStatus]:
+    if (
+        not exists
+        or not reachable
+        or lifecycle_error is not None
+        or EVENT_TABLE not in tables
+    ):
+        return {}
+    try:
+        return activation_statuses_from_events(
+            read_events_by_type(
+                db_path,
+                event_types=(
+                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                ),
+            )
+        )
+    except EventReadError:
+        return {}
+
+
+def activated_plugins_check(
+    lifecycle_records: tuple[PluginLifecycleRecord, ...],
+    lifecycle_error: str | None,
+    source_discovery: SourcePluginDiscovery,
+    activation_statuses: Mapping[str, PluginActivationStatus],
+) -> StatusCheck:
+    source_by_id = {record.manifest.id: record for record in source_discovery.records}
+    if lifecycle_error is None:
+        activated_count = sum(
+            1
+            for record in lifecycle_records
+            if (source_record := source_by_id.get(record.plugin_id)) is not None
+            and plugin_is_currently_activated(
+                lifecycle_record=record,
+                manifest_path=source_record.manifest_path,
+                manifest=source_record.manifest,
+                statuses=activation_statuses,
+            )
+        )
+    else:
+        activated_count = 0
+
     return StatusCheck(
         name="activated plugins",
         state=StatusState.PASS,
-        detail="0 activated",
+        detail=f"{activated_count} activated",
     )
 
 

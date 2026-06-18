@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import (
@@ -9,11 +9,22 @@ from branespace.app.runtime.plugin_sources import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.events.store import EventReadError, read_events_by_type
 from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
-from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
+from branespace.kernel.domain.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+)
+from branespace.kernel.services.plugins.activation import (
+    PluginActivationStatus,
+    activation_statuses_from_events,
+    plugin_is_currently_activated,
+)
 from branespace.kernel.services.plugins.activation_preflight import (
     PluginActivationPreflightRecord,
     build_activation_preflight_report,
@@ -44,6 +55,7 @@ def list_plugins(
     source_roots = tuple(plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+    activation_statuses = activation_statuses_for_home(app_home, lifecycle_error)
 
     source_by_id = {record.manifest.id: record for record in discovery.records}
     lifecycle_by_id = {record.plugin_id: record for record in lifecycle_records}
@@ -65,6 +77,7 @@ def list_plugins(
                 source_record=source_by_id.get(plugin_id),
                 lifecycle_record=lifecycle_by_id.get(plugin_id),
                 lifecycle_unavailable=lifecycle_error is not None,
+                activation_statuses=activation_statuses,
             )
             for plugin_id in plugin_ids
         ),
@@ -134,12 +147,34 @@ def lifecycle_records_for_home(
         return (), str(exc)
 
 
+def activation_statuses_for_home(
+    app_home: Path,
+    lifecycle_error: str | None,
+) -> Mapping[str, PluginActivationStatus]:
+    db_path = database_path(app_home)
+    if lifecycle_error is not None or not db_path.exists():
+        return {}
+    try:
+        return activation_statuses_from_events(
+            read_events_by_type(
+                db_path,
+                event_types=(
+                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                ),
+            )
+        )
+    except EventReadError:
+        return {}
+
+
 def plugin_list_entry(
     *,
     plugin_id: str,
     source_record: SourcePluginRecord | None,
     lifecycle_record: PluginLifecycleRecord | None,
     lifecycle_unavailable: bool,
+    activation_statuses: Mapping[str, PluginActivationStatus],
 ) -> PluginListEntry:
     if lifecycle_unavailable:
         installed = None
@@ -151,6 +186,17 @@ def plugin_list_entry(
         installed = True
         enabled = lifecycle_record.state is PluginLifecycleState.ENABLED
 
+    activated = (
+        lifecycle_record is not None
+        and source_record is not None
+        and plugin_is_currently_activated(
+            lifecycle_record=lifecycle_record,
+            manifest_path=source_record.manifest_path,
+            manifest=source_record.manifest,
+            statuses=activation_statuses,
+        )
+    )
+
     return PluginListEntry(
         plugin_id=plugin_id,
         name=plugin_name(source_record, lifecycle_record),
@@ -160,6 +206,7 @@ def plugin_list_entry(
         installed=installed,
         lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
         enabled=enabled,
+        activated=activated,
     )
 
 

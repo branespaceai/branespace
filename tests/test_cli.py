@@ -289,6 +289,59 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("  installed: no", stdout)
             self.assertIn("  enabled: no", stdout)
 
+    def test_plugins_list_reports_current_activation_from_events_and_source_digest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
+            plugin_id = "ai.branespace.fixture.provider"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Fixture Provider",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Fixture Provider",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            self.run_cli(
+                [
+                    "plugins",
+                    "activate",
+                    plugin_id,
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "list",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn(plugin_id, stdout)
+            self.assertIn("  activated: yes", stdout)
+            self.assertIn("  runtime_loaded: no", stdout)
+
     def test_plugins_list_does_not_initialize_missing_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
