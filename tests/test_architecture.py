@@ -176,6 +176,38 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_activated_contract_paths_do_not_populate_active_providers_or_load_runtime(
+        self,
+    ) -> None:
+        activated_contract_paths = (
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activated_contracts.py",
+            PACKAGE_ROOT / "app" / "services" / "activated_plugin_contracts" / "queries.py",
+            PACKAGE_ROOT / "app" / "server" / "activated_plugin_contracts.py",
+        )
+        forbidden_symbols = (
+            "ActiveCapabilityRegistry",
+            "from_active_manifests",
+            "register_active_manifest",
+            "__import__",
+            "importlib",
+            "runpy",
+            "subprocess",
+            "connect_plugin_database",
+            "load_plugin_migrations",
+            "run_plugin_migrations",
+        )
+        offenders = []
+
+        for path in activated_contract_paths:
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
     def test_kernel_activation_does_not_import_plugin_migration_sqlite_boundary(self) -> None:
         activation_path = PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py"
         forbidden_symbols = (
@@ -197,6 +229,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         migration_root = PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations"
         forbidden_symbols = (
+            "activated_plugin_contracts",
+            "activated_contracts",
             "plugin_phase_status",
             "projection_phase",
         )
