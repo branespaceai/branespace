@@ -460,12 +460,7 @@ def plugin_activation_statuses(
     tables: frozenset[str],
     lifecycle_error: str | None,
 ) -> tuple[Mapping[str, PluginActivationStatus], str | None]:
-    if (
-        not exists
-        or not reachable
-        or lifecycle_error is not None
-        or EVENT_TABLE not in tables
-    ):
+    if not exists or not reachable or lifecycle_error is not None or EVENT_TABLE not in tables:
         return {}, None
     try:
         return activation_statuses_from_events(
