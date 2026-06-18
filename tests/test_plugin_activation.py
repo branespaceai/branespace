@@ -130,7 +130,9 @@ class PluginActivationTests(unittest.TestCase):
         event_record = events.events[0]
         self.assertEqual(event_record.event_type, PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE)
         self.assertEqual(event_record.payload["plugin_id"], "ai.branespace.fixture")
-        self.assertEqual(event_record.payload["manifest_digest"], manifest_contract_digest(manifest))
+        self.assertEqual(
+            event_record.payload["manifest_digest"], manifest_contract_digest(manifest)
+        )
 
     def test_activate_same_manifest_is_idempotent_without_duplicate_event(self) -> None:
         manifest = plugin_manifest("ai.branespace.fixture")
@@ -417,8 +419,7 @@ def plugin_manifest(
             "entrypoints": {"python": "fixture_runtime:Plugin"},
             "capabilities": {
                 "provides": [
-                    {"name": capability_name, "risk_class": "low"}
-                    for capability_name in provides
+                    {"name": capability_name, "risk_class": "low"} for capability_name in provides
                 ],
                 "requires": list(requires),
             },
