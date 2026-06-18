@@ -84,6 +84,19 @@ class ProjectMetadataTests(unittest.TestCase):
             self.assertIn("migration file presence", normalized_document)
             self.assertIn("read migration contents", normalized_document)
 
+    def test_plugin_activation_adr_rejects_phase_status_table_and_runtime_loading(
+        self,
+    ) -> None:
+        adr = (
+            PROJECT_ROOT
+            / "docs/adr/ADR-012-plugin-activation-is-separate-from-runtime-loading.md"
+        ).read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertIn("must not add a physical `plugin_phase_status` table", normalized_adr)
+        self.assertIn("must not execute against the branespace kernel database", normalized_adr)
+        self.assertIn("must not be populated during source discovery", normalized_adr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -148,6 +148,54 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_activation_paths_do_not_populate_active_capability_registry_or_load_runtime(
+        self,
+    ) -> None:
+        activation_paths = (
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py",
+            PACKAGE_ROOT / "app" / "services" / "plugins" / "commands.py",
+        )
+        forbidden_symbols = (
+            "ActiveCapabilityRegistry",
+            "from_active_manifests",
+            "register_active_manifest",
+            "__import__",
+            "importlib",
+            "runpy",
+            "subprocess",
+        )
+        offenders = []
+
+        for path in activation_paths:
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_no_plugin_phase_projection_table_or_lifecycle_phase_cache_is_declared(
+        self,
+    ) -> None:
+        migration_root = PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations"
+        forbidden_symbols = (
+            "plugin_phase_status",
+            "projection_phase",
+        )
+        offenders = []
+
+        for path in sorted(migration_root.glob("*.sql")):
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
     def test_activation_preflight_dependency_solver_uses_bounded_iteration(self) -> None:
         preflight_path = (
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py"

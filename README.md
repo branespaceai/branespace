@@ -94,6 +94,12 @@ runtime modules. The active provider registry is explicitly named
 `ActiveCapabilityRegistry` to keep it distinct from declared capability
 catalogs.
 
+Activation is event-backed contract admission only. It appends activation phase
+events and derives current activation status from those events plus explicit
+source manifests. It does not load runtime code, register active capability
+providers, execute plugin SQL, grant permissions, enforce settings schemas, or
+create a phase-status table.
+
 ## Development Environment
 
 Branespace currently targets Python 3.14. The repository includes a
