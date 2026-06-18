@@ -23,9 +23,6 @@ from branespace.kernel.services.plugins.activation import (
     PluginActivationError,
     PluginActivationService,
 )
-from branespace.kernel.services.plugins.activation_preflight import (
-    build_activation_preflight_report,
-)
 from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
 
 from .dtos import (
@@ -178,12 +175,7 @@ def activate_plugin(
 
     try:
         with closing(connect_database(db_path)) as connection:
-            lifecycle_records = SQLitePluginLifecycleStore(connection).list_records()
-            report = build_activation_preflight_report(
-                lifecycle_records=lifecycle_records,
-                activation_candidates=activation_candidates,
-                source_conflicts=discovery.conflicts,
-            )
+            lifecycle = SQLitePluginLifecycleStore(connection)
             events = SQLiteEventStore(connection)
             service = PluginActivationService(
                 events=events,
@@ -191,9 +183,9 @@ def activate_plugin(
             )
             result = service.activate(
                 plugin_id=plugin_id,
-                lifecycle_records=lifecycle_records,
-                preflight_report=report,
+                read_lifecycle_records=lambda: lifecycle.list_records(),
                 activation_candidates=activation_candidates,
+                source_conflicts=discovery.conflicts,
                 read_existing_activation_events=lambda: events.list_events_by_type(
                     event_types=(
                         PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,

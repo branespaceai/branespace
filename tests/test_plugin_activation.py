@@ -23,7 +23,6 @@ from branespace.kernel.services.plugins.activation import (
 )
 from branespace.kernel.services.plugins.activation_preflight import (
     ActivationManifestCandidate,
-    build_activation_preflight_report,
 )
 
 
@@ -111,19 +110,14 @@ class PluginActivationTests(unittest.TestCase):
             manifest_path="/fixture/plugins/fixture/plugin.json",
             manifest=manifest,
         )
-        report = build_activation_preflight_report(
-            lifecycle_records=(lifecycle,),
-            activation_candidates=(candidate,),
-            source_conflicts=(),
-        )
         events = RecordingEventAppender()
         service = PluginActivationService(events=events, transactions=NullTransactionManager())
 
         result = service.activate(
             plugin_id="ai.branespace.fixture",
-            lifecycle_records=(lifecycle,),
-            preflight_report=report,
+            read_lifecycle_records=lambda: (lifecycle,),
             activation_candidates=(candidate,),
+            source_conflicts=(),
             read_existing_activation_events=lambda: (),
             actor_id="user",
         )
@@ -156,19 +150,14 @@ class PluginActivationTests(unittest.TestCase):
                 "manifest_digest": manifest_contract_digest(manifest),
             },
         )
-        report = build_activation_preflight_report(
-            lifecycle_records=(lifecycle,),
-            activation_candidates=(candidate,),
-            source_conflicts=(),
-        )
         events = RecordingEventAppender()
         service = PluginActivationService(events=events, transactions=NullTransactionManager())
 
         result = service.activate(
             plugin_id="ai.branespace.fixture",
-            lifecycle_records=(lifecycle,),
-            preflight_report=report,
+            read_lifecycle_records=lambda: (lifecycle,),
             activation_candidates=(candidate,),
+            source_conflicts=(),
             read_existing_activation_events=lambda: (existing,),
             actor_id="user",
         )
@@ -188,33 +177,72 @@ class PluginActivationTests(unittest.TestCase):
             manifest_path="/fixture/plugins/fixture/plugin.json",
             manifest=manifest,
         )
-        report = build_activation_preflight_report(
-            lifecycle_records=(lifecycle,),
+        operations: list[str] = []
+        transactions = RecordingTransactionManager(operations)
+        events = TransactionObservingEventAppender(transactions, operations)
+        service = PluginActivationService(events=events, transactions=transactions)
+
+        def read_lifecycle_records() -> tuple[PluginLifecycleRecord, ...]:
+            self.assertTrue(transactions.active)
+            operations.append("read_lifecycle")
+            return (lifecycle,)
+
+        def read_existing_activation_events() -> tuple[Event, ...]:
+            self.assertTrue(transactions.active)
+            operations.append("read_activation_events")
+            return ()
+
+        self.assertIn("read_lifecycle_records", signature(service.activate).parameters)
+        self.assertIn("source_conflicts", signature(service.activate).parameters)
+        self.assertIn("read_existing_activation_events", signature(service.activate).parameters)
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            read_lifecycle_records=read_lifecycle_records,
             activation_candidates=(candidate,),
             source_conflicts=(),
+            read_existing_activation_events=read_existing_activation_events,
+            actor_id="user",
+        )
+
+        self.assertTrue(result.activated)
+        self.assertEqual(
+            operations,
+            ["begin", "read_lifecycle", "read_activation_events", "append", "commit"],
+        )
+
+    def test_activate_rejects_disabled_lifecycle_record_read_inside_transaction(
+        self,
+    ) -> None:
+        manifest = plugin_manifest("ai.branespace.fixture")
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.DISABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
         )
         operations: list[str] = []
         transactions = RecordingTransactionManager(operations)
         events = TransactionObservingEventAppender(transactions, operations)
         service = PluginActivationService(events=events, transactions=transactions)
 
-        def read_existing_activation_events() -> tuple[Event, ...]:
+        def read_lifecycle_records() -> tuple[PluginLifecycleRecord, ...]:
             self.assertTrue(transactions.active)
-            operations.append("read")
-            return ()
+            operations.append("read_lifecycle")
+            return (lifecycle,)
 
-        self.assertIn("read_existing_activation_events", signature(service.activate).parameters)
-        result = service.activate(
-            plugin_id="ai.branespace.fixture",
-            lifecycle_records=(lifecycle,),
-            preflight_report=report,
-            activation_candidates=(candidate,),
-            read_existing_activation_events=read_existing_activation_events,
-            actor_id="user",
-        )
+        self.assertIn("read_lifecycle_records", signature(service.activate).parameters)
+        with self.assertRaisesRegex(ValueError, "plugin must be enabled before activation"):
+            service.activate(
+                plugin_id="ai.branespace.fixture",
+                read_lifecycle_records=read_lifecycle_records,
+                activation_candidates=(candidate,),
+                source_conflicts=(),
+                read_existing_activation_events=lambda: (),
+                actor_id="user",
+            )
 
-        self.assertTrue(result.activated)
-        self.assertEqual(operations, ["begin", "read", "append", "commit"])
+        self.assertEqual(events.events, [])
+        self.assertEqual(operations, ["begin", "read_lifecycle", "rollback"])
 
     def test_activate_blocked_enabled_plugin_appends_failed_event(self) -> None:
         lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
@@ -223,19 +251,14 @@ class PluginActivationTests(unittest.TestCase):
             manifest_path="/fixture/plugins/fixture/plugin.json",
             validation_error="entrypoints must not be empty.",
         )
-        report = build_activation_preflight_report(
-            lifecycle_records=(lifecycle,),
-            activation_candidates=(candidate,),
-            source_conflicts=(),
-        )
         events = RecordingEventAppender()
         service = PluginActivationService(events=events, transactions=NullTransactionManager())
 
         result = service.activate(
             plugin_id="ai.branespace.fixture",
-            lifecycle_records=(lifecycle,),
-            preflight_report=report,
+            read_lifecycle_records=lambda: (lifecycle,),
             activation_candidates=(candidate,),
+            source_conflicts=(),
             read_existing_activation_events=lambda: (),
             actor_id="user",
         )
@@ -262,19 +285,14 @@ class PluginActivationTests(unittest.TestCase):
             manifest_path="/fixture/plugins/fixture/plugin.json",
             manifest=manifest,
         )
-        report = build_activation_preflight_report(
-            lifecycle_records=(lifecycle,),
-            activation_candidates=(candidate,),
-            source_conflicts=(),
-        )
         events = RecordingEventAppender()
         service = PluginActivationService(events=events, transactions=NullTransactionManager())
 
         result = service.activate(
             plugin_id="ai.branespace.fixture",
-            lifecycle_records=(lifecycle,),
-            preflight_report=report,
+            read_lifecycle_records=lambda: (lifecycle,),
             activation_candidates=(candidate,),
+            source_conflicts=(),
             read_existing_activation_events=lambda: (),
             actor_id="user",
         )

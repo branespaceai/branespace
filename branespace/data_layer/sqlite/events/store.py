@@ -120,6 +120,9 @@ def read_events_by_type(
     *,
     event_types: tuple[str, ...],
 ) -> tuple[Event, ...]:
+    if not event_types:
+        return ()
+
     database_file = path.expanduser().resolve()
     try:
         connection = sqlite3.connect(

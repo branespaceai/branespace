@@ -109,6 +109,15 @@ class EventRepositoryTests(unittest.TestCase):
             ],
         )
 
+    def test_read_events_by_type_empty_filter_does_not_open_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            missing_path = Path(tmpdir) / "missing.sqlite3"
+
+            events = read_events_by_type(missing_path, event_types=())
+
+            self.assertEqual(events, ())
+            self.assertFalse(missing_path.exists())
+
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)
