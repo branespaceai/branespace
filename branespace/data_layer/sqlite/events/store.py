@@ -112,6 +112,42 @@ def read_events_after(
     return tuple(event_from_row(row) for row in rows)
 
 
+def read_events_by_type(
+    path: Path,
+    *,
+    event_types: tuple[str, ...],
+) -> tuple[Event, ...]:
+    if not event_types:
+        return ()
+    for event_type in event_types:
+        require_non_empty("event_type", event_type)
+
+    database_file = path.expanduser().resolve()
+    placeholders = ", ".join("?" for _ in event_types)
+    try:
+        connection = sqlite3.connect(
+            f"file:{database_file}?mode=ro",
+            uri=True,
+            isolation_level=None,
+        )
+        connection.row_factory = sqlite3.Row
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE event_type IN ({placeholders})
+                ORDER BY sequence
+                """,
+                event_types,
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    return tuple(event_from_row(row) for row in rows)
+
+
 def event_from_row(row: sqlite3.Row) -> Event:
     try:
         payload = validate_decoded_payload(decode_json(row["payload_json"]))

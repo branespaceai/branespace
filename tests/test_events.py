@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_by_type
 from branespace.kernel.domain.events import EventValidationError
 
 
@@ -66,6 +66,48 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual([event.id for event in events], [first.id, second.id])
             self.assertEqual([event.sequence for event in events], [1, 2])
+
+    def test_read_events_by_type_returns_only_matching_events_in_sequence_order(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+            with closing(connect_database(db_path)) as connection:
+                repository = SQLiteEventStore(connection)
+                repository.append(
+                    event_type="kernel.plugin.activation.failed",
+                    actor_id="system",
+                    source="test",
+                    payload={"plugin_id": "ai.branespace.a"},
+                )
+                repository.append(
+                    event_type="kernel.unrelated",
+                    actor_id="system",
+                    source="test",
+                    payload={},
+                )
+                repository.append(
+                    event_type="kernel.plugin.activation.succeeded",
+                    actor_id="system",
+                    source="test",
+                    payload={"plugin_id": "ai.branespace.b"},
+                )
+
+            events = read_events_by_type(
+                db_path,
+                event_types=(
+                    "kernel.plugin.activation.succeeded",
+                    "kernel.plugin.activation.failed",
+                ),
+            )
+
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                "kernel.plugin.activation.failed",
+                "kernel.plugin.activation.succeeded",
+            ],
+        )
 
     def test_payload_is_stored_as_canonical_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
