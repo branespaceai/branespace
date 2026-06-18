@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.status import local_status_service
+from branespace.app.server.activated_plugin_contracts import AppActivatedPluginContractReader
 from branespace.app.server.branes import AppBraneRegistryReader
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
 from branespace.app.server.events import AppEventLedgerReader
@@ -45,6 +46,10 @@ def create_server_app(
     services = HttpServices(
         status_service=local_status_service(
             app_home,
+            plugin_source_roots=source_roots,
+        ),
+        activated_plugin_contract_reader=AppActivatedPluginContractReader(
+            app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
