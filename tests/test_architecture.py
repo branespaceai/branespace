@@ -181,8 +181,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         activated_contract_paths = (
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activated_contracts.py",
+            PACKAGE_ROOT / "app" / "services" / "activated_plugin_contracts" / "__init__.py",
+            PACKAGE_ROOT / "app" / "services" / "activated_plugin_contracts" / "dtos.py",
             PACKAGE_ROOT / "app" / "services" / "activated_plugin_contracts" / "queries.py",
             PACKAGE_ROOT / "app" / "server" / "activated_plugin_contracts.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "activated_plugin_contracts.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "activated_plugin_contracts.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "activated_plugin_contracts.py",
         )
         forbidden_symbols = (
             "ActiveCapabilityRegistry",
@@ -199,6 +204,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
 
         for path in activated_contract_paths:
+            if not path.exists():
+                continue
             text = path.read_text(encoding="utf-8")
             for forbidden_symbol in forbidden_symbols:
                 if forbidden_symbol in text:
@@ -224,7 +231,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_no_plugin_phase_projection_table_or_lifecycle_phase_cache_is_declared(
+    def test_no_plugin_phase_or_activated_contract_projection_table_or_lifecycle_cache_is_declared(
         self,
     ) -> None:
         migration_root = PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations"
