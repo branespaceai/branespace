@@ -64,6 +64,12 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
                 plugin_id="ai.branespace.fixture.stale",
                 event_types=("fixture.stale.changed",),
             )
+            write_manifest(
+                plugin_source_root / "source-only" / "plugin.json",
+                plugin_id="ai.branespace.fixture.source_only",
+                provides=("fixture.source_only",),
+                event_types=("fixture.source_only",),
+            )
             initialize_database(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
@@ -92,6 +98,7 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
 
         self.assertIsNone(result.lifecycle_error)
         self.assertIsNone(result.activation_error)
+        self.assertEqual(result.source_discovered_count, 5)
         self.assertEqual(result.activated_plugin_count, 1)
         self.assertEqual(result.declared_contract_count, 5)
         self.assertEqual(result.capability_declared_count, 2)
