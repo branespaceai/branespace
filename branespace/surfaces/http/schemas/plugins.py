@@ -78,6 +78,7 @@ class PluginListResponse(BaseModel):
     source_conflicts: tuple[PluginSourceConflictResponse, ...]
     lifecycle_record_count: int
     lifecycle_error: str | None
+    activation_error: str | None
     entries: tuple[PluginListEntryResponse, ...]
 
     @classmethod
@@ -101,6 +102,7 @@ class PluginListResponse(BaseModel):
             ),
             lifecycle_record_count=projection.lifecycle_record_count,
             lifecycle_error=projection.lifecycle_error,
+            activation_error=projection.activation_error,
             entries=tuple(
                 PluginListEntryResponse.from_projection(entry) for entry in projection.entries
             ),

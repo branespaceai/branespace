@@ -20,11 +20,13 @@ from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
+from branespace.kernel.domain.events import EventValidationError
 from branespace.kernel.domain.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
+    PluginLifecycleValidationError,
 )
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.services.capabilities.catalog import (
@@ -107,7 +109,7 @@ class LocalNodeStatusProbe:
         lifecycle_records, lifecycle_error = plugin_lifecycle_records(
             db_path, db.exists, db.reachable, db.tables
         )
-        activation_statuses = plugin_activation_statuses(
+        activation_statuses, activation_error = plugin_activation_statuses(
             db_path,
             db.exists,
             db.reachable,
@@ -166,6 +168,7 @@ class LocalNodeStatusProbe:
                 lifecycle_error,
                 source_discovery,
                 activation_statuses,
+                activation_error,
             ),
             runtime_loaded_plugins_check(),
             declared_capabilities_check(capability_catalog),
@@ -456,14 +459,14 @@ def plugin_activation_statuses(
     reachable: bool,
     tables: frozenset[str],
     lifecycle_error: str | None,
-) -> Mapping[str, PluginActivationStatus]:
+) -> tuple[Mapping[str, PluginActivationStatus], str | None]:
     if (
         not exists
         or not reachable
         or lifecycle_error is not None
         or EVENT_TABLE not in tables
     ):
-        return {}
+        return {}, None
     try:
         return activation_statuses_from_events(
             read_events_by_type(
@@ -473,9 +476,22 @@ def plugin_activation_statuses(
                     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
                 ),
             )
-        )
-    except EventReadError:
-        return {}
+        ), None
+    except (
+        EventReadError,
+        EventValidationError,
+        PluginLifecycleValidationError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        return {}, activation_error_detail(exc)
+
+
+def activation_error_detail(exc: Exception) -> str:
+    if isinstance(exc, KeyError):
+        return f"registry invalid: missing activation event payload field: {exc.args[0]}"
+    detail = str(exc) or exc.__class__.__name__
+    return f"registry invalid: {detail}"
 
 
 def activated_plugins_check(
@@ -483,7 +499,15 @@ def activated_plugins_check(
     lifecycle_error: str | None,
     source_discovery: SourcePluginDiscovery,
     activation_statuses: Mapping[str, PluginActivationStatus],
+    activation_error: str | None,
 ) -> StatusCheck:
+    if activation_error is not None:
+        return StatusCheck(
+            name="activated plugins",
+            state=StatusState.FAIL,
+            detail=activation_error,
+        )
+
     source_by_id = {record.manifest.id: record for record in source_discovery.records}
     if lifecycle_error is None:
         activated_count = sum(

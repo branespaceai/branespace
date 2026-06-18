@@ -41,6 +41,7 @@ class PluginListResult:
     source_conflicts: tuple[PluginSourceConflictResult, ...]
     lifecycle_record_count: int
     lifecycle_error: str | None
+    activation_error: str | None
     entries: tuple[PluginListEntry, ...]
 
 

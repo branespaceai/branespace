@@ -59,6 +59,7 @@ def plugin_list_projection_from_result(
         ),
         lifecycle_record_count=result.lifecycle_record_count,
         lifecycle_error=result.lifecycle_error,
+        activation_error=result.activation_error,
         entries=tuple(
             PluginListEntryProjection(
                 plugin_id=entry.plugin_id,

@@ -72,6 +72,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     "source_conflicts": [],
                     "lifecycle_record_count": 1,
                     "lifecycle_error": None,
+                    "activation_error": None,
                     "entries": [
                         {
                             "plugin_id": enabled_plugin_id,

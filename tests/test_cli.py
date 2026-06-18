@@ -278,6 +278,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Source manifests: 2 discovered, 0 invalid, 0 conflicts", stdout)
             self.assertIn("Lifecycle registry: 1 durable record", stdout)
+            self.assertIn("Activation registry: available", stdout)
             self.assertIn("ai.branespace.fixture.provider", stdout)
             self.assertIn("  source: discovered", stdout)
             self.assertIn("  installed: yes", stdout)
@@ -342,6 +343,51 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("  activated: yes", stdout)
             self.assertIn("  runtime_loaded: no", stdout)
 
+    def test_plugins_list_reports_malformed_activation_events_as_unavailable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
+            plugin_id = "ai.branespace.fixture.provider"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Fixture Provider",
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Fixture Provider",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            append_malformed_activation_event(app_home, plugin_id=plugin_id)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "plugins",
+                    "list",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Activation registry: unavailable", stdout)
+            self.assertIn("registry invalid:", stdout)
+            self.assertIn(plugin_id, stdout)
+            self.assertIn("  activated: no", stdout)
+            self.assertIn("  runtime_loaded: no", stdout)
+
     def test_plugins_list_does_not_initialize_missing_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -367,6 +413,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Source manifests: 1 discovered, 0 invalid, 0 conflicts", stdout)
             self.assertIn("Lifecycle registry: unavailable (database missing)", stdout)
+            self.assertIn("Activation registry: unavailable (database missing)", stdout)
             self.assertIn("ai.branespace.fixture.provider", stdout)
             self.assertIn("  source: discovered", stdout)
             self.assertIn("  installed: unavailable", stdout)
@@ -1131,6 +1178,16 @@ def lifecycle_records_and_event_types(
             event.event_type for event in SQLiteEventStore(connection).list_events()
         )
     return records, event_types
+
+
+def append_malformed_activation_event(app_home: Path, *, plugin_id: str) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        SQLiteEventStore(connection).append(
+            event_type="kernel.plugin.activation.succeeded",
+            actor_id=None,
+            source="kernel.plugins",
+            payload={"plugin_id": plugin_id},
+        )
 
 
 def install_lifecycle_record(

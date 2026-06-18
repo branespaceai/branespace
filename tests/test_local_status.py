@@ -306,6 +306,46 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         self.assertEqual(activated_plugins.detail, "1 activated")
         self.assertEqual(runtime_loaded_plugins.detail, "0 runtime loaded")
 
+    def test_status_reports_malformed_activation_events_as_registry_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_id = "ai.branespace.fixture.enabled"
+            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                entrypoints={"python": "fixture_runtime:Plugin"},
+            )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePluginLifecycleStore(connection)
+                store.install(
+                    plugin_id=plugin_id,
+                    name="Enabled Plugin",
+                    version="0.1.0",
+                    source_root=str(plugin_source_root),
+                    manifest_path=str(manifest_path),
+                )
+                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+                SQLiteEventStore(connection).append(
+                    event_type="kernel.plugin.activation.succeeded",
+                    actor_id=None,
+                    source="kernel.plugins",
+                    payload={"plugin_id": plugin_id},
+                )
+
+            status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
+            activated_plugins = check_named(status.checks, "activated plugins")
+            runtime_loaded_plugins = check_named(status.checks, "runtime-loaded plugins")
+
+        self.assertFalse(status.healthy)
+        self.assertEqual(activated_plugins.state, StatusState.FAIL)
+        self.assertIn("registry invalid:", activated_plugins.detail)
+        self.assertEqual(runtime_loaded_plugins.detail, "0 runtime loaded")
+
     def test_activation_preflight_blocks_enabled_plugin_without_activation_entrypoint(
         self,
     ) -> None:

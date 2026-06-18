@@ -14,11 +14,13 @@ from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
+from branespace.kernel.domain.events import EventValidationError
 from branespace.kernel.domain.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
+    PluginLifecycleValidationError,
 )
 from branespace.kernel.services.plugins.activation import (
     PluginActivationStatus,
@@ -55,7 +57,7 @@ def list_plugins(
     source_roots = tuple(plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses = activation_statuses_for_home(app_home, lifecycle_error)
+    activation_statuses, activation_error = activation_statuses_for_home(app_home)
 
     source_by_id = {record.manifest.id: record for record in discovery.records}
     lifecycle_by_id = {record.plugin_id: record for record in lifecycle_records}
@@ -71,6 +73,7 @@ def list_plugins(
         source_conflicts=source_conflict_results(discovery.conflicts),
         lifecycle_record_count=len(lifecycle_records),
         lifecycle_error=lifecycle_error,
+        activation_error=activation_error,
         entries=tuple(
             plugin_list_entry(
                 plugin_id=plugin_id,
@@ -149,11 +152,10 @@ def lifecycle_records_for_home(
 
 def activation_statuses_for_home(
     app_home: Path,
-    lifecycle_error: str | None,
-) -> Mapping[str, PluginActivationStatus]:
+) -> tuple[Mapping[str, PluginActivationStatus], str | None]:
     db_path = database_path(app_home)
-    if lifecycle_error is not None or not db_path.exists():
-        return {}
+    if not db_path.exists():
+        return {}, "database missing"
     try:
         return activation_statuses_from_events(
             read_events_by_type(
@@ -163,9 +165,22 @@ def activation_statuses_for_home(
                     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
                 ),
             )
-        )
-    except EventReadError:
-        return {}
+        ), None
+    except (
+        EventReadError,
+        EventValidationError,
+        PluginLifecycleValidationError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        return {}, activation_error_detail(exc)
+
+
+def activation_error_detail(exc: Exception) -> str:
+    if isinstance(exc, KeyError):
+        return f"registry invalid: missing activation event payload field: {exc.args[0]}"
+    detail = str(exc) or exc.__class__.__name__
+    return f"registry invalid: {detail}"
 
 
 def plugin_list_entry(

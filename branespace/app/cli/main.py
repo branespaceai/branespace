@@ -358,6 +358,11 @@ def run_plugins_list(args: argparse.Namespace) -> int:
     else:
         print(f"Lifecycle registry: unavailable ({result.lifecycle_error})")
 
+    if result.activation_error is None:
+        print("Activation registry: available")
+    else:
+        print(f"Activation registry: unavailable ({result.activation_error})")
+
     if not result.entries:
         print("No plugins found.")
         return 0
