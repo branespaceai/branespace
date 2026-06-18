@@ -1,0 +1,329 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_EVENT_SOURCE,
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+    PluginManifest,
+    validate_lifecycle_identifier,
+    validate_lifecycle_string,
+)
+from branespace.kernel.ports.events import EventAppender
+from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.services.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+    PluginActivationPreflightRecord,
+    PluginActivationPreflightReport,
+)
+
+ACTIVATION_MIGRATION_PHASE_REQUIRED = "activation_migration_phase_required"
+ACTIVATION_MANIFEST_MISSING = "activation_manifest_missing"
+
+
+@dataclass(frozen=True)
+class PluginActivationStatus:
+    plugin_id: str
+    activated: bool
+    version: str
+    manifest_path: str
+    manifest_digest: str
+    event_id: str
+    event_sequence: int
+    failure_code: str | None = None
+    failure_detail: str | None = None
+
+
+class PluginActivationError(ValueError):
+    """Raised when an activation command cannot start for a plugin."""
+
+
+@dataclass(frozen=True)
+class PluginActivationResult:
+    plugin_id: str
+    name: str
+    version: str
+    manifest_path: str | None
+    manifest_digest: str | None
+    activated: bool
+    event_appended: bool
+    already_activated: bool
+    failure_code: str | None = None
+    failure_detail: str | None = None
+
+
+def manifest_contract_digest(manifest: PluginManifest) -> str:
+    payload_json = json.dumps(
+        manifest_contract_payload(manifest),
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return "sha256:" + hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+
+
+def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
+    return {
+        "id": manifest.id,
+        "name": manifest.name,
+        "version": manifest.version,
+        "type": manifest.type,
+        "entrypoints": dict(manifest.entrypoints),
+        "capabilities": {
+            "provides": [
+                {"name": capability.name, "risk_class": capability.risk_class.value}
+                for capability in manifest.capabilities.provides
+            ],
+            "requires": list(manifest.capabilities.requires),
+        },
+        "brane_types": list(manifest.brane_types),
+        "relation_types": list(manifest.relation_types),
+        "event_types": list(manifest.event_types),
+        "projections": list(manifest.projections),
+        "streams": list(manifest.streams),
+        "migrations": list(manifest.migrations),
+        "settings_schema": to_json_compatible(manifest.settings_schema),
+    }
+
+
+def activation_statuses_from_events(
+    events: Iterable[Event],
+) -> dict[str, PluginActivationStatus]:
+    statuses: dict[str, PluginActivationStatus] = {}
+    for event in sorted(events, key=lambda item: item.sequence):
+        if event.event_type not in {
+            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+        }:
+            continue
+        plugin_id = validate_lifecycle_identifier("plugin_id", event.payload["plugin_id"])
+        statuses[plugin_id] = PluginActivationStatus(
+            plugin_id=plugin_id,
+            activated=event.event_type == PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            version=validate_lifecycle_string("version", event.payload["version"]),
+            manifest_path=validate_lifecycle_string(
+                "manifest_path",
+                event.payload["manifest_path"],
+            ),
+            manifest_digest=validate_lifecycle_string(
+                "manifest_digest",
+                event.payload["manifest_digest"],
+            ),
+            event_id=event.id,
+            event_sequence=event.sequence,
+            failure_code=event.payload.get("failure_code"),
+            failure_detail=event.payload.get("failure_detail"),
+        )
+    return statuses
+
+
+def plugin_is_currently_activated(
+    *,
+    lifecycle_record: PluginLifecycleRecord,
+    manifest_path: str,
+    manifest: PluginManifest,
+    statuses: Mapping[str, PluginActivationStatus],
+) -> bool:
+    if lifecycle_record.state is not PluginLifecycleState.ENABLED:
+        return False
+    status = statuses.get(lifecycle_record.plugin_id)
+    if status is None or not status.activated:
+        return False
+    return (
+        status.version == lifecycle_record.version
+        and status.manifest_path == manifest_path
+        and status.manifest_digest == manifest_contract_digest(manifest)
+    )
+
+
+class PluginActivationService:
+    def __init__(
+        self,
+        *,
+        events: EventAppender,
+        transactions: TransactionManager,
+    ) -> None:
+        self._events = events
+        self._transactions = transactions
+
+    def activate(
+        self,
+        *,
+        plugin_id: str,
+        lifecycle_records: Iterable[PluginLifecycleRecord],
+        preflight_report: PluginActivationPreflightReport,
+        activation_candidates: Iterable[ActivationManifestCandidate],
+        existing_activation_events: Iterable[Event],
+        actor_id: str | None,
+    ) -> PluginActivationResult:
+        normalized_plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
+        lifecycle_record = lifecycle_record_for(normalized_plugin_id, lifecycle_records)
+        if lifecycle_record.state is not PluginLifecycleState.ENABLED:
+            raise PluginActivationError(
+                f"plugin must be enabled before activation: {normalized_plugin_id}."
+            )
+
+        preflight_record = preflight_record_for(normalized_plugin_id, preflight_report)
+        candidate = activation_candidate_for(normalized_plugin_id, activation_candidates)
+        manifest = None if candidate is None else candidate.manifest
+        candidate_manifest_path = None if candidate is None else candidate.manifest_path
+        manifest_digest = None if manifest is None else manifest_contract_digest(manifest)
+
+        if preflight_record.blockers:
+            blocker = preflight_record.blockers[0]
+            return self._record_failure(
+                lifecycle_record=lifecycle_record,
+                manifest_path=preflight_record.manifest_path or candidate_manifest_path,
+                manifest_digest=manifest_digest,
+                failure_code=blocker.code,
+                failure_detail=blocker.detail,
+                actor_id=actor_id,
+            )
+
+        if manifest is None:
+            return self._record_failure(
+                lifecycle_record=lifecycle_record,
+                manifest_path=candidate_manifest_path,
+                manifest_digest=None,
+                failure_code=ACTIVATION_MANIFEST_MISSING,
+                failure_detail=f"activation manifest missing for {normalized_plugin_id}.",
+                actor_id=actor_id,
+            )
+
+        if candidate_manifest_path is None:
+            raise PluginActivationError(
+                f"plugin has no activation manifest candidate: {normalized_plugin_id}."
+            )
+
+        if manifest.migrations:
+            return self._record_failure(
+                lifecycle_record=lifecycle_record,
+                manifest_path=candidate_manifest_path,
+                manifest_digest=manifest_digest,
+                failure_code=ACTIVATION_MIGRATION_PHASE_REQUIRED,
+                failure_detail=(
+                    f"plugin {normalized_plugin_id} declares migrations; "
+                    "plugin migration phase is not implemented."
+                ),
+                actor_id=actor_id,
+            )
+
+        statuses = activation_statuses_from_events(existing_activation_events)
+        if plugin_is_currently_activated(
+            lifecycle_record=lifecycle_record,
+            manifest_path=candidate_manifest_path,
+            manifest=manifest,
+            statuses=statuses,
+        ):
+            return PluginActivationResult(
+                plugin_id=lifecycle_record.plugin_id,
+                name=lifecycle_record.name,
+                version=lifecycle_record.version,
+                manifest_path=candidate_manifest_path,
+                manifest_digest=manifest_digest,
+                activated=True,
+                event_appended=False,
+                already_activated=True,
+            )
+
+        with self._transactions.transaction():
+            event = self._events.append(
+                event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=PLUGIN_EVENT_SOURCE,
+                payload={
+                    "plugin_id": lifecycle_record.plugin_id,
+                    "name": lifecycle_record.name,
+                    "version": lifecycle_record.version,
+                    "manifest_path": candidate_manifest_path,
+                    "manifest_digest": manifest_digest,
+                },
+            )
+
+        return PluginActivationResult(
+            plugin_id=lifecycle_record.plugin_id,
+            name=lifecycle_record.name,
+            version=lifecycle_record.version,
+            manifest_path=candidate_manifest_path,
+            manifest_digest=manifest_digest,
+            activated=True,
+            event_appended=bool(event.id),
+            already_activated=False,
+        )
+
+    def _record_failure(
+        self,
+        *,
+        lifecycle_record: PluginLifecycleRecord,
+        manifest_path: str | None,
+        manifest_digest: str | None,
+        failure_code: str,
+        failure_detail: str,
+        actor_id: str | None,
+    ) -> PluginActivationResult:
+        with self._transactions.transaction():
+            event = self._events.append(
+                event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=PLUGIN_EVENT_SOURCE,
+                payload={
+                    "plugin_id": lifecycle_record.plugin_id,
+                    "name": lifecycle_record.name,
+                    "version": lifecycle_record.version,
+                    "manifest_path": manifest_path or lifecycle_record.manifest_path,
+                    "manifest_digest": manifest_digest or "none",
+                    "failure_code": validate_lifecycle_string("failure_code", failure_code),
+                    "failure_detail": validate_lifecycle_string("failure_detail", failure_detail),
+                },
+            )
+        return PluginActivationResult(
+            plugin_id=lifecycle_record.plugin_id,
+            name=lifecycle_record.name,
+            version=lifecycle_record.version,
+            manifest_path=manifest_path,
+            manifest_digest=manifest_digest,
+            activated=False,
+            event_appended=bool(event.id),
+            already_activated=False,
+            failure_code=failure_code,
+            failure_detail=failure_detail,
+        )
+
+
+def lifecycle_record_for(
+    plugin_id: str,
+    records: Iterable[PluginLifecycleRecord],
+) -> PluginLifecycleRecord:
+    for record in records:
+        if record.plugin_id == plugin_id:
+            return record
+    raise PluginActivationError(f"plugin is not installed: {plugin_id}.")
+
+
+def preflight_record_for(
+    plugin_id: str,
+    report: PluginActivationPreflightReport,
+) -> PluginActivationPreflightRecord:
+    for record in report.records:
+        if record.plugin_id == plugin_id:
+            return record
+    raise PluginActivationError(f"plugin has no activation preflight record: {plugin_id}.")
+
+
+def activation_candidate_for(
+    plugin_id: str,
+    candidates: Iterable[ActivationManifestCandidate],
+) -> ActivationManifestCandidate | None:
+    for candidate in candidates:
+        if candidate.plugin_id == plugin_id:
+            return candidate
+    return None

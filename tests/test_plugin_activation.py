@@ -1,0 +1,346 @@
+from __future__ import annotations
+
+import unittest
+from contextlib import nullcontext
+from typing import Any
+
+from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+    PluginManifest,
+)
+from branespace.kernel.services.plugins.activation import (
+    ACTIVATION_MIGRATION_PHASE_REQUIRED,
+    PluginActivationService,
+    activation_statuses_from_events,
+    manifest_contract_digest,
+    plugin_is_currently_activated,
+)
+from branespace.kernel.services.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+    build_activation_preflight_report,
+)
+
+
+class PluginActivationTests(unittest.TestCase):
+    def test_manifest_contract_digest_is_stable_for_equivalent_manifest_data(self) -> None:
+        first = plugin_manifest("ai.branespace.fixture", provides=("fixture.echo",))
+        second = plugin_manifest("ai.branespace.fixture", provides=("fixture.echo",))
+
+        digest = manifest_contract_digest(first)
+
+        self.assertEqual(digest, manifest_contract_digest(second))
+        self.assertTrue(digest.startswith("sha256:"))
+
+    def test_activation_status_fold_uses_latest_phase_event_per_plugin(self) -> None:
+        success = event(
+            sequence=1,
+            event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            payload={
+                "plugin_id": "ai.branespace.fixture",
+                "version": "0.1.0",
+                "manifest_path": "/fixture/plugins/fixture/plugin.json",
+                "manifest_digest": "sha256:old",
+            },
+        )
+        failure = event(
+            sequence=2,
+            event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+            payload={
+                "plugin_id": "ai.branespace.fixture",
+                "version": "0.1.0",
+                "manifest_path": "/fixture/plugins/fixture/plugin.json",
+                "manifest_digest": "sha256:old",
+                "failure_code": "activation_manifest_invalid",
+                "failure_detail": "entrypoints must not be empty.",
+            },
+        )
+
+        statuses = activation_statuses_from_events((success, failure))
+
+        status = statuses["ai.branespace.fixture"]
+        self.assertFalse(status.activated)
+        self.assertEqual(status.failure_code, "activation_manifest_invalid")
+        self.assertEqual(status.event_id, failure.id)
+
+    def test_current_activation_requires_matching_lifecycle_version_and_manifest_digest(
+        self,
+    ) -> None:
+        manifest = plugin_manifest("ai.branespace.fixture")
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        success = event(
+            sequence=1,
+            event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            payload={
+                "plugin_id": "ai.branespace.fixture",
+                "version": "0.1.0",
+                "manifest_path": "/fixture/plugins/fixture/plugin.json",
+                "manifest_digest": manifest_contract_digest(manifest),
+            },
+        )
+
+        statuses = activation_statuses_from_events((success,))
+
+        self.assertTrue(
+            plugin_is_currently_activated(
+                lifecycle_record=lifecycle,
+                manifest_path="/fixture/plugins/fixture/plugin.json",
+                manifest=manifest,
+                statuses=statuses,
+            )
+        )
+        self.assertFalse(
+            plugin_is_currently_activated(
+                lifecycle_record=lifecycle,
+                manifest_path="/fixture/plugins/changed/plugin.json",
+                manifest=manifest,
+                statuses=statuses,
+            )
+        )
+
+    def test_activate_enabled_eligible_plugin_appends_success_event(self) -> None:
+        manifest = plugin_manifest("ai.branespace.fixture")
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            lifecycle_records=(lifecycle,),
+            preflight_report=report,
+            activation_candidates=(candidate,),
+            existing_activation_events=(),
+            actor_id="user",
+        )
+
+        self.assertTrue(result.activated)
+        self.assertFalse(result.already_activated)
+        self.assertTrue(result.event_appended)
+        self.assertEqual(result.failure_code, None)
+        self.assertEqual(len(events.events), 1)
+        event_record = events.events[0]
+        self.assertEqual(event_record.event_type, PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE)
+        self.assertEqual(event_record.payload["plugin_id"], "ai.branespace.fixture")
+        self.assertEqual(event_record.payload["manifest_digest"], manifest_contract_digest(manifest))
+
+    def test_activate_same_manifest_is_idempotent_without_duplicate_event(self) -> None:
+        manifest = plugin_manifest("ai.branespace.fixture")
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        existing = event(
+            sequence=1,
+            event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            payload={
+                "plugin_id": "ai.branespace.fixture",
+                "version": "0.1.0",
+                "manifest_path": "/fixture/plugins/fixture/plugin.json",
+                "manifest_digest": manifest_contract_digest(manifest),
+            },
+        )
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            lifecycle_records=(lifecycle,),
+            preflight_report=report,
+            activation_candidates=(candidate,),
+            existing_activation_events=(existing,),
+            actor_id="user",
+        )
+
+        self.assertTrue(result.activated)
+        self.assertTrue(result.already_activated)
+        self.assertFalse(result.event_appended)
+        self.assertEqual(events.events, [])
+
+    def test_activate_blocked_enabled_plugin_appends_failed_event(self) -> None:
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            validation_error="entrypoints must not be empty.",
+        )
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            lifecycle_records=(lifecycle,),
+            preflight_report=report,
+            activation_candidates=(candidate,),
+            existing_activation_events=(),
+            actor_id="user",
+        )
+
+        self.assertFalse(result.activated)
+        self.assertTrue(result.event_appended)
+        self.assertEqual(result.failure_code, "activation_manifest_invalid")
+        self.assertEqual(events.events[0].event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
+        self.assertEqual(
+            events.events[0].payload["failure_detail"],
+            "entrypoints must not be empty.",
+        )
+
+    def test_activate_plugin_with_declared_migrations_fails_until_migration_phase_exists(
+        self,
+    ) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture",
+            migrations=("migrations/001_init.sql",),
+        )
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            lifecycle_records=(lifecycle,),
+            preflight_report=report,
+            activation_candidates=(candidate,),
+            existing_activation_events=(),
+            actor_id="user",
+        )
+
+        self.assertFalse(result.activated)
+        self.assertEqual(result.failure_code, ACTIVATION_MIGRATION_PHASE_REQUIRED)
+        self.assertEqual(events.events[0].event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
+
+
+class RecordingEventAppender:
+    def __init__(self) -> None:
+        self.events: list[Event] = []
+
+    def append(
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: dict[str, Any],
+    ) -> Event:
+        event_record = event(
+            sequence=len(self.events) + 1,
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=payload,
+        )
+        self.events.append(event_record)
+        return event_record
+
+
+class NullTransactionManager:
+    def transaction(self):
+        return nullcontext()
+
+
+def lifecycle_record(
+    plugin_id: str,
+    *,
+    state: PluginLifecycleState,
+    version: str = "0.1.0",
+) -> PluginLifecycleRecord:
+    return PluginLifecycleRecord(
+        plugin_id=plugin_id,
+        name=plugin_id,
+        version=version,
+        state=state,
+        source_root="/fixture/plugins",
+        manifest_path=f"/fixture/plugins/{plugin_id.rsplit('.', 1)[-1]}/plugin.json",
+        installed_at="2026-06-18T00:00:00.000Z",
+        updated_at="2026-06-18T00:00:00.000Z",
+    )
+
+
+def plugin_manifest(
+    plugin_id: str,
+    *,
+    version: str = "0.1.0",
+    provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
+    migrations: tuple[str, ...] = (),
+) -> PluginManifest:
+    return PluginManifest.from_mapping(
+        {
+            "id": plugin_id,
+            "name": plugin_id,
+            "version": version,
+            "type": "feature",
+            "entrypoints": {"python": "fixture_runtime:Plugin"},
+            "capabilities": {
+                "provides": [
+                    {"name": capability_name, "risk_class": "low"}
+                    for capability_name in provides
+                ],
+                "requires": list(requires),
+            },
+            "brane_types": [],
+            "relation_types": [],
+            "event_types": [],
+            "projections": [],
+            "streams": [],
+            "migrations": list(migrations),
+            "settings_schema": {},
+        }
+    )
+
+
+def event(
+    *,
+    sequence: int,
+    event_type: str,
+    payload: dict[str, Any],
+    actor_id: str | None = "system",
+    source: str = "kernel.plugins",
+) -> Event:
+    return Event(
+        sequence=sequence,
+        id=f"event-{sequence}",
+        event_type=event_type,
+        actor_id=actor_id,
+        source=source,
+        payload=payload,
+        created_at="2026-06-18T00:00:00.000Z",
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()
