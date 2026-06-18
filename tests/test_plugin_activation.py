@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import nullcontext
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
+from inspect import signature
 from typing import Any
 
 from branespace.kernel.domain.events import Event
@@ -122,7 +124,7 @@ class PluginActivationTests(unittest.TestCase):
             lifecycle_records=(lifecycle,),
             preflight_report=report,
             activation_candidates=(candidate,),
-            existing_activation_events=(),
+            read_existing_activation_events=lambda: (),
             actor_id="user",
         )
 
@@ -167,7 +169,7 @@ class PluginActivationTests(unittest.TestCase):
             lifecycle_records=(lifecycle,),
             preflight_report=report,
             activation_candidates=(candidate,),
-            existing_activation_events=(existing,),
+            read_existing_activation_events=lambda: (existing,),
             actor_id="user",
         )
 
@@ -175,6 +177,44 @@ class PluginActivationTests(unittest.TestCase):
         self.assertTrue(result.already_activated)
         self.assertFalse(result.event_appended)
         self.assertEqual(events.events, [])
+
+    def test_activate_reads_existing_success_events_inside_transaction_before_append(
+        self,
+    ) -> None:
+        manifest = plugin_manifest("ai.branespace.fixture")
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        report = build_activation_preflight_report(
+            lifecycle_records=(lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+        )
+        operations: list[str] = []
+        transactions = RecordingTransactionManager(operations)
+        events = TransactionObservingEventAppender(transactions, operations)
+        service = PluginActivationService(events=events, transactions=transactions)
+
+        def read_existing_activation_events() -> tuple[Event, ...]:
+            self.assertTrue(transactions.active)
+            operations.append("read")
+            return ()
+
+        self.assertIn("read_existing_activation_events", signature(service.activate).parameters)
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            lifecycle_records=(lifecycle,),
+            preflight_report=report,
+            activation_candidates=(candidate,),
+            read_existing_activation_events=read_existing_activation_events,
+            actor_id="user",
+        )
+
+        self.assertTrue(result.activated)
+        self.assertEqual(operations, ["begin", "read", "append", "commit"])
 
     def test_activate_blocked_enabled_plugin_appends_failed_event(self) -> None:
         lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
@@ -196,7 +236,7 @@ class PluginActivationTests(unittest.TestCase):
             lifecycle_records=(lifecycle,),
             preflight_report=report,
             activation_candidates=(candidate,),
-            existing_activation_events=(),
+            read_existing_activation_events=lambda: (),
             actor_id="user",
         )
 
@@ -235,7 +275,7 @@ class PluginActivationTests(unittest.TestCase):
             lifecycle_records=(lifecycle,),
             preflight_report=report,
             activation_candidates=(candidate,),
-            existing_activation_events=(),
+            read_existing_activation_events=lambda: (),
             actor_id="user",
         )
 
@@ -270,6 +310,58 @@ class RecordingEventAppender:
 class NullTransactionManager:
     def transaction(self):
         return nullcontext()
+
+
+class RecordingTransactionManager:
+    def __init__(self, operations: list[str]) -> None:
+        self.active = False
+        self._operations = operations
+
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        self._operations.append("begin")
+        self.active = True
+        try:
+            yield
+        except Exception:
+            self.active = False
+            self._operations.append("rollback")
+            raise
+        else:
+            self.active = False
+            self._operations.append("commit")
+
+
+class TransactionObservingEventAppender:
+    def __init__(
+        self,
+        transactions: RecordingTransactionManager,
+        operations: list[str],
+    ) -> None:
+        self._transactions = transactions
+        self._operations = operations
+        self.events: list[Event] = []
+
+    def append(
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: dict[str, Any],
+    ) -> Event:
+        if not self._transactions.active:
+            raise AssertionError("event append must happen inside transaction")
+        self._operations.append("append")
+        event_record = event(
+            sequence=len(self.events) + 1,
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=payload,
+        )
+        self.events.append(event_record)
+        return event_record
 
 
 def lifecycle_record(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -162,7 +162,7 @@ class PluginActivationService:
         lifecycle_records: Iterable[PluginLifecycleRecord],
         preflight_report: PluginActivationPreflightReport,
         activation_candidates: Iterable[ActivationManifestCandidate],
-        existing_activation_events: Iterable[Event],
+        read_existing_activation_events: Callable[[], Iterable[Event]],
         actor_id: str | None,
     ) -> PluginActivationResult:
         normalized_plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
@@ -217,25 +217,25 @@ class PluginActivationService:
                 actor_id=actor_id,
             )
 
-        statuses = activation_statuses_from_events(existing_activation_events)
-        if plugin_is_currently_activated(
-            lifecycle_record=lifecycle_record,
-            manifest_path=candidate_manifest_path,
-            manifest=manifest,
-            statuses=statuses,
-        ):
-            return PluginActivationResult(
-                plugin_id=lifecycle_record.plugin_id,
-                name=lifecycle_record.name,
-                version=lifecycle_record.version,
-                manifest_path=candidate_manifest_path,
-                manifest_digest=manifest_digest,
-                activated=True,
-                event_appended=False,
-                already_activated=True,
-            )
-
         with self._transactions.transaction():
+            statuses = activation_statuses_from_events(read_existing_activation_events())
+            if plugin_is_currently_activated(
+                lifecycle_record=lifecycle_record,
+                manifest_path=candidate_manifest_path,
+                manifest=manifest,
+                statuses=statuses,
+            ):
+                return PluginActivationResult(
+                    plugin_id=lifecycle_record.plugin_id,
+                    name=lifecycle_record.name,
+                    version=lifecycle_record.version,
+                    manifest_path=candidate_manifest_path,
+                    manifest_digest=manifest_digest,
+                    activated=True,
+                    event_appended=False,
+                    already_activated=True,
+                )
+
             event = self._events.append(
                 event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
                 actor_id=actor_id,

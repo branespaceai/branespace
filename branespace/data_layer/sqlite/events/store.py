@@ -62,6 +62,9 @@ class SQLiteEventStore:
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
+    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
+        return _events_by_type_from_connection(self._connection, event_types=event_types)
+
     def _event_by_id(self, event_id: str) -> Event:
         row = self._connection.execute(
             """
@@ -117,13 +120,7 @@ def read_events_by_type(
     *,
     event_types: tuple[str, ...],
 ) -> tuple[Event, ...]:
-    if not event_types:
-        return ()
-    for event_type in event_types:
-        require_non_empty("event_type", event_type)
-
     database_file = path.expanduser().resolve()
-    placeholders = ", ".join("?" for _ in event_types)
     try:
         connection = sqlite3.connect(
             f"file:{database_file}?mode=ro",
@@ -132,19 +129,34 @@ def read_events_by_type(
         )
         connection.row_factory = sqlite3.Row
         try:
-            rows = connection.execute(
-                f"""
-                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
-                FROM events
-                WHERE event_type IN ({placeholders})
-                ORDER BY sequence
-                """,
-                event_types,
-            ).fetchall()
+            events = _events_by_type_from_connection(connection, event_types=event_types)
         finally:
             connection.close()
     except sqlite3.Error as exc:
         raise EventReadError(str(exc)) from exc
+    return events
+
+
+def _events_by_type_from_connection(
+    connection: sqlite3.Connection,
+    *,
+    event_types: tuple[str, ...],
+) -> tuple[Event, ...]:
+    if not event_types:
+        return ()
+    for event_type in event_types:
+        require_non_empty("event_type", event_type)
+
+    placeholders = ", ".join("?" for _ in event_types)
+    rows = connection.execute(
+        f"""
+        SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+        FROM events
+        WHERE event_type IN ({placeholders})
+        ORDER BY sequence
+        """,
+        event_types,
+    ).fetchall()
     return tuple(event_from_row(row) for row in rows)
 
 

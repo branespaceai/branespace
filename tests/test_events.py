@@ -109,6 +109,46 @@ class EventRepositoryTests(unittest.TestCase):
             ],
         )
 
+    def test_store_lists_events_by_type_on_existing_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+                repository.append(
+                    event_type="kernel.plugin.activation.failed",
+                    actor_id="system",
+                    source="test",
+                    payload={"plugin_id": "ai.branespace.a"},
+                )
+                repository.append(
+                    event_type="kernel.unrelated",
+                    actor_id="system",
+                    source="test",
+                    payload={},
+                )
+                repository.append(
+                    event_type="kernel.plugin.activation.succeeded",
+                    actor_id="system",
+                    source="test",
+                    payload={"plugin_id": "ai.branespace.b"},
+                )
+
+                self.assertTrue(hasattr(repository, "list_events_by_type"))
+                events = repository.list_events_by_type(
+                    event_types=(
+                        "kernel.plugin.activation.succeeded",
+                        "kernel.plugin.activation.failed",
+                    ),
+                )
+
+            self.assertEqual(
+                [event.event_type for event in events],
+                [
+                    "kernel.plugin.activation.failed",
+                    "kernel.plugin.activation.succeeded",
+                ],
+            )
+
     def test_payload_is_stored_as_canonical_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)

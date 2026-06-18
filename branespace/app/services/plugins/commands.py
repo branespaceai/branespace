@@ -10,7 +10,7 @@ from branespace.app.runtime.plugin_sources import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_by_type
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.plugins import (
@@ -175,13 +175,6 @@ def activate_plugin(
 
     discovery = discover_source_plugins(plugin_source_roots)
     activation_candidates = discover_activation_manifest_candidates(discovery)
-    existing_activation_events = read_events_by_type(
-        db_path,
-        event_types=(
-            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-        ),
-    )
 
     try:
         with closing(connect_database(db_path)) as connection:
@@ -191,8 +184,9 @@ def activate_plugin(
                 activation_candidates=activation_candidates,
                 source_conflicts=discovery.conflicts,
             )
+            events = SQLiteEventStore(connection)
             service = PluginActivationService(
-                events=SQLiteEventStore(connection),
+                events=events,
                 transactions=SQLiteUnitOfWork(connection),
             )
             result = service.activate(
@@ -200,7 +194,12 @@ def activate_plugin(
                 lifecycle_records=lifecycle_records,
                 preflight_report=report,
                 activation_candidates=activation_candidates,
-                existing_activation_events=existing_activation_events,
+                read_existing_activation_events=lambda: events.list_events_by_type(
+                    event_types=(
+                        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                    ),
+                ),
                 actor_id=actor_id,
             )
     except (PluginLifecycleValidationError, PluginActivationError) as exc:
