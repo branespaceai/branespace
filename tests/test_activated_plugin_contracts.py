@@ -59,6 +59,40 @@ class ActivatedPluginContractsTests(unittest.TestCase):
         self.assertEqual(records[0].manifest_path, manifest_path)
         self.assertEqual(records[0].manifest_digest, manifest_contract_digest(manifest))
 
+    def test_ignores_activation_when_candidate_path_drifts_from_lifecycle_path(
+        self,
+    ) -> None:
+        manifest = plugin_manifest("ai.branespace.fixture.moved")
+        original_path = "/fixture/plugins/original/plugin.json"
+        moved_path = "/fixture/plugins/moved/plugin.json"
+
+        records = currently_activated_plugin_manifests(
+            lifecycle_records=(
+                lifecycle_record(
+                    "ai.branespace.fixture.moved",
+                    state=PluginLifecycleState.ENABLED,
+                    manifest_path=original_path,
+                ),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.fixture.moved",
+                    manifest_path=moved_path,
+                    manifest=manifest,
+                ),
+            ),
+            activation_statuses={
+                "ai.branespace.fixture.moved": activation_status(
+                    "ai.branespace.fixture.moved",
+                    manifest=manifest,
+                    manifest_path=moved_path,
+                    activated=True,
+                )
+            },
+        )
+
+        self.assertEqual(records, ())
+
     def test_ignores_disabled_stale_failed_and_invalid_candidates(self) -> None:
         current = plugin_manifest("ai.branespace.fixture.current")
         changed = plugin_manifest(

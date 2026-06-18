@@ -41,6 +41,12 @@ def currently_activated_plugin_manifests(
         candidate = candidates_by_plugin_id.get(lifecycle_record.plugin_id)
         if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
             continue
+        if candidate.manifest.id != lifecycle_record.plugin_id:
+            continue
+        if candidate.manifest.version != lifecycle_record.version:
+            continue
+        if candidate.manifest_path != lifecycle_record.manifest_path:
+            continue
         if not plugin_is_currently_activated(
             lifecycle_record=lifecycle_record,
             manifest_path=candidate.manifest_path,
