@@ -25,12 +25,15 @@ from branespace.app.services.permissions import (
     list_permission_grants,
 )
 from branespace.app.services.plugins import (
+    PluginActivationCommandError,
+    PluginActivationCommandResult,
     PluginInstallError,
     PluginLifecycleChangeError,
     PluginLifecycleChangeResult,
     PluginListEntry,
     PluginPreflightEntry,
     PluginPreflightResult,
+    activate_plugin,
     disable_plugin,
     enable_plugin,
     install_plugin,
@@ -128,6 +131,15 @@ def build_parser() -> argparse.ArgumentParser:
     add_home_argument(plugins_preflight_parser)
     add_plugin_source_roots_argument(plugins_preflight_parser)
     plugins_preflight_parser.set_defaults(func=run_plugins_preflight)
+
+    plugins_activate_parser = plugin_subcommands.add_parser(
+        "activate",
+        help="Record durable activation of an enabled plugin's contracts.",
+    )
+    plugins_activate_parser.add_argument("plugin_id", help="Canonical plugin id to activate.")
+    add_home_argument(plugins_activate_parser)
+    add_plugin_source_roots_argument(plugins_activate_parser)
+    plugins_activate_parser.set_defaults(func=run_plugins_activate)
 
     plugins_install_parser = plugin_subcommands.add_parser(
         "install",
@@ -391,6 +403,21 @@ def run_plugins_install(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_plugins_activate(args: argparse.Namespace) -> int:
+    try:
+        result = activate_plugin(
+            home=args.home,
+            plugin_id=args.plugin_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except PluginActivationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_plugin_activation_result(result)
+    return 0 if result.activated else 1
+
+
 def run_plugins_enable(args: argparse.Namespace) -> int:
     try:
         result = enable_plugin(
@@ -479,6 +506,26 @@ def print_plugin_lifecycle_change_result(result: PluginLifecycleChangeResult) ->
     print(f"enabled: {enabled}")
     print("activated: no")
     print("runtime_loaded: no")
+
+
+def print_plugin_activation_result(result: PluginActivationCommandResult) -> None:
+    if result.activated and result.already_activated:
+        print(f"Plugin already activated: {result.plugin_id}")
+    elif result.activated:
+        print(f"Activated plugin: {result.plugin_id}")
+    else:
+        print(f"Plugin activation failed: {result.plugin_id}")
+    print(f"name: {result.name}")
+    print(f"version: {result.version}")
+    activated = "yes" if result.activated else "no"
+    print(f"activated: {activated}")
+    print("runtime_loaded: no")
+    print(f"manifest: {result.manifest_path or 'none'}")
+    print(f"manifest_digest: {result.manifest_digest or 'none'}")
+    if result.failure_code is not None:
+        print(f"failure_code: {result.failure_code}")
+    if result.failure_detail is not None:
+        print(f"failure_detail: {result.failure_detail}")
 
 
 def print_plugin_preflight_result(result: PluginPreflightResult) -> None:

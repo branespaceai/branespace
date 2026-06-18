@@ -4,19 +4,35 @@ from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.runtime.plugin_sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_by_type
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleState,
     PluginLifecycleValidationError,
 )
+from branespace.kernel.services.plugins.activation import (
+    PluginActivationError,
+    PluginActivationService,
+)
+from branespace.kernel.services.plugins.activation_preflight import (
+    build_activation_preflight_report,
+)
 from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
 
-from .dtos import PluginInstallResult, PluginLifecycleChangeResult
+from .dtos import (
+    PluginActivationCommandResult,
+    PluginInstallResult,
+    PluginLifecycleChangeResult,
+)
 
 
 class PluginInstallError(RuntimeError):
@@ -25,6 +41,10 @@ class PluginInstallError(RuntimeError):
 
 class PluginLifecycleChangeError(RuntimeError):
     """Raised when a plugin lifecycle transition cannot be applied."""
+
+
+class PluginActivationCommandError(RuntimeError):
+    """Raised when a plugin activation command cannot be attempted."""
 
 
 def install_plugin(
@@ -136,4 +156,65 @@ def _change_plugin_lifecycle_state(
         state=record.state.value,
         enabled=record.state is PluginLifecycleState.ENABLED,
         changed=before is not None and before.state is not record.state,
+    )
+
+
+def activate_plugin(
+    *,
+    home: Path | None,
+    plugin_id: str,
+    plugin_source_roots: Iterable[Path],
+    actor_id: str | None = None,
+) -> PluginActivationCommandResult:
+    app_home = resolve_home(home)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        raise PluginActivationCommandError(
+            "Branespace home is not initialized; run `branespace init` first."
+        )
+
+    discovery = discover_source_plugins(plugin_source_roots)
+    activation_candidates = discover_activation_manifest_candidates(discovery)
+    existing_activation_events = read_events_by_type(
+        db_path,
+        event_types=(
+            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+        ),
+    )
+
+    try:
+        with closing(connect_database(db_path)) as connection:
+            lifecycle_records = SQLitePluginLifecycleStore(connection).list_records()
+            report = build_activation_preflight_report(
+                lifecycle_records=lifecycle_records,
+                activation_candidates=activation_candidates,
+                source_conflicts=discovery.conflicts,
+            )
+            service = PluginActivationService(
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            result = service.activate(
+                plugin_id=plugin_id,
+                lifecycle_records=lifecycle_records,
+                preflight_report=report,
+                activation_candidates=activation_candidates,
+                existing_activation_events=existing_activation_events,
+                actor_id=actor_id,
+            )
+    except (PluginLifecycleValidationError, PluginActivationError) as exc:
+        raise PluginActivationCommandError(str(exc)) from exc
+
+    return PluginActivationCommandResult(
+        plugin_id=result.plugin_id,
+        name=result.name,
+        version=result.version,
+        activated=result.activated,
+        already_activated=result.already_activated,
+        event_appended=result.event_appended,
+        manifest_path=result.manifest_path,
+        manifest_digest=result.manifest_digest,
+        failure_code=result.failure_code,
+        failure_detail=result.failure_detail,
     )

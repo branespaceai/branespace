@@ -65,6 +65,20 @@ class PluginLifecycleChangeResult:
 
 
 @dataclass(frozen=True)
+class PluginActivationCommandResult:
+    plugin_id: str
+    name: str
+    version: str
+    activated: bool
+    already_activated: bool
+    event_appended: bool
+    manifest_path: str | None
+    manifest_digest: str | None
+    failure_code: str | None = None
+    failure_detail: str | None = None
+
+
+@dataclass(frozen=True)
 class PluginPreflightBlockerResult:
     code: str
     detail: str
