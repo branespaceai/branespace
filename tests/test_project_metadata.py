@@ -96,6 +96,26 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertIn("must not execute against the branespace kernel database", normalized_adr)
         self.assertIn("must not be populated during source discovery", normalized_adr)
 
+    def test_plugin_owned_migration_adr_preserves_activation_and_storage_boundaries(
+        self,
+    ) -> None:
+        adr = (
+            PROJECT_ROOT
+            / "docs/adr/ADR-013-plugin-activation-orchestrates-plugin-owned-migrations.md"
+        ).read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertIn(
+            "The user-facing activation command may orchestrate a plugin-owned migration phase",
+            normalized_adr,
+        )
+        self.assertIn("Plugin-owned SQLite storage is optional", normalized_adr)
+        self.assertIn("must never execute against the branespace kernel database", normalized_adr)
+        self.assertIn(
+            "Shared application data must not be modeled through common plugin DDL",
+            normalized_adr,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

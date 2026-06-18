@@ -6,6 +6,8 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-013 for plugin-owned migration orchestration.
+
 ## Context
 
 branespace now has inert plugin source discovery, durable installed/enabled/
@@ -75,12 +77,15 @@ installation, enablement, preflight, or activation. Active capability providers
 may be registered only after a later runtime loading and provider registration
 boundary produces active provider descriptors.
 
-Plugin migrations are separate from activation. Plugin-declared migration files
-may be checked for presence during preflight, but activation must not read,
-parse, apply, or record those migrations as applied. Arbitrary plugin SQL must
-not execute against the branespace kernel database. Plugin-owned migrations, if
-introduced, must target plugin-owned storage or another explicitly sandboxed
-plugin storage boundary.
+Plugin migrations are separate from activation's contract-admission decision.
+The first activation slice may check plugin-declared migration files for
+presence during preflight, but it must not read, parse, apply, or record those
+migrations as applied. ADR-013 refines the later operational boundary: a
+user-facing activation command may orchestrate a separate plugin-owned
+migration phase before recording activation success. Arbitrary plugin SQL must
+not execute against the branespace kernel database. Plugin-owned migrations
+must target plugin-owned storage or another explicitly sandboxed plugin storage
+boundary.
 
 Shared application data must not be shared through plugin-owned common DDL.
 Shared truth belongs to kernel-mediated events, branes, relations, objects, and
@@ -97,7 +102,7 @@ The first activation implementation must not include:
 - active capability provider registration;
 - capability provider routing;
 - permission grant creation or permission prompts;
-- plugin SQL execution;
+- plugin SQL execution as part of contract admission;
 - plugin migration ledgers;
 - plugin-owned database creation;
 - settings schema enforcement;
