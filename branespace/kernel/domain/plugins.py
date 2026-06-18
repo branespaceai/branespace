@@ -42,6 +42,8 @@ PLUGIN_ENABLED_EVENT_TYPE = "kernel.plugin.enabled"
 PLUGIN_DISABLED_EVENT_TYPE = "kernel.plugin.disabled"
 PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE = "kernel.plugin.activation.succeeded"
 PLUGIN_ACTIVATION_FAILED_EVENT_TYPE = "kernel.plugin.activation.failed"
+PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE = "kernel.plugin.migration.succeeded"
+PLUGIN_MIGRATION_FAILED_EVENT_TYPE = "kernel.plugin.migration.failed"
 
 
 class ManifestValidationPhase(StrEnum):

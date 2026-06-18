@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import (
@@ -11,19 +12,40 @@ from branespace.app.runtime.plugin_sources import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.plugins.migrations import (
+    PluginMigrationError,
+    connect_plugin_database,
+    load_plugin_migrations,
+    plugin_database_path,
+    run_plugin_migrations,
+)
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_EVENT_SOURCE,
+    PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
+    PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleState,
     PluginLifecycleValidationError,
 )
 from branespace.kernel.services.plugins.activation import (
     PluginActivationError,
     PluginActivationService,
+    PluginMigrationPhaseResult,
+    activation_candidate_for,
+    activation_statuses_from_events,
+    manifest_contract_digest,
+    plugin_is_currently_activated,
+    preflight_record_for,
+)
+from branespace.kernel.services.plugins.activation_preflight import (
+    ActivationManifestCandidate,
+    build_activation_preflight_report,
 )
 from branespace.kernel.services.plugins.lifecycle import PluginLifecycleService
+from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
 
 from .dtos import (
     PluginActivationCommandResult,
@@ -42,6 +64,16 @@ class PluginLifecycleChangeError(RuntimeError):
 
 class PluginActivationCommandError(RuntimeError):
     """Raised when a plugin activation command cannot be attempted."""
+
+
+@dataclass(frozen=True)
+class PluginActivationMigrationPlan:
+    plugin_id: str
+    name: str
+    version: str
+    manifest_path: str
+    manifest_digest: str
+    migration_paths: tuple[str, ...]
 
 
 def install_plugin(
@@ -172,6 +204,14 @@ def activate_plugin(
 
     discovery = discover_source_plugins(plugin_source_roots)
     activation_candidates = discover_activation_manifest_candidates(discovery)
+    migration_phase_result = activation_migration_phase_result(
+        app_home=app_home,
+        db_path=db_path,
+        plugin_id=plugin_id,
+        activation_candidates=activation_candidates,
+        source_conflicts=discovery.conflicts,
+        actor_id=actor_id,
+    )
 
     try:
         with closing(connect_database(db_path)) as connection:
@@ -193,6 +233,7 @@ def activate_plugin(
                     ),
                 ),
                 actor_id=actor_id,
+                migration_phase_result=migration_phase_result,
             )
     except (PluginLifecycleValidationError, PluginActivationError) as exc:
         raise PluginActivationCommandError(str(exc)) from exc
@@ -209,3 +250,146 @@ def activate_plugin(
         failure_code=result.failure_code,
         failure_detail=result.failure_detail,
     )
+
+
+def activation_migration_phase_result(
+    *,
+    app_home: Path,
+    db_path: Path,
+    plugin_id: str,
+    activation_candidates: tuple[ActivationManifestCandidate, ...],
+    source_conflicts: tuple[SourceManifestConflict, ...],
+    actor_id: str | None,
+) -> PluginMigrationPhaseResult | None:
+    plan = activation_migration_plan(
+        db_path=db_path,
+        plugin_id=plugin_id,
+        activation_candidates=activation_candidates,
+        source_conflicts=source_conflicts,
+    )
+    if plan is None:
+        return None
+
+    try:
+        migrations = load_plugin_migrations(
+            plugin_root=Path(plan.manifest_path).parent,
+            migration_paths=plan.migration_paths,
+        )
+        plugin_db_path = plugin_database_path(app_home, plugin_id=plan.plugin_id)
+        with closing(connect_plugin_database(plugin_db_path)) as plugin_connection:
+            applied_count = run_plugin_migrations(
+                plugin_connection,
+                plugin_id=plan.plugin_id,
+                plugin_version=plan.version,
+                manifest_digest=plan.manifest_digest,
+                migrations=migrations,
+            )
+    except PluginMigrationError as exc:
+        failure_detail = str(exc)
+        append_plugin_migration_event(
+            db_path=db_path,
+            plan=plan,
+            event_type=PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
+            actor_id=actor_id,
+            payload_extra={"failure_detail": failure_detail},
+        )
+        return PluginMigrationPhaseResult.failed(
+            plugin_id=plan.plugin_id,
+            manifest_digest=plan.manifest_digest,
+            failure_detail=failure_detail,
+        )
+
+    append_plugin_migration_event(
+        db_path=db_path,
+        plan=plan,
+        event_type=PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
+        actor_id=actor_id,
+        payload_extra={"applied_count": applied_count},
+    )
+    return PluginMigrationPhaseResult.succeeded(
+        plugin_id=plan.plugin_id,
+        manifest_digest=plan.manifest_digest,
+    )
+
+
+def activation_migration_plan(
+    *,
+    db_path: Path,
+    plugin_id: str,
+    activation_candidates: tuple[ActivationManifestCandidate, ...],
+    source_conflicts: tuple[SourceManifestConflict, ...],
+) -> PluginActivationMigrationPlan | None:
+    with closing(connect_database(db_path)) as connection:
+        lifecycle = SQLitePluginLifecycleStore(connection)
+        events = SQLiteEventStore(connection)
+        lifecycle_records = lifecycle.list_records()
+        lifecycle_record = lifecycle.get(plugin_id)
+        if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
+            return None
+
+        preflight_report = build_activation_preflight_report(
+            lifecycle_records=lifecycle_records,
+            activation_candidates=activation_candidates,
+            source_conflicts=source_conflicts,
+        )
+        preflight_record = preflight_record_for(plugin_id, preflight_report)
+        if preflight_record.blockers:
+            return None
+
+        candidate = activation_candidate_for(plugin_id, activation_candidates)
+        if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
+            return None
+        if not candidate.manifest.migrations:
+            return None
+
+        activation_statuses = activation_statuses_from_events(
+            events.list_events_by_type(
+                event_types=(
+                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                ),
+            )
+        )
+        if plugin_is_currently_activated(
+            lifecycle_record=lifecycle_record,
+            manifest_path=candidate.manifest_path,
+            manifest=candidate.manifest,
+            statuses=activation_statuses,
+        ):
+            return None
+
+        return PluginActivationMigrationPlan(
+            plugin_id=lifecycle_record.plugin_id,
+            name=lifecycle_record.name,
+            version=lifecycle_record.version,
+            manifest_path=candidate.manifest_path,
+            manifest_digest=manifest_contract_digest(candidate.manifest),
+            migration_paths=candidate.manifest.migrations,
+        )
+
+
+def append_plugin_migration_event(
+    *,
+    db_path: Path,
+    plan: PluginActivationMigrationPlan,
+    event_type: str,
+    actor_id: str | None,
+    payload_extra: dict[str, object],
+) -> None:
+    with closing(connect_database(db_path)) as connection:
+        events = SQLiteEventStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        with transactions.transaction():
+            events.append(
+                event_type=event_type,
+                actor_id=actor_id,
+                source=PLUGIN_EVENT_SOURCE,
+                payload={
+                    "plugin_id": plan.plugin_id,
+                    "name": plan.name,
+                    "version": plan.version,
+                    "manifest_path": plan.manifest_path,
+                    "manifest_digest": plan.manifest_digest,
+                    **payload_extra,
+                },
+            )

@@ -29,6 +29,7 @@ from branespace.kernel.services.plugins.activation_preflight import (
 from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
 
 ACTIVATION_MIGRATION_PHASE_REQUIRED = "activation_migration_phase_required"
+ACTIVATION_MIGRATION_PHASE_FAILED = "activation_migration_phase_failed"
 ACTIVATION_MANIFEST_MISSING = "activation_manifest_missing"
 
 
@@ -61,6 +62,60 @@ class PluginActivationResult:
     already_activated: bool
     failure_code: str | None = None
     failure_detail: str | None = None
+
+
+@dataclass(frozen=True)
+class PluginMigrationPhaseResult:
+    plugin_id: str
+    manifest_digest: str
+    succeeded: bool
+    failure_detail: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "plugin_id",
+            validate_lifecycle_identifier("plugin_id", self.plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "manifest_digest",
+            validate_lifecycle_string("manifest_digest", self.manifest_digest),
+        )
+        if self.failure_detail is not None:
+            object.__setattr__(
+                self,
+                "failure_detail",
+                validate_lifecycle_string("failure_detail", self.failure_detail),
+            )
+
+    @classmethod
+    def succeeded(
+        cls,
+        *,
+        plugin_id: str,
+        manifest_digest: str,
+    ) -> PluginMigrationPhaseResult:
+        return cls(
+            plugin_id=plugin_id,
+            manifest_digest=manifest_digest,
+            succeeded=True,
+        )
+
+    @classmethod
+    def failed(
+        cls,
+        *,
+        plugin_id: str,
+        manifest_digest: str,
+        failure_detail: str,
+    ) -> PluginMigrationPhaseResult:
+        return cls(
+            plugin_id=plugin_id,
+            manifest_digest=manifest_digest,
+            succeeded=False,
+            failure_detail=failure_detail,
+        )
 
 
 def manifest_contract_digest(manifest: PluginManifest) -> str:
@@ -166,6 +221,7 @@ class PluginActivationService:
         source_conflicts: Iterable[SourceManifestConflict],
         read_existing_activation_events: Callable[[], Iterable[Event]],
         actor_id: str | None,
+        migration_phase_result: PluginMigrationPhaseResult | None = None,
     ) -> PluginActivationResult:
         normalized_plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
         activation_candidates = tuple(activation_candidates)
@@ -216,19 +272,6 @@ class PluginActivationService:
                     f"plugin has no activation manifest candidate: {normalized_plugin_id}."
                 )
 
-            if manifest.migrations:
-                return self._record_failure(
-                    lifecycle_record=lifecycle_record,
-                    manifest_path=candidate_manifest_path,
-                    manifest_digest=manifest_digest,
-                    failure_code=ACTIVATION_MIGRATION_PHASE_REQUIRED,
-                    failure_detail=(
-                        f"plugin {normalized_plugin_id} declares migrations; "
-                        "plugin migration phase is not implemented."
-                    ),
-                    actor_id=actor_id,
-                )
-
             statuses = activation_statuses_from_events(read_existing_activation_events())
             if plugin_is_currently_activated(
                 lifecycle_record=lifecycle_record,
@@ -246,6 +289,23 @@ class PluginActivationService:
                     event_appended=False,
                     already_activated=True,
                 )
+
+            if manifest.migrations:
+                migration_failure = migration_phase_failure(
+                    plugin_id=normalized_plugin_id,
+                    manifest_digest=manifest_digest,
+                    migration_phase_result=migration_phase_result,
+                )
+                if migration_failure is not None:
+                    failure_code, failure_detail = migration_failure
+                    return self._record_failure(
+                        lifecycle_record=lifecycle_record,
+                        manifest_path=candidate_manifest_path,
+                        manifest_digest=manifest_digest,
+                        failure_code=failure_code,
+                        failure_detail=failure_detail,
+                        actor_id=actor_id,
+                    )
 
             event = self._events.append(
                 event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -336,4 +396,30 @@ def activation_candidate_for(
     for candidate in candidates:
         if candidate.plugin_id == plugin_id:
             return candidate
+    return None
+
+
+def migration_phase_failure(
+    *,
+    plugin_id: str,
+    manifest_digest: str | None,
+    migration_phase_result: PluginMigrationPhaseResult | None,
+) -> tuple[str, str] | None:
+    if (
+        migration_phase_result is None
+        or manifest_digest is None
+        or migration_phase_result.plugin_id != plugin_id
+        or migration_phase_result.manifest_digest != manifest_digest
+    ):
+        return (
+            ACTIVATION_MIGRATION_PHASE_REQUIRED,
+            f"plugin {plugin_id} declares migrations; plugin migration phase is not current.",
+        )
+
+    if not migration_phase_result.succeeded:
+        return (
+            ACTIVATION_MIGRATION_PHASE_FAILED,
+            migration_phase_result.failure_detail or f"plugin migration phase failed: {plugin_id}.",
+        )
+
     return None

@@ -160,12 +160,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "from_active_manifests",
             "register_active_manifest",
             "__import__",
-            "connect_plugin_database",
             "importlib",
-            "load_plugin_migrations",
-            "plugin_database_path",
             "runpy",
-            "run_plugin_migrations",
             "subprocess",
         )
         offenders = []
@@ -177,6 +173,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(
                         f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
                     )
+
+        self.assertEqual(offenders, [])
+
+    def test_kernel_activation_does_not_import_plugin_migration_sqlite_boundary(self) -> None:
+        activation_path = PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py"
+        forbidden_symbols = (
+            "branespace.data_layer",
+            "connect_plugin_database",
+            "load_plugin_migrations",
+            "plugin_database_path",
+            "run_plugin_migrations",
+        )
+        text = activation_path.read_text(encoding="utf-8")
+        offenders = [
+            forbidden_symbol for forbidden_symbol in forbidden_symbols if forbidden_symbol in text
+        ]
 
         self.assertEqual(offenders, [])
 
