@@ -160,8 +160,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "from_active_manifests",
             "register_active_manifest",
             "__import__",
+            "connect_plugin_database",
             "importlib",
+            "load_plugin_migrations",
+            "plugin_database_path",
             "runpy",
+            "run_plugin_migrations",
             "subprocess",
         )
         offenders = []
