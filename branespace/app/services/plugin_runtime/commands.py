@@ -282,11 +282,22 @@ def plugin_local_parent_package_error(
     plugin_dir: Path,
 ) -> str | None:
     module_parts = module_name.split(".")
-    current_path = plugin_dir.resolve()
+    plugin_dir = plugin_dir.resolve()
+    current_path = plugin_dir
     for package_part in module_parts[:-1]:
         current_path = current_path / package_part
         package_init = current_path / "__init__.py"
-        if not package_init.is_file():
+        try:
+            resolved_init = package_init.resolve(strict=True)
+            resolved_init.relative_to(plugin_dir)
+        except OSError, RuntimeError, ValueError:
+            return (
+                "runtime entrypoint module "
+                f"{module_name!r} expected plugin-local file {expected_path} under "
+                f"activated plugin directory {plugin_dir}, but parent package "
+                f"{current_path} is not a plugin-local package"
+            )
+        if not resolved_init.is_file():
             return (
                 "runtime entrypoint module "
                 f"{module_name!r} expected plugin-local file {expected_path} under "

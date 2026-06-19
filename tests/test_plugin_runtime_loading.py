@@ -1156,6 +1156,87 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("runtime entrypoint module", plugin_result.detail)
         self.assertIn("expected plugin-local file", plugin_result.detail)
 
+    def test_runtime_loading_rejects_symlinked_parent_package_init_escape(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            plugin_dir = plugin_root / "activated"
+            plugin_runtime_dir = plugin_dir / "runtime_pkg"
+            plugin_runtime_dir.mkdir(parents=True)
+            (plugin_runtime_dir / "entry.py").write_text(
+                "\n".join(
+                    [
+                        "def register(context):",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.symlink_parent.chat',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            external_init_marker = root / "external-init-imported"
+            external_init = root / "external_init.py"
+            external_init.write_text(
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"Path({str(external_init_marker)!r}).write_text(",
+                        "    'imported',",
+                        "    encoding='utf-8',",
+                        ")",
+                        "",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            try:
+                (plugin_runtime_dir / "__init__.py").symlink_to(external_init)
+            except (NotImplementedError, OSError) as exc:
+                self.skipTest(f"symlink creation is unavailable: {exc}")
+
+            manifest_path = write_manifest(
+                plugin_dir / "plugin.json",
+                plugin_id="ai.branespace.fixture.symlink_parent_escape",
+                entrypoint="runtime_pkg.entry:register",
+                provides=("model.chat.infer",),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                install_enabled(lifecycle, manifest_path)
+                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+            self.assertFalse(external_init_marker.exists())
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(len(result.plugin_results), 1)
+        plugin_result = result.plugin_results[0]
+        self.assertEqual(
+            plugin_result.plugin_id,
+            "ai.branespace.fixture.symlink_parent_escape",
+        )
+        self.assertIs(plugin_result.state, PluginRuntimeLoadState.FAILED_IMPORT)
+        self.assertEqual(plugin_result.provider_ids, ())
+        self.assertIn("parent package", plugin_result.detail)
+        self.assertIn("plugin-local package", plugin_result.detail)
+
     def test_runtime_loading_reports_import_failure_without_active_provider(self) -> None:
         from branespace.app.services.plugin_runtime import (
             PluginRuntimeLoadState,
