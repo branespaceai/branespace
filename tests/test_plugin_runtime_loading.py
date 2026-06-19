@@ -95,6 +95,69 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results, ())
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
 
+    def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='fixture.bad.default',",
+                    "        capability_name='model.embedding.create',",
+                    "        risk_class='low',",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+        )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.embedding.create"), ())
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
+        self.assertIn("not declared by activated plugin", result.plugin_results[0].detail)
+
+    def test_runtime_loading_rejects_provider_risk_downgrade(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='fixture.chat.default',",
+                    "        capability_name='model.chat.infer',",
+                    "        risk_class='low',",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="high",
+        )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
+        self.assertIn("risk class does not match activated declaration", result.plugin_results[0].detail)
+
+    def test_runtime_loading_registers_active_caller_requirements_from_activation(self) -> None:
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="def register(context):\n    return None\n",
+            provides=(),
+            requires=("model.chat.infer",),
+        )
+
+        self.assertTrue(
+            result.active_capabilities.plugin_requires(
+                "ai.branespace.fixture.activated",
+                "model.chat.infer",
+            )
+        )
+        self.assertEqual(
+            result.active_capabilities.required_by("model.chat.infer"),
+            ("ai.branespace.fixture.activated",),
+        )
+
     def test_runtime_loading_skips_source_plugin_that_is_not_activated(self) -> None:
         from branespace.app.services.plugin_runtime import (
             PluginRuntimeLoadState,
@@ -1108,6 +1171,42 @@ def write_runtime_package(
     module_path = package_dir / f"{module_name}.py"
     module_path.write_text(source, encoding="utf-8")
     return module_path
+
+
+def runtime_result_for_single_activated_plugin(
+    *,
+    runtime_source: str,
+    provides: tuple[str, ...],
+    requires: tuple[str, ...] = (),
+    risk_class: str = "low",
+):
+    from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        app_home = ensure_home(root / ".branespace")
+        plugin_root = root / "plugins"
+        plugin_dir = plugin_root / "activated"
+        write_runtime_module(plugin_dir, "activated_runtime", runtime_source)
+        manifest_path = write_manifest(
+            plugin_dir / "plugin.json",
+            plugin_id="ai.branespace.fixture.activated",
+            entrypoint="activated_runtime:register",
+            provides=provides,
+            requires=requires,
+            risk_class=risk_class,
+        )
+        initialize_database(app_home)
+        with closing(connect_database(database_path(app_home))) as connection:
+            lifecycle = SQLitePluginLifecycleStore(connection)
+            events = SQLiteEventStore(connection)
+            install_enabled(lifecycle, manifest_path)
+            append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+        return load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=(plugin_root,),
+        )
 
 
 def write_manifest(

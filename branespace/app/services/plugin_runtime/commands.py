@@ -310,6 +310,28 @@ def fail_provider_validation(
     )
 
 
+def validate_providers_against_activated_contracts(
+    activated: ActivatedPluginManifest,
+    providers: tuple[ActiveCapabilityProviderDescriptor, ...],
+) -> str | None:
+    declared = {
+        capability.name: capability.risk_class
+        for capability in activated.manifest.capabilities.provides
+    }
+    for provider in providers:
+        if provider.provider_plugin_id != activated.plugin_id:
+            return "provider plugin id does not match loaded plugin"
+        declared_risk = declared.get(provider.capability_name)
+        if declared_risk is None:
+            return f"capability {provider.capability_name} is not declared by activated plugin"
+        if provider.risk_class is not declared_risk:
+            return (
+                f"provider {provider.provider_id} risk class does not match "
+                "activated declaration"
+            )
+    return None
+
+
 def load_runtime_contribution(
     activated: ActivatedPluginManifest,
 ) -> tuple[
@@ -367,11 +389,26 @@ def load_runtime_contribution(
             (),
         )
 
+    provider_descriptors = context.provider_descriptors
+    validation_error = validate_providers_against_activated_contracts(
+        activated,
+        provider_descriptors,
+    )
+    if validation_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=validation_error,
+            ),
+            None,
+            (),
+        )
+
     active_plugin = ActivePluginDescriptor(
         plugin_id=activated.plugin_id,
         required_capabilities=activated.manifest.capabilities.requires,
     )
-    provider_descriptors = context.provider_descriptors
     return (
         PluginRuntimeLoadResult(
             plugin_id=activated.plugin_id,
