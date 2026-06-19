@@ -10,6 +10,7 @@ htmlcov/
 dist/
 build/
 *.egg-info/
+.worktrees/
 
 # Web Shell
 shell/web/node_modules/
