@@ -14,9 +14,8 @@
 
 - Modify `docs/adr/ADR-016-runtime-loading-produces-active-provider-descriptors.md`: mark the reviewed ADR accepted.
 - Create `branespace/app/services/plugin_runtime/__init__.py`: export the transport-neutral runtime loading API.
-- Create `branespace/app/services/plugin_runtime/dtos.py`: process-local runtime loading result dataclasses and state enum.
-- Create `branespace/app/services/plugin_runtime/context.py`: narrow provider registration context passed to trusted local plugin runtime entrypoints.
-- Create `branespace/app/services/plugin_runtime/loader.py`: activated plugin candidate collection, app-layer import mechanics, descriptor staging, activated-contract validation, and in-memory registry publication.
+- Create `branespace/app/services/plugin_runtime/dtos.py`: pure runtime loading DTOs and state enum with no `branespace.*` imports.
+- Create `branespace/app/services/plugin_runtime/commands.py`: process-local runtime loading result dataclass, narrow provider registration context, activated plugin candidate collection, app-layer import mechanics, descriptor staging, activated-contract validation, and in-memory registry publication.
 - Create `tests/test_plugin_runtime_loading.py`: runtime-loading behavior tests with temporary source plugins and runtime modules.
 - Modify `tests/test_architecture.py`: guard that kernel/data/surfaces/source/activation/activated-contract paths do not import runtime loading or plugin runtime modules.
 
@@ -67,7 +66,7 @@ git commit -m "Accept runtime loading provider descriptor boundary"
 **Files:**
 - Create: `branespace/app/services/plugin_runtime/__init__.py`
 - Create: `branespace/app/services/plugin_runtime/dtos.py`
-- Create: `branespace/app/services/plugin_runtime/context.py`
+- Create: `branespace/app/services/plugin_runtime/commands.py`
 - Test: `tests/test_plugin_runtime_loading.py`
 
 - [ ] **Step 1: Write failing DTO and context tests**
@@ -124,6 +123,25 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         self.assertEqual(result.plugin_results, ())
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+
+    def test_registration_context_plugin_id_is_immutable(self) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        with self.assertRaises(AttributeError):
+            context.plugin_id = "other.plugin"
+
+        context.provide_capability(
+            provider_id="openai.responses.default",
+            capability_name="model.responses.create",
+            risk_class=RiskClass.MEDIUM,
+        )
+
+        self.assertEqual(
+            context.provider_descriptors[0].provider_plugin_id,
+            "ai.branespace.models.openai",
+        )
 ```
 
 - [ ] **Step 2: Run tests and verify failure**
@@ -136,7 +154,7 @@ Run:
 
 Expected: import failure because `branespace.app.services.plugin_runtime` does not exist.
 
-- [ ] **Step 3: Implement DTOs**
+- [ ] **Step 3: Implement pure DTOs**
 
 Create `branespace/app/services/plugin_runtime/dtos.py`:
 
@@ -145,8 +163,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-
-from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
 
 class PluginRuntimeLoadState(StrEnum):
@@ -164,38 +180,26 @@ class PluginRuntimeLoadResult:
     state: PluginRuntimeLoadState
     detail: str
     provider_ids: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class PluginRuntimeLoadingResult:
-    plugin_results: tuple[PluginRuntimeLoadResult, ...]
-    active_capabilities: ActiveCapabilityRegistry
-    source_error_count: int = 0
-    source_conflict_count: int = 0
-    lifecycle_error: str | None = None
-    activation_error: str | None = None
-
-    @classmethod
-    def empty(cls) -> PluginRuntimeLoadingResult:
-        return cls(plugin_results=(), active_capabilities=ActiveCapabilityRegistry())
 ```
 
-- [ ] **Step 4: Implement registration context**
+- [ ] **Step 4: Implement command-layer runtime loading result and registration context**
 
-Create `branespace/app/services/plugin_runtime/context.py`:
+Create `branespace/app/services/plugin_runtime/commands.py`:
 
 ```python
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from branespace.app.services.plugin_runtime.dtos import PluginRuntimeLoadResult
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
 )
 
 
-@dataclass
+@dataclass(frozen=True)
 class RuntimeRegistrationContext:
     plugin_id: str
     _provider_descriptors: list[ActiveCapabilityProviderDescriptor] = field(
@@ -222,6 +226,20 @@ class RuntimeRegistrationContext:
                 risk_class=risk_class,
             )
         )
+
+
+@dataclass(frozen=True)
+class PluginRuntimeLoadingResult:
+    plugin_results: tuple[PluginRuntimeLoadResult, ...]
+    active_capabilities: ActiveCapabilityRegistry
+    source_error_count: int = 0
+    source_conflict_count: int = 0
+    lifecycle_error: str | None = None
+    activation_error: str | None = None
+
+    @classmethod
+    def empty(cls) -> PluginRuntimeLoadingResult:
+        return cls(plugin_results=(), active_capabilities=ActiveCapabilityRegistry())
 ```
 
 - [ ] **Step 5: Implement package exports**
@@ -229,9 +247,11 @@ class RuntimeRegistrationContext:
 Create `branespace/app/services/plugin_runtime/__init__.py`:
 
 ```python
-from branespace.app.services.plugin_runtime.context import RuntimeRegistrationContext
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.commands import (
     PluginRuntimeLoadingResult,
+    RuntimeRegistrationContext,
+)
+from branespace.app.services.plugin_runtime.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
@@ -252,7 +272,7 @@ Run:
 .venv/bin/python -m unittest tests.test_plugin_runtime_loading
 ```
 
-Expected: 3 tests pass.
+Expected: 4 tests pass.
 
 - [ ] **Step 7: Commit Task 2**
 
@@ -268,8 +288,7 @@ git commit -m "Add plugin runtime loading descriptors"
 ### Task 3: Activated Runtime Candidate Collection Without Imports
 
 **Files:**
-- Modify: `branespace/app/services/plugin_runtime/dtos.py`
-- Create/modify: `branespace/app/services/plugin_runtime/loader.py`
+- Modify: `branespace/app/services/plugin_runtime/commands.py`
 - Modify: `branespace/app/services/plugin_runtime/__init__.py`
 - Test: `tests/test_plugin_runtime_loading.py`
 
@@ -477,20 +496,9 @@ Run:
 
 Expected: import failure for `load_plugin_runtime_providers`.
 
-- [ ] **Step 3: Add source diagnostics fields**
+- [ ] **Step 3: Implement inert runtime loading candidate collection**
 
-Modify `branespace/app/services/plugin_runtime/dtos.py` only if Task 2 did not already include these fields:
-
-```python
-    source_error_count: int = 0
-    source_conflict_count: int = 0
-    lifecycle_error: str | None = None
-    activation_error: str | None = None
-```
-
-- [ ] **Step 4: Implement inert loader candidate collection**
-
-Create `branespace/app/services/plugin_runtime/loader.py`:
+Modify `branespace/app/services/plugin_runtime/commands.py`:
 
 ```python
 from __future__ import annotations
@@ -514,10 +522,12 @@ from branespace.kernel.services.plugins.activated_contracts import (
 )
 
 from .dtos import (
-    PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
+
+
+# Keep RuntimeRegistrationContext and PluginRuntimeLoadingResult from Task 2 in this module.
 
 
 def load_plugin_runtime_providers(
@@ -586,18 +596,20 @@ def runtime_result_for_activated_without_import(
     )
 ```
 
-- [ ] **Step 5: Export loader**
+- [ ] **Step 4: Export runtime loading command**
 
 Modify `branespace/app/services/plugin_runtime/__init__.py`:
 
 ```python
-from branespace.app.services.plugin_runtime.context import RuntimeRegistrationContext
-from branespace.app.services.plugin_runtime.dtos import (
+from branespace.app.services.plugin_runtime.commands import (
     PluginRuntimeLoadingResult,
+    RuntimeRegistrationContext,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.plugin_runtime.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
 )
-from branespace.app.services.plugin_runtime.loader import load_plugin_runtime_providers
 
 __all__ = [
     "PluginRuntimeLoadingResult",
@@ -608,7 +620,7 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 6: Run focused tests**
+- [ ] **Step 5: Run focused tests**
 
 Run:
 
@@ -618,7 +630,7 @@ Run:
 
 Expected: tests from Task 2 and the two inert selection tests pass.
 
-- [ ] **Step 7: Commit Task 3**
+- [ ] **Step 6: Commit Task 3**
 
 Run:
 
@@ -632,7 +644,7 @@ git commit -m "Collect activated runtime loading candidates"
 ### Task 4: Import Activated Runtime Entrypoints And Collect Descriptors
 
 **Files:**
-- Modify: `branespace/app/services/plugin_runtime/loader.py`
+- Modify: `branespace/app/services/plugin_runtime/commands.py`
 - Test: `tests/test_plugin_runtime_loading.py`
 
 - [ ] **Step 1: Add failing successful-load and failure tests**
@@ -791,11 +803,11 @@ Run:
 .venv/bin/python -m unittest tests.test_plugin_runtime_loading
 ```
 
-Expected: activated runtime import test fails because the loader still returns `skipped_no_runtime_entrypoint`.
+Expected: activated runtime import test fails because the runtime loading command still returns `skipped_no_runtime_entrypoint`.
 
 - [ ] **Step 3: Implement import and entrypoint execution**
 
-Modify `branespace/app/services/plugin_runtime/loader.py` with these additions:
+Modify `branespace/app/services/plugin_runtime/commands.py` with these additions:
 
 ```python
 import importlib
@@ -809,8 +821,6 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
     CapabilityRegistrationError,
 )
-
-from .context import RuntimeRegistrationContext
 ```
 
 Add helpers:
@@ -968,7 +978,7 @@ git commit -m "Load activated plugin runtime providers"
 ### Task 5: Validate Provider Descriptors Against Activated Contracts
 
 **Files:**
-- Modify: `branespace/app/services/plugin_runtime/loader.py`
+- Modify: `branespace/app/services/plugin_runtime/commands.py`
 - Test: `tests/test_plugin_runtime_loading.py`
 
 - [ ] **Step 1: Add failing validation tests**
@@ -1087,11 +1097,11 @@ Run:
 .venv/bin/python -m unittest tests.test_plugin_runtime_loading
 ```
 
-Expected: undeclared capability and risk mismatch tests fail because the loader does not validate against activated declarations.
+Expected: undeclared capability and risk mismatch tests fail because the runtime loading command does not validate against activated declarations.
 
 - [ ] **Step 3: Implement activated contract validation**
 
-Add validation helpers to `branespace/app/services/plugin_runtime/loader.py`:
+Add validation helpers to `branespace/app/services/plugin_runtime/commands.py`:
 
 ```python
 def validate_providers_against_activated_contracts(
@@ -1306,8 +1316,8 @@ If verification required no file changes, do not create an empty commit. Report 
 
 ## Self-Review
 
-- ADR-016 requires runtime imports only in the application/runtime composition layer. The plan confines import mechanics to `branespace/app/services/plugin_runtime/loader.py` and adds guardrails against imports from kernel, data layer, surfaces, source discovery, activation, and activated-contract paths.
-- ADR-016 requires activated contracts as the authority input. The loader plan uses existing source discovery, lifecycle records, activation statuses, activation candidates, and `currently_activated_plugin_manifests`.
+- ADR-016 requires runtime imports only in the application/runtime composition layer. The plan confines import mechanics to `branespace/app/services/plugin_runtime/commands.py` and adds guardrails against imports from kernel, data layer, surfaces, source discovery, activation, and activated-contract paths.
+- ADR-016 requires activated contracts as the authority input. The runtime-loading plan uses existing source discovery, lifecycle records, activation statuses, activation candidates, and `currently_activated_plugin_manifests`.
 - ADR-016 requires provider descriptors to come from loaded runtime contribution, not manifests. The plan calls a runtime entrypoint with `RuntimeRegistrationContext` and validates returned descriptors against activated declarations.
 - ADR-016 keeps active providers process-local. The plan adds no SQLite tables, migrations, durable runtime events, status caches, materialized views, or HTTP endpoints.
 - ADR-016 excludes routing and invocation. The plan adds no provider selection, model calls, function/tool calls, MCP execution, permission prompts, settings writes, projection runners, stream subscriptions, frontend, or shell work.

@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
-
 
 class PluginRuntimeLoadState(StrEnum):
     LOADED = "loaded"
@@ -21,17 +19,3 @@ class PluginRuntimeLoadResult:
     state: PluginRuntimeLoadState
     detail: str
     provider_ids: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class PluginRuntimeLoadingResult:
-    plugin_results: tuple[PluginRuntimeLoadResult, ...]
-    active_capabilities: ActiveCapabilityRegistry
-    source_error_count: int = 0
-    source_conflict_count: int = 0
-    lifecycle_error: str | None = None
-    activation_error: str | None = None
-
-    @classmethod
-    def empty(cls) -> PluginRuntimeLoadingResult:
-        return cls(plugin_results=(), active_capabilities=ActiveCapabilityRegistry())

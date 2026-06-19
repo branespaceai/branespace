@@ -40,6 +40,25 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             "ai.branespace.models.openai",
         )
 
+    def test_registration_context_plugin_id_is_immutable(self) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        with self.assertRaises(AttributeError):
+            context.plugin_id = "other.plugin"
+
+        context.provide_capability(
+            provider_id="openai.responses.default",
+            capability_name="model.responses.create",
+            risk_class=RiskClass.MEDIUM,
+        )
+
+        self.assertEqual(
+            context.provider_descriptors[0].provider_plugin_id,
+            "ai.branespace.models.openai",
+        )
+
     def test_runtime_loading_result_defaults_to_empty_registry(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 
