@@ -140,6 +140,39 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
         self.assertIn("risk class does not match activated declaration", result.plugin_results[0].detail)
 
+    def test_runtime_loading_rejects_provider_for_different_plugin_id(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "from branespace.kernel.services.capabilities.registry import (",
+                    "    ActiveCapabilityProviderDescriptor,",
+                    ")",
+                    "",
+                    "def register(context):",
+                    "    context._provider_descriptors.append(",
+                    "        ActiveCapabilityProviderDescriptor(",
+                    "            provider_id='fixture.wrong_plugin.chat',",
+                    "            provider_plugin_id='other.plugin',",
+                    "            capability_name='model.chat.infer',",
+                    "            risk_class='low',",
+                    "        )",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="low",
+        )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
+        self.assertIn(
+            "provider plugin id does not match loaded plugin",
+            result.plugin_results[0].detail,
+        )
+
     def test_runtime_loading_registers_active_caller_requirements_from_activation(self) -> None:
         result = runtime_result_for_single_activated_plugin(
             runtime_source="def register(context):\n    return None\n",
