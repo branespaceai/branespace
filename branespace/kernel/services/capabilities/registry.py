@@ -36,6 +36,10 @@ class ActiveCapabilityProviderDescriptor:
             "provider_plugin_id",
             require_non_empty("provider_plugin_id", self.provider_plugin_id),
         )
+        if self.provider_id == self.provider_plugin_id:
+            raise CapabilityRegistrationError(
+                "provider_id must be distinct from provider_plugin_id."
+            )
         object.__setattr__(
             self,
             "capability_name",
