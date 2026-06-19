@@ -191,6 +191,68 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
         self.assertIs(descriptors[0].risk_class, RiskClass.LOW)
         self.assertIs(descriptors[1].risk_class, RiskClass.MEDIUM)
 
+    def test_descriptors_returns_all_provider_descriptors_sorted_deterministically(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[
+                active_plugin("core.models.openai"),
+                active_plugin("core.embeddings.local"),
+                active_plugin("core.browser"),
+            ],
+            providers=[
+                active_provider(
+                    "openai.chat.strong",
+                    provider_plugin_id="core.models.openai",
+                    capability_name="model.chat.infer",
+                    risk_class=RiskClass.MEDIUM,
+                ),
+                active_provider(
+                    "browser.default",
+                    provider_plugin_id="core.browser",
+                    capability_name="browser.navigate",
+                    risk_class=RiskClass.HIGH,
+                ),
+                active_provider(
+                    "local.embedding",
+                    provider_plugin_id="core.embeddings.local",
+                    capability_name="embedding.create",
+                ),
+            ],
+        )
+
+        descriptors = registry.descriptors()
+
+        self.assertEqual(
+            [
+                (
+                    descriptor.capability_name,
+                    descriptor.provider_id,
+                    descriptor.provider_plugin_id,
+                    descriptor.risk_class.value,
+                )
+                for descriptor in descriptors
+            ],
+            [
+                (
+                    "browser.navigate",
+                    "browser.default",
+                    "core.browser",
+                    "high",
+                ),
+                (
+                    "embedding.create",
+                    "local.embedding",
+                    "core.embeddings.local",
+                    "low",
+                ),
+                (
+                    "model.chat.infer",
+                    "openai.chat.strong",
+                    "core.models.openai",
+                    "medium",
+                ),
+            ],
+        )
+
     def test_register_provider_requires_registered_active_plugin(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=[active_plugin("core.chat")],

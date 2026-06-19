@@ -158,6 +158,22 @@ class ActiveCapabilityRegistry:
             )
         )
 
+    def descriptors(self) -> tuple[ActiveCapabilityProviderDescriptor, ...]:
+        return tuple(
+            sorted(
+                (
+                    descriptor
+                    for descriptors in self._descriptors_by_capability.values()
+                    for descriptor in descriptors
+                ),
+                key=lambda descriptor: (
+                    descriptor.capability_name,
+                    descriptor.provider_id,
+                    descriptor.provider_plugin_id,
+                ),
+            )
+        )
+
     def descriptor_for(self, capability_name: str) -> ActiveCapabilityProviderDescriptor:
         descriptors = self.descriptors_for(capability_name)
         if not descriptors:
