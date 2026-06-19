@@ -275,22 +275,21 @@ def provider_validation_failures_for(
     active_plugin_ids = {
         contribution.active_plugin.plugin_id for contribution in contributions
     }
-    provider_plugins_by_provider_id: dict[str, set[str]] = {}
+    provider_occurrences_by_provider_id: dict[str, list[str]] = {}
     for contribution in contributions:
         for provider in contribution.provider_descriptors:
-            provider_plugins_by_provider_id.setdefault(provider.provider_id, set()).add(
-                contribution.plugin_result.plugin_id
+            provider_occurrences_by_provider_id.setdefault(provider.provider_id, []).append(
+                provider.provider_plugin_id
             )
             if provider.provider_id in active_plugin_ids:
                 detail = f"provider id conflicts with active plugin: {provider.provider_id}."
                 failures.setdefault(provider.provider_plugin_id, detail)
-                failures.setdefault(provider.provider_id, detail)
 
-    for provider_id, plugin_ids in provider_plugins_by_provider_id.items():
+    for provider_id, plugin_ids in provider_occurrences_by_provider_id.items():
         if len(plugin_ids) < 2:
             continue
         detail = f"provider is already registered: {provider_id}."
-        for plugin_id in plugin_ids:
+        for plugin_id in set(plugin_ids):
             failures.setdefault(plugin_id, detail)
 
     return failures

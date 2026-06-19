@@ -657,6 +657,194 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertIn("provider is already registered", plugin_result.detail)
             self.assertIn("fixture.duplicate.chat", plugin_result.detail)
 
+    def test_runtime_loading_same_plugin_duplicate_provider_ids_fail_that_plugin_only(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            valid_dir = plugin_root / "valid"
+            duplicate_dir = plugin_root / "same-duplicate"
+            write_runtime_module(
+                valid_dir,
+                "runtime",
+                "\n".join(
+                    [
+                        "def register(context):",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.valid.chat',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_runtime_module(
+                duplicate_dir,
+                "runtime",
+                "\n".join(
+                    [
+                        "def register(context):",
+                        "    for _ in range(2):",
+                        "        context.provide_capability(",
+                        "            provider_id='fixture.same_duplicate.chat',",
+                        "            capability_name='model.chat.infer',",
+                        "            risk_class='low',",
+                        "        )",
+                        "",
+                    ]
+                ),
+            )
+            manifest_paths = (
+                write_manifest(
+                    valid_dir / "plugin.json",
+                    plugin_id="ai.branespace.fixture.valid",
+                    entrypoint="runtime:register",
+                    provides=("model.chat.infer",),
+                ),
+                write_manifest(
+                    duplicate_dir / "plugin.json",
+                    plugin_id="ai.branespace.fixture.same_duplicate",
+                    entrypoint="runtime:register",
+                    provides=("model.chat.infer",),
+                ),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                for manifest_path in manifest_paths:
+                    install_enabled(lifecycle, manifest_path)
+                    append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertEqual(
+            result.active_capabilities.providers_for("model.chat.infer"),
+            ("fixture.valid.chat",),
+        )
+        results_by_plugin = {item.plugin_id: item for item in result.plugin_results}
+        valid_result = results_by_plugin["ai.branespace.fixture.valid"]
+        self.assertEqual(valid_result.state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(valid_result.provider_ids, ("fixture.valid.chat",))
+
+        duplicate_result = results_by_plugin["ai.branespace.fixture.same_duplicate"]
+        self.assertEqual(
+            duplicate_result.state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertEqual(duplicate_result.provider_ids, ())
+        self.assertIn("provider is already registered", duplicate_result.detail)
+        self.assertIn("fixture.same_duplicate.chat", duplicate_result.detail)
+
+    def test_runtime_loading_provider_id_collision_fails_only_descriptor_owner(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            valid_dir = plugin_root / "valid-collision"
+            bad_dir = plugin_root / "bad-collision"
+            valid_plugin_id = "ai.branespace.fixture.valid_collision"
+            write_runtime_module(
+                valid_dir,
+                "runtime",
+                "\n".join(
+                    [
+                        "def register(context):",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.valid_collision.chat',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_runtime_module(
+                bad_dir,
+                "runtime",
+                "\n".join(
+                    [
+                        "def register(context):",
+                        "    context.provide_capability(",
+                        f"        provider_id='{valid_plugin_id}',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            manifest_paths = (
+                write_manifest(
+                    valid_dir / "plugin.json",
+                    plugin_id=valid_plugin_id,
+                    entrypoint="runtime:register",
+                    provides=("model.chat.infer",),
+                ),
+                write_manifest(
+                    bad_dir / "plugin.json",
+                    plugin_id="ai.branespace.fixture.bad_collision",
+                    entrypoint="runtime:register",
+                    provides=("model.chat.infer",),
+                ),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                for manifest_path in manifest_paths:
+                    install_enabled(lifecycle, manifest_path)
+                    append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertEqual(
+            result.active_capabilities.providers_for("model.chat.infer"),
+            ("fixture.valid_collision.chat",),
+        )
+        active_provider_ids = {
+            descriptor.provider_id
+            for descriptor in result.active_capabilities.descriptors_for(
+                "model.chat.infer"
+            )
+        }
+        self.assertNotIn(valid_plugin_id, active_provider_ids)
+
+        results_by_plugin = {item.plugin_id: item for item in result.plugin_results}
+        valid_result = results_by_plugin[valid_plugin_id]
+        self.assertEqual(valid_result.state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(valid_result.provider_ids, ("fixture.valid_collision.chat",))
+
+        bad_result = results_by_plugin["ai.branespace.fixture.bad_collision"]
+        self.assertEqual(
+            bad_result.state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertEqual(bad_result.provider_ids, ())
+        self.assertIn("provider id conflicts with active plugin", bad_result.detail)
+        self.assertIn(valid_plugin_id, bad_result.detail)
+
     def test_runtime_loading_reports_import_failure_without_active_provider(self) -> None:
         from branespace.app.services.plugin_runtime import (
             PluginRuntimeLoadState,
