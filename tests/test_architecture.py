@@ -228,6 +228,73 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_runtime_loading_imports_are_confined_to_app_plugin_runtime_service(self) -> None:
+        allowed_prefix = ("app", "services", "plugin_runtime")
+        forbidden_symbols = ("importlib.import_module", "__import__", "runpy", "subprocess")
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:3] == allowed_prefix:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{relative_path} references runtime loading symbol {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_kernel_data_and_surfaces_do_not_import_plugin_runtime_loader(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app.services.plugin_runtime",
+        )
+        boundary_roots = (
+            PACKAGE_ROOT / "kernel",
+            PACKAGE_ROOT / "data_layer",
+            PACKAGE_ROOT / "surfaces",
+        )
+        offenders = []
+
+        for root in boundary_roots:
+            for path in root.rglob("*.py"):
+                for imported_name in imported_module_names(path):
+                    if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                        offenders.append(
+                            f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}"
+                        )
+
+        self.assertEqual(offenders, [])
+
+    def test_source_activation_and_activated_contract_paths_do_not_runtime_load(self) -> None:
+        inert_paths = (
+            PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activated_contracts.py",
+            PACKAGE_ROOT / "app" / "services" / "activated_plugin_contracts" / "queries.py",
+        )
+        forbidden_symbols = (
+            "load_plugin_runtime_providers",
+            "RuntimeRegistrationContext",
+            "importlib",
+            "__import__",
+            "runpy",
+            "subprocess",
+        )
+        offenders = []
+
+        for path in inert_paths:
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
     def test_kernel_activation_does_not_import_plugin_migration_sqlite_boundary(self) -> None:
         activation_path = PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py"
         forbidden_symbols = (
