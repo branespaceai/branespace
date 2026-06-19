@@ -93,6 +93,10 @@ class ActiveCapabilityRegistry:
             raise CapabilityRegistrationError(
                 f"plugin is already registered: {descriptor.plugin_id}."
             )
+        if descriptor.plugin_id in self._provider_ids:
+            raise CapabilityRegistrationError(
+                f"plugin id conflicts with registered provider: {descriptor.plugin_id}."
+            )
 
         self._plugin_ids.add(descriptor.plugin_id)
         self._provided_by_plugin[descriptor.plugin_id] = set()
@@ -111,6 +115,10 @@ class ActiveCapabilityRegistry:
         if descriptor.provider_id in self._provider_ids:
             raise CapabilityRegistrationError(
                 f"provider is already registered: {descriptor.provider_id}."
+            )
+        if descriptor.provider_id in self._plugin_ids:
+            raise CapabilityRegistrationError(
+                f"provider id conflicts with active plugin: {descriptor.provider_id}."
             )
 
         self._provider_ids.add(descriptor.provider_id)

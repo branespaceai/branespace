@@ -221,6 +221,39 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                 )
             )
 
+    def test_register_provider_rejects_provider_id_matching_different_active_plugin_id(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[
+                active_plugin("core.models.openai"),
+                active_plugin("core.models.local"),
+            ],
+            providers=[],
+        )
+
+        with self.assertRaises(CapabilityRegistrationError):
+            registry.register_provider(
+                active_provider(
+                    "core.models.local",
+                    provider_plugin_id="core.models.openai",
+                    capability_name="model.infer",
+                )
+            )
+
+    def test_register_active_plugin_rejects_plugin_id_matching_existing_provider_id(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[active_plugin("core.models.openai")],
+            providers=[
+                active_provider(
+                    "model.default",
+                    provider_plugin_id="core.models.openai",
+                    capability_name="model.infer",
+                )
+            ],
+        )
+
+        with self.assertRaises(CapabilityRegistrationError):
+            registry.register_active_plugin(active_plugin("model.default"))
+
     def test_missing_provider_lookup_fails_cleanly(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=[active_plugin("core.chat", requires=("model.infer",))],
