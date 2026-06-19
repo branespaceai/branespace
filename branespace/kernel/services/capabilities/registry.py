@@ -4,7 +4,6 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from branespace.kernel.domain.permissions import RiskClass
-from branespace.kernel.domain.plugins import PluginManifest
 
 
 class ActiveCapabilityRegistryError(ValueError):
@@ -24,62 +23,102 @@ class CapabilityAmbiguityError(ActiveCapabilityRegistryError):
 
 
 @dataclass(frozen=True)
-class CapabilityDescriptor:
-    name: str
+class ActiveCapabilityProviderDescriptor:
+    provider_id: str
     provider_plugin_id: str
+    capability_name: str
     risk_class: RiskClass | str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "name", require_non_empty("name", self.name))
+        object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
         object.__setattr__(
             self,
             "provider_plugin_id",
             require_non_empty("provider_plugin_id", self.provider_plugin_id),
         )
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty("capability_name", self.capability_name),
+        )
         object.__setattr__(self, "risk_class", validate_risk_class(self.risk_class))
+
+
+@dataclass(frozen=True)
+class ActivePluginDescriptor:
+    plugin_id: str
+    required_capabilities: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "plugin_id", require_non_empty("plugin_id", self.plugin_id))
+        requirements = tuple(
+            require_non_empty("required_capability", capability_name)
+            for capability_name in self.required_capabilities
+        )
+        if len(requirements) != len(set(requirements)):
+            raise CapabilityRegistrationError("required capabilities must not contain duplicates.")
+        object.__setattr__(self, "required_capabilities", tuple(sorted(requirements)))
 
 
 class ActiveCapabilityRegistry:
     def __init__(self) -> None:
         self._plugin_ids: set[str] = set()
+        self._provider_ids: set[str] = set()
         self._providers_by_capability: dict[str, set[str]] = {}
-        self._descriptors_by_capability: dict[str, set[CapabilityDescriptor]] = {}
+        self._descriptors_by_capability: dict[str, set[ActiveCapabilityProviderDescriptor]] = {}
         self._requirements_by_capability: dict[str, set[str]] = {}
         self._provided_by_plugin: dict[str, set[str]] = {}
         self._required_by_plugin: dict[str, set[str]] = {}
 
     @classmethod
-    def from_active_manifests(
+    def from_descriptors(
         cls,
-        manifests: Iterable[PluginManifest],
+        *,
+        active_plugins: Iterable[ActivePluginDescriptor],
+        providers: Iterable[ActiveCapabilityProviderDescriptor],
     ) -> ActiveCapabilityRegistry:
         registry = cls()
-        for manifest in manifests:
-            registry.register_active_manifest(manifest)
+        for active_plugin in active_plugins:
+            registry.register_active_plugin(active_plugin)
+        for provider in providers:
+            registry.register_provider(provider)
         return registry
 
-    def register_active_manifest(self, manifest: PluginManifest) -> None:
-        if manifest.id in self._plugin_ids:
-            raise CapabilityRegistrationError(f"plugin is already registered: {manifest.id}.")
-
-        self._plugin_ids.add(manifest.id)
-        self._provided_by_plugin[manifest.id] = {
-            capability.name for capability in manifest.capabilities.provides
-        }
-        self._required_by_plugin[manifest.id] = set(manifest.capabilities.requires)
-
-        for provided_capability in manifest.capabilities.provides:
-            capability_name = provided_capability.name
-            descriptor = CapabilityDescriptor(
-                name=capability_name,
-                provider_plugin_id=manifest.id,
-                risk_class=provided_capability.risk_class,
+    def register_active_plugin(self, descriptor: ActivePluginDescriptor) -> None:
+        if descriptor.plugin_id in self._plugin_ids:
+            raise CapabilityRegistrationError(
+                f"plugin is already registered: {descriptor.plugin_id}."
             )
-            self._providers_by_capability.setdefault(capability_name, set()).add(manifest.id)
-            self._descriptors_by_capability.setdefault(capability_name, set()).add(descriptor)
 
-        for capability_name in manifest.capabilities.requires:
-            self._requirements_by_capability.setdefault(capability_name, set()).add(manifest.id)
+        self._plugin_ids.add(descriptor.plugin_id)
+        self._provided_by_plugin[descriptor.plugin_id] = set()
+        self._required_by_plugin[descriptor.plugin_id] = set(descriptor.required_capabilities)
+
+        for capability_name in descriptor.required_capabilities:
+            self._requirements_by_capability.setdefault(capability_name, set()).add(
+                descriptor.plugin_id
+            )
+
+    def register_provider(self, descriptor: ActiveCapabilityProviderDescriptor) -> None:
+        if descriptor.provider_plugin_id not in self._plugin_ids:
+            raise CapabilityRegistrationError(
+                "provider plugin must be registered before its providers."
+            )
+        if descriptor.provider_id in self._provider_ids:
+            raise CapabilityRegistrationError(
+                f"provider is already registered: {descriptor.provider_id}."
+            )
+
+        self._provider_ids.add(descriptor.provider_id)
+        self._providers_by_capability.setdefault(descriptor.capability_name, set()).add(
+            descriptor.provider_id
+        )
+        self._descriptors_by_capability.setdefault(descriptor.capability_name, set()).add(
+            descriptor
+        )
+        self._provided_by_plugin.setdefault(descriptor.provider_plugin_id, set()).add(
+            descriptor.capability_name
+        )
 
     def providers_for(self, capability_name: str) -> tuple[str, ...]:
         return sorted_tuple(self._providers_by_capability.get(capability_name, ()))
@@ -96,15 +135,18 @@ class ActiveCapabilityRegistry:
             )
         return providers[0]
 
-    def descriptors_for(self, capability_name: str) -> tuple[CapabilityDescriptor, ...]:
+    def descriptors_for(
+        self,
+        capability_name: str,
+    ) -> tuple[ActiveCapabilityProviderDescriptor, ...]:
         return tuple(
             sorted(
                 self._descriptors_by_capability.get(capability_name, ()),
-                key=lambda descriptor: descriptor.provider_plugin_id,
+                key=lambda descriptor: descriptor.provider_id,
             )
         )
 
-    def descriptor_for(self, capability_name: str) -> CapabilityDescriptor:
+    def descriptor_for(self, capability_name: str) -> ActiveCapabilityProviderDescriptor:
         descriptors = self.descriptors_for(capability_name)
         if not descriptors:
             raise CapabilityNotFoundError(
@@ -148,6 +190,8 @@ def validate_risk_class(value: RiskClass | str) -> RiskClass:
     if isinstance(value, RiskClass):
         return value
     if isinstance(value, str):
+        if value != value.strip() or not value:
+            raise CapabilityRegistrationError("risk_class must not be empty or padded.")
         try:
             return RiskClass(value)
         except ValueError as exc:

@@ -3,63 +3,149 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.permissions import RiskClass
-from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
     CapabilityAmbiguityError,
-    CapabilityDescriptor,
     CapabilityNotFoundError,
     CapabilityRegistrationError,
 )
 
 
 class ActiveCapabilityRegistryTests(unittest.TestCase):
-    def test_capability_descriptor_validates_contract_fields(self) -> None:
-        descriptor = CapabilityDescriptor(
-            name="filesystem.read",
+    def test_active_provider_descriptor_validates_contract_fields(self) -> None:
+        descriptor = ActiveCapabilityProviderDescriptor(
+            provider_id="core.filesystem.local",
             provider_plugin_id="core.filesystem",
+            capability_name="filesystem.read",
             risk_class="low",  # type: ignore[arg-type]
         )
 
+        self.assertEqual(descriptor.provider_id, "core.filesystem.local")
+        self.assertEqual(descriptor.provider_plugin_id, "core.filesystem")
+        self.assertEqual(descriptor.capability_name, "filesystem.read")
         self.assertIs(descriptor.risk_class, RiskClass.LOW)
 
         invalid_descriptors = (
             {
-                "name": " filesystem.read ",
+                "provider_id": "",
                 "provider_plugin_id": "core.filesystem",
+                "capability_name": "filesystem.read",
                 "risk_class": RiskClass.LOW,
             },
             {
-                "name": "filesystem.read",
+                "provider_id": " core.filesystem.local ",
+                "provider_plugin_id": "core.filesystem",
+                "capability_name": "filesystem.read",
+                "risk_class": RiskClass.LOW,
+            },
+            {
+                "provider_id": "core.filesystem.local",
                 "provider_plugin_id": "",
+                "capability_name": "filesystem.read",
                 "risk_class": RiskClass.LOW,
             },
             {
-                "name": "filesystem.read",
+                "provider_id": "core.filesystem.local",
+                "provider_plugin_id": " core.filesystem ",
+                "capability_name": "filesystem.read",
+                "risk_class": RiskClass.LOW,
+            },
+            {
+                "provider_id": "core.filesystem.local",
                 "provider_plugin_id": "core.filesystem",
+                "capability_name": "",
+                "risk_class": RiskClass.LOW,
+            },
+            {
+                "provider_id": "core.filesystem.local",
+                "provider_plugin_id": "core.filesystem",
+                "capability_name": " filesystem.read ",
+                "risk_class": RiskClass.LOW,
+            },
+            {
+                "provider_id": "core.filesystem.local",
+                "provider_plugin_id": "core.filesystem",
+                "capability_name": "filesystem.read",
+                "risk_class": "",
+            },
+            {
+                "provider_id": "core.filesystem.local",
+                "provider_plugin_id": "core.filesystem",
+                "capability_name": "filesystem.read",
                 "risk_class": "low ",  # type: ignore[dict-item]
+            },
+            {
+                "provider_id": "core.filesystem.local",
+                "provider_plugin_id": "core.filesystem",
+                "capability_name": "filesystem.read",
+                "risk_class": "unknown",
             },
         )
 
         for kwargs in invalid_descriptors:
             with self.subTest(kwargs=kwargs), self.assertRaises(CapabilityRegistrationError):
-                CapabilityDescriptor(**kwargs)  # type: ignore[arg-type]
+                ActiveCapabilityProviderDescriptor(**kwargs)  # type: ignore[arg-type]
 
-    def test_registers_provided_and_required_capabilities_from_manifest(self) -> None:
-        registry = ActiveCapabilityRegistry.from_active_manifests(
-            [
-                plugin_manifest(
-                    "core.chat",
-                    provides=("conversation.create",),
-                    requires=("model.infer", "memory.retrieve"),
-                )
-            ]
+    def test_active_plugin_descriptor_validates_and_normalizes_requirements(self) -> None:
+        descriptor = ActivePluginDescriptor(
+            plugin_id="core.chat",
+            required_capabilities=("model.infer", "memory.retrieve"),
         )
 
-        self.assertEqual(registry.providers_for("conversation.create"), ("core.chat",))
+        self.assertEqual(descriptor.plugin_id, "core.chat")
+        self.assertEqual(descriptor.required_capabilities, ("memory.retrieve", "model.infer"))
+
+        invalid_descriptors = (
+            {
+                "plugin_id": "",
+                "required_capabilities": (),
+            },
+            {
+                "plugin_id": " core.chat ",
+                "required_capabilities": (),
+            },
+            {
+                "plugin_id": "core.chat",
+                "required_capabilities": ("",),
+            },
+            {
+                "plugin_id": "core.chat",
+                "required_capabilities": (" model.infer ",),
+            },
+            {
+                "plugin_id": "core.chat",
+                "required_capabilities": ("model.infer", "model.infer"),
+            },
+        )
+
+        for kwargs in invalid_descriptors:
+            with self.subTest(kwargs=kwargs), self.assertRaises(CapabilityRegistrationError):
+                ActivePluginDescriptor(**kwargs)
+
+    def test_registers_active_plugins_and_provider_descriptors(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[
+                active_plugin(
+                    "core.chat",
+                    requires=("model.infer", "memory.retrieve"),
+                )
+            ],
+            providers=[
+                active_provider(
+                    "core.chat.default",
+                    provider_plugin_id="core.chat",
+                    capability_name="conversation.create",
+                )
+            ],
+        )
+
+        self.assertEqual(registry.providers_for("conversation.create"), ("core.chat.default",))
         descriptor = registry.descriptor_for("conversation.create")
-        self.assertEqual(descriptor.name, "conversation.create")
+        self.assertEqual(descriptor.provider_id, "core.chat.default")
         self.assertEqual(descriptor.provider_plugin_id, "core.chat")
+        self.assertEqual(descriptor.capability_name, "conversation.create")
         self.assertEqual(descriptor.risk_class, RiskClass.LOW)
         self.assertEqual(registry.providers_for("model.infer"), ())
         self.assertEqual(registry.required_by("model.infer"), ("core.chat",))
@@ -75,31 +161,89 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
         self.assertFalse(registry.plugin_requires("core.chat", "filesystem.read"))
         self.assertFalse(registry.plugin_requires("missing.plugin", "model.infer"))
 
-    def test_missing_provider_lookup_fails_cleanly(self) -> None:
-        registry = ActiveCapabilityRegistry.from_active_manifests(
-            [
-                plugin_manifest(
-                    "core.chat",
-                    provides=("conversation.create",),
-                    requires=("model.infer",),
+    def test_descriptors_for_returns_provider_descriptors_sorted_by_provider_id(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[
+                active_plugin("core.models.openai"),
+                active_plugin("core.models.local"),
+            ],
+            providers=[
+                active_provider(
+                    "provider.z",
+                    provider_plugin_id="core.models.openai",
+                    capability_name="model.infer",
+                    risk_class=RiskClass.MEDIUM,
+                ),
+                active_provider(
+                    "provider.a",
+                    provider_plugin_id="core.models.local",
+                    capability_name="model.infer",
+                ),
+            ],
+        )
+
+        descriptors = registry.descriptors_for("model.infer")
+
+        self.assertEqual(
+            tuple(descriptor.provider_id for descriptor in descriptors),
+            ("provider.a", "provider.z"),
+        )
+        self.assertIs(descriptors[0].risk_class, RiskClass.LOW)
+        self.assertIs(descriptors[1].risk_class, RiskClass.MEDIUM)
+
+    def test_register_provider_requires_registered_active_plugin(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[active_plugin("core.chat")],
+            providers=[],
+        )
+
+        with self.assertRaises(CapabilityRegistrationError):
+            registry.register_provider(
+                active_provider(
+                    "core.models.default",
+                    provider_plugin_id="core.models",
+                    capability_name="model.infer",
                 )
-            ]
+            )
+
+    def test_missing_provider_lookup_fails_cleanly(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[active_plugin("core.chat", requires=("model.infer",))],
+            providers=[
+                active_provider(
+                    "core.chat.default",
+                    provider_plugin_id="core.chat",
+                    capability_name="conversation.create",
+                )
+            ],
         )
 
         with self.assertRaises(CapabilityNotFoundError):
             registry.provider_for("model.infer")
 
     def test_multiple_providers_are_explicitly_represented_not_chosen_accidentally(self) -> None:
-        registry = ActiveCapabilityRegistry.from_active_manifests(
-            [
-                plugin_manifest("core.models.openai", provides=("model.infer",)),
-                plugin_manifest("core.models.ollama", provides=("model.infer",)),
-            ]
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[
+                active_plugin("core.models.openai"),
+                active_plugin("core.models.ollama"),
+            ],
+            providers=[
+                active_provider(
+                    "openai.default",
+                    provider_plugin_id="core.models.openai",
+                    capability_name="model.infer",
+                ),
+                active_provider(
+                    "ollama.local",
+                    provider_plugin_id="core.models.ollama",
+                    capability_name="model.infer",
+                ),
+            ],
         )
 
         self.assertEqual(
             registry.providers_for("model.infer"),
-            ("core.models.ollama", "core.models.openai"),
+            ("ollama.local", "openai.default"),
         )
         with self.assertRaises(CapabilityAmbiguityError):
             registry.provider_for("model.infer")
@@ -107,65 +251,89 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
             registry.descriptor_for("model.infer")
 
     def test_single_provider_lookup_returns_the_only_provider(self) -> None:
-        registry = ActiveCapabilityRegistry.from_active_manifests(
-            [plugin_manifest("core.models.openai", provides=("model.infer",))]
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[active_plugin("core.models.openai")],
+            providers=[
+                active_provider(
+                    "openai.default",
+                    provider_plugin_id="core.models.openai",
+                    capability_name="model.infer",
+                )
+            ],
         )
 
-        self.assertEqual(registry.provider_for("model.infer"), "core.models.openai")
+        self.assertEqual(registry.provider_for("model.infer"), "openai.default")
+        self.assertEqual(registry.descriptor_for("model.infer").provider_id, "openai.default")
 
     def test_duplicate_plugin_ids_are_rejected(self) -> None:
         with self.assertRaises(CapabilityRegistrationError):
-            ActiveCapabilityRegistry.from_active_manifests(
-                [
-                    plugin_manifest("core.chat", provides=("conversation.create",)),
-                    plugin_manifest("core.chat", requires=("model.infer",)),
-                ]
+            ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=[
+                    active_plugin("core.chat"),
+                    active_plugin("core.chat", requires=("model.infer",)),
+                ],
+                providers=[],
             )
 
-    def test_registry_does_not_import_or_execute_manifest_entrypoints(self) -> None:
-        registry = ActiveCapabilityRegistry.from_active_manifests(
-            [
-                plugin_manifest(
-                    "core.uninstalled",
-                    provides=("uninstalled.run",),
-                    entrypoint="missing_runtime.module:Plugin",
-                )
-            ]
+    def test_duplicate_provider_ids_are_rejected(self) -> None:
+        with self.assertRaises(CapabilityRegistrationError):
+            ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=[
+                    active_plugin("core.models.openai"),
+                    active_plugin("core.models.local"),
+                ],
+                providers=[
+                    active_provider(
+                        "model.default",
+                        provider_plugin_id="core.models.openai",
+                        capability_name="model.infer",
+                    ),
+                    active_provider(
+                        "model.default",
+                        provider_plugin_id="core.models.local",
+                        capability_name="model.infer",
+                    ),
+                ],
+            )
+
+    def test_active_plugin_can_be_registered_before_its_provider(self) -> None:
+        registry = ActiveCapabilityRegistry()
+
+        registry.register_active_plugin(active_plugin("core.uninstalled"))
+        registry.register_provider(
+            active_provider(
+                "core.uninstalled.default",
+                provider_plugin_id="core.uninstalled",
+                capability_name="uninstalled.run",
+            )
         )
 
-        self.assertEqual(registry.provider_for("uninstalled.run"), "core.uninstalled")
+        self.assertEqual(registry.provider_for("uninstalled.run"), "core.uninstalled.default")
 
 
-def plugin_manifest(
+def active_plugin(
     plugin_id: str,
     *,
-    provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
-    risk_class: RiskClass = RiskClass.LOW,
-    entrypoint: str = "missing.module:Plugin",
-) -> PluginManifest:
-    return PluginManifest.from_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {"python": entrypoint},
-            "capabilities": {
-                "provides": [
-                    {"name": capability_name, "risk_class": risk_class.value}
-                    for capability_name in provides
-                ],
-                "requires": list(requires),
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {},
-        }
+) -> ActivePluginDescriptor:
+    return ActivePluginDescriptor(
+        plugin_id=plugin_id,
+        required_capabilities=requires,
+    )
+
+
+def active_provider(
+    provider_id: str,
+    *,
+    provider_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass | str = RiskClass.LOW,
+) -> ActiveCapabilityProviderDescriptor:
+    return ActiveCapabilityProviderDescriptor(
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        capability_name=capability_name,
+        risk_class=risk_class,
     )
 
 
