@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,7 +61,15 @@ class RuntimeRegistrationContext:
         )
 
 
-RuntimeEntrypoint = Callable[[RuntimeRegistrationContext], object]
+class RuntimeEntrypointImportError(RuntimeError):
+    """Raised when a plugin runtime entrypoint cannot be resolved."""
+
+
+@dataclass(frozen=True)
+class RuntimeContribution:
+    plugin_result: PluginRuntimeLoadResult
+    active_plugin: ActivePluginDescriptor
+    provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
 
 
 @dataclass(frozen=True)
@@ -101,8 +109,7 @@ def load_plugin_runtime_providers(
 
     activated_by_plugin_id = {record.plugin_id: record for record in activated_plugins}
     plugin_results: list[PluginRuntimeLoadResult] = []
-    active_plugins: list[ActivePluginDescriptor] = []
-    providers: list[ActiveCapabilityProviderDescriptor] = []
+    contributions: list[RuntimeContribution] = []
 
     for source_record in discovery.records:
         activated = activated_by_plugin_id.get(source_record.manifest.id)
@@ -119,27 +126,18 @@ def load_plugin_runtime_providers(
         plugin_result, active_plugin, provider_descriptors = load_runtime_contribution(activated)
         plugin_results.append(plugin_result)
         if active_plugin is not None:
-            active_plugins.append(active_plugin)
-            providers.extend(provider_descriptors)
-
-    try:
-        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=active_plugins,
-            providers=providers,
-        )
-    except CapabilityRegistrationError as exc:
-        active_capabilities = ActiveCapabilityRegistry()
-        plugin_results = [
-            PluginRuntimeLoadResult(
-                plugin_id=result.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
-                if result.state is PluginRuntimeLoadState.LOADED
-                else result.state,
-                detail=str(exc) if result.state is PluginRuntimeLoadState.LOADED else result.detail,
-                provider_ids=(),
+            contributions.append(
+                RuntimeContribution(
+                    plugin_result=plugin_result,
+                    active_plugin=active_plugin,
+                    provider_descriptors=provider_descriptors,
+                )
             )
-            for result in plugin_results
-        ]
+
+    plugin_results, active_capabilities = publish_runtime_contributions(
+        plugin_results=plugin_results,
+        contributions=contributions,
+    )
 
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
@@ -163,7 +161,8 @@ def plugin_import_path(manifest_path: str):
 
 
 @contextmanager
-def isolated_entrypoint_modules(module_name: str):
+def isolated_runtime_modules(module_name: str, *, manifest_path: str):
+    plugin_dir = Path(manifest_path).parent.resolve()
     module_parts = module_name.split(".")
     module_prefixes = {
         ".".join(module_parts[:index])
@@ -181,24 +180,133 @@ def isolated_entrypoint_modules(module_name: str):
         yield
     finally:
         for name in tuple(sys.modules):
-            if name in module_prefixes or name.startswith(module_prefix_dots):
+            module = sys.modules[name]
+            if (
+                name in module_prefixes
+                or name.startswith(module_prefix_dots)
+                or module_originates_from(module, plugin_dir)
+            ):
                 sys.modules.pop(name, None)
         sys.modules.update(previous_modules)
 
 
-def load_entrypoint(entrypoint: str, *, manifest_path: str) -> RuntimeEntrypoint:
+def module_originates_from(module: ModuleType, plugin_dir: Path) -> bool:
+    module_file = getattr(module, "__file__", None)
+    if module_file is None:
+        return False
+    try:
+        Path(module_file).resolve().relative_to(plugin_dir)
+    except ValueError:
+        return False
+    return True
+
+
+def run_runtime_entrypoint(
+    entrypoint: str,
+    *,
+    manifest_path: str,
+    context: RuntimeRegistrationContext,
+) -> None:
     module_name, separator, attribute_name = entrypoint.partition(":")
     if separator != ":" or not module_name or not attribute_name:
-        raise RuntimeError("python entrypoint must use module:attribute format")
-    with isolated_entrypoint_modules(module_name):
-        with plugin_import_path(manifest_path):
+        raise RuntimeEntrypointImportError("python entrypoint must use module:attribute format")
+    with (
+        isolated_runtime_modules(module_name, manifest_path=manifest_path),
+        plugin_import_path(manifest_path),
+    ):
+        try:
             module: ModuleType = importlib.import_module(module_name)
-        target = module
-        for part in attribute_name.split("."):
-            target = getattr(target, part)
-        if not callable(target):
-            raise RuntimeError("python runtime entrypoint is not callable")
-        return target
+            target = module
+            for part in attribute_name.split("."):
+                target = getattr(target, part)
+            if not callable(target):
+                raise RuntimeError("python runtime entrypoint is not callable")
+        except Exception as exc:
+            raise RuntimeEntrypointImportError(str(exc)) from exc
+        target(context)
+
+
+def publish_runtime_contributions(
+    *,
+    plugin_results: list[PluginRuntimeLoadResult],
+    contributions: list[RuntimeContribution],
+) -> tuple[list[PluginRuntimeLoadResult], ActiveCapabilityRegistry]:
+    provider_validation_failures = provider_validation_failures_for(contributions)
+    eligible_contributions = [
+        contribution
+        for contribution in contributions
+        if contribution.plugin_result.plugin_id not in provider_validation_failures
+    ]
+    try:
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=[
+                contribution.active_plugin for contribution in eligible_contributions
+            ],
+            providers=[
+                provider
+                for contribution in eligible_contributions
+                for provider in contribution.provider_descriptors
+            ],
+        )
+    except CapabilityRegistrationError as exc:
+        active_capabilities = ActiveCapabilityRegistry()
+        for contribution in eligible_contributions:
+            provider_validation_failures.setdefault(
+                contribution.plugin_result.plugin_id,
+                str(exc),
+            )
+
+    if not provider_validation_failures:
+        return plugin_results, active_capabilities
+
+    return [
+        fail_provider_validation(result, detail=provider_validation_failures[result.plugin_id])
+        if result.plugin_id in provider_validation_failures
+        else result
+        for result in plugin_results
+    ], active_capabilities
+
+
+def provider_validation_failures_for(
+    contributions: Iterable[RuntimeContribution],
+) -> dict[str, str]:
+    contributions = tuple(contributions)
+    failures: dict[str, str] = {}
+    active_plugin_ids = {
+        contribution.active_plugin.plugin_id for contribution in contributions
+    }
+    provider_plugins_by_provider_id: dict[str, set[str]] = {}
+    for contribution in contributions:
+        for provider in contribution.provider_descriptors:
+            provider_plugins_by_provider_id.setdefault(provider.provider_id, set()).add(
+                contribution.plugin_result.plugin_id
+            )
+            if provider.provider_id in active_plugin_ids:
+                detail = f"provider id conflicts with active plugin: {provider.provider_id}."
+                failures.setdefault(provider.provider_plugin_id, detail)
+                failures.setdefault(provider.provider_id, detail)
+
+    for provider_id, plugin_ids in provider_plugins_by_provider_id.items():
+        if len(plugin_ids) < 2:
+            continue
+        detail = f"provider is already registered: {provider_id}."
+        for plugin_id in plugin_ids:
+            failures.setdefault(plugin_id, detail)
+
+    return failures
+
+
+def fail_provider_validation(
+    result: PluginRuntimeLoadResult,
+    *,
+    detail: str,
+) -> PluginRuntimeLoadResult:
+    return PluginRuntimeLoadResult(
+        plugin_id=result.plugin_id,
+        state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        detail=detail,
+        provider_ids=(),
+    )
 
 
 def load_runtime_contribution(
@@ -220,9 +328,14 @@ def load_runtime_contribution(
             (),
         )
 
+    context = RuntimeRegistrationContext(plugin_id=activated.plugin_id)
     try:
-        runtime_entrypoint = load_entrypoint(entrypoint, manifest_path=activated.manifest_path)
-    except Exception as exc:
+        run_runtime_entrypoint(
+            entrypoint,
+            manifest_path=activated.manifest_path,
+            context=context,
+        )
+    except RuntimeEntrypointImportError as exc:
         return (
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
@@ -232,10 +345,6 @@ def load_runtime_contribution(
             None,
             (),
         )
-
-    context = RuntimeRegistrationContext(plugin_id=activated.plugin_id)
-    try:
-        runtime_entrypoint(context)
     except CapabilityRegistrationError as exc:
         return (
             PluginRuntimeLoadResult(

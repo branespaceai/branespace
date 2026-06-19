@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -395,6 +396,267 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             },
         )
 
+    def test_package_runtime_entrypoint_supports_plugin_local_lazy_import(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            plugin_dir = plugin_root / "lazy"
+            write_runtime_package(
+                plugin_dir,
+                "runtime_pkg",
+                "entry",
+                "\n".join(
+                    [
+                        "def register(context):",
+                        "    from .helper import provider_id",
+                        "    context.provide_capability(",
+                        "        provider_id=provider_id,",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            (plugin_dir / "runtime_pkg" / "helper.py").write_text(
+                "provider_id = 'fixture.lazy.chat'\n",
+                encoding="utf-8",
+            )
+            manifest_path = write_manifest(
+                plugin_dir / "plugin.json",
+                plugin_id="ai.branespace.fixture.lazy",
+                entrypoint="runtime_pkg.entry:register",
+                provides=("model.chat.infer",),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                install_enabled(lifecycle, manifest_path)
+                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+            self.assertNotIn(str(plugin_dir), sys.path)
+            assert_no_plugin_origin_modules(
+                ("runtime_pkg", "runtime_pkg.entry", "runtime_pkg.helper"),
+                (plugin_dir,),
+            )
+
+        self.assertEqual(
+            result.active_capabilities.providers_for("model.chat.infer"),
+            ("fixture.lazy.chat",),
+        )
+        self.assertEqual(len(result.plugin_results), 1)
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(result.plugin_results[0].provider_ids, ("fixture.lazy.chat",))
+
+    def test_runtime_loading_isolates_lazy_helper_imports_per_plugin_directory(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            one_dir = plugin_root / "one"
+            two_dir = plugin_root / "two"
+            for plugin_dir, provider_id in (
+                (one_dir, "fixture.lazy_one.chat"),
+                (two_dir, "fixture.lazy_two.chat"),
+            ):
+                write_runtime_package(
+                    plugin_dir,
+                    "runtime_pkg",
+                    "entry",
+                    "\n".join(
+                        [
+                            "def register(context):",
+                            "    from .helper import provider_id",
+                            "    context.provide_capability(",
+                            "        provider_id=provider_id,",
+                            "        capability_name='model.chat.infer',",
+                            "        risk_class='low',",
+                            "    )",
+                            "",
+                        ]
+                    ),
+                )
+                (plugin_dir / "runtime_pkg" / "helper.py").write_text(
+                    f"provider_id = '{provider_id}'\n",
+                    encoding="utf-8",
+                )
+            one_path = write_manifest(
+                one_dir / "plugin.json",
+                plugin_id="ai.branespace.fixture.lazy_one",
+                entrypoint="runtime_pkg.entry:register",
+                provides=("model.chat.infer",),
+            )
+            two_path = write_manifest(
+                two_dir / "plugin.json",
+                plugin_id="ai.branespace.fixture.lazy_two",
+                entrypoint="runtime_pkg.entry:register",
+                provides=("model.chat.infer",),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                for manifest_path in (one_path, two_path):
+                    install_enabled(lifecycle, manifest_path)
+                    append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+            self.assertNotIn(str(one_dir), sys.path)
+            self.assertNotIn(str(two_dir), sys.path)
+            assert_no_plugin_origin_modules(
+                ("runtime_pkg", "runtime_pkg.entry", "runtime_pkg.helper"),
+                (one_dir, two_dir),
+            )
+
+        self.assertEqual(
+            result.active_capabilities.providers_for("model.chat.infer"),
+            ("fixture.lazy_one.chat", "fixture.lazy_two.chat"),
+        )
+        self.assertEqual(
+            {
+                descriptor.provider_id: descriptor.provider_plugin_id
+                for descriptor in result.active_capabilities.descriptors_for(
+                    "model.chat.infer"
+                )
+            },
+            {
+                "fixture.lazy_one.chat": "ai.branespace.fixture.lazy_one",
+                "fixture.lazy_two.chat": "ai.branespace.fixture.lazy_two",
+            },
+        )
+        self.assertEqual(
+            {
+                item.plugin_id: (item.state, item.provider_ids)
+                for item in result.plugin_results
+            },
+            {
+                "ai.branespace.fixture.lazy_one": (
+                    PluginRuntimeLoadState.LOADED,
+                    ("fixture.lazy_one.chat",),
+                ),
+                "ai.branespace.fixture.lazy_two": (
+                    PluginRuntimeLoadState.LOADED,
+                    ("fixture.lazy_two.chat",),
+                ),
+            },
+        )
+
+    def test_runtime_loading_duplicate_provider_ids_fail_only_involved_plugins(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            plugin_specs = (
+                ("valid", "ai.branespace.fixture.valid", "fixture.valid.chat"),
+                ("duplicate-a", "ai.branespace.fixture.duplicate_a", "fixture.duplicate.chat"),
+                ("duplicate-b", "ai.branespace.fixture.duplicate_b", "fixture.duplicate.chat"),
+            )
+            manifest_paths = []
+            for dir_name, plugin_id, provider_id in plugin_specs:
+                plugin_dir = plugin_root / dir_name
+                write_runtime_module(
+                    plugin_dir,
+                    "runtime",
+                    "\n".join(
+                        [
+                            "def register(context):",
+                            "    context.provide_capability(",
+                            f"        provider_id='{provider_id}',",
+                            "        capability_name='model.chat.infer',",
+                            "        risk_class='low',",
+                            "    )",
+                            "",
+                        ]
+                    ),
+                )
+                manifest_paths.append(
+                    write_manifest(
+                        plugin_dir / "plugin.json",
+                        plugin_id=plugin_id,
+                        entrypoint="runtime:register",
+                        provides=("model.chat.infer",),
+                    )
+                )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                for manifest_path in manifest_paths:
+                    install_enabled(lifecycle, manifest_path)
+                    append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertEqual(
+            result.active_capabilities.providers_for("model.chat.infer"),
+            ("fixture.valid.chat",),
+        )
+        self.assertEqual(
+            {
+                descriptor.provider_id: descriptor.provider_plugin_id
+                for descriptor in result.active_capabilities.descriptors_for(
+                    "model.chat.infer"
+                )
+            },
+            {"fixture.valid.chat": "ai.branespace.fixture.valid"},
+        )
+        results_by_plugin = {item.plugin_id: item for item in result.plugin_results}
+        self.assertEqual(
+            results_by_plugin["ai.branespace.fixture.valid"].state,
+            PluginRuntimeLoadState.LOADED,
+        )
+        self.assertEqual(
+            results_by_plugin["ai.branespace.fixture.valid"].provider_ids,
+            ("fixture.valid.chat",),
+        )
+        for plugin_id in (
+            "ai.branespace.fixture.duplicate_a",
+            "ai.branespace.fixture.duplicate_b",
+        ):
+            plugin_result = results_by_plugin[plugin_id]
+            self.assertEqual(
+                plugin_result.state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertEqual(plugin_result.provider_ids, ())
+            self.assertIn("provider is already registered", plugin_result.detail)
+            self.assertIn("fixture.duplicate.chat", plugin_result.detail)
+
     def test_runtime_loading_reports_import_failure_without_active_provider(self) -> None:
         from branespace.app.services.plugin_runtime import (
             PluginRuntimeLoadState,
@@ -634,6 +896,27 @@ def write_manifest(
 
 def load_manifest(path: Path) -> PluginManifest:
     return PluginManifest.from_mapping(loads(path.read_text(encoding="utf-8")))
+
+
+def assert_no_plugin_origin_modules(
+    module_names: tuple[str, ...],
+    plugin_dirs: tuple[Path, ...],
+) -> None:
+    plugin_roots = tuple(path.resolve() for path in plugin_dirs)
+    for module_name in module_names:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        module_file = getattr(module, "__file__", None)
+        if module_file is None:
+            continue
+        module_path = Path(module_file).resolve()
+        for plugin_root in plugin_roots:
+            try:
+                module_path.relative_to(plugin_root)
+            except ValueError:
+                continue
+            raise AssertionError(f"{module_name} remains loaded from {plugin_root}")
 
 
 def install_enabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
