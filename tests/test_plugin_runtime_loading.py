@@ -99,8 +99,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.services.plugin_runtime import (
-            PluginRuntimeLoadResult,
             PluginRuntimeLoadingResult,
+            PluginRuntimeLoadResult,
             PluginRuntimeLoadState,
             runtime_inspection_from_loading_result,
         )
