@@ -220,17 +220,35 @@ def run_runtime_entrypoint(
             f"{module_name!r} is not under activated plugin directory "
             f"{Path(manifest_path).parent}"
         )
+    plugin_dir = Path(manifest_path).parent
+    parent_package_error = plugin_local_parent_package_error(
+        module_name,
+        expected_path=plugin_module_path,
+        plugin_dir=plugin_dir,
+    )
+    if parent_package_error is not None:
+        raise RuntimeEntrypointImportError(parent_package_error)
     with (
         isolated_runtime_modules(module_name, manifest_path=manifest_path),
         plugin_import_path(manifest_path),
     ):
         try:
             module: ModuleType = importlib.import_module(module_name)
+            origin_error = imported_module_origin_error(
+                module_name,
+                module,
+                expected_path=plugin_module_path,
+                plugin_dir=plugin_dir,
+            )
+            if origin_error is not None:
+                raise RuntimeEntrypointImportError(origin_error)
             target = module
             for part in attribute_name.split("."):
                 target = getattr(target, part)
             if not callable(target):
                 raise RuntimeError("python runtime entrypoint is not callable")
+        except RuntimeEntrypointImportError:
+            raise
         except Exception as exc:
             raise RuntimeEntrypointImportError(str(exc)) from exc
         target(context)
@@ -255,6 +273,62 @@ def resolve_plugin_local_module_path(module_name: str, *, plugin_dir: Path) -> P
             continue
         return resolved
     return None
+
+
+def plugin_local_parent_package_error(
+    module_name: str,
+    *,
+    expected_path: Path,
+    plugin_dir: Path,
+) -> str | None:
+    module_parts = module_name.split(".")
+    current_path = plugin_dir.resolve()
+    for package_part in module_parts[:-1]:
+        current_path = current_path / package_part
+        package_init = current_path / "__init__.py"
+        if not package_init.is_file():
+            return (
+                "runtime entrypoint module "
+                f"{module_name!r} expected plugin-local file {expected_path} under "
+                f"activated plugin directory {plugin_dir}, but parent package "
+                f"{current_path} is not a plugin-local package"
+            )
+    return None
+
+
+def module_file_matches(module: ModuleType, expected_path: Path) -> bool:
+    module_file = getattr(module, "__file__", None)
+    if module_file is None:
+        return False
+    try:
+        return Path(module_file).resolve(strict=True) == expected_path.resolve(strict=True)
+    except FileNotFoundError:
+        return False
+
+
+def imported_module_origin_error(
+    module_name: str,
+    module: ModuleType,
+    *,
+    expected_path: Path,
+    plugin_dir: Path,
+) -> str | None:
+    if module_file_matches(module, expected_path):
+        return None
+
+    module_file = getattr(module, "__file__", None)
+    if module_file is None:
+        origin = "no module __file__"
+    else:
+        try:
+            origin = str(Path(module_file).resolve(strict=True))
+        except FileNotFoundError:
+            origin = str(module_file)
+    return (
+        "runtime entrypoint module "
+        f"{module_name!r} imported from {origin}, expected plugin-local file "
+        f"{expected_path.resolve()} under activated plugin directory {plugin_dir}"
+    )
 
 
 def publish_runtime_contributions(
