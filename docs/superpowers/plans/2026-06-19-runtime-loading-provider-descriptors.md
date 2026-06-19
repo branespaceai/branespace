@@ -105,6 +105,14 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
 
+        with self.assertRaises(TypeError):
+            context.provide_capability(
+                provider_id="openai.embeddings.default",
+                provider_plugin_id="other.plugin",
+                capability_name="embedding.create",
+                risk_class=RiskClass.LOW,
+            )
+
         context.provide_capability(
             provider_id="openai.embeddings.default",
             capability_name="embedding.create",
