@@ -462,6 +462,74 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(result.plugin_results[0].provider_ids, ("fixture.lazy.chat",))
 
+    def test_runtime_loading_restores_sys_path_after_runtime_mutation(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            plugin_dir = plugin_root / "path-mutating"
+            (plugin_dir / "helpers").mkdir(parents=True, exist_ok=True)
+            write_runtime_module(
+                plugin_dir,
+                "path_mutating_runtime",
+                "\n".join(
+                    [
+                        "import sys",
+                        "from pathlib import Path",
+                        "",
+                        "def register(context):",
+                        "    plugin_dir = Path(__file__).parent",
+                        "    sys.path.insert(0, str(plugin_dir))",
+                        "    sys.path.insert(0, str(plugin_dir / 'helpers'))",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.path_mutating.chat',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            manifest_path = write_manifest(
+                plugin_dir / "plugin.json",
+                plugin_id="ai.branespace.fixture.path_mutating",
+                entrypoint="path_mutating_runtime:register",
+                provides=("model.chat.infer",),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                install_enabled(lifecycle, manifest_path)
+                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            original_sys_path = tuple(sys.path)
+            try:
+                result = load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_root,),
+                )
+
+                self.assertEqual(tuple(sys.path), original_sys_path)
+            finally:
+                sys.path[:] = original_sys_path
+
+        self.assertEqual(
+            result.active_capabilities.providers_for("model.chat.infer"),
+            ("fixture.path_mutating.chat",),
+        )
+        self.assertEqual(len(result.plugin_results), 1)
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(
+            result.plugin_results[0].provider_ids,
+            ("fixture.path_mutating.chat",),
+        )
+
     def test_runtime_loading_isolates_lazy_helper_imports_per_plugin_directory(
         self,
     ) -> None:

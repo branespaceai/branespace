@@ -3,7 +3,7 @@ from __future__ import annotations
 import importlib
 import sys
 from collections.abc import Iterable
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -151,13 +151,15 @@ def load_plugin_runtime_providers(
 
 @contextmanager
 def plugin_import_path(manifest_path: str):
+    original_sys_path = tuple(sys.path)
     plugin_dir = str(Path(manifest_path).parent)
     sys.path.insert(0, plugin_dir)
+    importlib.invalidate_caches()
     try:
         yield
     finally:
-        with suppress(ValueError):
-            sys.path.remove(plugin_dir)
+        sys.path[:] = original_sys_path
+        importlib.invalidate_caches()
 
 
 @contextmanager
