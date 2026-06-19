@@ -155,6 +155,21 @@ def active_provider_inspection_result(
     )
 
 
+def inspect_plugin_runtime_loading(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+) -> PluginRuntimeInspectionResult:
+    source_roots = tuple(plugin_source_roots)
+    return runtime_inspection_from_loading_result(
+        load_plugin_runtime_providers(
+            home=home,
+            plugin_source_roots=source_roots,
+        ),
+        source_roots=source_roots,
+    )
+
+
 def load_plugin_runtime_providers(
     *,
     home: Path | None,
