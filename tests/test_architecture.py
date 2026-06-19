@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -14,9 +15,11 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
         source = "\n".join(
             (
                 "import importlib as module_loader",
+                "import importlib.util",
                 "from importlib import import_module as load_module",
                 "",
                 "module_loader.import_module('example_plugin')",
+                "importlib.import_module('example_plugin')",
                 "load_module('example_plugin')",
             )
         )
@@ -25,12 +28,17 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
 
         self.assertIn(
             "architecture_helper_fixture.py calls importlib.import_module "
-            "via module_loader.import_module on line 4",
+            "via module_loader.import_module on line 5",
             offenders,
         )
         self.assertIn(
             "architecture_helper_fixture.py calls importlib.import_module "
-            "via load_module on line 5",
+            "via importlib.import_module on line 6",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py calls importlib.import_module "
+            "via load_module on line 7",
             offenders,
         )
 
@@ -72,6 +80,62 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
         self.assertIn(
             "architecture_helper_fixture.py references subprocess via process_runner on line 7",
             offenders,
+        )
+
+
+class ImportReferenceTests(unittest.TestCase):
+    def test_import_references_include_import_from_member_names_and_lines(self) -> None:
+        source = "\n".join(
+            (
+                "from branespace.app.services import plugin_runtime",
+                "from branespace.app.services import *",
+                "from branespace.app.services.plugin_runtime import commands",
+            )
+        )
+
+        references = import_references(write_temporary_source(source))
+
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services",
+                lineno=1,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services.plugin_runtime",
+                lineno=1,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services",
+                lineno=2,
+            ),
+            references,
+        )
+        self.assertNotIn(
+            ImportReference(
+                module_name="branespace.app.services.*",
+                lineno=2,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services.plugin_runtime",
+                lineno=3,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services.plugin_runtime.commands",
+                lineno=3,
+            ),
+            references,
         )
 
 
@@ -310,10 +374,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for root in boundary_roots:
             for path in root.rglob("*.py"):
-                for imported_name in imported_module_names(path):
-                    if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                for reference in import_references(path):
+                    if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
                         offenders.append(
-                            f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}"
+                            f"{path.relative_to(PACKAGE_ROOT)} imports "
+                            f"{reference.module_name} on line {reference.lineno}"
                         )
 
         self.assertEqual(offenders, [])
@@ -754,6 +819,12 @@ def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
 
 
+@dataclass(frozen=True)
+class ImportReference:
+    module_name: str
+    lineno: int
+
+
 def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     importlib_module_aliases: set[str] = set()
@@ -779,7 +850,7 @@ def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
             for alias in node.names:
                 imported_root = alias.name.partition(".")[0]
                 local_name = alias.asname or imported_root
-                if alias.name == "importlib":
+                if imported_root == "importlib":
                     importlib_module_aliases.add(local_name)
                 if imported_root in {"runpy", "subprocess"}:
                     runtime_process_aliases[local_name] = imported_root
@@ -884,6 +955,29 @@ def imported_module_names(path: Path) -> tuple[str, ...]:
         if isinstance(node, ast.ImportFrom) and node.module is not None:
             names.append(node.module)
     return tuple(names)
+
+
+def import_references(path: Path) -> tuple[ImportReference, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    references = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            references.extend(
+                ImportReference(module_name=alias.name, lineno=node.lineno)
+                for alias in node.names
+            )
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            references.append(ImportReference(module_name=node.module, lineno=node.lineno))
+            references.extend(
+                ImportReference(
+                    module_name=f"{node.module}.{alias.name}",
+                    lineno=node.lineno,
+                )
+                for alias in node.names
+                if alias.name != "*"
+            )
+    return tuple(references)
 
 
 def imported_symbol_names(path: Path) -> tuple[str, ...]:
