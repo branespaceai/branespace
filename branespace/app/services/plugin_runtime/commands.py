@@ -1,8 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+import importlib
+import sys
+from collections.abc import Callable, Iterable
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
 
 from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
@@ -17,6 +21,8 @@ from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
+    CapabilityRegistrationError,
 )
 from branespace.kernel.services.plugins.activated_contracts import (
     ActivatedPluginManifest,
@@ -53,6 +59,9 @@ class RuntimeRegistrationContext:
                 risk_class=risk_class,
             )
         )
+
+
+RuntimeEntrypoint = Callable[[RuntimeRegistrationContext], object]
 
 
 @dataclass(frozen=True)
@@ -92,6 +101,8 @@ def load_plugin_runtime_providers(
 
     activated_by_plugin_id = {record.plugin_id: record for record in activated_plugins}
     plugin_results: list[PluginRuntimeLoadResult] = []
+    active_plugins: list[ActivePluginDescriptor] = []
+    providers: list[ActiveCapabilityProviderDescriptor] = []
 
     for source_record in discovery.records:
         activated = activated_by_plugin_id.get(source_record.manifest.id)
@@ -105,11 +116,34 @@ def load_plugin_runtime_providers(
             )
             continue
 
-        plugin_results.append(runtime_result_for_activated_without_import(activated))
+        plugin_result, active_plugin, provider_descriptors = load_runtime_contribution(activated)
+        plugin_results.append(plugin_result)
+        if active_plugin is not None:
+            active_plugins.append(active_plugin)
+            providers.extend(provider_descriptors)
+
+    try:
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=active_plugins,
+            providers=providers,
+        )
+    except CapabilityRegistrationError as exc:
+        active_capabilities = ActiveCapabilityRegistry()
+        plugin_results = [
+            PluginRuntimeLoadResult(
+                plugin_id=result.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+                if result.state is PluginRuntimeLoadState.LOADED
+                else result.state,
+                detail=str(exc) if result.state is PluginRuntimeLoadState.LOADED else result.detail,
+                provider_ids=(),
+            )
+            for result in plugin_results
+        ]
 
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
-        active_capabilities=ActiveCapabilityRegistry(),
+        active_capabilities=active_capabilities,
         source_error_count=len(discovery.errors),
         source_conflict_count=len(discovery.conflicts),
         lifecycle_error=lifecycle_error,
@@ -117,17 +151,95 @@ def load_plugin_runtime_providers(
     )
 
 
-def runtime_result_for_activated_without_import(
+@contextmanager
+def plugin_import_path(manifest_path: str):
+    plugin_dir = str(Path(manifest_path).parent)
+    sys.path.insert(0, plugin_dir)
+    try:
+        yield
+    finally:
+        with suppress(ValueError):
+            sys.path.remove(plugin_dir)
+
+
+def load_entrypoint(entrypoint: str, *, manifest_path: str) -> RuntimeEntrypoint:
+    module_name, separator, attribute_name = entrypoint.partition(":")
+    if separator != ":" or not module_name or not attribute_name:
+        raise RuntimeError("python entrypoint must use module:attribute format")
+    previous_module = sys.modules.pop(module_name, None)
+    try:
+        with plugin_import_path(manifest_path):
+            module: ModuleType = importlib.import_module(module_name)
+    except Exception:
+        if previous_module is not None:
+            sys.modules[module_name] = previous_module
+        raise
+    target = module
+    for part in attribute_name.split("."):
+        target = getattr(target, part)
+    if not callable(target):
+        raise RuntimeError("python runtime entrypoint is not callable")
+    return target
+
+
+def load_runtime_contribution(
     activated: ActivatedPluginManifest,
-) -> PluginRuntimeLoadResult:
-    if "python" not in activated.manifest.entrypoints:
-        return PluginRuntimeLoadResult(
-            plugin_id=activated.plugin_id,
-            state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
-            detail="activated plugin has no python runtime entrypoint",
+) -> tuple[
+    PluginRuntimeLoadResult,
+    ActivePluginDescriptor | None,
+    tuple[ActiveCapabilityProviderDescriptor, ...],
+]:
+    entrypoint = activated.manifest.entrypoints.get("python")
+    if entrypoint is None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+                detail="activated plugin has no python runtime entrypoint",
+            ),
+            None,
+            (),
         )
-    return PluginRuntimeLoadResult(
+
+    try:
+        runtime_entrypoint = load_entrypoint(entrypoint, manifest_path=activated.manifest_path)
+    except Exception as exc:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_IMPORT,
+                detail=str(exc),
+            ),
+            None,
+            (),
+        )
+
+    context = RuntimeRegistrationContext(plugin_id=activated.plugin_id)
+    try:
+        runtime_entrypoint(context)
+    except Exception as exc:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+                detail=str(exc),
+            ),
+            None,
+            (),
+        )
+
+    active_plugin = ActivePluginDescriptor(
         plugin_id=activated.plugin_id,
-        state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
-        detail="runtime import is not implemented yet",
+        required_capabilities=activated.manifest.capabilities.requires,
+    )
+    provider_descriptors = context.provider_descriptors
+    return (
+        PluginRuntimeLoadResult(
+            plugin_id=activated.plugin_id,
+            state=PluginRuntimeLoadState.LOADED,
+            detail="runtime loaded",
+            provider_ids=tuple(sorted(provider.provider_id for provider in provider_descriptors)),
+        ),
+        active_plugin,
+        provider_descriptors,
     )
