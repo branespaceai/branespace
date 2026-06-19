@@ -19,10 +19,13 @@ from branespace.data_layer.sqlite.permissions.store import (
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.permissions import PermissionRequest, RiskClass
-from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
+)
 from branespace.kernel.services.permissions.broker import PermissionBroker
 from branespace.kernel.services.permissions.grants import PermissionGrantService
-from tests.test_permission_broker import plugin_manifest
 
 
 class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
@@ -55,15 +58,22 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
                 events = SQLiteEventStore(connection).list_events()
 
         broker = PermissionBroker(
-            active_capabilities=ActiveCapabilityRegistry.from_active_manifests(
-                [
-                    plugin_manifest(
-                        "core.filesystem",
-                        provides=("filesystem.write",),
+            active_capabilities=ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=(
+                    ActivePluginDescriptor(plugin_id="core.filesystem"),
+                    ActivePluginDescriptor(
+                        plugin_id="core.chat",
+                        required_capabilities=("filesystem.write",),
+                    ),
+                ),
+                providers=(
+                    ActiveCapabilityProviderDescriptor(
+                        provider_id="core.filesystem.default",
+                        provider_plugin_id="core.filesystem",
+                        capability_name="filesystem.write",
                         risk_class=RiskClass.HIGH,
                     ),
-                    plugin_manifest("core.chat", requires=("filesystem.write",)),
-                ]
+                ),
             ),
             grants=[record.to_grant() for record in records],
         )

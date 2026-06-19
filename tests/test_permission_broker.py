@@ -9,8 +9,11 @@ from branespace.kernel.domain.permissions import (
     PermissionValidationError,
     RiskClass,
 )
-from branespace.kernel.domain.plugins import PluginManifest
-from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
+)
 from branespace.kernel.services.permissions.broker import PermissionBroker
 
 
@@ -194,12 +197,29 @@ class PermissionBrokerTests(unittest.TestCase):
 
     def test_ambiguous_capability_provider_is_denied(self) -> None:
         broker = PermissionBroker(
-            active_capabilities=ActiveCapabilityRegistry.from_active_manifests(
-                [
-                    plugin_manifest("core.provider_a", provides=("filesystem.read",)),
-                    plugin_manifest("core.provider_b", provides=("filesystem.read",)),
-                    plugin_manifest("core.chat", requires=("filesystem.read",)),
-                ]
+            active_capabilities=ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=(
+                    ActivePluginDescriptor(plugin_id="core.provider_a"),
+                    ActivePluginDescriptor(plugin_id="core.provider_b"),
+                    ActivePluginDescriptor(
+                        plugin_id="core.chat",
+                        required_capabilities=("filesystem.read",),
+                    ),
+                ),
+                providers=(
+                    ActiveCapabilityProviderDescriptor(
+                        provider_id="core.provider_a.filesystem.read",
+                        provider_plugin_id="core.provider_a",
+                        capability_name="filesystem.read",
+                        risk_class=RiskClass.LOW,
+                    ),
+                    ActiveCapabilityProviderDescriptor(
+                        provider_id="core.provider_b.filesystem.read",
+                        provider_plugin_id="core.provider_b",
+                        capability_name="filesystem.read",
+                        risk_class=RiskClass.LOW,
+                    ),
+                ),
             )
         )
 
@@ -309,43 +329,22 @@ def capability_registry(
     risk_class: RiskClass = RiskClass.LOW,
     caller_requires: tuple[str, ...] = (),
 ) -> ActiveCapabilityRegistry:
-    return ActiveCapabilityRegistry.from_active_manifests(
-        [
-            plugin_manifest("core.provider", provides=(capability_name,), risk_class=risk_class),
-            plugin_manifest("core.chat", requires=caller_requires),
-        ]
-    )
-
-
-def plugin_manifest(
-    plugin_id: str,
-    *,
-    provides: tuple[str, ...] = (),
-    requires: tuple[str, ...] = (),
-    risk_class: RiskClass = RiskClass.LOW,
-) -> PluginManifest:
-    return PluginManifest.from_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {"python": "missing.module:Plugin"},
-            "capabilities": {
-                "provides": [
-                    {"name": capability_name, "risk_class": risk_class.value}
-                    for capability_name in provides
-                ],
-                "requires": list(requires),
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {},
-        }
+    return ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=(
+            ActivePluginDescriptor(plugin_id="core.provider"),
+            ActivePluginDescriptor(
+                plugin_id="core.chat",
+                required_capabilities=caller_requires,
+            ),
+        ),
+        providers=(
+            ActiveCapabilityProviderDescriptor(
+                provider_id=f"core.provider.{capability_name}",
+                provider_plugin_id="core.provider",
+                capability_name=capability_name,
+                risk_class=risk_class,
+            ),
+        ),
     )
 
 

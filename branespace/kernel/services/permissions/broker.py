@@ -9,9 +9,9 @@ from branespace.kernel.domain.permissions import (
     RiskClass,
 )
 from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
     CapabilityAmbiguityError,
-    CapabilityDescriptor,
     CapabilityNotFoundError,
 )
 
@@ -57,7 +57,7 @@ class PermissionBroker:
 
 def matching_grant(
     request: PermissionRequest,
-    descriptor: CapabilityDescriptor,
+    descriptor: ActiveCapabilityProviderDescriptor,
 ) -> PermissionGrant:
     return PermissionGrant(
         caller_plugin_id=request.caller_plugin_id,
