@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
@@ -209,6 +210,16 @@ def run_runtime_entrypoint(
     module_name, separator, attribute_name = entrypoint.partition(":")
     if separator != ":" or not module_name or not attribute_name:
         raise RuntimeEntrypointImportError("python entrypoint must use module:attribute format")
+    plugin_module_path = resolve_plugin_local_module_path(
+        module_name,
+        plugin_dir=Path(manifest_path).parent,
+    )
+    if plugin_module_path is None:
+        raise RuntimeEntrypointImportError(
+            "runtime entrypoint module "
+            f"{module_name!r} is not under activated plugin directory "
+            f"{Path(manifest_path).parent}"
+        )
     with (
         isolated_runtime_modules(module_name, manifest_path=manifest_path),
         plugin_import_path(manifest_path),
@@ -223,6 +234,27 @@ def run_runtime_entrypoint(
         except Exception as exc:
             raise RuntimeEntrypointImportError(str(exc)) from exc
         target(context)
+
+
+def resolve_plugin_local_module_path(module_name: str, *, plugin_dir: Path) -> Path | None:
+    module_parts = module_name.split(".")
+    if any(not part.isidentifier() for part in module_parts):
+        return None
+
+    plugin_dir = plugin_dir.resolve()
+    module_path = plugin_dir.joinpath(*module_parts)
+    candidates = (
+        module_path.with_suffix(".py"),
+        module_path / "__init__.py",
+    )
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve(strict=True)
+            resolved.relative_to(plugin_dir)
+        except FileNotFoundError, ValueError:
+            continue
+        return resolved
+    return None
 
 
 def publish_runtime_contributions(
@@ -324,6 +356,25 @@ def validate_providers_against_activated_contracts(
     return None
 
 
+def typed_provider_descriptors_from_context(
+    context: RuntimeRegistrationContext,
+) -> tuple[tuple[ActiveCapabilityProviderDescriptor, ...], str | None]:
+    providers: list[ActiveCapabilityProviderDescriptor] = []
+    for index, provider in enumerate(context.provider_descriptors):
+        if not isinstance(provider, ActiveCapabilityProviderDescriptor):
+            return (), malformed_provider_descriptor_detail(index, provider)
+        providers.append(provider)
+    return tuple(providers), None
+
+
+def malformed_provider_descriptor_detail(index: int, provider: Any) -> str:
+    return (
+        "malformed provider descriptor at index "
+        f"{index}: expected ActiveCapabilityProviderDescriptor, "
+        f"got {type(provider).__name__}"
+    )
+
+
 def load_runtime_contribution(
     activated: ActivatedPluginManifest,
 ) -> tuple[
@@ -381,7 +432,18 @@ def load_runtime_contribution(
             (),
         )
 
-    provider_descriptors = context.provider_descriptors
+    provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
+    if staged_descriptor_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_descriptor_error,
+            ),
+            None,
+            (),
+        )
+
     validation_error = validate_providers_against_activated_contracts(
         activated,
         provider_descriptors,
