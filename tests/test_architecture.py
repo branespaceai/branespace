@@ -1,11 +1,78 @@
 from __future__ import annotations
 
 import ast
+import tempfile
 import unittest
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
+
+
+class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
+    def test_detects_importlib_import_module_alias_calls(self) -> None:
+        source = "\n".join(
+            (
+                "import importlib as module_loader",
+                "from importlib import import_module as load_module",
+                "",
+                "module_loader.import_module('example_plugin')",
+                "load_module('example_plugin')",
+            )
+        )
+
+        offenders = runtime_loading_symbol_references(write_temporary_source(source))
+
+        self.assertIn(
+            "architecture_helper_fixture.py calls importlib.import_module "
+            "via module_loader.import_module on line 4",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py calls importlib.import_module "
+            "via load_module on line 5",
+            offenders,
+        )
+
+    def test_detects_dunder_import_and_runtime_process_modules(self) -> None:
+        source = "\n".join(
+            (
+                "import runpy",
+                "import subprocess as process_runner",
+                "",
+                "__import__('example_plugin')",
+                "runpy.run_path('plugin.py')",
+                "process_runner.run(['python', 'plugin.py'])",
+                "runner = process_runner",
+            )
+        )
+
+        offenders = runtime_loading_symbol_references(write_temporary_source(source))
+
+        self.assertIn(
+            "architecture_helper_fixture.py imports runpy on line 1",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py imports subprocess on line 2",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py calls __import__ on line 4",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py references runpy on line 5",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py references subprocess via process_runner on line 6",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py references subprocess via process_runner on line 7",
+            offenders,
+        )
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
@@ -180,12 +247,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
 
         for path in activation_paths:
-            text = path.read_text(encoding="utf-8")
-            for forbidden_symbol in forbidden_symbols:
-                if forbidden_symbol in text:
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
-                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
 
@@ -219,30 +281,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in activated_contract_paths:
             if not path.exists():
                 continue
-            text = path.read_text(encoding="utf-8")
-            for forbidden_symbol in forbidden_symbols:
-                if forbidden_symbol in text:
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
-                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
 
     def test_runtime_loading_imports_are_confined_to_app_plugin_runtime_service(self) -> None:
         allowed_prefix = ("app", "services", "plugin_runtime")
-        forbidden_symbols = ("importlib.import_module", "__import__", "runpy", "subprocess")
         offenders = []
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
             if relative_path.parts[:3] == allowed_prefix:
                 continue
-            text = path.read_text(encoding="utf-8")
-            for forbidden_symbol in forbidden_symbols:
-                if forbidden_symbol in text:
-                    offenders.append(
-                        f"{relative_path} references runtime loading symbol {forbidden_symbol}"
-                    )
+            offenders.extend(runtime_loading_symbol_references(path))
 
         self.assertEqual(offenders, [])
 
@@ -270,6 +321,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_source_activation_and_activated_contract_paths_do_not_runtime_load(self) -> None:
         inert_paths = (
             PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
+            PACKAGE_ROOT / "app" / "services" / "plugins" / "commands.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activated_contracts.py",
@@ -286,12 +338,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
 
         for path in inert_paths:
-            text = path.read_text(encoding="utf-8")
-            for forbidden_symbol in forbidden_symbols:
-                if forbidden_symbol in text:
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
-                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+            offenders.extend(runtime_loading_symbol_references(path))
 
         self.assertEqual(offenders, [])
 
@@ -704,6 +752,126 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    importlib_module_aliases: set[str] = set()
+    import_module_aliases: set[str] = set()
+    runtime_process_aliases: dict[str, str] = {}
+    offenders: list[str] = []
+
+    def add_offender(message: str) -> None:
+        if message not in offenders:
+            offenders.append(message)
+
+    def runtime_process_reference_message(alias: str, lineno: int) -> str:
+        module_name = runtime_process_aliases[alias]
+        if alias == module_name:
+            return f"{display_path(path)} references {module_name} on line {lineno}"
+        return (
+            f"{display_path(path)} references {module_name} "
+            f"via {alias} on line {lineno}"
+        )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported_root = alias.name.partition(".")[0]
+                local_name = alias.asname or imported_root
+                if alias.name == "importlib":
+                    importlib_module_aliases.add(local_name)
+                if imported_root in {"runpy", "subprocess"}:
+                    runtime_process_aliases[local_name] = imported_root
+                    add_offender(
+                        f"{display_path(path)} imports {imported_root} on line {node.lineno}"
+                    )
+            continue
+
+        if isinstance(node, ast.ImportFrom) and node.module is not None:
+            imported_root = node.module.partition(".")[0]
+            if node.module == "importlib":
+                import_module_aliases.update(
+                    alias.asname or alias.name
+                    for alias in node.names
+                    if alias.name == "import_module"
+                )
+            if imported_root in {"runpy", "subprocess"}:
+                add_offender(
+                    f"{display_path(path)} imports from {node.module} on line {node.lineno}"
+                )
+                runtime_process_aliases.update(
+                    (alias.asname or alias.name, imported_root) for alias in node.names
+                )
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+
+        if isinstance(node.func, ast.Name):
+            if node.func.id == "__import__":
+                add_offender(f"{display_path(path)} calls __import__ on line {node.lineno}")
+                continue
+            if node.func.id in import_module_aliases:
+                add_offender(
+                    f"{display_path(path)} calls importlib.import_module "
+                    f"via {node.func.id} on line {node.lineno}"
+                )
+                continue
+            if node.func.id in runtime_process_aliases:
+                add_offender(runtime_process_reference_message(node.func.id, node.lineno))
+                continue
+
+        if isinstance(node.func, ast.Attribute):
+            root_name = attribute_root_name(node.func)
+            if root_name in importlib_module_aliases and node.func.attr == "import_module":
+                add_offender(
+                    f"{display_path(path)} calls importlib.import_module "
+                    f"via {root_name}.import_module on line {node.lineno}"
+                )
+                continue
+            if root_name in runtime_process_aliases:
+                add_offender(runtime_process_reference_message(root_name, node.lineno))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+            if node.id in runtime_process_aliases:
+                add_offender(runtime_process_reference_message(node.id, node.lineno))
+
+    return tuple(offenders)
+
+
+def attribute_root_name(node: ast.Attribute) -> str | None:
+    value: ast.AST = node
+    while isinstance(value, ast.Attribute):
+        value = value.value
+    if isinstance(value, ast.Name):
+        return value.id
+    return None
+
+
+def text_symbol_references(path: Path, forbidden_symbols: tuple[str, ...]) -> tuple[str, ...]:
+    offenders = []
+    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        for forbidden_symbol in forbidden_symbols:
+            if forbidden_symbol in line:
+                offenders.append(
+                    f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
+                )
+    return tuple(offenders)
+
+
+def display_path(path: Path) -> str:
+    try:
+        return str(path.relative_to(PACKAGE_ROOT))
+    except ValueError:
+        return path.name
+
+
+def write_temporary_source(source: str) -> Path:
+    path = Path(tempfile.gettempdir()) / "architecture_helper_fixture.py"
+    path.write_text(source, encoding="utf-8")
+    return path
 
 
 def imported_module_names(path: Path) -> tuple[str, ...]:
