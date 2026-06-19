@@ -166,10 +166,7 @@ def plugin_import_path(manifest_path: str):
 def isolated_runtime_modules(module_name: str, *, manifest_path: str):
     plugin_dir = Path(manifest_path).parent.resolve()
     module_parts = module_name.split(".")
-    module_prefixes = {
-        ".".join(module_parts[:index])
-        for index in range(1, len(module_parts) + 1)
-    }
+    module_prefixes = {".".join(module_parts[:index]) for index in range(1, len(module_parts) + 1)}
     module_prefix_dots = tuple(f"{prefix}." for prefix in module_prefixes)
     previous_modules = {
         name: module
@@ -241,9 +238,7 @@ def publish_runtime_contributions(
     ]
     try:
         active_capabilities = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=[
-                contribution.active_plugin for contribution in eligible_contributions
-            ],
+            active_plugins=[contribution.active_plugin for contribution in eligible_contributions],
             providers=[
                 provider
                 for contribution in eligible_contributions
@@ -274,9 +269,7 @@ def provider_validation_failures_for(
 ) -> dict[str, str]:
     contributions = tuple(contributions)
     failures: dict[str, str] = {}
-    active_plugin_ids = {
-        contribution.active_plugin.plugin_id for contribution in contributions
-    }
+    active_plugin_ids = {contribution.active_plugin.plugin_id for contribution in contributions}
     provider_occurrences_by_provider_id: dict[str, list[str]] = {}
     for contribution in contributions:
         for provider in contribution.provider_descriptors:
@@ -326,8 +319,7 @@ def validate_providers_against_activated_contracts(
             return f"capability {provider.capability_name} is not declared by activated plugin"
         if provider.risk_class is not declared_risk:
             return (
-                f"provider {provider.provider_id} risk class does not match "
-                "activated declaration"
+                f"provider {provider.provider_id} risk class does not match activated declaration"
             )
     return None
 

@@ -362,9 +362,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_kernel_data_and_surfaces_do_not_import_plugin_runtime_loader(self) -> None:
-        forbidden_prefixes = (
-            "branespace.app.services.plugin_runtime",
-        )
+        forbidden_prefixes = ("branespace.app.services.plugin_runtime",)
         boundary_roots = (
             PACKAGE_ROOT / "kernel",
             PACKAGE_ROOT / "data_layer",
@@ -840,10 +838,7 @@ def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
         module_name = runtime_process_aliases[alias]
         if alias == module_name:
             return f"{display_path(path)} references {module_name} on line {lineno}"
-        return (
-            f"{display_path(path)} references {module_name} "
-            f"via {alias} on line {lineno}"
-        )
+        return f"{display_path(path)} references {module_name} via {alias} on line {lineno}"
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -905,9 +900,12 @@ def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:
                 add_offender(runtime_process_reference_message(root_name, node.lineno))
 
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
-            if node.id in runtime_process_aliases:
-                add_offender(runtime_process_reference_message(node.id, node.lineno))
+        if (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in runtime_process_aliases
+        ):
+            add_offender(runtime_process_reference_message(node.id, node.lineno))
 
     return tuple(offenders)
 
@@ -963,8 +961,7 @@ def import_references(path: Path) -> tuple[ImportReference, ...]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             references.extend(
-                ImportReference(module_name=alias.name, lineno=node.lineno)
-                for alias in node.names
+                ImportReference(module_name=alias.name, lineno=node.lineno) for alias in node.names
             )
             continue
         if isinstance(node, ast.ImportFrom) and node.module is not None:

@@ -114,7 +114,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
         self.assertEqual(result.active_capabilities.providers_for("model.embedding.create"), ())
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
+        self.assertEqual(
+            result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+        )
         self.assertIn("not declared by activated plugin", result.plugin_results[0].detail)
 
     def test_runtime_loading_rejects_provider_risk_downgrade(self) -> None:
@@ -137,8 +139,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
-        self.assertIn("risk class does not match activated declaration", result.plugin_results[0].detail)
+        self.assertEqual(
+            result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+        )
+        self.assertIn(
+            "risk class does not match activated declaration", result.plugin_results[0].detail
+        )
 
     def test_runtime_loading_rejects_provider_for_different_plugin_id(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
@@ -167,7 +173,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION)
+        self.assertEqual(
+            result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+        )
         self.assertIn(
             "provider plugin id does not match loaded plugin",
             result.plugin_results[0].detail,
@@ -466,9 +474,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             {
                 descriptor.provider_id: descriptor.provider_plugin_id
-                for descriptor in result.active_capabilities.descriptors_for(
-                    "model.chat.infer"
-                )
+                for descriptor in result.active_capabilities.descriptors_for("model.chat.infer")
             },
             {
                 "fixture.one.chat": "ai.branespace.fixture.one",
@@ -476,10 +482,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            {
-                item.plugin_id: (item.state, item.provider_ids)
-                for item in result.plugin_results
-            },
+            {item.plugin_id: (item.state, item.provider_ids) for item in result.plugin_results},
             {
                 "ai.branespace.fixture.one": (
                     PluginRuntimeLoadState.LOADED,
@@ -704,9 +707,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             {
                 descriptor.provider_id: descriptor.provider_plugin_id
-                for descriptor in result.active_capabilities.descriptors_for(
-                    "model.chat.infer"
-                )
+                for descriptor in result.active_capabilities.descriptors_for("model.chat.infer")
             },
             {
                 "fixture.lazy_one.chat": "ai.branespace.fixture.lazy_one",
@@ -714,10 +715,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            {
-                item.plugin_id: (item.state, item.provider_ids)
-                for item in result.plugin_results
-            },
+            {item.plugin_id: (item.state, item.provider_ids) for item in result.plugin_results},
             {
                 "ai.branespace.fixture.lazy_one": (
                     PluginRuntimeLoadState.LOADED,
@@ -793,9 +791,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             {
                 descriptor.provider_id: descriptor.provider_plugin_id
-                for descriptor in result.active_capabilities.descriptors_for(
-                    "model.chat.infer"
-                )
+                for descriptor in result.active_capabilities.descriptors_for("model.chat.infer")
             },
             {"fixture.valid.chat": "ai.branespace.fixture.valid"},
         )
@@ -989,9 +985,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
         active_provider_ids = {
             descriptor.provider_id
-            for descriptor in result.active_capabilities.descriptors_for(
-                "model.chat.infer"
-            )
+            for descriptor in result.active_capabilities.descriptors_for("model.chat.infer")
         }
         self.assertNotIn(valid_plugin_id, active_provider_ids)
 
