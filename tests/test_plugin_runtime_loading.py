@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from json import dumps, loads
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
@@ -170,6 +173,96 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ],
         )
 
+    def test_runtime_loading_skips_activated_plugin_without_python_entrypoint(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            manifest_path = write_manifest(
+                plugin_root / "contract-only" / "plugin.json",
+                plugin_id="ai.branespace.fixture.contract_only",
+                entrypoint=None,
+                provides=("model.chat.infer",),
+            )
+            manifest = load_manifest(manifest_path)
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                install_enabled(SQLitePluginLifecycleStore(connection), manifest_path)
+                append_activation_success(
+                    SQLiteEventStore(connection),
+                    manifest_path,
+                    manifest,
+                )
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(len(result.plugin_results), 1)
+        plugin_result = result.plugin_results[0]
+        self.assertEqual(plugin_result.plugin_id, "ai.branespace.fixture.contract_only")
+        self.assertIs(
+            plugin_result.state,
+            PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+        )
+        self.assertEqual(
+            plugin_result.detail,
+            "activated plugin has no python runtime entrypoint",
+        )
+
+    def test_runtime_loading_keeps_activated_python_entrypoint_inert(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            write_runtime_module(
+                plugin_root / "runtime-inert",
+                "activated_runtime",
+                "raise AssertionError('activated runtime imported in Task 3')\n",
+            )
+            manifest_path = write_manifest(
+                plugin_root / "runtime-inert" / "plugin.json",
+                plugin_id="ai.branespace.fixture.runtime_inert",
+                entrypoint="activated_runtime:register",
+                provides=("model.chat.infer",),
+            )
+            manifest = load_manifest(manifest_path)
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                install_enabled(SQLitePluginLifecycleStore(connection), manifest_path)
+                append_activation_success(
+                    SQLiteEventStore(connection),
+                    manifest_path,
+                    manifest,
+                )
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(len(result.plugin_results), 1)
+        plugin_result = result.plugin_results[0]
+        self.assertEqual(plugin_result.plugin_id, "ai.branespace.fixture.runtime_inert")
+        self.assertIs(
+            plugin_result.state,
+            PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+        )
+        self.assertEqual(plugin_result.detail, "runtime import is not implemented yet")
+
 
 def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> Path:
     plugin_dir.mkdir(parents=True, exist_ok=True)
@@ -182,12 +275,13 @@ def write_manifest(
     path: Path,
     *,
     plugin_id: str,
-    entrypoint: str,
+    entrypoint: str | None,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
     risk_class: str = "low",
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
+    entrypoints = {"web": "fixture.web:mount"} if entrypoint is None else {"python": entrypoint}
     path.write_text(
         dumps(
             {
@@ -195,7 +289,7 @@ def write_manifest(
                 "name": plugin_id,
                 "version": "0.1.0",
                 "type": "feature",
-                "entrypoints": {"python": entrypoint},
+                "entrypoints": entrypoints,
                 "capabilities": {
                     "provides": [
                         {"name": capability_name, "risk_class": risk_class}
