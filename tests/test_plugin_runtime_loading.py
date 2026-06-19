@@ -95,6 +95,126 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results, ())
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
 
+    def test_runtime_inspection_from_loading_result_summarizes_diagnostics_and_providers(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadResult,
+            PluginRuntimeLoadingResult,
+            PluginRuntimeLoadState,
+            runtime_inspection_from_loading_result,
+        )
+        from branespace.kernel.services.capabilities.registry import (
+            ActiveCapabilityProviderDescriptor,
+            ActiveCapabilityRegistry,
+            ActivePluginDescriptor,
+        )
+
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(
+                ActivePluginDescriptor(plugin_id="ai.branespace.fixture.models"),
+                ActivePluginDescriptor(plugin_id="ai.branespace.fixture.browser"),
+            ),
+            providers=(
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="fixture.browser.default",
+                    provider_plugin_id="ai.branespace.fixture.browser",
+                    capability_name="browser.navigate",
+                    risk_class="high",
+                ),
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="fixture.chat.default",
+                    provider_plugin_id="ai.branespace.fixture.models",
+                    capability_name="model.chat.infer",
+                    risk_class="medium",
+                ),
+            ),
+        )
+        loading_result = PluginRuntimeLoadingResult(
+            plugin_results=(
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.models",
+                    state=PluginRuntimeLoadState.LOADED,
+                    detail="runtime loaded",
+                    provider_ids=("fixture.chat.default",),
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.source_only",
+                    state=PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                    detail="plugin is not currently activated",
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.web_only",
+                    state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+                    detail="activated plugin has no python runtime entrypoint",
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.import_error",
+                    state=PluginRuntimeLoadState.FAILED_IMPORT,
+                    detail="import failed",
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.entrypoint_error",
+                    state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+                    detail="entrypoint failed",
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.validation_error",
+                    state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                    detail="provider invalid",
+                ),
+            ),
+            active_capabilities=active_capabilities,
+            source_error_count=1,
+            source_conflict_count=2,
+            lifecycle_error="lifecycle unavailable",
+            activation_error="activation unavailable",
+        )
+
+        inspection = runtime_inspection_from_loading_result(
+            loading_result,
+            source_roots=(Path("/fixture/plugins"),),
+        )
+
+        self.assertEqual(inspection.source_roots, (Path("/fixture/plugins"),))
+        self.assertEqual(inspection.source_error_count, 1)
+        self.assertEqual(inspection.source_conflict_count, 2)
+        self.assertEqual(inspection.lifecycle_error, "lifecycle unavailable")
+        self.assertEqual(inspection.activation_error, "activation unavailable")
+        self.assertEqual(inspection.plugin_results, loading_result.plugin_results)
+        self.assertEqual(inspection.loaded_plugin_count, 1)
+        self.assertEqual(inspection.skipped_not_activated_count, 1)
+        self.assertEqual(inspection.skipped_no_runtime_entrypoint_count, 1)
+        self.assertEqual(inspection.failed_import_count, 1)
+        self.assertEqual(inspection.failed_entrypoint_count, 1)
+        self.assertEqual(inspection.failed_provider_validation_count, 1)
+        self.assertEqual(inspection.active_provider_count, 2)
+        self.assertEqual(
+            [
+                (
+                    provider.provider_id,
+                    provider.provider_plugin_id,
+                    provider.capability_name,
+                    provider.risk_class,
+                )
+                for provider in inspection.active_providers
+            ],
+            [
+                (
+                    "fixture.browser.default",
+                    "ai.branespace.fixture.browser",
+                    "browser.navigate",
+                    "high",
+                ),
+                (
+                    "fixture.chat.default",
+                    "ai.branespace.fixture.models",
+                    "model.chat.infer",
+                    "medium",
+                ),
+            ],
+        )
+
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
 

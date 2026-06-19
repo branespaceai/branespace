@@ -30,7 +30,12 @@ from branespace.kernel.services.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
 
-from .dtos import PluginRuntimeLoadResult, PluginRuntimeLoadState
+from .dtos import (
+    ActiveProviderInspectionResult,
+    PluginRuntimeInspectionResult,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+)
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,69 @@ class PluginRuntimeLoadingResult:
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:
         return cls(plugin_results=(), active_capabilities=ActiveCapabilityRegistry())
+
+
+def runtime_inspection_from_loading_result(
+    result: PluginRuntimeLoadingResult,
+    *,
+    source_roots: Iterable[Path],
+) -> PluginRuntimeInspectionResult:
+    source_roots = tuple(source_roots)
+    return PluginRuntimeInspectionResult(
+        source_roots=source_roots,
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        lifecycle_error=result.lifecycle_error,
+        activation_error=result.activation_error,
+        plugin_results=result.plugin_results,
+        loaded_plugin_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.LOADED,
+        ),
+        skipped_not_activated_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+        ),
+        skipped_no_runtime_entrypoint_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+        ),
+        failed_import_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.FAILED_IMPORT,
+        ),
+        failed_entrypoint_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+        ),
+        failed_provider_validation_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        ),
+        active_provider_count=len(result.active_capabilities.descriptors()),
+        active_providers=tuple(
+            active_provider_inspection_result(descriptor)
+            for descriptor in result.active_capabilities.descriptors()
+        ),
+    )
+
+
+def count_plugin_results(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+    state: PluginRuntimeLoadState,
+) -> int:
+    return sum(1 for result in plugin_results if result.state is state)
+
+
+def active_provider_inspection_result(
+    descriptor: ActiveCapabilityProviderDescriptor,
+) -> ActiveProviderInspectionResult:
+    return ActiveProviderInspectionResult(
+        provider_id=descriptor.provider_id,
+        provider_plugin_id=descriptor.provider_plugin_id,
+        capability_name=descriptor.capability_name,
+        risk_class=descriptor.risk_class.value,
+    )
 
 
 def load_plugin_runtime_providers(
