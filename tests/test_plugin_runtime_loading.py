@@ -1,8 +1,24 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from json import dumps, loads
+from pathlib import Path
 
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.plugins import (
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_EVENT_SOURCE,
+    PluginLifecycleState,
+    PluginManifest,
+)
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
@@ -74,3 +90,163 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         self.assertEqual(result.plugin_results, ())
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+
+    def test_runtime_loading_skips_source_plugin_that_is_not_activated(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            initialize_database(app_home)
+            write_runtime_module(
+                plugin_root / "source-only",
+                "source_only_runtime",
+                "raise AssertionError('source-only runtime imported')\n",
+            )
+            write_manifest(
+                plugin_root / "source-only" / "plugin.json",
+                plugin_id="ai.branespace.fixture.source_only",
+                entrypoint="source_only_runtime:register",
+                provides=("model.chat.infer",),
+            )
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(
+            [(item.plugin_id, item.state) for item in result.plugin_results],
+            [
+                (
+                    "ai.branespace.fixture.source_only",
+                    PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                )
+            ],
+        )
+
+    def test_runtime_loading_reports_database_diagnostics_without_importing(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadState,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_root = root / "plugins"
+            write_runtime_module(
+                plugin_root / "source",
+                "missing_db_runtime",
+                "raise AssertionError('runtime imported without database')\n",
+            )
+            write_manifest(
+                plugin_root / "source" / "plugin.json",
+                plugin_id="ai.branespace.fixture.source",
+                entrypoint="missing_db_runtime:register",
+                provides=("model.chat.infer",),
+            )
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+        self.assertFalse(app_home.exists())
+        self.assertEqual(result.lifecycle_error, "database missing")
+        self.assertEqual(result.activation_error, "database missing")
+        self.assertEqual(
+            [(item.plugin_id, item.state) for item in result.plugin_results],
+            [
+                (
+                    "ai.branespace.fixture.source",
+                    PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                )
+            ],
+        )
+
+
+def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> Path:
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    module_path = plugin_dir / f"{module_name}.py"
+    module_path.write_text(source, encoding="utf-8")
+    return module_path
+
+
+def write_manifest(
+    path: Path,
+    *,
+    plugin_id: str,
+    entrypoint: str,
+    provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
+    risk_class: str = "low",
+) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        dumps(
+            {
+                "id": plugin_id,
+                "name": plugin_id,
+                "version": "0.1.0",
+                "type": "feature",
+                "entrypoints": {"python": entrypoint},
+                "capabilities": {
+                    "provides": [
+                        {"name": capability_name, "risk_class": risk_class}
+                        for capability_name in provides
+                    ],
+                    "requires": list(requires),
+                },
+                "brane_types": [],
+                "relation_types": [],
+                "event_types": [],
+                "projections": [],
+                "streams": [],
+                "migrations": [],
+                "settings_schema": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def load_manifest(path: Path) -> PluginManifest:
+    return PluginManifest.from_mapping(loads(path.read_text(encoding="utf-8")))
+
+
+def install_enabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
+    manifest = load_manifest(manifest_path)
+    lifecycle.install(
+        plugin_id=manifest.id,
+        name=manifest.name,
+        version=manifest.version,
+        source_root=str(manifest_path.parent.parent),
+        manifest_path=str(manifest_path),
+    )
+    lifecycle.update_state(plugin_id=manifest.id, state=PluginLifecycleState.ENABLED)
+
+
+def append_activation_success(
+    events: SQLiteEventStore,
+    manifest_path: Path,
+    manifest: PluginManifest,
+) -> None:
+    events.append(
+        event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+        actor_id=None,
+        source=PLUGIN_EVENT_SOURCE,
+        payload={
+            "plugin_id": manifest.id,
+            "name": manifest.name,
+            "version": manifest.version,
+            "manifest_path": str(manifest_path),
+            "manifest_digest": manifest_contract_digest(manifest),
+        },
+    )
