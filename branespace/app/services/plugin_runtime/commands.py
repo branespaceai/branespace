@@ -162,24 +162,43 @@ def plugin_import_path(manifest_path: str):
             sys.path.remove(plugin_dir)
 
 
+@contextmanager
+def isolated_entrypoint_modules(module_name: str):
+    module_parts = module_name.split(".")
+    module_prefixes = {
+        ".".join(module_parts[:index])
+        for index in range(1, len(module_parts) + 1)
+    }
+    module_prefix_dots = tuple(f"{prefix}." for prefix in module_prefixes)
+    previous_modules = {
+        name: module
+        for name, module in sys.modules.items()
+        if name in module_prefixes or name.startswith(module_prefix_dots)
+    }
+    for name in previous_modules:
+        sys.modules.pop(name, None)
+    try:
+        yield
+    finally:
+        for name in tuple(sys.modules):
+            if name in module_prefixes or name.startswith(module_prefix_dots):
+                sys.modules.pop(name, None)
+        sys.modules.update(previous_modules)
+
+
 def load_entrypoint(entrypoint: str, *, manifest_path: str) -> RuntimeEntrypoint:
     module_name, separator, attribute_name = entrypoint.partition(":")
     if separator != ":" or not module_name or not attribute_name:
         raise RuntimeError("python entrypoint must use module:attribute format")
-    previous_module = sys.modules.pop(module_name, None)
-    try:
+    with isolated_entrypoint_modules(module_name):
         with plugin_import_path(manifest_path):
             module: ModuleType = importlib.import_module(module_name)
-    except Exception:
-        if previous_module is not None:
-            sys.modules[module_name] = previous_module
-        raise
-    target = module
-    for part in attribute_name.split("."):
-        target = getattr(target, part)
-    if not callable(target):
-        raise RuntimeError("python runtime entrypoint is not callable")
-    return target
+        target = module
+        for part in attribute_name.split("."):
+            target = getattr(target, part)
+        if not callable(target):
+            raise RuntimeError("python runtime entrypoint is not callable")
+        return target
 
 
 def load_runtime_contribution(
@@ -217,6 +236,16 @@ def load_runtime_contribution(
     context = RuntimeRegistrationContext(plugin_id=activated.plugin_id)
     try:
         runtime_entrypoint(context)
+    except CapabilityRegistrationError as exc:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=str(exc),
+            ),
+            None,
+            (),
+        )
     except Exception as exc:
         return (
             PluginRuntimeLoadResult(
