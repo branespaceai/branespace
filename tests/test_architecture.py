@@ -117,6 +117,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_active_capability_registry_does_not_accept_plugin_manifests(self) -> None:
+        registry_path = PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
+        text = registry_path.read_text(encoding="utf-8")
+        forbidden_symbols = (
+            "PluginManifest",
+            "from_active_manifests",
+            "register_active_manifest",
+        )
+
+        offenders = [symbol for symbol in forbidden_symbols if symbol in text]
+
+        self.assertEqual(offenders, [])
+
     def test_source_catalog_paths_do_not_populate_active_capability_registry(self) -> None:
         source_catalog_paths = (
             PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
