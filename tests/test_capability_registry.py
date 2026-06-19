@@ -221,7 +221,9 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
                 )
             )
 
-    def test_register_provider_rejects_provider_id_matching_different_active_plugin_id(self) -> None:
+    def test_register_provider_rejects_provider_id_matching_different_active_plugin_id(
+        self,
+    ) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=[
                 active_plugin("core.models.openai"),
