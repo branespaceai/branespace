@@ -7,6 +7,12 @@ from json import dumps
 from pathlib import Path
 
 from branespace.app.runtime.status import local_kernel_status
+from branespace.app.services.plugin_runtime import (
+    ActiveProviderInspectionResult,
+    PluginRuntimeInspectionResult,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+)
 from branespace.app.services.plugins.commands import activate_plugin
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -122,6 +128,79 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         )
         self.assertEqual(declared_settings_schemas.detail, "1 declared")
         self.assertEqual(active_providers.detail, "0 active providers")
+
+    def test_status_reports_runtime_loading_snapshot_counts(self) -> None:
+        runtime_inspection = PluginRuntimeInspectionResult(
+            source_roots=(),
+            source_error_count=0,
+            source_conflict_count=0,
+            lifecycle_error=None,
+            activation_error=None,
+            plugin_results=(
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.loaded",
+                    state=PluginRuntimeLoadState.LOADED,
+                    detail="runtime loaded",
+                    provider_ids=("fixture.chat.default",),
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.source_only",
+                    state=PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                    detail="plugin is not currently activated",
+                ),
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.branespace.fixture.invalid_provider",
+                    state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                    detail="provider invalid",
+                ),
+            ),
+            loaded_plugin_count=1,
+            skipped_not_activated_count=1,
+            skipped_no_runtime_entrypoint_count=0,
+            failed_import_count=0,
+            failed_entrypoint_count=0,
+            failed_provider_validation_count=1,
+            active_provider_count=2,
+            active_providers=(
+                ActiveProviderInspectionResult(
+                    provider_id="fixture.browser.default",
+                    provider_plugin_id="ai.branespace.fixture.browser",
+                    capability_name="browser.navigate",
+                    risk_class="high",
+                ),
+                ActiveProviderInspectionResult(
+                    provider_id="fixture.chat.default",
+                    provider_plugin_id="ai.branespace.fixture.loaded",
+                    capability_name="model.chat.infer",
+                    risk_class="medium",
+                ),
+            ),
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            status = local_kernel_status(
+                app_home,
+                runtime_inspection=runtime_inspection,
+            )
+            runtime_loaded_plugins = check_named(status.checks, "runtime-loaded plugins")
+            active_providers = check_named(status.checks, "active capability providers")
+
+        self.assertTrue(status.healthy)
+        self.assertEqual(runtime_loaded_plugins.state, StatusState.PASS)
+        self.assertEqual(
+            runtime_loaded_plugins.detail,
+            "1 loaded, "
+            "1 skipped not activated, "
+            "0 skipped no runtime entrypoint, "
+            "0 failed import, "
+            "0 failed entrypoint, "
+            "1 failed provider validation",
+        )
+        self.assertEqual(active_providers.state, StatusState.PASS)
+        self.assertEqual(active_providers.detail, "2 active providers")
 
     def test_invalid_explicit_plugin_source_manifest_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

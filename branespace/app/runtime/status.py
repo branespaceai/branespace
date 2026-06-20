@@ -7,6 +7,7 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.app.services.plugin_runtime.dtos import PluginRuntimeInspectionResult
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS
 from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 from branespace.data_layer.sqlite.events.store import EventReadError, read_events_by_type
@@ -61,12 +62,14 @@ def local_status_service(
     app_home: Path,
     *,
     plugin_source_roots: Iterable[str | Path] = (),
+    runtime_inspection: PluginRuntimeInspectionResult | None = None,
 ) -> StatusService:
     return StatusService(
         probes=[
             LocalNodeStatusProbe(
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
+                runtime_inspection=runtime_inspection,
             )
         ]
     )
@@ -76,10 +79,12 @@ def local_kernel_status(
     app_home: Path,
     *,
     plugin_source_roots: Iterable[str | Path] = (),
+    runtime_inspection: PluginRuntimeInspectionResult | None = None,
 ) -> KernelStatus:
     return local_status_service(
         app_home,
         plugin_source_roots=plugin_source_roots,
+        runtime_inspection=runtime_inspection,
     ).status()
 
 
@@ -89,9 +94,11 @@ class LocalNodeStatusProbe:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path] = (),
+        runtime_inspection: PluginRuntimeInspectionResult | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_inspection = runtime_inspection
 
     def checks(self) -> tuple[StatusCheck, ...]:
         db_path = database_path(self._app_home)
@@ -170,11 +177,11 @@ class LocalNodeStatusProbe:
                 activation_statuses,
                 activation_error,
             ),
-            runtime_loaded_plugins_check(),
+            runtime_loaded_plugins_check(self._runtime_inspection),
             declared_capabilities_check(capability_catalog),
             declared_plugin_contracts_check(plugin_contract_catalog),
             declared_settings_schemas_check(settings_schema_catalog),
-            active_capability_providers_check(),
+            active_capability_providers_check(self._runtime_inspection),
         ]
         return tuple(checks)
 
@@ -526,7 +533,24 @@ def activated_plugins_check(
     )
 
 
-def runtime_loaded_plugins_check() -> StatusCheck:
+def runtime_loaded_plugins_check(
+    runtime_inspection: PluginRuntimeInspectionResult | None,
+) -> StatusCheck:
+    if runtime_inspection is not None:
+        return StatusCheck(
+            name="runtime-loaded plugins",
+            state=StatusState.PASS,
+            detail=(
+                f"{runtime_inspection.loaded_plugin_count} loaded, "
+                f"{runtime_inspection.skipped_not_activated_count} skipped not activated, "
+                f"{runtime_inspection.skipped_no_runtime_entrypoint_count} "
+                f"skipped no runtime entrypoint, "
+                f"{runtime_inspection.failed_import_count} failed import, "
+                f"{runtime_inspection.failed_entrypoint_count} failed entrypoint, "
+                f"{runtime_inspection.failed_provider_validation_count} "
+                f"failed provider validation"
+            ),
+        )
     return StatusCheck(
         name="runtime-loaded plugins",
         state=StatusState.PASS,
@@ -590,9 +614,22 @@ def declared_settings_schemas_check(
     )
 
 
-def active_capability_providers_check() -> StatusCheck:
+def active_capability_providers_check(
+    runtime_inspection: PluginRuntimeInspectionResult | None,
+) -> StatusCheck:
+    if runtime_inspection is not None:
+        count = runtime_inspection.active_provider_count
+        return StatusCheck(
+            name="active capability providers",
+            state=StatusState.PASS,
+            detail=f"{count} active {provider_word(count)}",
+        )
     return StatusCheck(
         name="active capability providers",
         state=StatusState.PASS,
         detail="0 active providers",
     )
+
+
+def provider_word(count: int) -> str:
+    return "provider" if count == 1 else "providers"
