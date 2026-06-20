@@ -21,6 +21,7 @@ from branespace.app.server.plugin_settings_schemas import (
 from branespace.app.server.relations import AppRelationRegistryReader
 from branespace.app.server.runtime import AppRuntimeReader
 from branespace.app.server.settings import AppSettingRegistryReader
+from branespace.app.services.plugin_runtime import inspect_plugin_runtime_loading
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -38,6 +39,10 @@ def create_server_app(
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
+    runtime_inspection = inspect_plugin_runtime_loading(
+        home=app_home,
+        plugin_source_roots=source_roots,
+    )
 
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.contracts.services import HttpServices
@@ -47,6 +52,7 @@ def create_server_app(
         status_service=local_status_service(
             app_home,
             plugin_source_roots=source_roots,
+            runtime_inspection=runtime_inspection,
         ),
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,

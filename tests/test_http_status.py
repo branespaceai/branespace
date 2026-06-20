@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.services.plugins.commands import activate_plugin, enable_plugin, install_plugin
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     database_path,
@@ -136,6 +137,91 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 body["checks"],
             )
 
+    def test_server_status_endpoint_reports_runtime_loading_snapshot(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.provider"
+            plugin_id = "ai.branespace.fixture.provider"
+            runtime_marker = root / "runtime-register-count.txt"
+            initialize_database_with_result(app_home)
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"MARKER = Path({str(runtime_marker)!r})",
+                        "",
+                        "def register(context):",
+                        "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
+                        "    MARKER.write_text(str(count + 1), encoding='utf-8')",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.chat.default',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                plugin_dir / "plugin.json",
+                plugin_id=plugin_id,
+                entrypoints={"python": "activated_runtime:register"},
+                provides=("model.chat.infer",),
+            )
+            install_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            enable_plugin(home=app_home, plugin_id=plugin_id)
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            client = TestClient(app)
+            first_response = client.get("/api/v1/status")
+            second_response = client.get("/api/v1/status")
+
+            self.assertEqual(first_response.status_code, 200)
+            body = first_response.json()
+            self.assertEqual(second_response.status_code, 200)
+            self.assertEqual(runtime_register_count(runtime_marker), 1)
+            self.assertIn(
+                {
+                    "name": "runtime-loaded plugins",
+                    "state": "pass",
+                    "detail": (
+                        "1 loaded, "
+                        "0 skipped not activated, "
+                        "0 skipped no runtime entrypoint, "
+                        "0 failed import, "
+                        "0 failed entrypoint, "
+                        "0 failed provider validation"
+                    ),
+                },
+                body["checks"],
+            )
+            self.assertIn(
+                {
+                    "name": "active capability providers",
+                    "state": "pass",
+                    "detail": "1 active provider",
+                },
+                body["checks"],
+            )
+
     def test_server_status_endpoint_reports_missing_home_without_creating_data(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -211,6 +297,7 @@ def write_manifest(
     path: Path,
     *,
     plugin_id: str,
+    entrypoints: dict[str, str] | None = None,
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
     settings_schema: dict[str, object] | None = None,
@@ -223,7 +310,7 @@ def write_manifest(
                 "name": plugin_id,
                 "version": "0.1.0",
                 "type": "feature",
-                "entrypoints": {},
+                "entrypoints": entrypoints if entrypoints is not None else {},
                 "capabilities": {
                     "provides": [
                         {
@@ -245,6 +332,17 @@ def write_manifest(
         ),
         encoding="utf-8",
     )
+
+
+def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> None:
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / f"{module_name}.py").write_text(source, encoding="utf-8")
+
+
+def runtime_register_count(marker_path: Path) -> int:
+    if not marker_path.exists():
+        return 0
+    return int(marker_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
