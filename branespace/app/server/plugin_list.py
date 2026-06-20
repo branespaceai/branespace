@@ -21,15 +21,18 @@ class AppPluginListReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        runtime_loaded_plugin_ids: Iterable[str] = (),
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
 
     def list_plugins(self) -> PluginListProjection:
         return plugin_list_projection_from_result(
             list_plugins(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                runtime_loaded_plugin_ids=self._runtime_loaded_plugin_ids,
             )
         )
 

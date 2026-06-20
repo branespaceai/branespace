@@ -21,7 +21,11 @@ from branespace.app.server.plugin_settings_schemas import (
 from branespace.app.server.relations import AppRelationRegistryReader
 from branespace.app.server.runtime import AppRuntimeReader
 from branespace.app.server.settings import AppSettingRegistryReader
-from branespace.app.services.plugin_runtime import inspect_plugin_runtime_loading
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeInspectionResult,
+    PluginRuntimeLoadState,
+    inspect_plugin_runtime_loading,
+)
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -74,6 +78,7 @@ def create_server_app(
         plugin_list_reader=AppPluginListReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            runtime_loaded_plugin_ids=runtime_loaded_plugin_ids(runtime_inspection),
         ),
         plugin_preflight_reader=AppPluginPreflightReader(
             app_home=app_home,
@@ -105,6 +110,16 @@ def run_server(
     )
     uvicorn.run(app, host=host, port=port)
     return 0
+
+
+def runtime_loaded_plugin_ids(
+    runtime_inspection: PluginRuntimeInspectionResult,
+) -> tuple[str, ...]:
+    return tuple(
+        result.plugin_id
+        for result in runtime_inspection.plugin_results
+        if result.state is PluginRuntimeLoadState.LOADED
+    )
 
 
 def require_server_dependency(module_name: str) -> None:

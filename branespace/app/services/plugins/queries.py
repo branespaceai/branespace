@@ -52,9 +52,11 @@ def list_plugins(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    runtime_loaded_plugin_ids: Iterable[str] = (),
 ) -> PluginListResult:
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
+    runtime_loaded_plugin_ids = frozenset(runtime_loaded_plugin_ids)
     discovery = discover_source_plugins(source_roots)
     lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
     activation_statuses, activation_error = activation_statuses_for_home(app_home)
@@ -81,6 +83,7 @@ def list_plugins(
                 lifecycle_record=lifecycle_by_id.get(plugin_id),
                 lifecycle_unavailable=lifecycle_error is not None,
                 activation_statuses=activation_statuses,
+                runtime_loaded_plugin_ids=runtime_loaded_plugin_ids,
             )
             for plugin_id in plugin_ids
         ),
@@ -190,6 +193,7 @@ def plugin_list_entry(
     lifecycle_record: PluginLifecycleRecord | None,
     lifecycle_unavailable: bool,
     activation_statuses: Mapping[str, PluginActivationStatus],
+    runtime_loaded_plugin_ids: frozenset[str],
 ) -> PluginListEntry:
     if lifecycle_unavailable:
         installed = None
@@ -222,6 +226,7 @@ def plugin_list_entry(
         lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
         enabled=enabled,
         activated=activated,
+        runtime_loaded=plugin_id in runtime_loaded_plugin_ids,
     )
 
 

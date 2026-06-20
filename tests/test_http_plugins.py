@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.services.plugins.commands import activate_plugin
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -102,6 +103,88 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 },
             )
 
+    def test_plugins_endpoint_reports_runtime_loaded_from_server_snapshot(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.loaded"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.loaded"
+            runtime_marker = root / "runtime-register-count.txt"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"MARKER = Path({str(runtime_marker)!r})",
+                        "",
+                        "def register(context):",
+                        "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
+                        "    MARKER.write_text(str(count + 1), encoding='utf-8')",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.chat.default',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+                provides=("model.chat.infer",),
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            client = TestClient(app)
+            first_response = client.get("/api/v1/plugins")
+            second_response = client.get("/api/v1/plugins")
+
+            self.assertEqual(first_response.status_code, 200)
+            self.assertEqual(second_response.status_code, 200)
+            self.assertEqual(runtime_register_count(runtime_marker), 1)
+            self.assertEqual(
+                first_response.json()["entries"],
+                [
+                    {
+                        "plugin_id": plugin_id,
+                        "name": "Loaded Plugin",
+                        "version": "0.1.0",
+                        "source_discovered": True,
+                        "manifest_path": str(manifest_path),
+                        "installed": True,
+                        "lifecycle_state": "enabled",
+                        "enabled": True,
+                        "activated": True,
+                        "runtime_loaded": True,
+                    }
+                ],
+            )
+
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -193,6 +276,7 @@ def write_manifest(
     plugin_id: str,
     name: str,
     entrypoints: dict[str, str],
+    provides: tuple[str, ...] = (),
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -203,7 +287,16 @@ def write_manifest(
                 "version": "0.1.0",
                 "type": "feature",
                 "entrypoints": entrypoints,
-                "capabilities": {"provides": [], "requires": []},
+                "capabilities": {
+                    "provides": [
+                        {
+                            "name": capability_name,
+                            "risk_class": "low",
+                        }
+                        for capability_name in provides
+                    ],
+                    "requires": [],
+                },
                 "brane_types": [],
                 "relation_types": [],
                 "event_types": [],
@@ -215,6 +308,17 @@ def write_manifest(
         ),
         encoding="utf-8",
     )
+
+
+def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> None:
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / f"{module_name}.py").write_text(source, encoding="utf-8")
+
+
+def runtime_register_count(marker_path: Path) -> int:
+    if not marker_path.exists():
+        return 0
+    return int(marker_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
