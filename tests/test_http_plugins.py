@@ -376,6 +376,152 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertFalse(app.state.plugin_runtime.started)
             self.assertEqual(response.json()["loaded_plugin_count"], 1)
 
+    def test_server_lifespan_starts_mounted_plugin_runtime_once(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.loaded"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.loaded"
+            ready_marker = root / "ready-delivered-count.txt"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"READY_MARKER = Path({str(ready_marker)!r})",
+                        "",
+                        "def on_ready(context):",
+                        "    if READY_MARKER.exists():",
+                        "        count = int(READY_MARKER.read_text(encoding='utf-8'))",
+                        "    else:",
+                        "        count = 0",
+                        "    READY_MARKER.write_text(str(count + 1), encoding='utf-8')",
+                        "",
+                        "def register(context):",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertFalse(ready_marker.exists())
+            self.assertFalse(app.state.plugin_runtime.started)
+
+            with TestClient(app) as client:
+                self.assertEqual(ready_marker.read_text(encoding="utf-8"), "1")
+                self.assertTrue(app.state.plugin_runtime.started)
+                first_response = client.get("/api/v1/plugins/runtime")
+                second_response = client.get("/api/v1/plugins/runtime")
+
+            self.assertEqual(first_response.status_code, 200)
+            self.assertEqual(second_response.status_code, 200)
+            self.assertEqual(ready_marker.read_text(encoding="utf-8"), "1")
+            self.assertEqual(
+                app.state.plugin_runtime.app_lifecycle_ready_delivery.delivered_count,
+                1,
+            )
+
+    def test_server_lifespan_records_lifecycle_hook_failure_without_failing_startup(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+        from branespace.app.services.plugin_runtime import AppLifecycleHookDeliveryState
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.failed"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.failed"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "def on_ready(context):",
+                        "    raise RuntimeError('fixture ready failure')",
+                        "",
+                        "def register(context):",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Failed Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Failed Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            with TestClient(app) as client:
+                response = client.get("/api/v1/plugins/runtime")
+
+            delivery = app.state.plugin_runtime.app_lifecycle_ready_delivery
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(delivery.delivered_count, 0)
+            self.assertEqual(delivery.failed_count, 1)
+            self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
+            self.assertIn("RuntimeError: fixture ready failure", delivery.hook_results[0].detail)
+
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app
 

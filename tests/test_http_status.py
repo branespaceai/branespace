@@ -44,6 +44,49 @@ class HttpStatusSurfaceTests(unittest.TestCase):
             },
         )
 
+    def test_asgi_app_construction_and_plain_get_do_not_run_lifespan_startup(
+        self,
+    ) -> None:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        startup = CountingStartupService()
+
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(status),
+                lifespan_startup_service=startup,
+            )
+        )
+
+        self.assertEqual(startup.count, 0)
+
+        response = TestClient(app).get("/api/v1/status")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(startup.count, 0)
+
+    def test_asgi_lifespan_startup_runs_once_per_context_manager(self) -> None:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        startup = CountingStartupService()
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(status),
+                lifespan_startup_service=startup,
+            )
+        )
+
+        with TestClient(app) as client:
+            self.assertEqual(startup.count, 1)
+            first_response = client.get("/api/v1/status")
+            second_response = client.get("/api/v1/status")
+
+        self.assertEqual(first_response.status_code, 200)
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(startup.count, 1)
+
     def test_server_status_endpoint_is_healthy_after_init(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -291,6 +334,14 @@ class StaticStatusService:
 
     def status(self) -> KernelStatus:
         return self._status
+
+
+class CountingStartupService:
+    def __init__(self) -> None:
+        self.count = 0
+
+    def start(self) -> None:
+        self.count += 1
 
 
 def write_manifest(

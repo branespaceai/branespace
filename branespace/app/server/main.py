@@ -60,6 +60,7 @@ def create_server_app(
             plugin_source_roots=source_roots,
             runtime_inspection=runtime_inspection,
         ),
+        lifespan_startup_service=mounted_runtime,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,

@@ -34,9 +34,14 @@ class StatusReader(Protocol):
     def status(self) -> KernelStatus: ...
 
 
+class LifespanStartupService(Protocol):
+    def start(self) -> object: ...
+
+
 @dataclass(frozen=True)
 class HttpServices:
     status_service: StatusReader
+    lifespan_startup_service: LifespanStartupService | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     brane_registry_reader: BraneRegistryReader | None = None
     capability_catalog_reader: CapabilityCatalogReader | None = None
