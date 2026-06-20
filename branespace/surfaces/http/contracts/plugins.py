@@ -97,6 +97,13 @@ class ActiveProviderRuntimeProjection:
 
 
 @dataclass(frozen=True)
+class AppLifecycleHookRuntimeProjection:
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
+
+
+@dataclass(frozen=True)
 class PluginRuntimeInspectionProjection:
     source_roots: tuple[str, ...]
     source_error_count: int
@@ -110,8 +117,10 @@ class PluginRuntimeInspectionProjection:
     failed_entrypoint_count: int
     failed_provider_validation_count: int
     active_provider_count: int
+    app_lifecycle_hook_count: int
     plugin_results: tuple[PluginRuntimeLoadProjection, ...]
     active_providers: tuple[ActiveProviderRuntimeProjection, ...]
+    app_lifecycle_hooks: tuple[AppLifecycleHookRuntimeProjection, ...]
 
 
 class PluginListReader(Protocol):

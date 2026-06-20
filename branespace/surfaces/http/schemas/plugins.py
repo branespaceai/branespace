@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 from branespace.surfaces.http.contracts.plugins import (
     ActiveProviderRuntimeProjection,
+    AppLifecycleHookRuntimeProjection,
     PluginListEntryProjection,
     PluginListProjection,
     PluginPreflightBlockerProjection,
@@ -237,6 +238,23 @@ class ActiveProviderRuntimeResponse(BaseModel):
         )
 
 
+class AppLifecycleHookRuntimeResponse(BaseModel):
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        hook: AppLifecycleHookRuntimeProjection,
+    ) -> AppLifecycleHookRuntimeResponse:
+        return cls(
+            hook_id=hook.hook_id,
+            hook_plugin_id=hook.hook_plugin_id,
+            signal_name=hook.signal_name,
+        )
+
+
 class PluginRuntimeInspectionResponse(BaseModel):
     source_roots: tuple[str, ...]
     source_error_count: int
@@ -250,8 +268,10 @@ class PluginRuntimeInspectionResponse(BaseModel):
     failed_entrypoint_count: int
     failed_provider_validation_count: int
     active_provider_count: int
+    app_lifecycle_hook_count: int
     plugin_results: tuple[PluginRuntimeLoadResponse, ...]
     active_providers: tuple[ActiveProviderRuntimeResponse, ...]
+    app_lifecycle_hooks: tuple[AppLifecycleHookRuntimeResponse, ...]
 
     @classmethod
     def from_projection(
@@ -271,6 +291,7 @@ class PluginRuntimeInspectionResponse(BaseModel):
             failed_entrypoint_count=projection.failed_entrypoint_count,
             failed_provider_validation_count=projection.failed_provider_validation_count,
             active_provider_count=projection.active_provider_count,
+            app_lifecycle_hook_count=projection.app_lifecycle_hook_count,
             plugin_results=tuple(
                 PluginRuntimeLoadResponse.from_projection(result)
                 for result in projection.plugin_results
@@ -278,5 +299,9 @@ class PluginRuntimeInspectionResponse(BaseModel):
             active_providers=tuple(
                 ActiveProviderRuntimeResponse.from_projection(provider)
                 for provider in projection.active_providers
+            ),
+            app_lifecycle_hooks=tuple(
+                AppLifecycleHookRuntimeResponse.from_projection(hook)
+                for hook in projection.app_lifecycle_hooks
             ),
         )

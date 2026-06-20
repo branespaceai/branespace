@@ -32,6 +32,8 @@ from branespace.kernel.services.plugins.activated_contracts import (
 
 from .dtos import (
     ActiveProviderInspectionResult,
+    AppLifecycleHookDescriptor,
+    AppLifecycleHookInspectionResult,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
@@ -45,10 +47,18 @@ class RuntimeRegistrationContext:
         default_factory=list,
         init=False,
     )
+    _app_lifecycle_hook_descriptors: list[AppLifecycleHookDescriptor] = field(
+        default_factory=list,
+        init=False,
+    )
 
     @property
     def provider_descriptors(self) -> tuple[ActiveCapabilityProviderDescriptor, ...]:
         return tuple(self._provider_descriptors)
+
+    @property
+    def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
+        return tuple(self._app_lifecycle_hook_descriptors)
 
     def provide_capability(
         self,
@@ -66,6 +76,24 @@ class RuntimeRegistrationContext:
             )
         )
 
+    def register_app_lifecycle_hook(
+        self,
+        *,
+        hook_id: str,
+        signal_name: str,
+    ) -> None:
+        if any(
+            descriptor.hook_id == hook_id for descriptor in self._app_lifecycle_hook_descriptors
+        ):
+            raise ValueError("app lifecycle hook id is already registered.")
+        self._app_lifecycle_hook_descriptors.append(
+            AppLifecycleHookDescriptor(
+                hook_id=hook_id,
+                hook_plugin_id=self.plugin_id,
+                signal_name=signal_name,
+            )
+        )
+
 
 class RuntimeEntrypointImportError(RuntimeError):
     """Raised when a plugin runtime entrypoint cannot be resolved."""
@@ -76,12 +104,14 @@ class RuntimeContribution:
     plugin_result: PluginRuntimeLoadResult
     active_plugin: ActivePluginDescriptor
     provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
+    app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
 
 
 @dataclass(frozen=True)
 class PluginRuntimeLoadingResult:
     plugin_results: tuple[PluginRuntimeLoadResult, ...]
     active_capabilities: ActiveCapabilityRegistry
+    app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = ()
     source_error_count: int = 0
     source_conflict_count: int = 0
     lifecycle_error: str | None = None
@@ -134,6 +164,11 @@ def runtime_inspection_from_loading_result(
             active_provider_inspection_result(descriptor)
             for descriptor in result.active_capabilities.descriptors()
         ),
+        app_lifecycle_hook_count=len(result.app_lifecycle_hooks),
+        app_lifecycle_hooks=tuple(
+            app_lifecycle_hook_inspection_result(descriptor)
+            for descriptor in result.app_lifecycle_hooks
+        ),
     )
 
 
@@ -152,6 +187,16 @@ def active_provider_inspection_result(
         provider_plugin_id=descriptor.provider_plugin_id,
         capability_name=descriptor.capability_name,
         risk_class=descriptor.risk_class.value,
+    )
+
+
+def app_lifecycle_hook_inspection_result(
+    descriptor: AppLifecycleHookDescriptor,
+) -> AppLifecycleHookInspectionResult:
+    return AppLifecycleHookInspectionResult(
+        hook_id=descriptor.hook_id,
+        hook_plugin_id=descriptor.hook_plugin_id,
+        signal_name=descriptor.signal_name,
     )
 
 
@@ -207,7 +252,12 @@ def load_plugin_runtime_providers(
             )
             continue
 
-        plugin_result, active_plugin, provider_descriptors = load_runtime_contribution(activated)
+        (
+            plugin_result,
+            active_plugin,
+            provider_descriptors,
+            app_lifecycle_hook_descriptors,
+        ) = load_runtime_contribution(activated)
         plugin_results.append(plugin_result)
         if active_plugin is not None:
             contributions.append(
@@ -215,10 +265,11 @@ def load_plugin_runtime_providers(
                     plugin_result=plugin_result,
                     active_plugin=active_plugin,
                     provider_descriptors=provider_descriptors,
+                    app_lifecycle_hook_descriptors=app_lifecycle_hook_descriptors,
                 )
             )
 
-    plugin_results, active_capabilities = publish_runtime_contributions(
+    plugin_results, active_capabilities, app_lifecycle_hooks = publish_runtime_contributions(
         plugin_results=plugin_results,
         contributions=contributions,
     )
@@ -226,6 +277,7 @@ def load_plugin_runtime_providers(
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
+        app_lifecycle_hooks=app_lifecycle_hooks,
         source_error_count=len(discovery.errors),
         source_conflict_count=len(discovery.conflicts),
         lifecycle_error=lifecycle_error,
@@ -429,7 +481,11 @@ def publish_runtime_contributions(
     *,
     plugin_results: list[PluginRuntimeLoadResult],
     contributions: list[RuntimeContribution],
-) -> tuple[list[PluginRuntimeLoadResult], ActiveCapabilityRegistry]:
+) -> tuple[
+    list[PluginRuntimeLoadResult],
+    ActiveCapabilityRegistry,
+    tuple[AppLifecycleHookDescriptor, ...],
+]:
     provider_validation_failures = provider_validation_failures_for(contributions)
     eligible_contributions = [
         contribution
@@ -453,15 +509,25 @@ def publish_runtime_contributions(
                 str(exc),
             )
 
-    if not provider_validation_failures:
-        return plugin_results, active_capabilities
+    app_lifecycle_hooks = tuple(
+        hook
+        for contribution in eligible_contributions
+        for hook in contribution.app_lifecycle_hook_descriptors
+    )
 
-    return [
-        fail_provider_validation(result, detail=provider_validation_failures[result.plugin_id])
-        if result.plugin_id in provider_validation_failures
-        else result
-        for result in plugin_results
-    ], active_capabilities
+    if not provider_validation_failures:
+        return plugin_results, active_capabilities, app_lifecycle_hooks
+
+    return (
+        [
+            fail_provider_validation(result, detail=provider_validation_failures[result.plugin_id])
+            if result.plugin_id in provider_validation_failures
+            else result
+            for result in plugin_results
+        ],
+        active_capabilities,
+        app_lifecycle_hooks,
+    )
 
 
 def provider_validation_failures_for(
@@ -549,6 +615,7 @@ def load_runtime_contribution(
     PluginRuntimeLoadResult,
     ActivePluginDescriptor | None,
     tuple[ActiveCapabilityProviderDescriptor, ...],
+    tuple[AppLifecycleHookDescriptor, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -559,6 +626,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
         )
 
@@ -578,6 +646,7 @@ def load_runtime_contribution(
             ),
             None,
             (),
+            (),
         )
     except CapabilityRegistrationError as exc:
         return (
@@ -588,6 +657,7 @@ def load_runtime_contribution(
             ),
             None,
             (),
+            (),
         )
     except Exception as exc:
         return (
@@ -597,6 +667,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
         )
 
@@ -609,6 +680,7 @@ def load_runtime_contribution(
                 detail=staged_descriptor_error,
             ),
             None,
+            (),
             (),
         )
 
@@ -625,6 +697,7 @@ def load_runtime_contribution(
             ),
             None,
             (),
+            (),
         )
 
     active_plugin = ActivePluginDescriptor(
@@ -640,4 +713,5 @@ def load_runtime_contribution(
         ),
         active_plugin,
         provider_descriptors,
+        context.app_lifecycle_hook_descriptors,
     )

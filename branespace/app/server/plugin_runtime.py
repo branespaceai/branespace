@@ -3,6 +3,7 @@ from __future__ import annotations
 from branespace.app.services.plugin_runtime import PluginRuntimeInspectionResult
 from branespace.surfaces.http.contracts.plugins import (
     ActiveProviderRuntimeProjection,
+    AppLifecycleHookRuntimeProjection,
     PluginRuntimeInspectionProjection,
     PluginRuntimeLoadProjection,
 )
@@ -36,6 +37,7 @@ def plugin_runtime_inspection_projection_from_result(
         failed_entrypoint_count=result.failed_entrypoint_count,
         failed_provider_validation_count=result.failed_provider_validation_count,
         active_provider_count=result.active_provider_count,
+        app_lifecycle_hook_count=result.app_lifecycle_hook_count,
         plugin_results=tuple(
             PluginRuntimeLoadProjection(
                 plugin_id=plugin_result.plugin_id,
@@ -53,5 +55,13 @@ def plugin_runtime_inspection_projection_from_result(
                 risk_class=provider.risk_class,
             )
             for provider in result.active_providers
+        ),
+        app_lifecycle_hooks=tuple(
+            AppLifecycleHookRuntimeProjection(
+                hook_id=hook.hook_id,
+                hook_plugin_id=hook.hook_plugin_id,
+                signal_name=hook.signal_name,
+            )
+            for hook in result.app_lifecycle_hooks
         ),
     )

@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
+
 
 class PluginRuntimeLoadState(StrEnum):
     LOADED = "loaded"
@@ -12,6 +14,33 @@ class PluginRuntimeLoadState(StrEnum):
     FAILED_IMPORT = "failed_import"
     FAILED_ENTRYPOINT = "failed_entrypoint"
     FAILED_PROVIDER_VALIDATION = "failed_provider_validation"
+
+
+@dataclass(frozen=True)
+class AppLifecycleHookDescriptor:
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "hook_id", require_non_empty("hook_id", self.hook_id))
+        object.__setattr__(
+            self,
+            "hook_plugin_id",
+            require_non_empty("hook_plugin_id", self.hook_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "signal_name",
+            validate_app_lifecycle_signal(self.signal_name),
+        )
+
+
+@dataclass(frozen=True)
+class AppLifecycleHookInspectionResult:
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
 
 
 @dataclass(frozen=True)
@@ -46,3 +75,20 @@ class PluginRuntimeInspectionResult:
     failed_provider_validation_count: int
     active_provider_count: int
     active_providers: tuple[ActiveProviderInspectionResult, ...]
+    app_lifecycle_hook_count: int
+    app_lifecycle_hooks: tuple[AppLifecycleHookInspectionResult, ...]
+
+
+def require_non_empty(field_name: str, value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise ValueError(f"{field_name} must not be empty or padded.")
+    return value
+
+
+def validate_app_lifecycle_signal(signal_name: str) -> str:
+    signal_name = require_non_empty("signal_name", signal_name)
+    if signal_name != APP_LIFECYCLE_READY_SIGNAL:
+        raise ValueError("app lifecycle signal is not supported.")
+    return signal_name

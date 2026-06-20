@@ -175,6 +175,8 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
                     risk_class="medium",
                 ),
             ),
+            app_lifecycle_hook_count=0,
+            app_lifecycle_hooks=(),
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:

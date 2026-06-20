@@ -208,6 +208,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "def register(context):",
                         "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
                         "    MARKER.write_text(str(count + 1), encoding='utf-8')",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "    )",
                         "    context.provide_capability(",
                         "        provider_id='fixture.chat.default',",
                         "        capability_name='model.chat.infer',",
@@ -265,6 +269,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     "failed_entrypoint_count": 0,
                     "failed_provider_validation_count": 0,
                     "active_provider_count": 1,
+                    "app_lifecycle_hook_count": 1,
                     "plugin_results": [
                         {
                             "plugin_id": plugin_id,
@@ -279,6 +284,13 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "provider_plugin_id": plugin_id,
                             "capability_name": "model.chat.infer",
                             "risk_class": "low",
+                        }
+                    ],
+                    "app_lifecycle_hooks": [
+                        {
+                            "hook_id": "startup",
+                            "hook_plugin_id": plugin_id,
+                            "signal_name": "app.lifecycle.ready",
                         }
                     ],
                 },
