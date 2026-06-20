@@ -15,6 +15,7 @@ from branespace.app.server.permissions import AppPermissionGrantReader
 from branespace.app.server.plugin_contracts import AppPluginContractCatalogReader
 from branespace.app.server.plugin_list import AppPluginListReader
 from branespace.app.server.plugin_preflight import AppPluginPreflightReader
+from branespace.app.server.plugin_runtime import AppPluginRuntimeInspectionReader
 from branespace.app.server.plugin_settings_schemas import (
     AppPluginSettingsSchemaCatalogReader,
 )
@@ -83,6 +84,9 @@ def create_server_app(
         plugin_preflight_reader=AppPluginPreflightReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+        ),
+        plugin_runtime_inspection_reader=AppPluginRuntimeInspectionReader(
+            runtime_inspection=runtime_inspection,
         ),
         relation_registry_reader=AppRelationRegistryReader(app_home=app_home),
         runtime_job_reader=runtime_reader,

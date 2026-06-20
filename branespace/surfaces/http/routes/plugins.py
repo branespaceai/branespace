@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
-from branespace.surfaces.http.schemas.plugins import PluginListResponse, PluginPreflightResponse
+from branespace.surfaces.http.schemas.plugins import (
+    PluginListResponse,
+    PluginPreflightResponse,
+    PluginRuntimeInspectionResponse,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["plugins"])
 
@@ -35,3 +39,16 @@ def get_plugin_preflight(
             detail="Plugin preflight service was not configured.",
         )
     return PluginPreflightResponse.from_projection(reader.preflight())
+
+
+@router.get("/plugins/runtime", response_model=PluginRuntimeInspectionResponse)
+def get_plugin_runtime(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+) -> PluginRuntimeInspectionResponse:
+    reader = services.plugin_runtime_inspection_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Plugin runtime inspection service was not configured.",
+        )
+    return PluginRuntimeInspectionResponse.from_projection(reader.inspect_runtime())

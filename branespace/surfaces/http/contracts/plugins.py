@@ -80,9 +80,47 @@ class PluginPreflightProjection:
     entries: tuple[PluginPreflightEntryProjection, ...]
 
 
+@dataclass(frozen=True)
+class PluginRuntimeLoadProjection:
+    plugin_id: str
+    state: str
+    detail: str
+    provider_ids: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ActiveProviderRuntimeProjection:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    risk_class: str
+
+
+@dataclass(frozen=True)
+class PluginRuntimeInspectionProjection:
+    source_roots: tuple[str, ...]
+    source_error_count: int
+    source_conflict_count: int
+    lifecycle_error: str | None
+    activation_error: str | None
+    loaded_plugin_count: int
+    skipped_not_activated_count: int
+    skipped_no_runtime_entrypoint_count: int
+    failed_import_count: int
+    failed_entrypoint_count: int
+    failed_provider_validation_count: int
+    active_provider_count: int
+    plugin_results: tuple[PluginRuntimeLoadProjection, ...]
+    active_providers: tuple[ActiveProviderRuntimeProjection, ...]
+
+
 class PluginListReader(Protocol):
     def list_plugins(self) -> PluginListProjection: ...
 
 
 class PluginPreflightReader(Protocol):
     def preflight(self) -> PluginPreflightProjection: ...
+
+
+class PluginRuntimeInspectionReader(Protocol):
+    def inspect_runtime(self) -> PluginRuntimeInspectionProjection: ...

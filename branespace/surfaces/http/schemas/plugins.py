@@ -3,11 +3,14 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from branespace.surfaces.http.contracts.plugins import (
+    ActiveProviderRuntimeProjection,
     PluginListEntryProjection,
     PluginListProjection,
     PluginPreflightBlockerProjection,
     PluginPreflightEntryProjection,
     PluginPreflightProjection,
+    PluginRuntimeInspectionProjection,
+    PluginRuntimeLoadProjection,
     PluginSourceConflictProjection,
     PluginSourceErrorProjection,
 )
@@ -192,5 +195,88 @@ class PluginPreflightResponse(BaseModel):
             skipped_count=projection.skipped_count,
             entries=tuple(
                 PluginPreflightEntryResponse.from_projection(entry) for entry in projection.entries
+            ),
+        )
+
+
+class PluginRuntimeLoadResponse(BaseModel):
+    plugin_id: str
+    state: str
+    detail: str
+    provider_ids: tuple[str, ...]
+
+    @classmethod
+    def from_projection(
+        cls,
+        result: PluginRuntimeLoadProjection,
+    ) -> PluginRuntimeLoadResponse:
+        return cls(
+            plugin_id=result.plugin_id,
+            state=result.state,
+            detail=result.detail,
+            provider_ids=result.provider_ids,
+        )
+
+
+class ActiveProviderRuntimeResponse(BaseModel):
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    risk_class: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        provider: ActiveProviderRuntimeProjection,
+    ) -> ActiveProviderRuntimeResponse:
+        return cls(
+            provider_id=provider.provider_id,
+            provider_plugin_id=provider.provider_plugin_id,
+            capability_name=provider.capability_name,
+            risk_class=provider.risk_class,
+        )
+
+
+class PluginRuntimeInspectionResponse(BaseModel):
+    source_roots: tuple[str, ...]
+    source_error_count: int
+    source_conflict_count: int
+    lifecycle_error: str | None
+    activation_error: str | None
+    loaded_plugin_count: int
+    skipped_not_activated_count: int
+    skipped_no_runtime_entrypoint_count: int
+    failed_import_count: int
+    failed_entrypoint_count: int
+    failed_provider_validation_count: int
+    active_provider_count: int
+    plugin_results: tuple[PluginRuntimeLoadResponse, ...]
+    active_providers: tuple[ActiveProviderRuntimeResponse, ...]
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: PluginRuntimeInspectionProjection,
+    ) -> PluginRuntimeInspectionResponse:
+        return cls(
+            source_roots=projection.source_roots,
+            source_error_count=projection.source_error_count,
+            source_conflict_count=projection.source_conflict_count,
+            lifecycle_error=projection.lifecycle_error,
+            activation_error=projection.activation_error,
+            loaded_plugin_count=projection.loaded_plugin_count,
+            skipped_not_activated_count=projection.skipped_not_activated_count,
+            skipped_no_runtime_entrypoint_count=(projection.skipped_no_runtime_entrypoint_count),
+            failed_import_count=projection.failed_import_count,
+            failed_entrypoint_count=projection.failed_entrypoint_count,
+            failed_provider_validation_count=projection.failed_provider_validation_count,
+            active_provider_count=projection.active_provider_count,
+            plugin_results=tuple(
+                PluginRuntimeLoadResponse.from_projection(result)
+                for result in projection.plugin_results
+            ),
+            active_providers=tuple(
+                ActiveProviderRuntimeResponse.from_projection(provider)
+                for provider in projection.active_providers
             ),
         )

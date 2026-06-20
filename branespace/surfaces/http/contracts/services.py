@@ -16,7 +16,11 @@ from branespace.surfaces.http.contracts.plugin_contracts import PluginContractCa
 from branespace.surfaces.http.contracts.plugin_settings_schemas import (
     PluginSettingsSchemaCatalogReader,
 )
-from branespace.surfaces.http.contracts.plugins import PluginListReader, PluginPreflightReader
+from branespace.surfaces.http.contracts.plugins import (
+    PluginListReader,
+    PluginPreflightReader,
+    PluginRuntimeInspectionReader,
+)
 from branespace.surfaces.http.contracts.relations import RelationRegistryReader
 from branespace.surfaces.http.contracts.runtime import (
     RuntimeJobReader,
@@ -43,6 +47,7 @@ class HttpServices:
     plugin_settings_schema_catalog_reader: PluginSettingsSchemaCatalogReader | None = None
     plugin_list_reader: PluginListReader | None = None
     plugin_preflight_reader: PluginPreflightReader | None = None
+    plugin_runtime_inspection_reader: PluginRuntimeInspectionReader | None = None
     relation_registry_reader: RelationRegistryReader | None = None
     runtime_job_reader: RuntimeJobReader | None = None
     runtime_move_reader: RuntimeMoveReader | None = None

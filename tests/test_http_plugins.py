@@ -185,6 +185,105 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 ],
             )
 
+    def test_plugin_runtime_endpoint_reports_server_snapshot(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.loaded"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.loaded"
+            runtime_marker = root / "runtime-register-count.txt"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"MARKER = Path({str(runtime_marker)!r})",
+                        "",
+                        "def register(context):",
+                        "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
+                        "    MARKER.write_text(str(count + 1), encoding='utf-8')",
+                        "    context.provide_capability(",
+                        "        provider_id='fixture.chat.default',",
+                        "        capability_name='model.chat.infer',",
+                        "        risk_class='low',",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+                provides=("model.chat.infer",),
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            client = TestClient(app)
+            first_response = client.get("/api/v1/plugins/runtime")
+            second_response = client.get("/api/v1/plugins/runtime")
+
+            self.assertEqual(first_response.status_code, 200)
+            self.assertEqual(second_response.status_code, 200)
+            self.assertEqual(runtime_register_count(runtime_marker), 1)
+            self.assertEqual(second_response.json(), first_response.json())
+            self.assertEqual(
+                first_response.json(),
+                {
+                    "source_roots": [str(plugin_source_root)],
+                    "source_error_count": 0,
+                    "source_conflict_count": 0,
+                    "lifecycle_error": None,
+                    "activation_error": None,
+                    "loaded_plugin_count": 1,
+                    "skipped_not_activated_count": 0,
+                    "skipped_no_runtime_entrypoint_count": 0,
+                    "failed_import_count": 0,
+                    "failed_entrypoint_count": 0,
+                    "failed_provider_validation_count": 0,
+                    "active_provider_count": 1,
+                    "plugin_results": [
+                        {
+                            "plugin_id": plugin_id,
+                            "state": "loaded",
+                            "detail": "runtime loaded",
+                            "provider_ids": ["fixture.chat.default"],
+                        }
+                    ],
+                    "active_providers": [
+                        {
+                            "provider_id": "fixture.chat.default",
+                            "provider_plugin_id": plugin_id,
+                            "capability_name": "model.chat.infer",
+                            "risk_class": "low",
+                        }
+                    ],
+                },
+            )
+
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app
 
