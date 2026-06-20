@@ -653,7 +653,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
-            Path("app/services/plugin_runtime"): {"lifecycle.py"},
+            Path("app/services/plugin_runtime"): {"lifecycle.py", "mount.py"},
         }
         for service_package in sorted(
             path for path in service_root.iterdir() if path.is_dir() and path.name != "__pycache__"

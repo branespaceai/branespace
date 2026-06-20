@@ -22,6 +22,11 @@ from branespace.app.services.plugin_runtime.lifecycle import (
     AppLifecycleSignalDeliveryResult,
     deliver_app_lifecycle_ready,
 )
+from branespace.app.services.plugin_runtime.mount import (
+    MountedPluginRuntime,
+    load_and_mount_plugin_runtime,
+    mount_plugin_runtime,
+)
 
 __all__ = [
     "APP_LIFECYCLE_READY_SIGNAL",
@@ -38,8 +43,11 @@ __all__ = [
     "PluginRuntimeLoadResult",
     "PluginRuntimeLoadState",
     "RuntimeRegistrationContext",
+    "MountedPluginRuntime",
     "deliver_app_lifecycle_ready",
     "inspect_plugin_runtime_loading",
+    "load_and_mount_plugin_runtime",
     "load_plugin_runtime_providers",
+    "mount_plugin_runtime",
     "runtime_inspection_from_loading_result",
 ]

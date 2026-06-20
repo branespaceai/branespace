@@ -296,6 +296,86 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 },
             )
 
+    def test_create_server_app_mounts_plugin_runtime_without_starting_lifecycle_hooks(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+        from branespace.app.services.plugin_runtime import MountedPluginRuntime
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.loaded"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.loaded"
+            register_marker = root / "runtime-register-count.txt"
+            ready_marker = root / "ready-delivered.txt"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"REGISTER_MARKER = Path({str(register_marker)!r})",
+                        f"READY_MARKER = Path({str(ready_marker)!r})",
+                        "",
+                        "def on_ready(context):",
+                        "    READY_MARKER.write_text(context.hook_id, encoding='utf-8')",
+                        "",
+                        "def register(context):",
+                        "    if REGISTER_MARKER.exists():",
+                        "        count = int(REGISTER_MARKER.read_text(encoding='utf-8'))",
+                        "    else:",
+                        "        count = 0",
+                        "    REGISTER_MARKER.write_text(str(count + 1), encoding='utf-8')",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Loaded Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(runtime_register_count(register_marker), 1)
+            self.assertFalse(ready_marker.exists())
+            self.assertIsInstance(app.state.plugin_runtime, MountedPluginRuntime)
+            self.assertFalse(app.state.plugin_runtime.started)
+
+            response = TestClient(app).get("/api/v1/plugins/runtime")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(ready_marker.exists())
+            self.assertFalse(app.state.plugin_runtime.started)
+            self.assertEqual(response.json()["loaded_plugin_count"], 1)
+
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app
 
