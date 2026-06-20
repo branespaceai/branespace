@@ -652,18 +652,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         missing_modules = []
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
+        allowed_modules_by_package = {
+            Path("app/services/plugin_runtime"): {"lifecycle.py"},
+        }
         for service_package in sorted(
             path for path in service_root.iterdir() if path.is_dir() and path.name != "__pycache__"
         ):
             module_names = {path.name for path in service_package.glob("*.py")}
             relative_package = service_package.relative_to(PACKAGE_ROOT)
+            package_allowed_modules = allowed_modules | allowed_modules_by_package.get(
+                relative_package,
+                set(),
+            )
 
             for module_name in sorted({"__init__.py", "dtos.py"} - module_names):
                 missing_modules.append(f"{relative_package}/{module_name}")
             if not {"queries.py", "commands.py"} & module_names:
                 missing_modules.append(f"{relative_package}/queries.py or commands.py")
 
-            for module_name in sorted(module_names - allowed_modules):
+            for module_name in sorted(module_names - package_allowed_modules):
                 unexpected_modules.append(f"{relative_package}/{module_name}")
 
         self.assertEqual(root_modules, [])

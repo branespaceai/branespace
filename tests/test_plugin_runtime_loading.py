@@ -87,6 +87,49 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(descriptor.hook_plugin_id, "ai.branespace.fixture.startup")
         self.assertEqual(descriptor.signal_name, "app.lifecycle.ready")
 
+    def test_registration_context_collects_app_lifecycle_hook_handler_references(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            RuntimeRegistrationContext,
+        )
+
+        def on_ready(context) -> None:
+            self.assertEqual(context.signal_name, APP_LIFECYCLE_READY_SIGNAL)
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.startup")
+
+        context.register_app_lifecycle_hook(
+            hook_id="startup",
+            signal_name=APP_LIFECYCLE_READY_SIGNAL,
+            handler=on_ready,
+        )
+
+        self.assertEqual(len(context.app_lifecycle_hook_descriptors), 1)
+        self.assertEqual(len(context.app_lifecycle_hook_handlers), 1)
+        handler_ref = context.app_lifecycle_hook_handlers[0]
+        self.assertEqual(handler_ref.hook_id, "startup")
+        self.assertEqual(handler_ref.hook_plugin_id, "ai.branespace.fixture.startup")
+        self.assertEqual(handler_ref.signal_name, APP_LIFECYCLE_READY_SIGNAL)
+        self.assertIs(handler_ref.handler, on_ready)
+
+    def test_registration_context_rejects_non_callable_app_lifecycle_hook_handler(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            RuntimeRegistrationContext,
+        )
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.startup")
+
+        with self.assertRaises(TypeError):
+            context.register_app_lifecycle_hook(
+                hook_id="startup",
+                signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                handler="not-callable",
+            )
+
+        self.assertEqual(context.app_lifecycle_hook_descriptors, ())
+        self.assertEqual(context.app_lifecycle_hook_handlers, ())
+
     def test_registration_context_rejects_unknown_app_lifecycle_signal(self) -> None:
         from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
 
@@ -147,6 +190,169 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         self.assertEqual(result.plugin_results, ())
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+
+    def test_deliver_app_lifecycle_ready_sorts_hooks_and_reports_skipped_descriptors(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDeliveryState,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            deliver_app_lifecycle_ready,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        calls: list[tuple[str, str, str]] = []
+
+        def second(context) -> None:
+            calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
+
+        def first(context) -> None:
+            calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
+
+        result = PluginRuntimeLoadingResult(
+            plugin_results=(),
+            active_capabilities=ActiveCapabilityRegistry(),
+            app_lifecycle_hooks=(
+                AppLifecycleHookDescriptor(
+                    hook_id="zeta",
+                    hook_plugin_id="ai.branespace.fixture.z",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+                AppLifecycleHookDescriptor(
+                    hook_id="beta",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+                AppLifecycleHookDescriptor(
+                    hook_id="alpha",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+            ),
+            app_lifecycle_hook_handlers=(
+                AppLifecycleHookHandlerReference(
+                    hook_id="zeta",
+                    hook_plugin_id="ai.branespace.fixture.z",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=second,
+                ),
+                AppLifecycleHookHandlerReference(
+                    hook_id="alpha",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=first,
+                ),
+            ),
+        )
+
+        delivery = deliver_app_lifecycle_ready(result)
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "ai.branespace.fixture.a",
+                    "alpha",
+                    "app.lifecycle.ready",
+                ),
+                (
+                    "ai.branespace.fixture.z",
+                    "zeta",
+                    "app.lifecycle.ready",
+                ),
+            ],
+        )
+        self.assertEqual(delivery.delivered_count, 2)
+        self.assertEqual(delivery.skipped_count, 1)
+        self.assertEqual(delivery.failed_count, 0)
+        self.assertEqual(
+            [(item.hook_plugin_id, item.hook_id, item.state) for item in delivery.hook_results],
+            [
+                (
+                    "ai.branespace.fixture.a",
+                    "alpha",
+                    AppLifecycleHookDeliveryState.DELIVERED,
+                ),
+                (
+                    "ai.branespace.fixture.b",
+                    "beta",
+                    AppLifecycleHookDeliveryState.SKIPPED_NO_HANDLER,
+                ),
+                (
+                    "ai.branespace.fixture.z",
+                    "zeta",
+                    AppLifecycleHookDeliveryState.DELIVERED,
+                ),
+            ],
+        )
+
+    def test_deliver_app_lifecycle_ready_isolates_handler_failures(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDeliveryState,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            deliver_app_lifecycle_ready,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        calls: list[str] = []
+
+        def failing(context) -> None:
+            calls.append(context.hook_id)
+            raise RuntimeError("boom " + ("x" * 500))
+
+        def succeeding(context) -> None:
+            calls.append(context.hook_id)
+
+        result = PluginRuntimeLoadingResult(
+            plugin_results=(),
+            active_capabilities=ActiveCapabilityRegistry(),
+            app_lifecycle_hooks=(
+                AppLifecycleHookDescriptor(
+                    hook_id="fails",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+                AppLifecycleHookDescriptor(
+                    hook_id="succeeds",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+            ),
+            app_lifecycle_hook_handlers=(
+                AppLifecycleHookHandlerReference(
+                    hook_id="fails",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=failing,
+                ),
+                AppLifecycleHookHandlerReference(
+                    hook_id="succeeds",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=succeeding,
+                ),
+            ),
+        )
+
+        delivery = deliver_app_lifecycle_ready(result)
+
+        self.assertEqual(calls, ["fails", "succeeds"])
+        self.assertEqual(delivery.delivered_count, 1)
+        self.assertEqual(delivery.failed_count, 1)
+        failed = delivery.hook_results[0]
+        self.assertEqual(failed.state, AppLifecycleHookDeliveryState.FAILED)
+        self.assertIn("RuntimeError: boom", failed.detail)
+        self.assertLessEqual(len(failed.detail), 240)
+        self.assertEqual(
+            delivery.hook_results[1].state,
+            AppLifecycleHookDeliveryState.DELIVERED,
+        )
 
     def test_runtime_inspection_from_loading_result_summarizes_diagnostics_and_providers(
         self,
@@ -294,6 +500,53 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 )
             ],
         )
+
+    def test_runtime_inspection_from_loading_result_does_not_expose_lifecycle_handlers(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            runtime_inspection_from_loading_result,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        def on_ready(context) -> None:
+            raise AssertionError("inspection must not deliver lifecycle hooks")
+
+        loading_result = PluginRuntimeLoadingResult(
+            plugin_results=(),
+            active_capabilities=ActiveCapabilityRegistry(),
+            app_lifecycle_hooks=(
+                AppLifecycleHookDescriptor(
+                    hook_id="startup",
+                    hook_plugin_id="ai.branespace.fixture.startup",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+            ),
+            app_lifecycle_hook_handlers=(
+                AppLifecycleHookHandlerReference(
+                    hook_id="startup",
+                    hook_plugin_id="ai.branespace.fixture.startup",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=on_ready,
+                ),
+            ),
+        )
+
+        inspection = runtime_inspection_from_loading_result(
+            loading_result,
+            source_roots=(Path("/fixture/plugins"),),
+        )
+
+        self.assertEqual(inspection.app_lifecycle_hook_count, 1)
+        self.assertEqual(
+            inspection.app_lifecycle_hooks[0].hook_plugin_id,
+            "ai.branespace.fixture.startup",
+        )
+        self.assertFalse(hasattr(inspection.app_lifecycle_hooks[0], "handler"))
 
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
@@ -1804,10 +2057,80 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(hook.hook_plugin_id, "ai.branespace.fixture.startup_hook")
         self.assertEqual(hook.signal_name, APP_LIFECYCLE_READY_SIGNAL)
 
+    def test_runtime_loading_collects_lifecycle_handlers_without_delivering_them(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            PluginRuntimeLoadState,
+            deliver_app_lifecycle_ready,
+            load_plugin_runtime_providers,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            plugin_root = root / "plugins"
+            plugin_dir = plugin_root / "activated"
+            ready_marker = root / "ready-delivered.txt"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "from pathlib import Path",
+                        f"READY_MARKER = Path({str(ready_marker)!r})",
+                        "",
+                        "def on_ready(context):",
+                        "    READY_MARKER.write_text(",
+                        "        f'{context.hook_plugin_id}:{context.hook_id}:{context.signal_name}',",
+                        "        encoding='utf-8',",
+                        "    )",
+                        "",
+                        "def register(context):",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        f"        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            manifest_path = write_manifest(
+                plugin_dir / "plugin.json",
+                plugin_id="ai.branespace.fixture.activated",
+                entrypoint="activated_runtime:register",
+                provides=(),
+            )
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                lifecycle = SQLitePluginLifecycleStore(connection)
+                events = SQLiteEventStore(connection)
+                install_enabled(lifecycle, manifest_path)
+                append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+            result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_root,),
+            )
+
+            self.assertFalse(ready_marker.exists())
+            self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+            self.assertEqual(len(result.app_lifecycle_hooks), 1)
+            self.assertEqual(len(result.app_lifecycle_hook_handlers), 1)
+
+            delivery = deliver_app_lifecycle_ready(result)
+
+            self.assertEqual(delivery.delivered_count, 1)
+            self.assertEqual(
+                ready_marker.read_text(encoding="utf-8"),
+                "ai.branespace.fixture.activated:startup:app.lifecycle.ready",
+            )
+
     def test_runtime_loading_excludes_lifecycle_hooks_from_provider_validation_failures(
         self,
     ) -> None:
         from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
         )
@@ -1822,10 +2145,14 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "runtime",
                 "\n".join(
                     [
+                        "def on_ready(context):",
+                        "    raise AssertionError('failed plugins must not be delivered')",
+                        "",
                         "def register(context):",
                         "    context.register_app_lifecycle_hook(",
                         "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
+                        f"        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},",
+                        "        handler=on_ready,",
                         "    )",
                         "    context.provide_capability(",
                         "        provider_id='fixture.undeclared.chat',",
@@ -1856,6 +2183,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(result.app_lifecycle_hooks, ())
+        self.assertEqual(result.app_lifecycle_hook_handlers, ())
         self.assertEqual(len(result.plugin_results), 1)
         plugin_result = result.plugin_results[0]
         self.assertEqual(plugin_result.plugin_id, "ai.branespace.fixture.invalid_provider_hook")
