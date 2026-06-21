@@ -89,7 +89,9 @@ class PluginCommandAdmissionTests(unittest.TestCase):
                     command_origin=HTTP_ORIGIN,
                 )
 
-            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED})
+            self.assertEqual(
+                lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED}
+            )
             self.assertEqual(event_types(app_home), ())
 
     def test_disable_denies_http_origin_before_lifecycle_or_event_writes(self) -> None:
