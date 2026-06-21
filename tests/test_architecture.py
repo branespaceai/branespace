@@ -783,6 +783,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_http_routes_do_not_import_command_policy_internals(self) -> None:
+        forbidden_prefixes = (
+            "branespace.kernel.domain.commands",
+            "branespace.kernel.services.commands",
+            "branespace.app.services.plugins.commands",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
     def test_http_surface_root_contains_only_package_marker_files(self) -> None:
         http_surface_path = PACKAGE_ROOT / "surfaces" / "http"
         root_files = sorted(
