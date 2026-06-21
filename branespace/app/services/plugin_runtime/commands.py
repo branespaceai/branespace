@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import importlib
 import sys
-from collections.abc import Iterable
-from contextlib import contextmanager
+from collections.abc import Iterable, Mapping
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -18,6 +18,8 @@ from branespace.app.services.plugins.queries import (
     lifecycle_records_for_home,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -31,12 +33,17 @@ from branespace.kernel.services.plugins.activated_contracts import (
 )
 
 from .dtos import (
+    PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
+    PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
     ActiveProviderInspectionResult,
     AppLifecycleHookDescriptor,
     AppLifecycleHookInspectionResult,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
+    PluginRuntimeObservationResult,
+    require_non_empty,
+    validate_app_lifecycle_signal,
 )
 from .lifecycle import AppLifecycleHookHandler, AppLifecycleHookHandlerReference
 
@@ -233,6 +240,51 @@ def inspect_plugin_runtime_loading(
             plugin_source_roots=source_roots,
         ),
         source_roots=source_roots,
+    )
+
+
+def record_plugin_runtime_observation(
+    *,
+    home: Path | None,
+    plugin_id: str,
+    hook_id: str,
+    signal_name: str,
+    kind: str,
+    data: Mapping[str, Any] | None = None,
+) -> PluginRuntimeObservationResult:
+    app_home = resolve_home(home)
+    normalized_plugin_id = require_non_empty("plugin_id", plugin_id)
+    normalized_hook_id = require_non_empty("hook_id", hook_id)
+    normalized_signal_name = validate_app_lifecycle_signal(signal_name)
+    normalized_kind = require_non_empty("kind", kind)
+    if data is None:
+        observation_data: Mapping[str, Any] = {}
+    elif not isinstance(data, Mapping):
+        raise ValueError("data must be a JSON object.")
+    else:
+        observation_data = data
+    payload = {
+        "plugin_id": normalized_plugin_id,
+        "hook_id": normalized_hook_id,
+        "signal_name": normalized_signal_name,
+        "kind": normalized_kind,
+        "data": observation_data,
+    }
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        raise RuntimeError("Branespace home is not initialized; run `branespace init` first.")
+
+    with closing(connect_database(db_path)) as connection:
+        event = SQLiteEventStore(connection).append(
+            event_type=PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
+            actor_id=normalized_plugin_id,
+            source=PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
+            payload=payload,
+        )
+
+    return PluginRuntimeObservationResult(
+        event_id=event.id,
+        sequence=event.sequence,
     )
 
 

@@ -16,6 +16,7 @@ from .dtos import (
 )
 from .lifecycle import (
     AppLifecycleSignalDeliveryResult,
+    PluginRuntimeObservationRecorder,
     deliver_app_lifecycle_ready,
 )
 
@@ -24,6 +25,7 @@ from .lifecycle import (
 class MountedPluginRuntime:
     _loading_result: PluginRuntimeLoadingResult
     _runtime_inspection: PluginRuntimeInspectionResult
+    _observation_recorder: PluginRuntimeObservationRecorder | None = None
     _app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryResult | None = field(
         default=None,
         init=False,
@@ -51,6 +53,7 @@ class MountedPluginRuntime:
         if self._app_lifecycle_ready_delivery is None:
             self._app_lifecycle_ready_delivery = deliver_app_lifecycle_ready(
                 self._loading_result,
+                observation_recorder=self._observation_recorder,
             )
         return self._app_lifecycle_ready_delivery
 
@@ -59,6 +62,7 @@ def mount_plugin_runtime(
     *,
     loading_result: PluginRuntimeLoadingResult,
     source_roots: Iterable[Path],
+    observation_recorder: PluginRuntimeObservationRecorder | None = None,
 ) -> MountedPluginRuntime:
     return MountedPluginRuntime(
         _loading_result=loading_result,
@@ -66,6 +70,7 @@ def mount_plugin_runtime(
             loading_result,
             source_roots=source_roots,
         ),
+        _observation_recorder=observation_recorder,
     )
 
 
@@ -73,6 +78,7 @@ def load_and_mount_plugin_runtime(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    observation_recorder: PluginRuntimeObservationRecorder | None = None,
 ) -> MountedPluginRuntime:
     source_roots = tuple(plugin_source_roots)
     return mount_plugin_runtime(
@@ -81,6 +87,7 @@ def load_and_mount_plugin_runtime(
             plugin_source_roots=source_roots,
         ),
         source_roots=source_roots,
+        observation_recorder=observation_recorder,
     )
 
 

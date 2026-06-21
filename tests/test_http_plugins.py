@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.plugins import PluginLifecycleState
 
@@ -483,6 +484,231 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             )
             self.assertEqual(second_response.json(), first_response.json())
 
+    def test_server_lifespan_records_plugin_runtime_observation_event(self) -> None:
+        from branespace.app.server.main import create_server_app
+        from branespace.app.services.plugin_runtime import (
+            PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
+            PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.observer"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.observer"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "def on_ready(context):",
+                        "    context.record_observation(",
+                        "        kind='ready',",
+                        "        data={'detail': 'prepared'},",
+                        "    )",
+                        "",
+                        "def register(context):",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Observer Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Observer Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
+
+            with TestClient(app) as client:
+                response = client.get("/api/v1/plugins/runtime")
+
+            events = read_plugin_runtime_observation_events(app_home)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].event_type, PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE)
+            self.assertEqual(events[0].source, PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE)
+            self.assertEqual(events[0].actor_id, plugin_id)
+            self.assertEqual(
+                events[0].payload,
+                {
+                    "plugin_id": plugin_id,
+                    "hook_id": "startup",
+                    "signal_name": "app.lifecycle.ready",
+                    "kind": "ready",
+                    "data": {"detail": "prepared"},
+                },
+            )
+            self.assertEqual(
+                response.json()["app_lifecycle_ready_delivery"]["delivered_count"],
+                1,
+            )
+            self.assertEqual(
+                response.json()["app_lifecycle_ready_delivery"]["failed_count"],
+                0,
+            )
+
+    def test_read_only_plugin_runtime_http_request_does_not_record_observation(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.observer"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.observer"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "def on_ready(context):",
+                        "    context.record_observation(kind='ready')",
+                        "",
+                        "def register(context):",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Observer Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Observer Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            response = TestClient(app).get("/api/v1/plugins/runtime")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(app.state.plugin_runtime.started)
+            self.assertIsNone(response.json()["app_lifecycle_ready_delivery"])
+            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
+
+    def test_malformed_plugin_runtime_observation_fails_hook_without_event(self) -> None:
+        from branespace.app.server.main import create_server_app
+        from branespace.app.services.plugin_runtime import AppLifecycleHookDeliveryState
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            initialize_database(app_home)
+            plugin_source_root = root / "plugin-sources"
+            plugin_dir = plugin_source_root / "fixture.observer"
+            manifest_path = plugin_dir / "plugin.json"
+            plugin_id = "ai.branespace.fixture.observer"
+            write_runtime_module(
+                plugin_dir,
+                "activated_runtime",
+                "\n".join(
+                    [
+                        "def on_ready(context):",
+                        "    context.record_observation(kind='ready', data=[])",
+                        "",
+                        "def register(context):",
+                        "    context.register_app_lifecycle_hook(",
+                        "        hook_id='startup',",
+                        "        signal_name='app.lifecycle.ready',",
+                        "        handler=on_ready,",
+                        "    )",
+                        "",
+                    ]
+                ),
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id=plugin_id,
+                name="Observer Plugin",
+                entrypoints={"python": "activated_runtime:register"},
+            )
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Observer Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
+            activate_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            with TestClient(app) as client:
+                response = client.get("/api/v1/plugins/runtime")
+
+            delivery = app.state.plugin_runtime.app_lifecycle_ready_delivery
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
+            self.assertEqual(delivery.delivered_count, 0)
+            self.assertEqual(delivery.failed_count, 1)
+            self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
+            self.assertIn("ValueError: data must be a JSON object", delivery.hook_results[0].detail)
+            self.assertEqual(
+                response.json()["app_lifecycle_ready_delivery"]["failed_count"],
+                1,
+            )
+            self.assertIn(
+                "ValueError: data must be a JSON object",
+                response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["detail"],
+            )
+
     def test_server_lifespan_records_lifecycle_hook_failure_without_failing_startup(
         self,
     ) -> None:
@@ -699,6 +925,19 @@ def runtime_register_count(marker_path: Path) -> int:
     if not marker_path.exists():
         return 0
     return int(marker_path.read_text(encoding="utf-8"))
+
+
+def read_plugin_runtime_observation_events(app_home: Path):
+    from branespace.app.services.plugin_runtime import (
+        PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
+    )
+
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(
+            event
+            for event in SQLiteEventStore(connection).list_events()
+            if event.event_type == PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE
+        )
 
 
 if __name__ == "__main__":

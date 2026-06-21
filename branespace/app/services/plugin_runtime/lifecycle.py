@@ -7,8 +7,8 @@ process and does not provide hard preemption or background supervision.
 from __future__ import annotations
 
 import inspect
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -25,11 +25,28 @@ class AppLifecycleLoadingSnapshot(Protocol):
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
 
 
+class PluginRuntimeObservationRecorder(Protocol):
+    def record_observation(
+        self,
+        *,
+        plugin_id: str,
+        hook_id: str,
+        signal_name: str,
+        kind: str,
+        data: Mapping[str, Any],
+    ) -> Any: ...
+
+
 @dataclass(frozen=True)
 class AppLifecycleSignalContext:
     hook_id: str
     hook_plugin_id: str
     signal_name: str
+    observation_recorder: PluginRuntimeObservationRecorder | None = field(
+        default=None,
+        repr=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "hook_id", require_non_empty("hook_id", self.hook_id))
@@ -42,6 +59,22 @@ class AppLifecycleSignalContext:
             self,
             "signal_name",
             validate_app_lifecycle_signal(self.signal_name),
+        )
+
+    def record_observation(
+        self,
+        *,
+        kind: str,
+        data: Mapping[str, Any] | None = None,
+    ) -> Any:
+        if self.observation_recorder is None:
+            raise RuntimeError("plugin runtime observation recorder is not configured")
+        return self.observation_recorder.record_observation(
+            plugin_id=self.hook_plugin_id,
+            hook_id=self.hook_id,
+            signal_name=self.signal_name,
+            kind=kind,
+            data={} if data is None else data,
         )
 
 
@@ -137,11 +170,14 @@ def count_hook_results(
 
 def deliver_app_lifecycle_ready(
     loading_result: AppLifecycleLoadingSnapshot,
+    *,
+    observation_recorder: PluginRuntimeObservationRecorder | None = None,
 ) -> AppLifecycleSignalDeliveryResult:
     return deliver_app_lifecycle_signal(
         signal_name=APP_LIFECYCLE_READY_SIGNAL,
         descriptors=loading_result.app_lifecycle_hooks,
         handlers=loading_result.app_lifecycle_hook_handlers,
+        observation_recorder=observation_recorder,
     )
 
 
@@ -150,6 +186,7 @@ def deliver_app_lifecycle_signal(
     signal_name: str,
     descriptors: Iterable[AppLifecycleHookDescriptor],
     handlers: Iterable[AppLifecycleHookHandlerReference],
+    observation_recorder: PluginRuntimeObservationRecorder | None = None,
 ) -> AppLifecycleSignalDeliveryResult:
     signal_name = validate_app_lifecycle_signal(signal_name)
     descriptors = tuple(
@@ -198,6 +235,7 @@ def deliver_app_lifecycle_signal(
                     hook_id=descriptor.hook_id,
                     hook_plugin_id=descriptor.hook_plugin_id,
                     signal_name=descriptor.signal_name,
+                    observation_recorder=observation_recorder,
                 )
             )
             if inspect.isawaitable(returned):

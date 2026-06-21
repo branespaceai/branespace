@@ -130,6 +130,70 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(context.app_lifecycle_hook_descriptors, ())
         self.assertEqual(context.app_lifecycle_hook_handlers, ())
 
+    def test_lifecycle_context_records_observation_through_injected_recorder(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleSignalContext,
+        )
+
+        class RecordingObservationRecorder:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def record_observation(
+                self,
+                *,
+                plugin_id,
+                hook_id,
+                signal_name,
+                kind,
+                data,
+            ):
+                self.calls.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "hook_id": hook_id,
+                        "signal_name": signal_name,
+                        "kind": kind,
+                        "data": data,
+                    }
+                )
+                return "recorded"
+
+        recorder = RecordingObservationRecorder()
+        context = AppLifecycleSignalContext(
+            hook_id="startup",
+            hook_plugin_id="ai.branespace.fixture.observer",
+            signal_name=APP_LIFECYCLE_READY_SIGNAL,
+            observation_recorder=recorder,
+        )
+
+        result = context.record_observation(
+            kind="ready",
+            data={"detail": "prepared"},
+        )
+
+        self.assertEqual(result, "recorded")
+        self.assertEqual(
+            recorder.calls,
+            [
+                {
+                    "plugin_id": "ai.branespace.fixture.observer",
+                    "hook_id": "startup",
+                    "signal_name": APP_LIFECYCLE_READY_SIGNAL,
+                    "kind": "ready",
+                    "data": {"detail": "prepared"},
+                }
+            ],
+        )
+
+    def test_runtime_registration_context_does_not_expose_observation_recording(self) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.observer")
+
+        self.assertFalse(hasattr(context, "record_observation"))
+
     def test_registration_context_rejects_unknown_app_lifecycle_signal(self) -> None:
         from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
 
@@ -191,6 +255,114 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results, ())
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
 
+    def test_record_plugin_runtime_observation_appends_fixed_event(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
+            PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
+            record_plugin_runtime_observation,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            result = record_plugin_runtime_observation(
+                home=app_home,
+                plugin_id="ai.branespace.fixture.observer",
+                hook_id="startup",
+                signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                kind="ready",
+                data={"detail": "prepared"},
+            )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection).list_events()
+
+        self.assertEqual(result.sequence, 1)
+        self.assertEqual(result.event_id, events[0].id)
+        self.assertEqual(events[0].event_type, PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE)
+        self.assertEqual(events[0].source, PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE)
+        self.assertEqual(events[0].actor_id, "ai.branespace.fixture.observer")
+        self.assertEqual(
+            events[0].payload,
+            {
+                "plugin_id": "ai.branespace.fixture.observer",
+                "hook_id": "startup",
+                "signal_name": APP_LIFECYCLE_READY_SIGNAL,
+                "kind": "ready",
+                "data": {"detail": "prepared"},
+            },
+        )
+
+    def test_record_plugin_runtime_observation_rejects_padded_kind(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            record_plugin_runtime_observation,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with self.assertRaises(ValueError):
+                record_plugin_runtime_observation(
+                    home=app_home,
+                    plugin_id="ai.branespace.fixture.observer",
+                    hook_id="startup",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    kind=" ready ",
+                    data={},
+                )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+
+    def test_record_plugin_runtime_observation_rejects_non_object_data(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            record_plugin_runtime_observation,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with self.assertRaises(ValueError):
+                record_plugin_runtime_observation(
+                    home=app_home,
+                    plugin_id="ai.branespace.fixture.observer",
+                    hook_id="startup",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    kind="ready",
+                    data=[],
+                )
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+
+    def test_record_plugin_runtime_observation_requires_initialized_home(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            record_plugin_runtime_observation,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            db_path = database_path(app_home)
+
+            with self.assertRaisesRegex(RuntimeError, "Branespace home is not initialized"):
+                record_plugin_runtime_observation(
+                    home=app_home,
+                    plugin_id="ai.branespace.fixture.observer",
+                    hook_id="startup",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    kind="ready",
+                    data={},
+                )
+
+            self.assertFalse(db_path.exists())
+
     def test_mount_plugin_runtime_exposes_descriptor_only_inspection_and_preserves_handlers(
         self,
     ) -> None:
@@ -249,6 +421,82 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [("ai.branespace.fixture.startup", "startup", APP_LIFECYCLE_READY_SIGNAL)],
+        )
+
+    def test_mounted_runtime_passes_observation_recorder_to_lifecycle_handlers(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            mount_plugin_runtime,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        class RecordingObservationRecorder:
+            def __init__(self) -> None:
+                self.calls = []
+
+            def record_observation(
+                self,
+                *,
+                plugin_id,
+                hook_id,
+                signal_name,
+                kind,
+                data,
+            ):
+                self.calls.append((plugin_id, hook_id, signal_name, kind, data))
+                return "recorded"
+
+        recorder = RecordingObservationRecorder()
+
+        def on_ready(context) -> None:
+            self.assertEqual(
+                context.record_observation(kind="ready"),
+                "recorded",
+            )
+
+        mounted = mount_plugin_runtime(
+            loading_result=PluginRuntimeLoadingResult(
+                plugin_results=(),
+                active_capabilities=ActiveCapabilityRegistry(),
+                app_lifecycle_hooks=(
+                    AppLifecycleHookDescriptor(
+                        hook_id="startup",
+                        hook_plugin_id="ai.branespace.fixture.observer",
+                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    ),
+                ),
+                app_lifecycle_hook_handlers=(
+                    AppLifecycleHookHandlerReference(
+                        hook_id="startup",
+                        hook_plugin_id="ai.branespace.fixture.observer",
+                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                        handler=on_ready,
+                    ),
+                ),
+            ),
+            source_roots=(),
+            observation_recorder=recorder,
+        )
+
+        delivery = mounted.start()
+
+        self.assertEqual(delivery.delivered_count, 1)
+        self.assertEqual(
+            recorder.calls,
+            [
+                (
+                    "ai.branespace.fixture.observer",
+                    "startup",
+                    APP_LIFECYCLE_READY_SIGNAL,
+                    "ready",
+                    {},
+                )
+            ],
         )
 
     def test_mounted_plugin_runtime_start_is_idempotent(self) -> None:

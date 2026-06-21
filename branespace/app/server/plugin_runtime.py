@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
 from branespace.app.services.plugin_runtime import (
     AppLifecycleSignalDeliveryInspectionResult,
     MountedPluginRuntime,
     PluginRuntimeInspectionResult,
+    PluginRuntimeObservationResult,
+    record_plugin_runtime_observation,
 )
 from branespace.surfaces.http.contracts.plugins import (
     ActiveProviderRuntimeProjection,
@@ -26,6 +32,29 @@ class AppPluginRuntimeInspectionReader:
     def inspect_runtime(self) -> PluginRuntimeInspectionProjection:
         return plugin_runtime_inspection_projection_from_result(
             self._mounted_runtime.runtime_inspection,
+        )
+
+
+class AppPluginRuntimeObservationRecorder:
+    def __init__(self, *, app_home: Path) -> None:
+        self._app_home = app_home
+
+    def record_observation(
+        self,
+        *,
+        plugin_id: str,
+        hook_id: str,
+        signal_name: str,
+        kind: str,
+        data: Mapping[str, Any],
+    ) -> PluginRuntimeObservationResult:
+        return record_plugin_runtime_observation(
+            home=self._app_home,
+            plugin_id=plugin_id,
+            hook_id=hook_id,
+            signal_name=signal_name,
+            kind=kind,
+            data=data,
         )
 
 

@@ -3,10 +3,13 @@ from branespace.app.services.plugin_runtime.commands import (
     RuntimeRegistrationContext,
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
+    record_plugin_runtime_observation,
     runtime_inspection_from_loading_result,
 )
 from branespace.app.services.plugin_runtime.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
+    PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
+    PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
     ActiveProviderInspectionResult,
     AppLifecycleHookDeliveryInspectionResult,
     AppLifecycleHookDescriptor,
@@ -15,6 +18,7 @@ from branespace.app.services.plugin_runtime.dtos import (
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
+    PluginRuntimeObservationResult,
 )
 from branespace.app.services.plugin_runtime.lifecycle import (
     AppLifecycleHookDeliveryResult,
@@ -22,6 +26,7 @@ from branespace.app.services.plugin_runtime.lifecycle import (
     AppLifecycleHookHandlerReference,
     AppLifecycleSignalContext,
     AppLifecycleSignalDeliveryResult,
+    PluginRuntimeObservationRecorder,
     deliver_app_lifecycle_ready,
 )
 from branespace.app.services.plugin_runtime.mount import (
@@ -32,6 +37,8 @@ from branespace.app.services.plugin_runtime.mount import (
 
 __all__ = [
     "APP_LIFECYCLE_READY_SIGNAL",
+    "PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE",
+    "PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE",
     "AppLifecycleHookDescriptor",
     "AppLifecycleHookDeliveryInspectionResult",
     "AppLifecycleHookDeliveryResult",
@@ -46,6 +53,8 @@ __all__ = [
     "PluginRuntimeLoadingResult",
     "PluginRuntimeLoadResult",
     "PluginRuntimeLoadState",
+    "PluginRuntimeObservationRecorder",
+    "PluginRuntimeObservationResult",
     "RuntimeRegistrationContext",
     "MountedPluginRuntime",
     "deliver_app_lifecycle_ready",
@@ -53,5 +62,6 @@ __all__ = [
     "load_and_mount_plugin_runtime",
     "load_plugin_runtime_providers",
     "mount_plugin_runtime",
+    "record_plugin_runtime_observation",
     "runtime_inspection_from_loading_result",
 ]

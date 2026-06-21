@@ -5,6 +5,8 @@ from enum import StrEnum
 from pathlib import Path
 
 APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
+PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
+PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE = "kernel.plugins.runtime"
 
 
 class PluginRuntimeLoadState(StrEnum):
@@ -59,6 +61,12 @@ class AppLifecycleSignalDeliveryInspectionResult:
     skipped_count: int
     failed_count: int
     hook_results: tuple[AppLifecycleHookDeliveryInspectionResult, ...]
+
+
+@dataclass(frozen=True)
+class PluginRuntimeObservationResult:
+    event_id: str
+    sequence: int
 
 
 @dataclass(frozen=True)
