@@ -26,6 +26,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginLifecycleState
 from branespace.kernel.domain.status import StatusState
@@ -377,6 +378,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=[plugin_source_root],
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])

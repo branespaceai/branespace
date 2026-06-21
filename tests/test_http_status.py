@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database_with_result,
 )
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -221,12 +222,18 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            enable_plugin(home=app_home, plugin_id=plugin_id)
+            enable_plugin(
+                home=app_home,
+                plugin_id=plugin_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
             activate_plugin(
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(

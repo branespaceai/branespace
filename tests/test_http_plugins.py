@@ -3,12 +3,18 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from inspect import Parameter, signature
 from json import dumps
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from branespace.app.services.plugins.commands import activate_plugin
+from branespace.app.services.plugins.commands import (
+    activate_plugin,
+    disable_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -17,10 +23,19 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.plugins import PluginLifecycleState
 
 
 class HttpPluginSurfaceTests(unittest.TestCase):
+    def test_plugin_mutation_commands_require_explicit_command_origin(self) -> None:
+        for command in (install_plugin, enable_plugin, disable_plugin, activate_plugin):
+            with self.subTest(command=command.__name__):
+                command_origin = signature(command).parameters["command_origin"]
+
+                self.assertEqual(command_origin.kind, Parameter.KEYWORD_ONLY)
+                self.assertIs(command_origin.default, Parameter.empty)
+
     def test_plugins_endpoint_projects_source_and_durable_lifecycle_state(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -155,6 +170,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -241,6 +257,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -360,6 +377,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -438,6 +456,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -538,6 +557,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -622,6 +642,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -683,6 +704,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(
@@ -759,6 +781,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
             app = create_server_app(

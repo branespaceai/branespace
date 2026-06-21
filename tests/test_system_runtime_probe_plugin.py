@@ -29,6 +29,7 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.plugins import ManifestValidationPhase
 from branespace.kernel.services.plugins.manifest_loader import load_plugin_manifest
 
@@ -174,8 +175,13 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
                 home=app_home,
                 plugin_id=PLUGIN_ID,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            enable_plugin(home=app_home, plugin_id=PLUGIN_ID)
+            enable_plugin(
+                home=app_home,
+                plugin_id=PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
 
             runtime_json = observe_with_lifespan(app_home)
 
@@ -194,7 +200,11 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_runtime_probe(app_home)
-            disable_plugin(home=app_home, plugin_id=PLUGIN_ID)
+            disable_plugin(
+                home=app_home,
+                plugin_id=PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
 
             runtime_json = observe_with_lifespan(app_home)
 
@@ -221,12 +231,18 @@ def install_enable_activate_runtime_probe(app_home: Path) -> None:
         home=app_home,
         plugin_id=PLUGIN_ID,
         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
-    enable_plugin(home=app_home, plugin_id=PLUGIN_ID)
+    enable_plugin(
+        home=app_home,
+        plugin_id=PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
     activate_plugin(
         home=app_home,
         plugin_id=PLUGIN_ID,
         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
 
 

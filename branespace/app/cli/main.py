@@ -51,6 +51,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database_with_result,
 )
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -389,6 +390,7 @@ def run_plugins_install(args: argparse.Namespace) -> int:
             home=args.home,
             plugin_id=args.plugin_id,
             plugin_source_roots=plugin_source_roots_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
     except PluginInstallError as exc:
         print(str(exc), file=sys.stderr)
@@ -414,6 +416,7 @@ def run_plugins_activate(args: argparse.Namespace) -> int:
             home=args.home,
             plugin_id=args.plugin_id,
             plugin_source_roots=plugin_source_roots_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
     except PluginActivationCommandError as exc:
         print(str(exc), file=sys.stderr)
@@ -428,6 +431,7 @@ def run_plugins_enable(args: argparse.Namespace) -> int:
         result = enable_plugin(
             home=args.home,
             plugin_id=args.plugin_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
     except PluginLifecycleChangeError as exc:
         print(str(exc), file=sys.stderr)
@@ -446,6 +450,7 @@ def run_plugins_disable(args: argparse.Namespace) -> int:
         result = disable_plugin(
             home=args.home,
             plugin_id=args.plugin_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
     except PluginLifecycleChangeError as exc:
         print(str(exc), file=sys.stderr)

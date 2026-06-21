@@ -133,7 +133,7 @@ def install_plugin(
     home: Path | None,
     plugin_id: str,
     plugin_source_roots: Iterable[Path],
-    command_origin: str | None = None,
+    command_origin: str | None,
     actor_id: str | None = None,
 ) -> PluginInstallResult:
     require_plugin_command_allowed(
@@ -179,7 +179,7 @@ def enable_plugin(
     *,
     home: Path | None,
     plugin_id: str,
-    command_origin: str | None = None,
+    command_origin: str | None,
     actor_id: str | None = None,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
@@ -200,7 +200,7 @@ def disable_plugin(
     *,
     home: Path | None,
     plugin_id: str,
-    command_origin: str | None = None,
+    command_origin: str | None,
     actor_id: str | None = None,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
@@ -266,7 +266,7 @@ def activate_plugin(
     home: Path | None,
     plugin_id: str,
     plugin_source_roots: Iterable[Path],
-    command_origin: str | None = None,
+    command_origin: str | None,
     actor_id: str | None = None,
 ) -> PluginActivationCommandResult:
     require_plugin_command_allowed(
