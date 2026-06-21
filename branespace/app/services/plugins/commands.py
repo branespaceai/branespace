@@ -21,6 +21,12 @@ from branespace.data_layer.sqlite.plugins.migrations import (
 )
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    CommandDescriptor,
+    CommandRequest,
+    CommandValidationError,
+)
 from branespace.kernel.domain.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -30,6 +36,7 @@ from branespace.kernel.domain.plugins import (
     PluginLifecycleState,
     PluginLifecycleValidationError,
 )
+from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.plugins.activation import (
     PluginActivationError,
     PluginActivationService,
@@ -66,6 +73,51 @@ class PluginActivationCommandError(RuntimeError):
     """Raised when a plugin activation command cannot be attempted."""
 
 
+PLUGIN_INSTALL_COMMAND = "kernel.plugins.install"
+PLUGIN_ENABLE_COMMAND = "kernel.plugins.enable"
+PLUGIN_DISABLE_COMMAND = "kernel.plugins.disable"
+PLUGIN_ACTIVATE_COMMAND = "kernel.plugins.activate"
+
+PLUGIN_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=PLUGIN_INSTALL_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=PLUGIN_ENABLE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=PLUGIN_DISABLE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=PLUGIN_ACTIVATE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+    )
+)
+
+
+def require_plugin_command_allowed(
+    command_name: str,
+    command_origin: str | None,
+    actor_id: str | None,
+    error_type: type[RuntimeError],
+) -> None:
+    try:
+        PLUGIN_COMMAND_POLICY.require_allowed(
+            CommandRequest(
+                command_name=command_name,
+                origin=command_origin,
+                actor_id=actor_id,
+            )
+        )
+    except (CommandValidationError, CommandPolicyDenied) as exc:
+        raise error_type(str(exc)) from exc
+
+
 @dataclass(frozen=True)
 class PluginActivationMigrationPlan:
     plugin_id: str
@@ -81,8 +133,15 @@ def install_plugin(
     home: Path | None,
     plugin_id: str,
     plugin_source_roots: Iterable[Path],
+    command_origin: str | None = None,
     actor_id: str | None = None,
 ) -> PluginInstallResult:
+    require_plugin_command_allowed(
+        PLUGIN_INSTALL_COMMAND,
+        command_origin,
+        actor_id,
+        PluginInstallError,
+    )
     app_home = resolve_home(home)
     db_path = database_path(app_home)
     if not db_path.is_file():
@@ -120,8 +179,15 @@ def enable_plugin(
     *,
     home: Path | None,
     plugin_id: str,
+    command_origin: str | None = None,
     actor_id: str | None = None,
 ) -> PluginLifecycleChangeResult:
+    require_plugin_command_allowed(
+        PLUGIN_ENABLE_COMMAND,
+        command_origin,
+        actor_id,
+        PluginLifecycleChangeError,
+    )
     return _change_plugin_lifecycle_state(
         home=home,
         plugin_id=plugin_id,
@@ -134,8 +200,15 @@ def disable_plugin(
     *,
     home: Path | None,
     plugin_id: str,
+    command_origin: str | None = None,
     actor_id: str | None = None,
 ) -> PluginLifecycleChangeResult:
+    require_plugin_command_allowed(
+        PLUGIN_DISABLE_COMMAND,
+        command_origin,
+        actor_id,
+        PluginLifecycleChangeError,
+    )
     return _change_plugin_lifecycle_state(
         home=home,
         plugin_id=plugin_id,
@@ -193,8 +266,15 @@ def activate_plugin(
     home: Path | None,
     plugin_id: str,
     plugin_source_roots: Iterable[Path],
+    command_origin: str | None = None,
     actor_id: str | None = None,
 ) -> PluginActivationCommandResult:
+    require_plugin_command_allowed(
+        PLUGIN_ACTIVATE_COMMAND,
+        command_origin,
+        actor_id,
+        PluginActivationCommandError,
+    )
     app_home = resolve_home(home)
     db_path = database_path(app_home)
     if not db_path.is_file():
