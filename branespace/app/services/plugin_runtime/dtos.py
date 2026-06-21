@@ -44,6 +44,24 @@ class AppLifecycleHookInspectionResult:
 
 
 @dataclass(frozen=True)
+class AppLifecycleHookDeliveryInspectionResult:
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
+    state: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class AppLifecycleSignalDeliveryInspectionResult:
+    signal_name: str
+    delivered_count: int
+    skipped_count: int
+    failed_count: int
+    hook_results: tuple[AppLifecycleHookDeliveryInspectionResult, ...]
+
+
+@dataclass(frozen=True)
 class PluginRuntimeLoadResult:
     plugin_id: str
     state: PluginRuntimeLoadState
@@ -77,6 +95,8 @@ class PluginRuntimeInspectionResult:
     active_providers: tuple[ActiveProviderInspectionResult, ...]
     app_lifecycle_hook_count: int
     app_lifecycle_hooks: tuple[AppLifecycleHookInspectionResult, ...]
+    started: bool = False
+    app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryInspectionResult | None = None
 
 
 def require_non_empty(field_name: str, value: str) -> str:

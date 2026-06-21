@@ -8,8 +8,10 @@ from branespace.app.services.plugin_runtime.commands import (
 from branespace.app.services.plugin_runtime.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     ActiveProviderInspectionResult,
+    AppLifecycleHookDeliveryInspectionResult,
     AppLifecycleHookDescriptor,
     AppLifecycleHookInspectionResult,
+    AppLifecycleSignalDeliveryInspectionResult,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
@@ -31,10 +33,12 @@ from branespace.app.services.plugin_runtime.mount import (
 __all__ = [
     "APP_LIFECYCLE_READY_SIGNAL",
     "AppLifecycleHookDescriptor",
+    "AppLifecycleHookDeliveryInspectionResult",
     "AppLifecycleHookDeliveryResult",
     "AppLifecycleHookDeliveryState",
     "AppLifecycleHookHandlerReference",
     "AppLifecycleHookInspectionResult",
+    "AppLifecycleSignalDeliveryInspectionResult",
     "AppLifecycleSignalDeliveryResult",
     "AppLifecycleSignalContext",
     "ActiveProviderInspectionResult",

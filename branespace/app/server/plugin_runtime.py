@@ -1,9 +1,15 @@
 from __future__ import annotations
 
-from branespace.app.services.plugin_runtime import PluginRuntimeInspectionResult
+from branespace.app.services.plugin_runtime import (
+    AppLifecycleSignalDeliveryInspectionResult,
+    MountedPluginRuntime,
+    PluginRuntimeInspectionResult,
+)
 from branespace.surfaces.http.contracts.plugins import (
     ActiveProviderRuntimeProjection,
+    AppLifecycleHookDeliveryRuntimeProjection,
     AppLifecycleHookRuntimeProjection,
+    AppLifecycleSignalDeliveryRuntimeProjection,
     PluginRuntimeInspectionProjection,
     PluginRuntimeLoadProjection,
 )
@@ -13,12 +19,14 @@ class AppPluginRuntimeInspectionReader:
     def __init__(
         self,
         *,
-        runtime_inspection: PluginRuntimeInspectionResult,
+        mounted_runtime: MountedPluginRuntime,
     ) -> None:
-        self._runtime_inspection = runtime_inspection
+        self._mounted_runtime = mounted_runtime
 
     def inspect_runtime(self) -> PluginRuntimeInspectionProjection:
-        return plugin_runtime_inspection_projection_from_result(self._runtime_inspection)
+        return plugin_runtime_inspection_projection_from_result(
+            self._mounted_runtime.runtime_inspection,
+        )
 
 
 def plugin_runtime_inspection_projection_from_result(
@@ -38,6 +46,12 @@ def plugin_runtime_inspection_projection_from_result(
         failed_provider_validation_count=result.failed_provider_validation_count,
         active_provider_count=result.active_provider_count,
         app_lifecycle_hook_count=result.app_lifecycle_hook_count,
+        started=result.started,
+        app_lifecycle_ready_delivery=(
+            app_lifecycle_signal_delivery_projection_from_result(
+                result.app_lifecycle_ready_delivery
+            )
+        ),
         plugin_results=tuple(
             PluginRuntimeLoadProjection(
                 plugin_id=plugin_result.plugin_id,
@@ -63,5 +77,28 @@ def plugin_runtime_inspection_projection_from_result(
                 signal_name=hook.signal_name,
             )
             for hook in result.app_lifecycle_hooks
+        ),
+    )
+
+
+def app_lifecycle_signal_delivery_projection_from_result(
+    delivery: AppLifecycleSignalDeliveryInspectionResult | None,
+) -> AppLifecycleSignalDeliveryRuntimeProjection | None:
+    if delivery is None:
+        return None
+    return AppLifecycleSignalDeliveryRuntimeProjection(
+        signal_name=delivery.signal_name,
+        delivered_count=delivery.delivered_count,
+        skipped_count=delivery.skipped_count,
+        failed_count=delivery.failed_count,
+        hook_results=tuple(
+            AppLifecycleHookDeliveryRuntimeProjection(
+                hook_id=result.hook_id,
+                hook_plugin_id=result.hook_plugin_id,
+                signal_name=result.signal_name,
+                state=result.state,
+                detail=result.detail,
+            )
+            for result in delivery.hook_results
         ),
     )

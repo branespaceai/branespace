@@ -104,6 +104,24 @@ class AppLifecycleHookRuntimeProjection:
 
 
 @dataclass(frozen=True)
+class AppLifecycleHookDeliveryRuntimeProjection:
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
+    state: str
+    detail: str
+
+
+@dataclass(frozen=True)
+class AppLifecycleSignalDeliveryRuntimeProjection:
+    signal_name: str
+    delivered_count: int
+    skipped_count: int
+    failed_count: int
+    hook_results: tuple[AppLifecycleHookDeliveryRuntimeProjection, ...]
+
+
+@dataclass(frozen=True)
 class PluginRuntimeInspectionProjection:
     source_roots: tuple[str, ...]
     source_error_count: int
@@ -118,6 +136,8 @@ class PluginRuntimeInspectionProjection:
     failed_provider_validation_count: int
     active_provider_count: int
     app_lifecycle_hook_count: int
+    started: bool
+    app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryRuntimeProjection | None
     plugin_results: tuple[PluginRuntimeLoadProjection, ...]
     active_providers: tuple[ActiveProviderRuntimeProjection, ...]
     app_lifecycle_hooks: tuple[AppLifecycleHookRuntimeProjection, ...]

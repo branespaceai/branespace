@@ -270,6 +270,8 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     "failed_provider_validation_count": 0,
                     "active_provider_count": 1,
                     "app_lifecycle_hook_count": 1,
+                    "started": False,
+                    "app_lifecycle_ready_delivery": None,
                     "plugin_results": [
                         {
                             "plugin_id": plugin_id,
@@ -375,6 +377,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertFalse(ready_marker.exists())
             self.assertFalse(app.state.plugin_runtime.started)
             self.assertEqual(response.json()["loaded_plugin_count"], 1)
+            self.assertIn("started", response.json())
+            self.assertIn("app_lifecycle_ready_delivery", response.json())
+            self.assertFalse(response.json()["started"])
+            self.assertIsNone(response.json()["app_lifecycle_ready_delivery"])
 
     def test_server_lifespan_starts_mounted_plugin_runtime_once(self) -> None:
         from branespace.app.server.main import create_server_app
@@ -454,6 +460,28 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 app.state.plugin_runtime.app_lifecycle_ready_delivery.delivered_count,
                 1,
             )
+            self.assertIn("started", first_response.json())
+            self.assertIn("app_lifecycle_ready_delivery", first_response.json())
+            self.assertTrue(first_response.json()["started"])
+            self.assertEqual(
+                first_response.json()["app_lifecycle_ready_delivery"],
+                {
+                    "signal_name": "app.lifecycle.ready",
+                    "delivered_count": 1,
+                    "skipped_count": 0,
+                    "failed_count": 0,
+                    "hook_results": [
+                        {
+                            "hook_id": "startup",
+                            "hook_plugin_id": plugin_id,
+                            "signal_name": "app.lifecycle.ready",
+                            "state": "delivered",
+                            "detail": "delivered",
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(second_response.json(), first_response.json())
 
     def test_server_lifespan_records_lifecycle_hook_failure_without_failing_startup(
         self,
@@ -521,6 +549,21 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertEqual(delivery.failed_count, 1)
             self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
             self.assertIn("RuntimeError: fixture ready failure", delivery.hook_results[0].detail)
+            self.assertIn("started", response.json())
+            self.assertIn("app_lifecycle_ready_delivery", response.json())
+            self.assertTrue(response.json()["started"])
+            self.assertEqual(
+                response.json()["app_lifecycle_ready_delivery"]["failed_count"],
+                1,
+            )
+            self.assertEqual(
+                response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["state"],
+                "failed",
+            )
+            self.assertIn(
+                "RuntimeError: fixture ready failure",
+                response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["detail"],
+            )
 
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app

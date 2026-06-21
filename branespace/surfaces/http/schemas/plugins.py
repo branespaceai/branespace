@@ -4,7 +4,9 @@ from pydantic import BaseModel
 
 from branespace.surfaces.http.contracts.plugins import (
     ActiveProviderRuntimeProjection,
+    AppLifecycleHookDeliveryRuntimeProjection,
     AppLifecycleHookRuntimeProjection,
+    AppLifecycleSignalDeliveryRuntimeProjection,
     PluginListEntryProjection,
     PluginListProjection,
     PluginPreflightBlockerProjection,
@@ -255,6 +257,51 @@ class AppLifecycleHookRuntimeResponse(BaseModel):
         )
 
 
+class AppLifecycleHookDeliveryRuntimeResponse(BaseModel):
+    hook_id: str
+    hook_plugin_id: str
+    signal_name: str
+    state: str
+    detail: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        result: AppLifecycleHookDeliveryRuntimeProjection,
+    ) -> AppLifecycleHookDeliveryRuntimeResponse:
+        return cls(
+            hook_id=result.hook_id,
+            hook_plugin_id=result.hook_plugin_id,
+            signal_name=result.signal_name,
+            state=result.state,
+            detail=result.detail,
+        )
+
+
+class AppLifecycleSignalDeliveryRuntimeResponse(BaseModel):
+    signal_name: str
+    delivered_count: int
+    skipped_count: int
+    failed_count: int
+    hook_results: tuple[AppLifecycleHookDeliveryRuntimeResponse, ...]
+
+    @classmethod
+    def from_projection(
+        cls,
+        delivery: AppLifecycleSignalDeliveryRuntimeProjection,
+    ) -> AppLifecycleSignalDeliveryRuntimeResponse:
+        return cls(
+            signal_name=delivery.signal_name,
+            delivered_count=delivery.delivered_count,
+            skipped_count=delivery.skipped_count,
+            failed_count=delivery.failed_count,
+            hook_results=tuple(
+                AppLifecycleHookDeliveryRuntimeResponse.from_projection(result)
+                for result in delivery.hook_results
+            ),
+        )
+
+
 class PluginRuntimeInspectionResponse(BaseModel):
     source_roots: tuple[str, ...]
     source_error_count: int
@@ -269,6 +316,8 @@ class PluginRuntimeInspectionResponse(BaseModel):
     failed_provider_validation_count: int
     active_provider_count: int
     app_lifecycle_hook_count: int
+    started: bool
+    app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryRuntimeResponse | None
     plugin_results: tuple[PluginRuntimeLoadResponse, ...]
     active_providers: tuple[ActiveProviderRuntimeResponse, ...]
     app_lifecycle_hooks: tuple[AppLifecycleHookRuntimeResponse, ...]
@@ -292,6 +341,14 @@ class PluginRuntimeInspectionResponse(BaseModel):
             failed_provider_validation_count=projection.failed_provider_validation_count,
             active_provider_count=projection.active_provider_count,
             app_lifecycle_hook_count=projection.app_lifecycle_hook_count,
+            started=projection.started,
+            app_lifecycle_ready_delivery=(
+                AppLifecycleSignalDeliveryRuntimeResponse.from_projection(
+                    projection.app_lifecycle_ready_delivery,
+                )
+                if projection.app_lifecycle_ready_delivery is not None
+                else None
+            ),
             plugin_results=tuple(
                 PluginRuntimeLoadResponse.from_projection(result)
                 for result in projection.plugin_results

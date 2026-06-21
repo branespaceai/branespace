@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .commands import (
@@ -9,8 +9,15 @@ from .commands import (
     load_plugin_runtime_providers,
     runtime_inspection_from_loading_result,
 )
-from .dtos import PluginRuntimeInspectionResult
-from .lifecycle import AppLifecycleSignalDeliveryResult, deliver_app_lifecycle_ready
+from .dtos import (
+    AppLifecycleHookDeliveryInspectionResult,
+    AppLifecycleSignalDeliveryInspectionResult,
+    PluginRuntimeInspectionResult,
+)
+from .lifecycle import (
+    AppLifecycleSignalDeliveryResult,
+    deliver_app_lifecycle_ready,
+)
 
 
 @dataclass
@@ -24,7 +31,13 @@ class MountedPluginRuntime:
 
     @property
     def runtime_inspection(self) -> PluginRuntimeInspectionResult:
-        return self._runtime_inspection
+        return replace(
+            self._runtime_inspection,
+            started=self.started,
+            app_lifecycle_ready_delivery=lifecycle_signal_delivery_inspection_result(
+                self._app_lifecycle_ready_delivery,
+            ),
+        )
 
     @property
     def started(self) -> bool:
@@ -68,4 +81,27 @@ def load_and_mount_plugin_runtime(
             plugin_source_roots=source_roots,
         ),
         source_roots=source_roots,
+    )
+
+
+def lifecycle_signal_delivery_inspection_result(
+    delivery: AppLifecycleSignalDeliveryResult | None,
+) -> AppLifecycleSignalDeliveryInspectionResult | None:
+    if delivery is None:
+        return None
+    return AppLifecycleSignalDeliveryInspectionResult(
+        signal_name=delivery.signal_name,
+        delivered_count=delivery.delivered_count,
+        skipped_count=delivery.skipped_count,
+        failed_count=delivery.failed_count,
+        hook_results=tuple(
+            AppLifecycleHookDeliveryInspectionResult(
+                hook_id=result.hook_id,
+                hook_plugin_id=result.hook_plugin_id,
+                signal_name=result.signal_name,
+                state=result.state.value,
+                detail=result.detail,
+            )
+            for result in delivery.hook_results
+        ),
     )

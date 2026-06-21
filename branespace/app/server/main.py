@@ -88,7 +88,7 @@ def create_server_app(
             plugin_source_roots=source_roots,
         ),
         plugin_runtime_inspection_reader=AppPluginRuntimeInspectionReader(
-            runtime_inspection=runtime_inspection,
+            mounted_runtime=mounted_runtime,
         ),
         relation_registry_reader=AppRelationRegistryReader(app_home=app_home),
         runtime_job_reader=runtime_reader,

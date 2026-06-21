@@ -2294,10 +2294,25 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertFalse(ready_marker.exists())
             self.assertFalse(mounted.started)
             self.assertEqual(mounted.runtime_inspection.loaded_plugin_count, 1)
+            self.assertTrue(hasattr(mounted.runtime_inspection, "started"))
+            self.assertTrue(hasattr(mounted.runtime_inspection, "app_lifecycle_ready_delivery"))
+            self.assertFalse(mounted.runtime_inspection.started)
+            self.assertIsNone(mounted.runtime_inspection.app_lifecycle_ready_delivery)
 
-            mounted.start()
+            delivery = mounted.start()
 
             self.assertEqual(ready_marker.read_text(encoding="utf-8"), "startup")
+            self.assertTrue(mounted.runtime_inspection.started)
+            self.assertIs(mounted.app_lifecycle_ready_delivery, delivery)
+            self.assertIsNotNone(mounted.runtime_inspection.app_lifecycle_ready_delivery)
+            self.assertEqual(
+                mounted.runtime_inspection.app_lifecycle_ready_delivery.delivered_count,
+                1,
+            )
+            self.assertEqual(
+                mounted.runtime_inspection.app_lifecycle_ready_delivery.hook_results[0].state,
+                "delivered",
+            )
 
     def test_runtime_loading_excludes_lifecycle_hooks_from_provider_validation_failures(
         self,
