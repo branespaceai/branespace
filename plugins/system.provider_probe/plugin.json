@@ -1,0 +1,25 @@
+{
+  "id": "ai.branespace.system.provider_probe",
+  "name": "System Provider Probe",
+  "version": "0.1.0",
+  "type": "system",
+  "entrypoints": {
+    "python": "provider_probe:register"
+  },
+  "capabilities": {
+    "provides": [
+      {
+        "name": "system.provider_probe.observe",
+        "risk_class": "low"
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}
