@@ -87,6 +87,23 @@ class PermissionGrantCommandTests(unittest.TestCase):
 
             self.assertFalse(database_path(app_home).exists())
 
+    def test_grant_wraps_invalid_permission_grant_storage_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = invalid_database_home(Path(tmpdir))
+            self.assertTrue(database_path(app_home).is_file())
+
+            with self.assertRaisesRegex(
+                PermissionGrantCommandError,
+                "Permission grant command failed:",
+            ):
+                grant_permission(
+                    home=app_home,
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class="high",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
     def test_grant_creates_one_grant_and_one_event_then_reuses_existing_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -141,6 +158,13 @@ class PermissionGrantCommandTests(unittest.TestCase):
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
     initialize_database(app_home)
+    return app_home
+
+
+def invalid_database_home(root: Path) -> Path:
+    app_home = ensure_home(root / ".branespace")
+    with closing(connect_database(database_path(app_home))):
+        pass
     return app_home
 
 

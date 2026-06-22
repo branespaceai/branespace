@@ -101,6 +101,12 @@ def grant_permission(
             )
     except PermissionValidationError as exc:
         raise PermissionGrantCommandError(str(exc)) from exc
+    except OSError as exc:
+        raise PermissionGrantCommandError(f"Permission grant command failed: {exc}") from exc
+    except Exception as exc:
+        if _is_sqlite_error(exc):
+            raise PermissionGrantCommandError(f"Permission grant command failed: {exc}") from exc
+        raise
 
     return PermissionGrantCommandResult(
         caller_plugin_id=record.caller_plugin_id,
@@ -109,4 +115,11 @@ def grant_permission(
         granted_by=record.granted_by,
         granted_at=record.granted_at,
         already_granted=already_granted,
+    )
+
+
+def _is_sqlite_error(exc: Exception) -> bool:
+    return any(
+        error_type.__module__ == "sqlite3" and error_type.__name__ == "Error"
+        for error_type in type(exc).__mro__
     )
