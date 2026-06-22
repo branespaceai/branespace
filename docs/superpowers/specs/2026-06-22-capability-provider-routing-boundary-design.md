@@ -4,7 +4,7 @@ Date: 2026-06-22
 
 ## Status
 
-Review draft. Recommends ADR-028 Option B.
+Approved. Mirrors ADR-028 Option B.
 
 ## Goal
 
