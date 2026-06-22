@@ -32,3 +32,25 @@ class PermissionGrantListResult:
     limit: int
     returned_count: int
     grants: tuple[PermissionGrantResult, ...]
+
+
+@dataclass(frozen=True)
+class PermissionDecisionInspectionResult:
+    app_home: Path
+    database_error: str | None
+    runtime_lifecycle_error: str | None
+    runtime_activation_error: str | None
+    source_error_count: int
+    source_conflict_count: int
+    caller_plugin_id: str
+    capability_name: str
+    decision_available: bool
+    allowed: bool | None
+    reason: str | None
+    provider_status: str
+    provider_count: int
+    provider_id: str | None
+    provider_plugin_id: str | None
+    risk_class: str | None
+    caller_active: bool
+    caller_declares_capability: bool
