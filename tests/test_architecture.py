@@ -788,6 +788,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.kernel.domain.commands",
             "branespace.kernel.services.commands",
             "branespace.app.services.plugins.commands",
+            "branespace.app.services.permissions.commands",
         )
         offenders = []
         for path in (PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"):
