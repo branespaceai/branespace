@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.permissions import (
     PermissionGrant,
     PermissionGrantRecord,
@@ -128,13 +129,7 @@ def read_permission_grants(
             capability_name,
         )
         normalized_limit = validate_optional_limit(limit)
-        database_file = database_path.expanduser().resolve()
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(database_path)
         try:
             return query_permission_grants(
                 connection,

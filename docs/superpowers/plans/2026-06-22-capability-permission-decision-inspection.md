@@ -27,11 +27,15 @@
   - Adds CLI allowed, denied, unavailable, and invalid-input tests.
 - Modify `tests/test_architecture.py` only if implementation creates a new bypass risk that needs an explicit guard.
 
+Final hardening added a focused SQLite sidecar-aware read-only helper under
+`branespace/data_layer/sqlite/database/manager.py` and routed existing
+read adapters through it so diagnostics do not create WAL/SHM sidecars.
+No schema changes, migrations, or durable decision tables are expected.
+
 No production changes are expected in:
 
 - `branespace/kernel/services/permissions/broker.py`
 - `branespace/kernel/services/capabilities/registry.py`
-- `branespace/data_layer`
 - `branespace/surfaces/http`
 - `plugins/system.provider_probe`
 - `plugins/system.caller_probe`
@@ -517,6 +521,9 @@ class PermissionDecisionInspectionResult:
     database_error: str | None
     runtime_lifecycle_error: str | None
     runtime_activation_error: str | None
+    runtime_failed_import_count: int
+    runtime_failed_entrypoint_count: int
+    runtime_failed_provider_validation_count: int
     source_error_count: int
     source_conflict_count: int
     caller_plugin_id: str
@@ -759,7 +766,7 @@ Run:
 .venv/bin/python -m unittest tests.test_permission_decision_inspection -v
 ```
 
-Expected: PASS. The expected count is 11 tests.
+Expected: PASS. The expected count is 15 tests.
 
 - [ ] **Step 7: Run related permission/runtime tests**
 
@@ -1068,6 +1075,12 @@ def print_permission_decision_inspection_result(
     print(f"source_conflict_count: {result.source_conflict_count}")
     print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
     print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
 
 
 def permission_decision_unavailable_reason(
@@ -1079,6 +1092,18 @@ def permission_decision_unavailable_reason(
         return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
     if result.runtime_activation_error is not None:
         return f"runtime activation unavailable ({result.runtime_activation_error})"
+    if (
+        result.runtime_failed_import_count
+        + result.runtime_failed_entrypoint_count
+        + result.runtime_failed_provider_validation_count
+    ) > 0:
+        return (
+            "runtime loading unavailable "
+            f"(failed_import_count={result.runtime_failed_import_count}, "
+            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
+            "failed_provider_validation_count="
+            f"{result.runtime_failed_provider_validation_count})"
+        )
     return "decision unavailable"
 
 

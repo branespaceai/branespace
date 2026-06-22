@@ -78,6 +78,24 @@ def connect_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
+def connect_readonly_database(path: Path) -> sqlite3.Connection:
+    """Open read-only without creating WAL sidecars when none exist."""
+
+    database_file = path.expanduser().resolve()
+    immutable = not (
+        database_file.with_name(database_file.name + "-wal").exists()
+        or database_file.with_name(database_file.name + "-shm").exists()
+    )
+    query = "mode=ro&immutable=1" if immutable else "mode=ro"
+    connection = sqlite3.connect(
+        f"file:{database_file}?{query}",
+        uri=True,
+        isolation_level=None,
+    )
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
 def initialize_database(home: Path) -> Path:
     return initialize_database_with_result(home).path
 
@@ -107,12 +125,7 @@ def inspect_database(path: Path) -> DatabaseInspection:
 
     try:
         expected_migrations = load_migrations()
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(database_file)
         try:
             tables = frozenset(
                 row["name"]

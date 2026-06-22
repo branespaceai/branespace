@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.branes import Brane, BraneValidationError, require_non_empty
 
 
@@ -60,14 +61,8 @@ def read_branes(
     *,
     limit: int,
 ) -> tuple[Brane, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """

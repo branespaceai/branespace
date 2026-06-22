@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
@@ -204,14 +205,8 @@ def read_jobs(
     *,
     limit: int,
 ) -> tuple[Job, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """
@@ -235,14 +230,8 @@ def read_runs_for_job(
     job_id: str,
     limit: int,
 ) -> tuple[Run, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """
@@ -267,14 +256,8 @@ def read_moves_for_run(
     run_id: str,
     limit: int,
 ) -> tuple[Move, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """

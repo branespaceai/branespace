@@ -4,6 +4,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
@@ -74,14 +75,8 @@ def read_settings_for_scope(
     scope_id: str,
     limit: int,
 ) -> tuple[Setting, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """

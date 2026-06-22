@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
@@ -89,14 +90,8 @@ def read_events_after(
     after_sequence: int,
     limit: int,
 ) -> tuple[Event, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """
@@ -123,14 +118,8 @@ def read_events_by_type(
     if not event_types:
         return ()
 
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             events = _events_by_type_from_connection(connection, event_types=event_types)
         finally:

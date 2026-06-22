@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.branes import (
     BraneValidationError,
     Relation,
@@ -147,14 +148,8 @@ def read_relations_for_target(
     target_id: str,
     limit: int,
 ) -> tuple[Relation, ...]:
-    database_file = path.expanduser().resolve()
     try:
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
                 """

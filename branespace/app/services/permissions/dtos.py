@@ -40,6 +40,9 @@ class PermissionDecisionInspectionResult:
     database_error: str | None
     runtime_lifecycle_error: str | None
     runtime_activation_error: str | None
+    runtime_failed_import_count: int
+    runtime_failed_entrypoint_count: int
+    runtime_failed_provider_validation_count: int
     source_error_count: int
     source_conflict_count: int
     caller_plugin_id: str

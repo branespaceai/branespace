@@ -644,6 +644,12 @@ def print_permission_decision_inspection_result(
     print(f"source_conflict_count: {result.source_conflict_count}")
     print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
     print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
 
 
 def permission_decision_unavailable_reason(
@@ -655,6 +661,18 @@ def permission_decision_unavailable_reason(
         return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
     if result.runtime_activation_error is not None:
         return f"runtime activation unavailable ({result.runtime_activation_error})"
+    if (
+        result.runtime_failed_import_count
+        + result.runtime_failed_entrypoint_count
+        + result.runtime_failed_provider_validation_count
+    ) > 0:
+        return (
+            "runtime loading unavailable "
+            f"(failed_import_count={result.runtime_failed_import_count}, "
+            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
+            "failed_provider_validation_count="
+            f"{result.runtime_failed_provider_validation_count})"
+        )
     return "decision unavailable"
 
 

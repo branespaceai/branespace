@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -23,9 +22,10 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.permissions import PermissionValidationError
+from branespace.kernel.domain.permissions import PermissionValidationError, RiskClass
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
@@ -38,6 +38,7 @@ CAPABILITY_NAME = "system.provider_probe.observe"
 HIGH_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.high_provider"
 HIGH_CALLER_PLUGIN_ID = "ai.branespace.fixture.high_caller"
 SECOND_HIGH_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.second_high_provider"
+BROKEN_RUNTIME_PLUGIN_ID = "ai.branespace.fixture.broken_runtime"
 HIGH_CAPABILITY_NAME = "fixture.high.observe"
 HIGH_PROVIDER_ID = "ai.branespace.fixture.high_provider.default"
 SECOND_HIGH_PROVIDER_ID = "ai.branespace.fixture.second_high_provider.default"
@@ -254,6 +255,42 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertTrue(allowed.allowed)
             self.assertEqual(allowed.reason, GRANT_MATCHED_REASON)
 
+    def test_inspection_reads_committed_grants_from_live_wal_without_new_sidecars(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
+            write_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            db_path = database_path(app_home)
+            remove_sqlite_sidecars(db_path)
+
+            with closing(connect_database(db_path)) as connection:
+                SQLitePermissionGrantStore(connection).grant(
+                    caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+                    capability_name=HIGH_CAPABILITY_NAME,
+                    risk_class=RiskClass.HIGH,
+                    granted_by=None,
+                )
+                self.assertTrue(sqlite_wal_path(db_path).exists())
+                self.assertTrue(sqlite_shm_path(db_path).exists())
+                before_sidecars = sqlite_sidecar_snapshot(db_path)
+
+                result = inspect_permission_decision(
+                    home=app_home,
+                    caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+                    capability_name=HIGH_CAPABILITY_NAME,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+
+                self.assertTrue(result.allowed)
+                self.assertEqual(result.reason, GRANT_MATCHED_REASON)
+                self.assertEqual(sqlite_sidecar_snapshot(db_path), before_sidecars)
+
     def test_wrong_risk_grant_does_not_allow_high_risk_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -319,6 +356,35 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertIsNone(result.provider_plugin_id)
             self.assertIsNone(result.risk_class)
 
+    def test_runtime_import_failure_reports_unavailable_without_broker_denial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_broken_runtime_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                BROKEN_RUNTIME_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            result = inspect_permission_decision(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertFalse(result.decision_available)
+            self.assertIsNone(result.allowed)
+            self.assertIsNone(result.reason)
+            self.assertIsNone(result.database_error)
+            self.assertIsNone(result.runtime_lifecycle_error)
+            self.assertIsNone(result.runtime_activation_error)
+            self.assertEqual(result.runtime_failed_import_count, 1)
+            self.assertEqual(result.runtime_failed_entrypoint_count, 0)
+            self.assertEqual(result.runtime_failed_provider_validation_count, 0)
+
     def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -337,13 +403,12 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
-    def test_inspection_preserves_sqlite_journal_file_state(self) -> None:
+    def test_inspection_preserves_default_wal_sqlite_file_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             db_path = database_path(app_home)
-            force_delete_journal_mode(db_path)
             remove_sqlite_sidecars(db_path)
             before_stat = db_stat_snapshot(db_path)
 
@@ -356,7 +421,6 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
             self.assertTrue(result.allowed)
             self.assertEqual(db_stat_snapshot(db_path), before_stat)
-            self.assertEqual(read_journal_mode(db_path), "delete")
             self.assertFalse(sqlite_wal_path(db_path).exists())
             self.assertFalse(sqlite_shm_path(db_path).exists())
 
@@ -463,6 +527,19 @@ def write_caller_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
+def write_broken_runtime_fixture(source_root: Path) -> Path:
+    plugin_dir = source_root / "broken_runtime"
+    plugin_dir.mkdir(parents=True)
+    write_manifest(
+        plugin_dir,
+        plugin_id=BROKEN_RUNTIME_PLUGIN_ID,
+        entrypoint="missing_runtime:register",
+        provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
+        requires=[],
+    )
+    return plugin_dir / "plugin.json"
+
+
 def write_manifest(
     plugin_dir: Path,
     *,
@@ -508,28 +585,6 @@ def lifecycle_states(app_home: Path) -> tuple[tuple[str, str], ...]:
         )
 
 
-def force_delete_journal_mode(db_path: Path) -> None:
-    connection = sqlite3.connect(db_path)
-    try:
-        journal_mode = connection.execute("PRAGMA journal_mode=DELETE").fetchone()[0]
-    finally:
-        connection.close()
-    if journal_mode.lower() != "delete":
-        raise AssertionError(f"expected DELETE journal mode, got {journal_mode}")
-
-
-def read_journal_mode(db_path: Path) -> str:
-    connection = sqlite3.connect(
-        f"file:{db_path.expanduser().resolve()}?mode=ro",
-        uri=True,
-        isolation_level=None,
-    )
-    try:
-        return connection.execute("PRAGMA journal_mode").fetchone()[0].lower()
-    finally:
-        connection.close()
-
-
 def remove_sqlite_sidecars(db_path: Path) -> None:
     sqlite_wal_path(db_path).unlink(missing_ok=True)
     sqlite_shm_path(db_path).unlink(missing_ok=True)
@@ -541,6 +596,13 @@ def sqlite_wal_path(db_path: Path) -> Path:
 
 def sqlite_shm_path(db_path: Path) -> Path:
     return db_path.with_name(db_path.name + "-shm")
+
+
+def sqlite_sidecar_snapshot(db_path: Path) -> tuple[tuple[str, bool, int | None], ...]:
+    return tuple(
+        (path.name, path.exists(), path.stat().st_size if path.exists() else None)
+        for path in (sqlite_wal_path(db_path), sqlite_shm_path(db_path))
+    )
 
 
 def db_stat_snapshot(db_path: Path) -> tuple[int, int]:

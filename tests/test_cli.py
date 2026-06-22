@@ -736,6 +736,52 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("reason: database unavailable (database missing)", stdout)
             self.assertFalse(database_path(app_home).exists())
 
+    def test_permission_decisions_inspect_reports_unavailable_runtime_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugins"
+            write_manifest(
+                plugin_source_root / "broken_runtime" / "plugin.json",
+                plugin_id="ai.branespace.fixture.broken_runtime",
+                provides=("system.provider_probe.observe",),
+                entrypoints={"python": "missing_runtime:register"},
+            )
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.fixture.broken_runtime",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-decisions",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission decision: unavailable", stdout)
+            self.assertIn(
+                "reason: runtime loading unavailable "
+                "(failed_import_count=1, failed_entrypoint_count=0, "
+                "failed_provider_validation_count=0)",
+                stdout,
+            )
+            self.assertIn("runtime_failed_import_count: 1", stdout)
+
     def test_permission_decisions_inspect_rejects_invalid_input(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

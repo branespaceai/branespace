@@ -4,7 +4,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    load_plugin_runtime_providers,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.store import (
@@ -37,6 +41,29 @@ class ProviderDiagnostics:
         )
 
 
+@dataclass(frozen=True)
+class RuntimeFailureDiagnostics:
+    failed_import_count: int
+    failed_entrypoint_count: int
+    failed_provider_validation_count: int
+
+    @staticmethod
+    def none() -> RuntimeFailureDiagnostics:
+        return RuntimeFailureDiagnostics(
+            failed_import_count=0,
+            failed_entrypoint_count=0,
+            failed_provider_validation_count=0,
+        )
+
+    @property
+    def has_failures(self) -> bool:
+        return (
+            self.failed_import_count
+            + self.failed_entrypoint_count
+            + self.failed_provider_validation_count
+        ) > 0
+
+
 def inspect_permission_decision(
     *,
     home: Path | None,
@@ -57,6 +84,7 @@ def inspect_permission_decision(
             database_error="database missing",
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
+            runtime_failures=RuntimeFailureDiagnostics.none(),
             source_error_count=0,
             source_conflict_count=0,
             diagnostics=ProviderDiagnostics.none(),
@@ -72,13 +100,18 @@ def inspect_permission_decision(
         runtime_result.active_capabilities,
         capability_name=capability_name,
     )
+    runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
     caller_active = runtime_result.active_capabilities.has_plugin(caller_plugin_id)
     caller_declares_capability = runtime_result.active_capabilities.plugin_requires(
         caller_plugin_id,
         capability_name,
     )
 
-    if runtime_result.lifecycle_error is not None or runtime_result.activation_error is not None:
+    if (
+        runtime_result.lifecycle_error is not None
+        or runtime_result.activation_error is not None
+        or runtime_failures.has_failures
+    ):
         return unavailable_result(
             app_home=app_home,
             caller_plugin_id=caller_plugin_id,
@@ -86,6 +119,7 @@ def inspect_permission_decision(
             database_error=None,
             runtime_lifecycle_error=runtime_result.lifecycle_error,
             runtime_activation_error=runtime_result.activation_error,
+            runtime_failures=runtime_failures,
             source_error_count=runtime_result.source_error_count,
             source_conflict_count=runtime_result.source_conflict_count,
             diagnostics=diagnostics,
@@ -103,6 +137,7 @@ def inspect_permission_decision(
             database_error=str(exc),
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
+            runtime_failures=runtime_failures,
             source_error_count=runtime_result.source_error_count,
             source_conflict_count=runtime_result.source_conflict_count,
             diagnostics=diagnostics,
@@ -124,6 +159,9 @@ def inspect_permission_decision(
         database_error=None,
         runtime_lifecycle_error=None,
         runtime_activation_error=None,
+        runtime_failed_import_count=runtime_failures.failed_import_count,
+        runtime_failed_entrypoint_count=runtime_failures.failed_entrypoint_count,
+        runtime_failed_provider_validation_count=runtime_failures.failed_provider_validation_count,
         source_error_count=runtime_result.source_error_count,
         source_conflict_count=runtime_result.source_conflict_count,
         caller_plugin_id=caller_plugin_id,
@@ -139,6 +177,33 @@ def inspect_permission_decision(
         caller_active=caller_active,
         caller_declares_capability=caller_declares_capability,
     )
+
+
+def runtime_failure_diagnostics(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+) -> RuntimeFailureDiagnostics:
+    results = tuple(plugin_results)
+    return RuntimeFailureDiagnostics(
+        failed_import_count=count_runtime_results(
+            results,
+            PluginRuntimeLoadState.FAILED_IMPORT,
+        ),
+        failed_entrypoint_count=count_runtime_results(
+            results,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+        ),
+        failed_provider_validation_count=count_runtime_results(
+            results,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        ),
+    )
+
+
+def count_runtime_results(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+    state: PluginRuntimeLoadState,
+) -> int:
+    return sum(1 for result in plugin_results if result.state is state)
 
 
 def provider_diagnostics(
@@ -176,6 +241,7 @@ def unavailable_result(
     database_error: str | None,
     runtime_lifecycle_error: str | None,
     runtime_activation_error: str | None,
+    runtime_failures: RuntimeFailureDiagnostics,
     source_error_count: int,
     source_conflict_count: int,
     diagnostics: ProviderDiagnostics,
@@ -187,6 +253,9 @@ def unavailable_result(
         database_error=database_error,
         runtime_lifecycle_error=runtime_lifecycle_error,
         runtime_activation_error=runtime_activation_error,
+        runtime_failed_import_count=runtime_failures.failed_import_count,
+        runtime_failed_entrypoint_count=runtime_failures.failed_entrypoint_count,
+        runtime_failed_provider_validation_count=runtime_failures.failed_provider_validation_count,
         source_error_count=source_error_count,
         source_conflict_count=source_conflict_count,
         caller_plugin_id=caller_plugin_id,

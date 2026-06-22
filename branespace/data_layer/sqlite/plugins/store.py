@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.plugins import (
     PluginLifecycleRecord,
     PluginLifecycleState,
@@ -125,13 +126,7 @@ class SQLitePluginLifecycleStore:
 
 def read_plugin_lifecycle_records(database_path: Path) -> tuple[PluginLifecycleRecord, ...]:
     try:
-        database_file = database_path.expanduser().resolve()
-        connection = sqlite3.connect(
-            f"file:{database_file}?mode=ro",
-            uri=True,
-            isolation_level=None,
-        )
-        connection.row_factory = sqlite3.Row
+        connection = connect_readonly_database(database_path)
         try:
             return SQLitePluginLifecycleStore(connection).list_records()
         finally:
