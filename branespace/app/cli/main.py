@@ -24,6 +24,11 @@ from branespace.app.services.permissions import (
     PermissionGrantResult,
     list_permission_grants,
 )
+from branespace.app.services.permissions.commands import (
+    PermissionGrantCommandError,
+    grant_permission,
+)
+from branespace.app.services.permissions.dtos import PermissionGrantCommandResult
 from branespace.app.services.plugins import (
     PluginActivationCommandError,
     PluginActivationCommandResult,
@@ -169,7 +174,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     permission_grants_parser = subcommands.add_parser(
         "permission-grants",
-        help="Inspect durable local permission grant state.",
+        help="Inspect and manage durable local permission grant state.",
     )
     permission_grant_subcommands = permission_grants_parser.add_subparsers(
         dest="permission_grants_command",
@@ -197,6 +202,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum grants to return. Defaults to 50.",
     )
     permission_grants_list_parser.set_defaults(func=run_permission_grants_list)
+
+    permission_grants_grant_parser = permission_grant_subcommands.add_parser(
+        "grant",
+        help="Create or reuse a durable local permission grant.",
+    )
+    add_home_argument(permission_grants_grant_parser)
+    permission_grants_grant_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id receiving the grant.",
+    )
+    permission_grants_grant_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability name to grant.",
+    )
+    permission_grants_grant_parser.add_argument(
+        "--risk-class",
+        required=True,
+        help="Provider-declared capability risk class.",
+    )
+    permission_grants_grant_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who granted permission.",
+    )
+    permission_grants_grant_parser.set_defaults(func=run_permission_grants_grant)
 
     return parser
 
@@ -480,6 +512,28 @@ def run_permission_grants_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_permission_grants_grant(args: argparse.Namespace) -> int:
+    try:
+        result = grant_permission(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+            risk_class=args.risk_class,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except PermissionGrantCommandError as exc:
+        message = str(exc)
+        app_home = resolve_home(args.home)
+        if not app_home.exists():
+            message = f"{message} app_home does not exist: {app_home}"
+        print(message, file=sys.stderr)
+        return 1
+
+    print_permission_grant_command_result(result)
+    return 0
+
+
 def print_permission_grant_list_result(result: PermissionGrantListResult) -> None:
     print(f"Branespace home: {result.app_home}")
     print("Filters:")
@@ -498,6 +552,19 @@ def print_permission_grant_list_result(result: PermissionGrantListResult) -> Non
     print("Grants:")
     for grant in result.grants:
         print_permission_grant(grant)
+
+
+def print_permission_grant_command_result(result: PermissionGrantCommandResult) -> None:
+    if result.already_granted:
+        print(f"Permission already granted: {result.caller_plugin_id}")
+    else:
+        print(f"Granted permission: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"risk_class: {result.risk_class}")
+    print(f"granted_by: {result.granted_by or 'unknown'}")
+    print(f"granted_at: {result.granted_at}")
+    already_granted = "yes" if result.already_granted else "no"
+    print(f"already_granted: {already_granted}")
 
 
 def print_permission_grant(grant: PermissionGrantResult) -> None:

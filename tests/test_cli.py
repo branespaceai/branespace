@@ -504,6 +504,131 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertNotIn("Grants:", stdout)
             self.assertFalse(app_home.exists())
 
+    def test_permission_grants_grant_persists_grant_and_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "local-user",
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Granted permission", stdout)
+            self.assertIn("capability: filesystem.write", stdout)
+            self.assertIn("risk_class: high", stdout)
+            self.assertIn("granted_by: local-user", stdout)
+            self.assertIn("already_granted: no", stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].caller_plugin_id, "core.chat")
+            self.assertEqual(grants[0].capability_name, "filesystem.write")
+            self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
+            self.assertEqual(grants[0].granted_by, "local-user")
+            self.assertEqual(event_types, ("kernel.permission.granted",))
+
+    def test_permission_grants_grant_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            command = [
+                "permission-grants",
+                "grant",
+                "--home",
+                str(app_home),
+                "--caller-plugin-id",
+                "core.chat",
+                "--capability-name",
+                "filesystem.write",
+                "--risk-class",
+                "high",
+            ]
+
+            first_code, first_stdout, first_stderr = self.run_cli(command)
+            second_code, second_stdout, second_stderr = self.run_cli(command)
+
+            self.assertEqual(first_code, 0)
+            self.assertEqual(first_stderr, "")
+            self.assertIn("Granted permission", first_stdout)
+            self.assertIn("granted_by: unknown", first_stdout)
+            self.assertIn("already_granted: no", first_stdout)
+            self.assertEqual(second_code, 0)
+            self.assertEqual(second_stderr, "")
+            self.assertIn("Permission already granted", second_stdout)
+            self.assertIn("granted_by: unknown", second_stdout)
+            self.assertIn("already_granted: yes", second_stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(event_types, ("kernel.permission.granted",))
+
+    def test_permission_grants_grant_rejects_invalid_risk_class(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "extreme",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("risk_class is not supported", stderr)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(grants, ())
+            self.assertEqual(event_types, ())
+
+    def test_permission_grants_grant_reports_missing_database_without_creating_home(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("Branespace home is not initialized", stderr)
+            self.assertIn("app_home does not exist", stderr)
+            self.assertFalse(app_home.exists())
+
     def test_plugins_install_persists_lifecycle_record_and_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1348,6 +1473,17 @@ def lifecycle_records_and_event_types(
             event.event_type for event in SQLiteEventStore(connection).list_events()
         )
     return records, event_types
+
+
+def permission_grants_and_event_types(
+    app_home: Path,
+) -> tuple[tuple[PermissionGrantRecord, ...], tuple[str, ...]]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        grants = SQLitePermissionGrantStore(connection).list_grants()
+        event_types = tuple(
+            event.event_type for event in SQLiteEventStore(connection).list_events()
+        )
+    return grants, event_types
 
 
 def append_malformed_activation_event(app_home: Path, *, plugin_id: str) -> None:
