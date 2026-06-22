@@ -710,6 +710,36 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_capability_route_inspection_does_not_import_mutation_or_permission_paths(
+        self,
+    ) -> None:
+        capability_route_paths = (
+            PACKAGE_ROOT / "app" / "services" / "capability_routes" / "__init__.py",
+            PACKAGE_ROOT / "app" / "services" / "capability_routes" / "dtos.py",
+            PACKAGE_ROOT / "app" / "services" / "capability_routes" / "queries.py",
+            PACKAGE_ROOT / "kernel" / "domain" / "capability_routing.py",
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "routing.py",
+        )
+        forbidden_symbols = (
+            "PermissionBroker",
+            "PermissionGrant",
+            "read_permission_grants",
+            "grant_permission",
+            "LOCAL_CLI_COMMAND_ORIGIN",
+            "CommandAdmission",
+            "append_event",
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "surfaces.http",
+            "plugins.",
+        )
+        offenders = []
+
+        for path in capability_route_paths:
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_plugin_settings_schema_catalog_remains_runtime_and_settings_write_inert(
         self,
     ) -> None:
