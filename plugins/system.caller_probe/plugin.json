@@ -1,0 +1,22 @@
+{
+  "id": "ai.branespace.system.caller_probe",
+  "name": "System Caller Probe",
+  "version": "0.1.0",
+  "type": "system",
+  "entrypoints": {
+    "python": "caller_probe:register"
+  },
+  "capabilities": {
+    "provides": [],
+    "requires": [
+      "system.provider_probe.observe"
+    ]
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}
