@@ -718,6 +718,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "capability_routes" / "dtos.py",
             PACKAGE_ROOT / "app" / "services" / "capability_routes" / "queries.py",
             PACKAGE_ROOT / "kernel" / "domain" / "capability_routing.py",
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "__init__.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "routing.py",
         )
         forbidden_symbols = (
@@ -727,9 +728,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "grant_permission",
             "LOCAL_CLI_COMMAND_ORIGIN",
             "CommandAdmission",
+            "CommandPolicy",
+            "CommandRequest",
+            "CommandDecision",
+            "CommandDescriptor",
             "append_event",
             "SQLiteEventStore",
             "SQLitePermissionGrantStore",
+            "branespace.app.services.permissions",
+            "branespace.kernel.services.permissions",
+            "branespace.kernel.domain.commands",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.permissions",
+            "branespace.data_layer.sqlite.plugins",
             "surfaces.http",
             "plugins.",
         )
