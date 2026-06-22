@@ -51,9 +51,13 @@ Risk class: low
 **Files:**
 - Create: `tests/test_system_provider_probe_plugin.py`
 
-- [ ] **Step 1: Write the failing test file**
+- [ ] **Step 1: Write the initial failing test file**
 
-Create `tests/test_system_provider_probe_plugin.py` with this complete content:
+Create the initial RED version of `tests/test_system_provider_probe_plugin.py`
+from the historical snippet below. The final accepted branch extends this file
+with the two ADR-025-specific negative dogfood tests described in the final
+review correction above; do not treat this embedded snippet as the final
+complete test file.
 
 ```python
 from __future__ import annotations
