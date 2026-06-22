@@ -4,7 +4,7 @@ Date: 2026-06-22
 
 ## Status
 
-Draft for user review. Mirrors proposed ADR-026 Option B.
+Approved. Mirrors ADR-026 Option B.
 
 ## Goal
 
