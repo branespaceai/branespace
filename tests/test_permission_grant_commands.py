@@ -1,0 +1,144 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.app.services.permissions import (
+    PERMISSION_GRANTS_GRANT_COMMAND,
+    PermissionGrantCommandError,
+    grant_permission,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+
+HTTP_ORIGIN = "local.http"
+
+
+class PermissionGrantCommandTests(unittest.TestCase):
+    def test_permission_grant_command_constant_is_exported(self) -> None:
+        self.assertEqual(
+            PERMISSION_GRANTS_GRANT_COMMAND,
+            "kernel.permission_grants.grant",
+        )
+
+    def test_grant_denies_http_origin_before_creating_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with self.assertRaisesRegex(
+                PermissionGrantCommandError,
+                "command kernel.permission_grants.grant is not allowed from origin local.http",
+            ):
+                grant_permission(
+                    home=app_home,
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class="high",
+                    command_origin=HTTP_ORIGIN,
+                )
+
+            self.assertFalse(app_home.exists())
+
+    def test_grant_reports_uninitialized_home_without_creating_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            with self.assertRaisesRegex(
+                PermissionGrantCommandError,
+                "Branespace home is not initialized; run `branespace init` first.",
+            ):
+                grant_permission(
+                    home=app_home,
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class="high",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_grant_creates_one_grant_and_one_event_then_reuses_existing_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+
+            first = grant_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local-user",
+            )
+            second = grant_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local-user",
+            )
+
+            self.assertEqual(
+                grant_keys(app_home),
+                (("core.chat", "filesystem.write", "high"),),
+            )
+            self.assertEqual(event_types(app_home), ("kernel.permission.granted",))
+            self.assertFalse(first.already_granted)
+            self.assertTrue(second.already_granted)
+            self.assertEqual(first.caller_plugin_id, "core.chat")
+            self.assertEqual(first.capability_name, "filesystem.write")
+            self.assertEqual(first.risk_class, "high")
+            self.assertEqual(first.granted_by, "local-user")
+            self.assertEqual(first.granted_at, second.granted_at)
+
+    def test_invalid_risk_class_writes_no_grants_or_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+
+            with self.assertRaisesRegex(PermissionGrantCommandError, "risk_class"):
+                grant_permission(
+                    home=app_home,
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class="extreme",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            self.assertEqual(grant_keys(app_home), ())
+            self.assertEqual(event_types(app_home), ())
+
+
+def initialized_home(root: Path) -> Path:
+    app_home = ensure_home(root / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def grant_keys(app_home: Path) -> tuple[tuple[str, str, str], ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(
+            (
+                grant.caller_plugin_id,
+                grant.capability_name,
+                grant.risk_class.value,
+            )
+            for grant in SQLitePermissionGrantStore(connection).list_grants()
+        )
+
+
+def event_types(app_home: Path) -> tuple[str, ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())
+
+
+if __name__ == "__main__":
+    unittest.main()

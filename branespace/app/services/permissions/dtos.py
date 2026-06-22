@@ -5,6 +5,16 @@ from pathlib import Path
 
 
 @dataclass(frozen=True)
+class PermissionGrantCommandResult:
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    granted_by: str | None
+    granted_at: str
+    already_granted: bool
+
+
+@dataclass(frozen=True)
 class PermissionGrantResult:
     caller_plugin_id: str
     capability_name: str
