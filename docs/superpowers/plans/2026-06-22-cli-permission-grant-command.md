@@ -25,10 +25,12 @@ Modify:
 - `branespace/app/services/permissions/dtos.py`
   - Add `PermissionGrantCommandResult`.
 - `branespace/app/services/permissions/__init__.py`
-  - Export the grant command, command error, command constant, and command result.
+  - Keep query/read DTO exports only; do not import permission command internals.
 - `branespace/app/cli/main.py`
   - Add `permission-grants grant`.
   - Supply `LOCAL_CLI_COMMAND_ORIGIN`.
+  - Import mutation command API directly from
+    `branespace.app.services.permissions.commands`.
   - Print deterministic grant command output.
 - `tests/test_cli.py`
   - Add CLI tests for grant creation, idempotency, invalid risk class, and missing DB behavior.
@@ -68,6 +70,7 @@ from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.permissions.commands import (
+    PERMISSION_GRANTS_GRANT_COMMAND,
     PermissionGrantCommandError,
     grant_permission,
 )
@@ -89,11 +92,9 @@ HTTP_ORIGIN = "local.http"
 
 
 class PermissionGrantCommandTests(unittest.TestCase):
-    def test_permission_grant_command_constant_is_exported(self) -> None:
-        from branespace.app.services import permissions
-
+    def test_permission_grant_command_constant_is_defined_in_command_module(self) -> None:
         self.assertEqual(
-            permissions.PERMISSION_GRANTS_GRANT_COMMAND,
+            PERMISSION_GRANTS_GRANT_COMMAND,
             "kernel.permission_grants.grant",
         )
 
@@ -353,18 +354,12 @@ def grant_permission(
     )
 ```
 
-- [ ] **Step 5: Export command API**
+- [ ] **Step 5: Keep the package read-only**
 
 Modify `branespace/app/services/permissions/__init__.py`:
 
 ```python
-from branespace.app.services.permissions.commands import (
-    PERMISSION_GRANTS_GRANT_COMMAND,
-    PermissionGrantCommandError,
-    grant_permission,
-)
 from branespace.app.services.permissions.dtos import (
-    PermissionGrantCommandResult,
     PermissionGrantListResult,
     PermissionGrantResult,
 )
@@ -377,15 +372,16 @@ from branespace.app.services.permissions.queries import (
 __all__ = [
     "DEFAULT_PERMISSION_GRANT_LIMIT",
     "MAX_PERMISSION_GRANT_LIMIT",
-    "PERMISSION_GRANTS_GRANT_COMMAND",
-    "PermissionGrantCommandError",
-    "PermissionGrantCommandResult",
     "PermissionGrantListResult",
     "PermissionGrantResult",
-    "grant_permission",
     "list_permission_grants",
 ]
 ```
+
+Do not export `PERMISSION_GRANTS_GRANT_COMMAND`, `PermissionGrantCommandError`,
+`PermissionGrantCommandResult`, or `grant_permission` from this package. Callers
+that perform mutation must import command API directly from
+`branespace.app.services.permissions.commands`.
 
 - [ ] **Step 6: Run focused tests to verify GREEN**
 
@@ -576,13 +572,15 @@ Modify the permission imports in `branespace/app/cli/main.py`:
 
 ```python
 from branespace.app.services.permissions import (
-    PermissionGrantCommandError,
-    PermissionGrantCommandResult,
     PermissionGrantListResult,
     PermissionGrantResult,
-    grant_permission,
     list_permission_grants,
 )
+from branespace.app.services.permissions.commands import (
+    PermissionGrantCommandError,
+    grant_permission,
+)
+from branespace.app.services.permissions.dtos import PermissionGrantCommandResult
 ```
 
 `LOCAL_CLI_COMMAND_ORIGIN` is already imported in the CLI from ADR-023. Keep

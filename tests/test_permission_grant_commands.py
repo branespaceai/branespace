@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import importlib
+import sys
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.permissions import (
+from branespace.app.services.permissions.commands import (
     PERMISSION_GRANTS_GRANT_COMMAND,
     PermissionGrantCommandError,
     grant_permission,
@@ -24,11 +26,30 @@ HTTP_ORIGIN = "local.http"
 
 
 class PermissionGrantCommandTests(unittest.TestCase):
-    def test_permission_grant_command_constant_is_exported(self) -> None:
+    def test_permission_grant_command_constant_is_defined_in_command_module(self) -> None:
         self.assertEqual(
             PERMISSION_GRANTS_GRANT_COMMAND,
             "kernel.permission_grants.grant",
         )
+
+    def test_read_only_permission_package_does_not_import_command_module(self) -> None:
+        package_name = "branespace.app.services.permissions"
+        command_module_name = f"{package_name}.commands"
+        package_module = sys.modules.pop(package_name, None)
+        command_module = sys.modules.pop(command_module_name, None)
+        try:
+            permissions = importlib.import_module(package_name)
+
+            self.assertNotIn(command_module_name, sys.modules)
+            self.assertNotIn("grant_permission", permissions.__all__)
+            self.assertFalse(hasattr(permissions, "grant_permission"))
+        finally:
+            sys.modules.pop(package_name, None)
+            sys.modules.pop(command_module_name, None)
+            if package_module is not None:
+                sys.modules[package_name] = package_module
+            if command_module is not None:
+                sys.modules[command_module_name] = command_module
 
     def test_grant_denies_http_origin_before_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
