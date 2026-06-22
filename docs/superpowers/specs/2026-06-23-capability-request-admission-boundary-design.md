@@ -4,7 +4,7 @@ Date: 2026-06-23
 
 ## Status
 
-Proposed. Mirrors ADR-029 Option B.
+Approved. Mirrors ADR-029 Option B.
 
 ## Goal
 
