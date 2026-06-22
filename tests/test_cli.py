@@ -804,6 +804,88 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.provider_probe",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-routes",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability route: selected", stdout)
+            self.assertIn("reason: exactly one provider matched capability.", stdout)
+            self.assertIn(
+                "selected_provider_id: ai.branespace.system.provider_probe.default",
+                stdout,
+            )
+            self.assertIn("selected_risk_class: low", stdout)
+
+    def test_capability_routes_inspect_reports_unavailable_missing_database(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_source_root = PROJECT_ROOT / "plugins"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-routes",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability route: unavailable", stdout)
+            self.assertIn("reason: database unavailable (database missing)", stdout)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_capability_routes_inspect_rejects_invalid_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-routes",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    " padded ",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("capability_name must not be empty or padded.", stderr)
+            self.assertFalse(app_home.exists())
+
     def test_plugins_install_persists_lifecycle_record_and_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

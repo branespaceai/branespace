@@ -19,6 +19,10 @@ from branespace.app.server.main import (
     ServerDependencyError,
     run_server,
 )
+from branespace.app.services.capability_routes import (
+    CapabilityRouteInspectionResult,
+    inspect_capability_route,
+)
 from branespace.app.services.permissions import (
     PermissionDecisionInspectionResult,
     PermissionGrantListResult,
@@ -257,6 +261,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Capability name to inspect.",
     )
     permission_decisions_inspect_parser.set_defaults(func=run_permission_decisions_inspect)
+
+    capability_routes_parser = subcommands.add_parser(
+        "capability-routes",
+        help="Inspect read-only capability provider routes.",
+    )
+    capability_route_subcommands = capability_routes_parser.add_subparsers(
+        dest="capability_routes_command",
+        required=True,
+    )
+    capability_routes_inspect_parser = capability_route_subcommands.add_parser(
+        "inspect",
+        help="Inspect which active provider would satisfy a capability.",
+    )
+    add_home_argument(capability_routes_inspect_parser)
+    add_plugin_source_roots_argument(capability_routes_inspect_parser)
+    capability_routes_inspect_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability name to inspect.",
+    )
+    capability_routes_inspect_parser.add_argument(
+        "--provider-id",
+        default=None,
+        help="Optional active provider id to inspect.",
+    )
+    capability_routes_inspect_parser.set_defaults(func=run_capability_routes_inspect)
 
     return parser
 
@@ -578,6 +608,22 @@ def run_permission_decisions_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_capability_routes_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_capability_route(
+            home=args.home,
+            capability_name=args.capability_name,
+            provider_id=args.provider_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_route_inspection_result(result)
+    return 0
+
+
 def print_permission_grant_list_result(result: PermissionGrantListResult) -> None:
     print(f"Branespace home: {result.app_home}")
     print("Filters:")
@@ -674,6 +720,69 @@ def permission_decision_unavailable_reason(
             f"{result.runtime_failed_provider_validation_count})"
         )
     return "decision unavailable"
+
+
+def print_capability_route_inspection_result(
+    result: CapabilityRouteInspectionResult,
+) -> None:
+    print(f"Branespace home: {result.app_home}")
+    if not result.route_available:
+        print("Capability route: unavailable")
+        print(f"reason: {capability_route_unavailable_reason(result)}")
+    else:
+        print(f"Capability route: {result.route_state}")
+        print(f"reason: {result.reason}")
+
+    print(f"capability: {result.capability_name}")
+    print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
+    print(f"provider_count: {result.provider_count}")
+    print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
+    print(f"selected_provider_plugin_id: {result.selected_provider_plugin_id or 'none'}")
+    print(f"selected_capability: {result.selected_capability_name or 'none'}")
+    print(f"selected_risk_class: {result.selected_risk_class or 'none'}")
+    if result.providers:
+        print("providers:")
+        for provider in result.providers:
+            print(f"  id: {provider.provider_id}")
+            print(f"    plugin_id: {provider.provider_plugin_id}")
+            print(f"    capability: {provider.capability_name}")
+            print(f"    risk_class: {provider.risk_class}")
+    else:
+        print("providers: none")
+    print(f"source_error_count: {result.source_error_count}")
+    print(f"source_conflict_count: {result.source_conflict_count}")
+    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
+    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
+
+
+def capability_route_unavailable_reason(
+    result: CapabilityRouteInspectionResult,
+) -> str:
+    if result.database_error is not None:
+        return f"database unavailable ({result.database_error})"
+    if result.runtime_lifecycle_error is not None:
+        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
+    if result.runtime_activation_error is not None:
+        return f"runtime activation unavailable ({result.runtime_activation_error})"
+    if (
+        result.runtime_failed_import_count
+        + result.runtime_failed_entrypoint_count
+        + result.runtime_failed_provider_validation_count
+    ) > 0:
+        return (
+            "runtime loading unavailable "
+            f"(failed_import_count={result.runtime_failed_import_count}, "
+            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
+            "failed_provider_validation_count="
+            f"{result.runtime_failed_provider_validation_count})"
+        )
+    return "route unavailable"
 
 
 def yes_no(value: bool) -> str:
