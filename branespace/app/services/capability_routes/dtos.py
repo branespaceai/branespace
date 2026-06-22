@@ -29,6 +29,7 @@ class CapabilityRouteInspectionResult:
     route_state: str | None
     reason: str | None
     provider_count: int
+    provider_omitted_count: int
     selected_provider_id: str | None
     selected_provider_plugin_id: str | None
     selected_capability_name: str | None

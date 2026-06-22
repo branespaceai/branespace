@@ -78,6 +78,18 @@ def inspect_capability_route(
     )
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
 
+    if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:
+        return unavailable_result(
+            app_home=app_home,
+            request=request,
+            database_error=None,
+            runtime_lifecycle_error=runtime_result.lifecycle_error,
+            runtime_activation_error=runtime_result.activation_error,
+            runtime_failures=runtime_failures,
+            source_error_count=runtime_result.source_error_count,
+            source_conflict_count=runtime_result.source_conflict_count,
+        )
+
     if (
         runtime_result.lifecycle_error is not None
         or runtime_result.activation_error is not None
@@ -140,6 +152,9 @@ def inspection_result_from_decision(
     source_conflict_count: int,
 ) -> CapabilityRouteInspectionResult:
     selected_provider = decision.selected_provider
+    providers = tuple(
+        provider_result(provider) for provider in decision.providers[:PROVIDER_DIAGNOSTIC_LIMIT]
+    )
     return CapabilityRouteInspectionResult(
         app_home=app_home,
         database_error=None,
@@ -156,15 +171,14 @@ def inspection_result_from_decision(
         route_state=decision.state.value,
         reason=decision.reason,
         provider_count=decision.provider_count,
+        provider_omitted_count=max(decision.provider_count - len(providers), 0),
         selected_provider_id=selected_provider.provider_id if selected_provider else None,
         selected_provider_plugin_id=(
             selected_provider.provider_plugin_id if selected_provider else None
         ),
         selected_capability_name=selected_provider.capability_name if selected_provider else None,
         selected_risk_class=selected_provider.risk_class if selected_provider else None,
-        providers=tuple(
-            provider_result(provider) for provider in decision.providers[:PROVIDER_DIAGNOSTIC_LIMIT]
-        ),
+        providers=providers,
     )
 
 
@@ -204,6 +218,7 @@ def unavailable_result(
         route_state=None,
         reason=None,
         provider_count=0,
+        provider_omitted_count=0,
         selected_provider_id=None,
         selected_provider_plugin_id=None,
         selected_capability_name=None,

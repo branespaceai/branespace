@@ -210,10 +210,71 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             self.assertEqual(result.route_state, "ambiguous")
             self.assertEqual(result.provider_count, total_provider_count)
             self.assertEqual(len(result.providers), EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT)
+            self.assertEqual(result.provider_omitted_count, 5)
             self.assertEqual(
                 tuple(provider.provider_id for provider in result.providers),
                 tuple(sorted(provider_ids)[:EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT]),
             )
+            self.assertIsNone(result.selected_provider_id)
+
+    def test_source_discovery_error_reports_unavailable_without_route_decision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_malformed_manifest(plugin_source_root / "broken" / "plugin.json")
+
+            result = inspect_capability_route(
+                home=app_home,
+                capability_name=CAPABILITY_NAME,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertFalse(result.route_available)
+            self.assertIsNone(result.route_state)
+            self.assertIsNone(result.reason)
+            self.assertEqual(result.source_error_count, 1)
+            self.assertEqual(result.source_conflict_count, 0)
+            self.assertEqual(result.provider_count, 0)
+            self.assertEqual(result.provider_omitted_count, 0)
+            self.assertEqual(result.providers, ())
+            self.assertIsNone(result.selected_provider_id)
+
+    def test_source_conflict_reports_unavailable_without_route_decision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            plugin_id = "ai.branespace.fixture.conflicted"
+            write_manifest(
+                plugin_source_root / "conflicted_one",
+                plugin_id=plugin_id,
+                entrypoint="conflicted_one:register",
+                provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
+                requires=[],
+            )
+            write_manifest(
+                plugin_source_root / "conflicted_two",
+                plugin_id=plugin_id,
+                entrypoint="conflicted_two:register",
+                provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
+                requires=[],
+            )
+
+            result = inspect_capability_route(
+                home=app_home,
+                capability_name=CAPABILITY_NAME,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertFalse(result.route_available)
+            self.assertIsNone(result.route_state)
+            self.assertIsNone(result.reason)
+            self.assertEqual(result.source_error_count, 0)
+            self.assertEqual(result.source_conflict_count, 1)
+            self.assertEqual(result.provider_count, 0)
+            self.assertEqual(result.provider_omitted_count, 0)
+            self.assertEqual(result.providers, ())
             self.assertIsNone(result.selected_provider_id)
 
     def test_explicit_provider_id_selects_matching_provider(self) -> None:
@@ -495,6 +556,11 @@ def write_broken_runtime_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
+def write_malformed_manifest(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[]\n", encoding="utf-8")
+
+
 def write_manifest(
     plugin_dir: Path,
     *,
@@ -521,6 +587,7 @@ def write_manifest(
         "migrations": [],
         "settings_schema": {},
     }
+    plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / "plugin.json").write_text(
         json.dumps(manifest, indent=2) + "\n",
         encoding="utf-8",

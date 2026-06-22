@@ -736,6 +736,7 @@ def print_capability_route_inspection_result(
     print(f"capability: {result.capability_name}")
     print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
     print(f"provider_count: {result.provider_count}")
+    print(f"provider_omitted_count: {result.provider_omitted_count}")
     print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
     print(f"selected_provider_plugin_id: {result.selected_provider_plugin_id or 'none'}")
     print(f"selected_capability: {result.selected_capability_name or 'none'}")
@@ -766,6 +767,12 @@ def capability_route_unavailable_reason(
 ) -> str:
     if result.database_error is not None:
         return f"database unavailable ({result.database_error})"
+    if result.source_error_count > 0 or result.source_conflict_count > 0:
+        return (
+            "source discovery unavailable "
+            f"(source_error_count={result.source_error_count}, "
+            f"source_conflict_count={result.source_conflict_count})"
+        )
     if result.runtime_lifecycle_error is not None:
         return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
     if result.runtime_activation_error is not None:

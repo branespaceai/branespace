@@ -839,6 +839,45 @@ class BranespaceCliTests(unittest.TestCase):
                 stdout,
             )
             self.assertIn("selected_risk_class: low", stdout)
+            self.assertIn("provider_omitted_count: 0", stdout)
+
+    def test_capability_routes_inspect_reports_source_discovery_unavailable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "broken" / "plugin.json"
+            manifest_path.parent.mkdir(parents=True, exist_ok=True)
+            manifest_path.write_text("[]\n", encoding="utf-8")
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-routes",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability route: unavailable", stdout)
+            self.assertIn(
+                "reason: source discovery unavailable "
+                "(source_error_count=1, source_conflict_count=0)",
+                stdout,
+            )
+            self.assertIn("source_error_count: 1", stdout)
+            self.assertIn("source_conflict_count: 0", stdout)
 
     def test_capability_routes_inspect_reports_unavailable_missing_database(
         self,
