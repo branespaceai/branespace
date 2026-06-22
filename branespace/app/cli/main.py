@@ -20,8 +20,10 @@ from branespace.app.server.main import (
     run_server,
 )
 from branespace.app.services.permissions import (
+    PermissionDecisionInspectionResult,
     PermissionGrantListResult,
     PermissionGrantResult,
+    inspect_permission_decision,
     list_permission_grants,
 )
 from branespace.app.services.permissions.commands import (
@@ -229,6 +231,32 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local actor id recording who granted permission.",
     )
     permission_grants_grant_parser.set_defaults(func=run_permission_grants_grant)
+
+    permission_decisions_parser = subcommands.add_parser(
+        "permission-decisions",
+        help="Inspect read-only capability permission decisions.",
+    )
+    permission_decision_subcommands = permission_decisions_parser.add_subparsers(
+        dest="permission_decisions_command",
+        required=True,
+    )
+    permission_decisions_inspect_parser = permission_decision_subcommands.add_parser(
+        "inspect",
+        help="Inspect whether a caller may request an active capability.",
+    )
+    add_home_argument(permission_decisions_inspect_parser)
+    add_plugin_source_roots_argument(permission_decisions_inspect_parser)
+    permission_decisions_inspect_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting the capability.",
+    )
+    permission_decisions_inspect_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability name to inspect.",
+    )
+    permission_decisions_inspect_parser.set_defaults(func=run_permission_decisions_inspect)
 
     return parser
 
@@ -534,6 +562,22 @@ def run_permission_grants_grant(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_permission_decisions_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_permission_decision(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_permission_decision_inspection_result(result)
+    return 0
+
+
 def print_permission_grant_list_result(result: PermissionGrantListResult) -> None:
     print(f"Branespace home: {result.app_home}")
     print("Filters:")
@@ -573,6 +617,49 @@ def print_permission_grant(grant: PermissionGrantResult) -> None:
     print(f"  risk_class: {grant.risk_class}")
     print(f"  granted_by: {grant.granted_by or 'unknown'}")
     print(f"  granted_at: {grant.granted_at}")
+
+
+def print_permission_decision_inspection_result(
+    result: PermissionDecisionInspectionResult,
+) -> None:
+    print(f"Branespace home: {result.app_home}")
+    if not result.decision_available:
+        print("Permission decision: unavailable")
+        print(f"reason: {permission_decision_unavailable_reason(result)}")
+    else:
+        decision = "allowed" if result.allowed else "denied"
+        print(f"Permission decision: {decision}")
+        print(f"reason: {result.reason}")
+
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"provider_status: {result.provider_status}")
+    print(f"provider_count: {result.provider_count}")
+    print(f"provider_id: {result.provider_id or 'none'}")
+    print(f"provider_plugin_id: {result.provider_plugin_id or 'none'}")
+    print(f"risk_class: {result.risk_class or 'none'}")
+    print(f"caller_active: {yes_no(result.caller_active)}")
+    print(f"caller_declares_capability: {yes_no(result.caller_declares_capability)}")
+    print(f"source_error_count: {result.source_error_count}")
+    print(f"source_conflict_count: {result.source_conflict_count}")
+    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
+    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+
+
+def permission_decision_unavailable_reason(
+    result: PermissionDecisionInspectionResult,
+) -> str:
+    if result.database_error is not None:
+        return f"database unavailable ({result.database_error})"
+    if result.runtime_lifecycle_error is not None:
+        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
+    if result.runtime_activation_error is not None:
+        return f"runtime activation unavailable ({result.runtime_activation_error})"
+    return "decision unavailable"
+
+
+def yes_no(value: bool) -> str:
+    return "yes" if value else "no"
 
 
 def print_plugin_lifecycle_change_result(result: PluginLifecycleChangeResult) -> None:

@@ -31,6 +31,8 @@ from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClas
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
 
 class BranespaceCliTests(unittest.TestCase):
     def test_init_creates_expected_directories_and_database(self) -> None:
@@ -627,6 +629,133 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stdout, "")
             self.assertIn("Branespace home is not initialized", stderr)
             self.assertIn("app_home does not exist", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_permission_decisions_inspect_reports_allowed_probe_decision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.provider_probe",
+                plugin_source_root,
+            )
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.caller_probe",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-decisions",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission decision: allowed", stdout)
+            self.assertIn("reason: declared low-risk capability allowed.", stdout)
+            self.assertIn("provider_id: ai.branespace.system.provider_probe.default", stdout)
+            self.assertIn("risk_class: low", stdout)
+            self.assertIn("caller_active: yes", stdout)
+            self.assertIn("caller_declares_capability: yes", stdout)
+
+    def test_permission_decisions_inspect_reports_denied_broker_decision(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.provider_probe",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-decisions",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission decision: denied", stdout)
+            self.assertIn("reason: caller plugin is not registered.", stdout)
+            self.assertIn("provider_status: unambiguous", stdout)
+            self.assertIn("caller_active: no", stdout)
+
+    def test_permission_decisions_inspect_reports_unavailable_missing_database(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_source_root = PROJECT_ROOT / "plugins"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-decisions",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission decision: unavailable", stdout)
+            self.assertIn("reason: database unavailable (database missing)", stdout)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_permission_decisions_inspect_rejects_invalid_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-decisions",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    " padded ",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
             self.assertFalse(app_home.exists())
 
     def test_plugins_install_persists_lifecycle_record_and_event(self) -> None:
@@ -1450,6 +1579,52 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("failure_code: activation_manifest_invalid", stdout)
             _, event_types = lifecycle_records_and_event_types(app_home)
             self.assertEqual(event_types, ("kernel.plugin.activation.failed",))
+
+    def install_enable_activate(
+        self,
+        app_home: Path,
+        plugin_id: str,
+        plugin_source_root: Path,
+    ) -> None:
+        install_code, install_stdout, install_stderr = self.run_cli(
+            [
+                "plugins",
+                "install",
+                plugin_id,
+                "--home",
+                str(app_home),
+                "--plugin-source-root",
+                str(plugin_source_root),
+            ]
+        )
+        self.assertEqual(install_code, 0, install_stdout + install_stderr)
+        self.assertEqual(install_stderr, "")
+
+        enable_code, enable_stdout, enable_stderr = self.run_cli(
+            [
+                "plugins",
+                "enable",
+                plugin_id,
+                "--home",
+                str(app_home),
+            ]
+        )
+        self.assertEqual(enable_code, 0, enable_stdout + enable_stderr)
+        self.assertEqual(enable_stderr, "")
+
+        activate_code, activate_stdout, activate_stderr = self.run_cli(
+            [
+                "plugins",
+                "activate",
+                plugin_id,
+                "--home",
+                str(app_home),
+                "--plugin-source-root",
+                str(plugin_source_root),
+            ]
+        )
+        self.assertEqual(activate_code, 0, activate_stdout + activate_stderr)
+        self.assertEqual(activate_stderr, "")
 
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
