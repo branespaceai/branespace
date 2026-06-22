@@ -20,6 +20,8 @@ from branespace.kernel.services.capabilities.routing import CapabilityRoutePolic
 
 from .dtos import CapabilityRouteInspectionResult, CapabilityRouteProviderResult
 
+PROVIDER_DIAGNOSTIC_LIMIT = 50
+
 
 @dataclass(frozen=True)
 class RuntimeFailureDiagnostics:
@@ -160,7 +162,9 @@ def inspection_result_from_decision(
         ),
         selected_capability_name=selected_provider.capability_name if selected_provider else None,
         selected_risk_class=selected_provider.risk_class if selected_provider else None,
-        providers=tuple(provider_result(provider) for provider in decision.providers),
+        providers=tuple(
+            provider_result(provider) for provider in decision.providers[:PROVIDER_DIAGNOSTIC_LIMIT]
+        ),
     )
 
 

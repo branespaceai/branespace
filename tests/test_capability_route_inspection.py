@@ -41,6 +41,7 @@ SECOND_HIGH_PROVIDER_ID = "ai.branespace.fixture.second_high_provider.default"
 BROWSER_PROVIDER_ID = "ai.branespace.fixture.browser_provider.default"
 RUNTIME_PROBE_PLUGIN_ID = "ai.branespace.system.runtime_probe"
 RUNTIME_OBSERVATION_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
+EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT = 50
 
 
 class CapabilityRouteInspectionTests(unittest.TestCase):
@@ -182,6 +183,39 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
                 (HIGH_PROVIDER_ID, SECOND_HIGH_PROVIDER_ID),
             )
 
+    def test_route_inspection_caps_provider_diagnostics_but_preserves_total_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            total_provider_count = EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT + 5
+            provider_ids = write_many_provider_fixtures(
+                plugin_source_root,
+                total_provider_count,
+            )
+            for index in range(total_provider_count):
+                install_enable_activate_plugin(
+                    app_home,
+                    many_provider_plugin_id(index),
+                    plugin_source_root,
+                )
+
+            result = inspect_capability_route(
+                home=app_home,
+                capability_name=HIGH_CAPABILITY_NAME,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertTrue(result.route_available)
+            self.assertEqual(result.route_state, "ambiguous")
+            self.assertEqual(result.provider_count, total_provider_count)
+            self.assertEqual(len(result.providers), EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT)
+            self.assertEqual(
+                tuple(provider.provider_id for provider in result.providers),
+                tuple(sorted(provider_ids)[:EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT]),
+            )
+            self.assertIsNone(result.selected_provider_id)
+
     def test_explicit_provider_id_selects_matching_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -295,6 +329,43 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             self.assertEqual(result.runtime_failed_entrypoint_count, 0)
             self.assertEqual(result.runtime_failed_provider_validation_count, 0)
 
+    def test_duplicate_provider_ids_make_route_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            duplicate_provider_id = "ai.branespace.fixture.duplicate_provider.default"
+            write_provider_fixture(
+                plugin_source_root,
+                HIGH_PROVIDER_PLUGIN_ID,
+                duplicate_provider_id,
+            )
+            write_provider_fixture(
+                plugin_source_root,
+                SECOND_HIGH_PROVIDER_PLUGIN_ID,
+                duplicate_provider_id,
+            )
+            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                SECOND_HIGH_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            result = inspect_capability_route(
+                home=app_home,
+                capability_name=HIGH_CAPABILITY_NAME,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertFalse(result.route_available)
+            self.assertIsNone(result.route_state)
+            self.assertIsNone(result.reason)
+            self.assertEqual(result.runtime_failed_provider_validation_count, 2)
+            self.assertEqual(result.provider_count, 0)
+            self.assertEqual(result.providers, ())
+            self.assertIsNone(result.selected_provider_id)
+
     def test_route_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -353,6 +424,25 @@ def install_enable_activate_plugin(
         plugin_source_roots=(plugin_source_root,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+def write_many_provider_fixtures(source_root: Path, total_provider_count: int) -> tuple[str, ...]:
+    provider_ids = tuple(many_provider_id(index) for index in range(total_provider_count))
+    for index, provider_id in enumerate(provider_ids):
+        write_provider_fixture(
+            source_root,
+            many_provider_plugin_id(index),
+            provider_id,
+        )
+    return provider_ids
+
+
+def many_provider_plugin_id(index: int) -> str:
+    return f"ai.branespace.fixture.many_provider_{index:03d}"
+
+
+def many_provider_id(index: int) -> str:
+    return f"ai.branespace.fixture.many_provider_{index:03d}.default"
 
 
 def write_provider_fixture(
