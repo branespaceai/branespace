@@ -4,6 +4,14 @@
 
 **Goal:** Add the first repo-local first-party plugin that dogfoods runtime active provider descriptor admission without provider invocation, routing, grants, settings, migrations, HTTP mutation, or frontend work.
 
+**Final review correction:** ADR-025 final branch review added two
+provider-probe-specific negative dogfood tests after the original implementation
+plan was written. The embedded initial test-file snippet below is therefore
+historical and incomplete: the final test file also covers a provider-probe
+source variant with no Python runtime entrypoint and a provider-probe source
+variant whose manifest-declared capability does not match the runtime provider
+descriptor. The expected provider-probe test count is now 10 tests.
+
 **Architecture:** The implementation adds a normal source-catalog plugin under `plugins/system.provider_probe/` and proves it travels through source discovery, install, enable, activate, runtime loading, validation, and read-only runtime inspection. Runtime imports remain confined to `branespace.app.services.plugin_runtime`; the plugin runtime module receives only the existing `RuntimeRegistrationContext` and contributes one active provider descriptor. Active provider state remains process-local and inspectable only through existing runtime inspection.
 
 **Tech Stack:** Python 3.14, unittest, FastAPI TestClient for read-only HTTP inspection, existing branespace plugin lifecycle/runtime app services, SQLite test homes, ruff.
@@ -417,7 +425,8 @@ Run:
 .venv/bin/python -m unittest tests.test_system_provider_probe_plugin -v
 ```
 
-Expected: PASS. Expected count: 8 tests.
+Expected: PASS. Expected count: 10 tests after adding the two
+ADR-025-specific negative provider-probe source-variant tests.
 
 - [ ] **Step 4: Run related runtime and HTTP runtime tests**
 

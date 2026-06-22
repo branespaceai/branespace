@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import unittest
@@ -41,6 +42,7 @@ PLUGIN_ID = "ai.branespace.system.provider_probe"
 PROVIDER_ID = "ai.branespace.system.provider_probe.default"
 CAPABILITY_NAME = "system.provider_probe.observe"
 RUNTIME_MODULE_NAME = "provider_probe"
+MISMATCHED_CAPABILITY_NAME = "system.provider_probe.other"
 
 
 class SystemProviderProbePluginTests(unittest.TestCase):
@@ -235,6 +237,89 @@ class SystemProviderProbePluginTests(unittest.TestCase):
             self.assertEqual(read_runtime_observation_event_types(app_home), ())
             self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
 
+    def test_provider_probe_missing_python_runtime_entrypoint_remains_inert(
+        self,
+    ) -> None:
+        sys.modules.pop(RUNTIME_MODULE_NAME, None)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_provider_probe_source_variant(
+                plugin_source_root,
+                entrypoints={"web": "provider_probe.js"},
+                runtime_source="raise AssertionError('provider_probe.py was imported')\n",
+            )
+            install_enable_activate_provider_probe(
+                app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            runtime_result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            probe_result = provider_probe_load_result(runtime_result.plugin_results)
+            self.assertIs(
+                probe_result.state,
+                PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+            )
+            self.assertEqual(probe_result.provider_ids, ())
+            self.assertEqual(runtime_result.active_capabilities.descriptors(), ())
+            self.assertEqual(
+                runtime_result.active_capabilities.providers_for(CAPABILITY_NAME),
+                (),
+            )
+            self.assertEqual(read_runtime_observation_event_types(app_home), ())
+            self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
+
+    def test_provider_probe_manifest_runtime_provider_mismatch_fails_atomically(
+        self,
+    ) -> None:
+        sys.modules.pop(RUNTIME_MODULE_NAME, None)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_provider_probe_source_variant(
+                plugin_source_root,
+                entrypoints={"python": "provider_probe:register"},
+                provided_capability=MISMATCHED_CAPABILITY_NAME,
+            )
+            install_enable_activate_provider_probe(
+                app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            runtime_result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            probe_result = provider_probe_load_result(runtime_result.plugin_results)
+            self.assertIs(
+                probe_result.state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertEqual(probe_result.provider_ids, ())
+            self.assertEqual(runtime_result.active_capabilities.descriptors(), ())
+            self.assertEqual(
+                runtime_result.active_capabilities.providers_for(CAPABILITY_NAME),
+                (),
+            )
+            self.assertEqual(
+                runtime_result.active_capabilities.providers_for(
+                    MISMATCHED_CAPABILITY_NAME,
+                ),
+                (),
+            )
+            self.assertEqual(read_runtime_observation_event_types(app_home), ())
+            self.assertIn(
+                f"capability {CAPABILITY_NAME} is not declared",
+                probe_result.detail,
+            )
+
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
@@ -242,11 +327,15 @@ def initialized_home(root: Path) -> Path:
     return app_home
 
 
-def install_enable_activate_provider_probe(app_home: Path) -> None:
+def install_enable_activate_provider_probe(
+    app_home: Path,
+    *,
+    plugin_source_roots: tuple[Path, ...] = (PLUGIN_SOURCE_ROOT,),
+) -> None:
     install_plugin(
         home=app_home,
         plugin_id=PLUGIN_ID,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        plugin_source_roots=plugin_source_roots,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
     enable_plugin(
@@ -257,9 +346,38 @@ def install_enable_activate_provider_probe(app_home: Path) -> None:
     activate_plugin(
         home=app_home,
         plugin_id=PLUGIN_ID,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        plugin_source_roots=plugin_source_roots,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+def write_provider_probe_source_variant(
+    source_root: Path,
+    *,
+    entrypoints: dict[str, str],
+    provided_capability: str = CAPABILITY_NAME,
+    runtime_source: str | None = None,
+) -> Path:
+    plugin_dir = source_root / "system.provider_probe"
+    plugin_dir.mkdir(parents=True)
+
+    manifest_data = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
+    manifest_data["entrypoints"] = entrypoints
+    manifest_data["capabilities"]["provides"][0]["name"] = provided_capability
+    manifest_path = plugin_dir / "plugin.json"
+    manifest_path.write_text(
+        json.dumps(manifest_data, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    runtime_path = plugin_dir / "provider_probe.py"
+    runtime_path.write_text(
+        runtime_source
+        if runtime_source is not None
+        else (PLUGIN_DIR / "provider_probe.py").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    return manifest_path
 
 
 def inspect_without_lifespan(app_home: Path) -> dict:
