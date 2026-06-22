@@ -196,32 +196,7 @@ class PermissionBrokerTests(unittest.TestCase):
         self.assertEqual(decision.reason, "risk class critical requires an explicit grant.")
 
     def test_ambiguous_capability_provider_is_denied(self) -> None:
-        broker = PermissionBroker(
-            active_capabilities=ActiveCapabilityRegistry.from_descriptors(
-                active_plugins=(
-                    ActivePluginDescriptor(plugin_id="core.provider_a"),
-                    ActivePluginDescriptor(plugin_id="core.provider_b"),
-                    ActivePluginDescriptor(
-                        plugin_id="core.chat",
-                        required_capabilities=("filesystem.read",),
-                    ),
-                ),
-                providers=(
-                    ActiveCapabilityProviderDescriptor(
-                        provider_id="core.provider_a.filesystem.read",
-                        provider_plugin_id="core.provider_a",
-                        capability_name="filesystem.read",
-                        risk_class=RiskClass.LOW,
-                    ),
-                    ActiveCapabilityProviderDescriptor(
-                        provider_id="core.provider_b.filesystem.read",
-                        provider_plugin_id="core.provider_b",
-                        capability_name="filesystem.read",
-                        risk_class=RiskClass.LOW,
-                    ),
-                ),
-            )
-        )
+        broker = PermissionBroker(active_capabilities=ambiguous_capability_registry())
 
         decision = broker.decide(
             PermissionRequest(
@@ -232,6 +207,161 @@ class PermissionBrokerTests(unittest.TestCase):
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.reason, "capability has multiple registered providers.")
+
+    def test_selected_low_risk_provider_is_allowed_by_default(self) -> None:
+        registry = capability_registry(
+            "filesystem.read",
+            caller_requires=("filesystem.read",),
+        )
+        broker = PermissionBroker(active_capabilities=registry)
+        request = PermissionRequest(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.read",
+        )
+
+        decision = broker.decide_for_provider(
+            request,
+            registry.descriptor_for("filesystem.read"),
+        )
+
+        self.assertTrue(decision.allowed)
+        self.assertEqual(decision.reason, "declared low-risk capability allowed.")
+        self.assertIs(decision.request, request)
+
+    def test_selected_provider_allows_explicitly_routed_ambiguous_capability(self) -> None:
+        registry = ambiguous_capability_registry()
+        broker = PermissionBroker(active_capabilities=registry)
+        request = PermissionRequest(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.read",
+        )
+
+        implicit_decision = broker.decide(request)
+        selected_decision = broker.decide_for_provider(
+            request,
+            registry.descriptors_for("filesystem.read")[0],
+        )
+
+        self.assertFalse(implicit_decision.allowed)
+        self.assertEqual(
+            implicit_decision.reason,
+            "capability has multiple registered providers.",
+        )
+        self.assertTrue(selected_decision.allowed)
+        self.assertEqual(
+            selected_decision.reason,
+            "declared low-risk capability allowed.",
+        )
+
+    def test_selected_provider_capability_mismatch_is_denied(self) -> None:
+        broker = PermissionBroker(
+            active_capabilities=capability_registry(
+                "filesystem.read",
+                caller_requires=("filesystem.read",),
+            )
+        )
+
+        decision = broker.decide_for_provider(
+            PermissionRequest(
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+            ),
+            ActiveCapabilityProviderDescriptor(
+                provider_id="core.provider.shell.exec",
+                provider_plugin_id="core.provider",
+                capability_name="shell.exec",
+                risk_class=RiskClass.LOW,
+            ),
+        )
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(
+            decision.reason,
+            "selected provider does not provide requested capability.",
+        )
+
+    def test_selected_high_risk_provider_requires_matching_grant(self) -> None:
+        registry = capability_registry(
+            "filesystem.write",
+            risk_class=RiskClass.HIGH,
+            caller_requires=("filesystem.write",),
+        )
+        request = PermissionRequest(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+        )
+        provider = registry.descriptor_for("filesystem.write")
+
+        denied_decision = PermissionBroker(active_capabilities=registry).decide_for_provider(
+            request,
+            provider,
+        )
+        allowed_decision = PermissionBroker(
+            active_capabilities=registry,
+            grants=[
+                PermissionGrant(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                )
+            ],
+        ).decide_for_provider(request, provider)
+
+        self.assertFalse(denied_decision.allowed)
+        self.assertEqual(
+            denied_decision.reason,
+            "risk class high requires an explicit grant.",
+        )
+        self.assertTrue(allowed_decision.allowed)
+        self.assertEqual(allowed_decision.reason, "explicit grant matched.")
+
+    def test_selected_provider_denies_unknown_caller(self) -> None:
+        registry = capability_registry("filesystem.read")
+        broker = PermissionBroker(active_capabilities=registry)
+
+        decision = broker.decide_for_provider(
+            PermissionRequest(
+                caller_plugin_id="missing.plugin",
+                capability_name="filesystem.read",
+            ),
+            registry.descriptor_for("filesystem.read"),
+        )
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reason, "caller plugin is not registered.")
+
+    def test_selected_provider_denies_undeclared_caller(self) -> None:
+        registry = capability_registry("filesystem.read")
+        broker = PermissionBroker(active_capabilities=registry)
+
+        decision = broker.decide_for_provider(
+            PermissionRequest(
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+            ),
+            registry.descriptor_for("filesystem.read"),
+        )
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(
+            decision.reason,
+            "caller plugin did not declare required capability.",
+        )
+
+    def test_selected_provider_argument_must_be_provider_descriptor(self) -> None:
+        broker = PermissionBroker(active_capabilities=capability_registry("filesystem.read"))
+
+        with self.assertRaisesRegex(
+            PermissionValidationError,
+            "provider must be an ActiveCapabilityProviderDescriptor.",
+        ):
+            broker.decide_for_provider(
+                PermissionRequest(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.read",
+                ),
+                "core.provider.filesystem.read",  # type: ignore[arg-type]
+            )
 
     def test_unknown_caller_is_denied_even_for_low_risk_capability(self) -> None:
         broker = PermissionBroker(active_capabilities=capability_registry("filesystem.read"))
@@ -343,6 +473,33 @@ def capability_registry(
                 provider_plugin_id="core.provider",
                 capability_name=capability_name,
                 risk_class=risk_class,
+            ),
+        ),
+    )
+
+
+def ambiguous_capability_registry() -> ActiveCapabilityRegistry:
+    return ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=(
+            ActivePluginDescriptor(plugin_id="core.provider_a"),
+            ActivePluginDescriptor(plugin_id="core.provider_b"),
+            ActivePluginDescriptor(
+                plugin_id="core.chat",
+                required_capabilities=("filesystem.read",),
+            ),
+        ),
+        providers=(
+            ActiveCapabilityProviderDescriptor(
+                provider_id="core.provider_a.filesystem.read",
+                provider_plugin_id="core.provider_a",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            ),
+            ActiveCapabilityProviderDescriptor(
+                provider_id="core.provider_b.filesystem.read",
+                provider_plugin_id="core.provider_b",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
             ),
         ),
     )

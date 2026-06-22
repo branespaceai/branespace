@@ -6,6 +6,7 @@ from branespace.kernel.domain.permissions import (
     PermissionDecision,
     PermissionGrant,
     PermissionRequest,
+    PermissionValidationError,
     RiskClass,
 )
 from branespace.kernel.services.capabilities.registry import (
@@ -34,6 +35,27 @@ class PermissionBroker:
         except CapabilityAmbiguityError:
             return deny(request, "capability has multiple registered providers.")
 
+        return self._decide_against_descriptor(request, descriptor)
+
+    def decide_for_provider(
+        self,
+        request: PermissionRequest,
+        provider: ActiveCapabilityProviderDescriptor,
+    ) -> PermissionDecision:
+        if not isinstance(provider, ActiveCapabilityProviderDescriptor):
+            raise PermissionValidationError(
+                "provider must be an ActiveCapabilityProviderDescriptor."
+            )
+        if provider.capability_name != request.capability_name:
+            return deny(request, "selected provider does not provide requested capability.")
+
+        return self._decide_against_descriptor(request, provider)
+
+    def _decide_against_descriptor(
+        self,
+        request: PermissionRequest,
+        descriptor: ActiveCapabilityProviderDescriptor,
+    ) -> PermissionDecision:
         if not self._active_capabilities.has_plugin(request.caller_plugin_id):
             return deny(request, "caller plugin is not registered.")
 
