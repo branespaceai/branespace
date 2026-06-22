@@ -12,6 +12,7 @@ MIGRATION_TABLE = "kernel_migrations"
 MIGRATIONS_PACKAGE = "branespace.data_layer.sqlite.migrations"
 DATABASE_BUSY_TIMEOUT_MS = 5_000
 DEFAULT_DB_FILENAME = "branespace.sqlite3"
+DATABASE_OPERATION_ERRORS = (OSError, sqlite3.Error)
 MIGRATION_VERSION_PATTERN = re.compile(r"\d{4,}")
 TRANSACTION_CONTROL_KEYWORDS = frozenset(
     {"BEGIN", "COMMIT", "END", "ROLLBACK", "SAVEPOINT", "RELEASE"}
