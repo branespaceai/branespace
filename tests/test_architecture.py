@@ -713,13 +713,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_capability_route_inspection_does_not_import_mutation_or_permission_paths(
         self,
     ) -> None:
-        capability_route_paths = (
-            PACKAGE_ROOT / "app" / "services" / "capability_routes" / "__init__.py",
-            PACKAGE_ROOT / "app" / "services" / "capability_routes" / "dtos.py",
-            PACKAGE_ROOT / "app" / "services" / "capability_routes" / "queries.py",
+        capability_route_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "capability_routes").rglob("*.py"))
+        ) + (
             PACKAGE_ROOT / "kernel" / "domain" / "capability_routing.py",
-            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "__init__.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "routing.py",
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "__init__.py",
+        )
+        forbidden_import_roots = (
+            "branespace.app.services.permissions",
+            "branespace.kernel.services.permissions",
+            "branespace.kernel.domain.commands",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.permissions",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.surfaces.http",
+            "plugins",
         )
         forbidden_symbols = (
             "PermissionBroker",
@@ -735,18 +744,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "append_event",
             "SQLiteEventStore",
             "SQLitePermissionGrantStore",
-            "branespace.app.services.permissions",
-            "branespace.kernel.services.permissions",
-            "branespace.kernel.domain.commands",
-            "branespace.data_layer.sqlite.events",
-            "branespace.data_layer.sqlite.permissions",
-            "branespace.data_layer.sqlite.plugins",
-            "surfaces.http",
-            "plugins.",
         )
         offenders = []
 
         for path in capability_route_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
             offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
