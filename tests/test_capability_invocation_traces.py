@@ -162,6 +162,37 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertNotIn("never-print-this", str(raised.exception))
         self.assertNotIn("raw_secret", str(raised.exception))
 
+    def test_parse_trace_payload_rejects_missing_field_without_exposing_payload_values(
+        self,
+    ) -> None:
+        payload = dict(
+            capability_invocation_trace_payload(
+                invocation_id="invocation-1",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                requested_provider_id=None,
+                selected_provider_id=PROVIDER_ID,
+                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                selected_capability_name=CAPABILITY_NAME,
+                selected_risk_class="low",
+                invocation_state="succeeded",
+                invocation_reason="never-print-this",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
+        )
+        del payload["response_error"]
+
+        with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
+            parse_capability_invocation_trace_payload(payload)
+
+        self.assertIn("trace payload fields do not match schema", str(raised.exception))
+        self.assertNotIn("never-print-this", str(raised.exception))
+        self.assertNotIn("response_error", str(raised.exception))
+
     def test_parse_trace_payload_rejects_unknown_schema_version_without_echoing_value(self) -> None:
         payload = dict(
             capability_invocation_trace_payload(

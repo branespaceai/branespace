@@ -123,7 +123,7 @@ class EventRepositoryTests(unittest.TestCase):
             self.assertEqual(events, ())
             self.assertFalse(missing_path.exists())
 
-    def test_read_events_by_type_after_filters_sequence_type_and_limit(self) -> None:
+    def test_read_events_by_type_after_filters_sequence_type_limit_and_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_database(app_home)
@@ -142,15 +142,18 @@ class EventRepositoryTests(unittest.TestCase):
                 repository.append(
                     event_type="target", actor_id=None, source="test", payload={"n": 4}
                 )
+                repository.append(
+                    event_type="target", actor_id=None, source="test", payload={"n": 5}
+                )
 
             events = read_events_by_type_after(
                 db_path,
                 event_type="target",
                 after_sequence=1,
-                limit=1,
+                limit=2,
             )
 
-        self.assertEqual([event.payload["n"] for event in events], [3])
+        self.assertEqual([event.payload["n"] for event in events], [3, 4])
 
     def test_read_events_by_type_after_missing_database_raises_without_creating_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
