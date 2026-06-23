@@ -28,10 +28,12 @@ from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
 )
-from branespace.app.services.capability_invocations import (
-    CapabilityProviderInvocationResult,
-    invoke_capability_provider,
+from branespace.app.services.capability_invocation_traces import (
+    TRACE_FAILED_STATE,
+    CapabilityProviderTracedInvocationResult,
+    invoke_capability_provider_with_trace,
 )
+from branespace.app.services.capability_invocations import CapabilityProviderInvocationResult
 from branespace.app.services.capability_routes import (
     CapabilityRouteInspectionResult,
     inspect_capability_route,
@@ -756,7 +758,7 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        result = invoke_capability_provider(
+        result = invoke_capability_provider_with_trace(
             home=args.home,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
@@ -769,7 +771,9 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    print_capability_provider_invocation_result(result)
+    print_capability_provider_traced_invocation_result(result)
+    if result.trace_state == TRACE_FAILED_STATE:
+        return 1
     return 0
 
 
@@ -994,6 +998,16 @@ def print_capability_invocation_preflight_result(
         f"{result.runtime_failed_provider_validation_count}"
     )
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
+
+
+def print_capability_provider_traced_invocation_result(
+    result: CapabilityProviderTracedInvocationResult,
+) -> None:
+    print_capability_provider_invocation_result(result.invocation_result)
+    print(f"trace_state: {result.trace_state}")
+    print(f"trace_reason: {result.trace_reason}")
+    print(f"trace_event_id: {result.trace_event_id or 'none'}")
+    print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
 
 
 def print_capability_provider_invocation_result(

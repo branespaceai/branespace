@@ -10,6 +10,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
+from branespace.app.services.capability_invocation_traces import (
+    CapabilityProviderTracedInvocationResult,
+)
+from branespace.app.services.capability_invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DEFAULT_DB_FILENAME,
@@ -27,6 +33,9 @@ from branespace.data_layer.sqlite.plugins.migrations import (
 )
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+)
 from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClass
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.services.permissions.grants import PermissionGrantService
@@ -1136,6 +1145,12 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("provider_error_type: none", stdout)
             self.assertIn("response_error: none", stdout)
             self.assertIn('response_data_json: {"probe":"system.provider_probe"}', stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            self.assertIn("trace_reason: trace event recorded.", stdout)
+            self.assertRegex(stdout, r"trace_event_id: [0-9a-f-]{36}")
+            self.assertIn("trace_event_sequence: ", stdout)
+            _, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(event_types[-1], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
 
     def test_capability_invocations_invoke_rejects_invalid_json_before_home_creation(
         self,
@@ -1189,7 +1204,69 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("Capability invocation: payload_invalid", stdout)
             self.assertIn("reason: payload must be a JSON object.", stdout)
             self.assertIn("response_data_json: none", stdout)
+            self.assertIn("trace_state: skipped", stdout)
+            self.assertIn("trace_reason: invocation was not trace-eligible.", stdout)
+            self.assertIn("trace_event_id: none", stdout)
+            self.assertIn("trace_event_sequence: none", stdout)
             self.assertFalse(app_home.exists())
+
+    def test_capability_invocations_invoke_returns_nonzero_for_trace_failure(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            traced_result = CapabilityProviderTracedInvocationResult(
+                invocation_result=CapabilityProviderInvocationResult(
+                    app_home=app_home,
+                    command_name="branespace capability-invocations invoke",
+                    command_origin="local.cli",
+                    command_allowed=True,
+                    command_reason="command origin allowed.",
+                    caller_plugin_id="ai.branespace.system.caller_probe",
+                    capability_name="system.provider_probe.observe",
+                    requested_provider_id=None,
+                    invocation_state="provider_failed",
+                    invocation_reason="provider handler raised an exception.",
+                    preparation=None,
+                    request_envelope=None,
+                    response_envelope=None,
+                    provider_error_type="RuntimeError",
+                    provider_error_reason="provider handler raised an exception.",
+                    response_error=None,
+                ),
+                trace_state="failed",
+                trace_reason="trace event could not be recorded.",
+                trace_event_id=None,
+                trace_event_sequence=None,
+            )
+
+            with patch(
+                "branespace.app.cli.main.invoke_capability_provider_with_trace",
+                return_value=traced_result,
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "capability-invocations",
+                        "invoke",
+                        "--home",
+                        str(app_home),
+                        "--caller-plugin-id",
+                        "ai.branespace.system.caller_probe",
+                        "--capability-name",
+                        "system.provider_probe.observe",
+                        "--payload-json",
+                        "{}",
+                    ]
+                )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: provider_failed", stdout)
+            self.assertIn("reason: provider handler raised an exception.", stdout)
+            self.assertIn("trace_state: failed", stdout)
+            self.assertIn("trace_reason: trace event could not be recorded.", stdout)
+            self.assertIn("trace_event_id: none", stdout)
+            self.assertIn("trace_event_sequence: none", stdout)
 
     def test_capability_invocations_invoke_does_not_accept_command_origin(
         self,
