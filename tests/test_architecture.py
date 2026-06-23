@@ -175,6 +175,34 @@ class ImportReferenceTests(unittest.TestCase):
         )
 
 
+class TextSymbolReferenceTests(unittest.TestCase):
+    def test_exact_symbol_references_ignore_longer_identifiers_and_strings(self) -> None:
+        source = "\n".join(
+            (
+                "exception_handler = None",
+                "route_handler = None",
+                "handler_name = None",
+                "handler: str",
+                'field = {"handler": "redacted"}',
+                "projection.handler",
+            )
+        )
+
+        offenders = exact_symbol_references(
+            write_temporary_source(source),
+            {"handler"},
+        )
+
+        self.assertEqual(
+            offenders,
+            (
+                "architecture_helper_fixture.py references handler on line 4",
+                "architecture_helper_fixture.py references handler on line 5",
+                "architecture_helper_fixture.py references handler on line 6",
+            ),
+        )
+
+
 class TraceArchitectureGuardTests(unittest.TestCase):
     def test_rejects_query_data_layer_module_alias_imports(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1204,26 +1232,32 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "traceback",
             "format_exc",
         )
-        forbidden_public_output_tokens = {
+        forbidden_public_output_substring_tokens = {
             "payload_json",
             "response_data_json",
-            "handler",
             "handler_name",
             "module_name",
             "source_path",
             "traceback",
+        }
+        forbidden_public_output_exact_tokens = {
+            "handler",
         }
         offenders = []
 
         for path in public_output_paths:
             offenders.extend(text_symbol_references(path, forbidden_symbols))
         for path in trace_public_output_paths:
-            offenders.extend(text_symbol_references(path, forbidden_public_output_tokens))
+            offenders.extend(
+                text_symbol_references(path, forbidden_public_output_substring_tokens)
+            )
+            offenders.extend(exact_symbol_references(path, forbidden_public_output_exact_tokens))
         offenders.extend(
             function_text_symbol_references(
                 PACKAGE_ROOT / "app" / "cli" / "main.py",
                 function_name="print_capability_invocation_trace_list_result",
-                forbidden_symbols=forbidden_public_output_tokens,
+                forbidden_symbols=forbidden_public_output_substring_tokens
+                | forbidden_public_output_exact_tokens,
             )
         )
 
@@ -1566,6 +1600,37 @@ def text_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tupl
                     f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
                 )
     return tuple(offenders)
+
+
+def exact_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    forbidden_symbol_set = set(forbidden_symbols)
+    offender_references: set[tuple[int, str]] = set()
+
+    def add_offender(symbol: str, lineno: int) -> None:
+        offender_references.add((lineno, symbol))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id in forbidden_symbol_set:
+            add_offender(node.id, node.lineno)
+            continue
+        if isinstance(node, ast.Attribute) and node.attr in forbidden_symbol_set:
+            add_offender(node.attr, node.lineno)
+            continue
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value in forbidden_symbol_set
+        ):
+            add_offender(node.value, node.lineno)
+            continue
+        if isinstance(node, ast.keyword) and node.arg in forbidden_symbol_set:
+            add_offender(node.arg, node.lineno)
+
+    return tuple(
+        f"{display_path(path)} references {symbol} on line {lineno}"
+        for lineno, symbol in sorted(offender_references)
+    )
 
 
 def function_text_symbol_references(
