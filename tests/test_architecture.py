@@ -987,11 +987,84 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_capability_invocation_traces_confine_storage_and_mutation_imports(
+        self,
+    ) -> None:
+        trace_paths = tuple(
+            sorted(
+                (PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces").rglob("*.py")
+            )
+        )
+        allowed_data_layer_imports = {
+            "branespace.data_layer.sqlite.database.manager",
+            "branespace.data_layer.sqlite.events.store",
+        }
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugins.commands",
+            "branespace.kernel.ports.events",
+            "branespace.kernel.ports.permissions",
+            "branespace.kernel.services.events",
+            "branespace.kernel.services.permissions.grants",
+            "branespace.kernel.services.runtime",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "EventAppender",
+            "EventBus",
+            "EventPublisher",
+            "InMemoryEventBus",
+            "PermissionGrantService",
+            "PermissionGrantStore",
+            "PublishingEventAppender",
+            "PublishingTransactionManager",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "SQLiteRuntimeStore",
+            "RuntimeService",
+            "activate_plugin",
+            "append_event",
+            "create_job",
+            "create_run",
+            "create_move",
+            "disable_plugin",
+            "enable_plugin",
+            "grant_permission",
+            "install_plugin",
+            "record_plugin_runtime_observation",
+        )
+        offenders = []
+
+        for path in trace_paths:
+            for reference in import_references(path):
+                if reference.module_name.startswith("branespace.data_layer"):
+                    data_layer_import_allowed = any(
+                        reference.module_name == allowed_import
+                        or reference.module_name.startswith(f"{allowed_import}.")
+                        for allowed_import in allowed_data_layer_imports
+                    )
+                    if path.name != "commands.py" or not data_layer_import_allowed:
+                        offenders.append(
+                            f"{path.relative_to(PACKAGE_ROOT)} imports "
+                            f"{reference.module_name} on line {reference.lineno}"
+                        )
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_capability_invocation_public_outputs_do_not_expose_handler_callables(
         self,
     ) -> None:
         public_output_paths = (
             PACKAGE_ROOT / "app" / "services" / "capability_invocations" / "dtos.py",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
             PACKAGE_ROOT / "app" / "cli" / "main.py",
         )
         forbidden_symbols = (
