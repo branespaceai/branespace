@@ -65,6 +65,41 @@ def append_trace_event(
         )
 
 
+def insert_malformed_trace_row(app_home: Path) -> tuple[int, str, str]:
+    event_id = "malformed-trace-row"
+    raw_payload_json = '{"token":"never-print-this"}'
+    with closing(connect_database(database_path(app_home))) as connection:
+        connection.execute(
+            """
+            INSERT INTO events (id, event_type, actor_id, source, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                CALLER_PLUGIN_ID,
+                CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                raw_payload_json,
+            ),
+        )
+        row = connection.execute(
+            """
+            SELECT sequence, id, created_at
+            FROM events
+            WHERE id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+    if row is None:
+        raise AssertionError("malformed trace row was not inserted")
+    return row["sequence"], row["id"], row["created_at"]
+
+
+def event_ids(app_home: Path) -> tuple[str, ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
+
+
 class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
     def test_app_server_reader_projects_trace_query_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -201,3 +236,101 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
                 ).status_code,
                 422,
             )
+
+    def test_trace_endpoint_reports_invalid_trace_payload_without_raw_payload(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            event = append_trace_event(
+                app_home,
+                payload_overrides={"raw_secret": "never-print-this"},
+            )
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/capability-invocations/traces"
+            )
+
+            body = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["returned_count"], 1)
+        self.assertEqual(body["invalid_trace_count"], 1)
+        self.assertEqual(body["traces"], [])
+        self.assertEqual(
+            body["invalid_traces"],
+            [
+                {
+                    "sequence": event.sequence,
+                    "event_id": event.id,
+                    "created_at": event.created_at,
+                    "error": "trace payload fields do not match schema.",
+                }
+            ],
+        )
+        self.assertNotIn("never-print-this", repr(body))
+        self.assertNotIn("raw_secret", repr(body))
+
+    def test_trace_endpoint_reports_malformed_trace_row_without_raw_payload(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            sequence, event_id, created_at = insert_malformed_trace_row(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/capability-invocations/traces"
+            )
+
+            body = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["returned_count"], 1)
+        self.assertEqual(body["invalid_trace_count"], 1)
+        self.assertEqual(body["traces"], [])
+        self.assertEqual(body["invalid_traces"][0]["sequence"], sequence)
+        self.assertEqual(body["invalid_traces"][0]["event_id"], event_id)
+        self.assertEqual(body["invalid_traces"][0]["created_at"], created_at)
+        self.assertIn(
+            "payload must not contain raw secret values",
+            body["invalid_traces"][0]["error"],
+        )
+        self.assertNotIn("never-print-this", repr(body))
+        self.assertNotIn("token", repr(body))
+        self.assertNotIn("Traceback", repr(body))
+
+    def test_trace_endpoint_does_not_append_events(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            append_trace_event(app_home)
+            before_event_ids = event_ids(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/capability-invocations/traces"
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(event_ids(app_home), before_event_ids)
+
+    def test_trace_endpoint_ignores_plugin_source_root_query_parameter(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            event = append_trace_event(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/capability-invocations/traces",
+                params={"plugin_source_root": "plugins"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["returned_count"], 1)
+        self.assertEqual(response.json()["traces"][0]["sequence"], event.sequence)
+        self.assertNotIn("plugin_source_root", repr(response.json()))
