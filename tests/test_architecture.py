@@ -1031,6 +1031,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "enable_plugin",
             "grant_permission",
             "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
             "install_plugin",
             "invoke_provider",
             "prepare_capability_invocation_envelope",
@@ -1045,6 +1046,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "provider_handlers",
         )
         offenders = []
+
+        self.assertTrue(preflight_paths)
 
         for path in preflight_paths:
             for reference in import_references(path):
@@ -1199,6 +1202,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "create_move",
             "grant_permission",
             "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
             "prepare_capability_invocation_envelope",
             "record_plugin_runtime_observation",
         )
