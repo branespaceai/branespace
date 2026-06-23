@@ -36,6 +36,10 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+    CapabilityInvocationResponseEnvelope,
+)
 from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClass
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.services.permissions.grants import PermissionGrantService
@@ -1148,7 +1152,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("trace_state: recorded", stdout)
             self.assertIn("trace_reason: trace event recorded.", stdout)
             self.assertRegex(stdout, r"trace_event_id: [0-9a-f-]{36}")
-            self.assertIn("trace_event_sequence: ", stdout)
+            self.assertRegex(stdout, r"(?m)^trace_event_sequence: [1-9][0-9]*$")
             _, event_types = lifecycle_records_and_event_types(app_home)
             self.assertEqual(event_types[-1], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
 
@@ -1225,13 +1229,31 @@ class BranespaceCliTests(unittest.TestCase):
                     caller_plugin_id="ai.branespace.system.caller_probe",
                     capability_name="system.provider_probe.observe",
                     requested_provider_id=None,
-                    invocation_state="provider_failed",
-                    invocation_reason="provider handler raised an exception.",
+                    invocation_state="succeeded",
+                    invocation_reason="provider handler returned a JSON object.",
                     preparation=None,
-                    request_envelope=None,
-                    response_envelope=None,
-                    provider_error_type="RuntimeError",
-                    provider_error_reason="provider handler raised an exception.",
+                    request_envelope=CapabilityInvocationRequestEnvelope(
+                        invocation_id="trace-failure-success",
+                        command_name="branespace capability-invocations invoke",
+                        command_origin="local.cli",
+                        caller_plugin_id="ai.branespace.system.caller_probe",
+                        capability_name="system.provider_probe.observe",
+                        requested_provider_id=None,
+                        selected_provider_id="ai.branespace.system.provider_probe.default",
+                        selected_provider_plugin_id="ai.branespace.system.provider_probe",
+                        selected_capability_name="system.provider_probe.observe",
+                        selected_risk_class="low",
+                        payload={},
+                    ),
+                    response_envelope=CapabilityInvocationResponseEnvelope(
+                        invocation_id="trace-failure-success",
+                        provider_id="ai.branespace.system.provider_probe.default",
+                        provider_plugin_id="ai.branespace.system.provider_probe",
+                        capability_name="system.provider_probe.observe",
+                        data={"probe": "system.provider_probe"},
+                    ),
+                    provider_error_type=None,
+                    provider_error_reason=None,
                     response_error=None,
                 ),
                 trace_state="failed",
@@ -1261,8 +1283,12 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(code, 1)
             self.assertEqual(stderr, "")
-            self.assertIn("Capability invocation: provider_failed", stdout)
-            self.assertIn("reason: provider handler raised an exception.", stdout)
+            self.assertIn("Capability invocation: succeeded", stdout)
+            self.assertIn("reason: provider handler returned a JSON object.", stdout)
+            self.assertIn("provider_error_type: none", stdout)
+            self.assertIn("provider_error_reason: none", stdout)
+            self.assertIn("response_error: none", stdout)
+            self.assertIn('response_data_json: {"probe":"system.provider_probe"}', stdout)
             self.assertIn("trace_state: failed", stdout)
             self.assertIn("trace_reason: trace event could not be recorded.", stdout)
             self.assertIn("trace_event_id: none", stdout)
