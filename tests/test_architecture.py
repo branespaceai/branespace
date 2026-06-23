@@ -758,6 +758,53 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_capability_admission_inspection_does_not_import_invocation_or_mutation_paths(
+        self,
+    ) -> None:
+        admission_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "capability_admissions").rglob("*.py"))
+        ) + (PACKAGE_ROOT / "kernel" / "services" / "permissions" / "broker.py",)
+        forbidden_import_roots = (
+            "branespace.kernel.domain.commands",
+            "branespace.app.services.plugins.commands",
+            "branespace.app.services.permissions.commands",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "LOCAL_CLI_COMMAND_ORIGIN",
+            "CommandAdmission",
+            "CommandPolicy",
+            "CommandRequest",
+            "CommandDecision",
+            "CommandDescriptor",
+            "append_event",
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "activate_plugin",
+            "enable_plugin",
+            "install_plugin",
+            "disable_plugin",
+            "grant_permission",
+            "invoke_provider",
+            "ProviderInvocation",
+            "ProviderHandler",
+        )
+        offenders = []
+
+        for path in admission_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_plugin_settings_schema_catalog_remains_runtime_and_settings_write_inert(
         self,
     ) -> None:
