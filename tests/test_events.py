@@ -13,7 +13,12 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_by_type
+from branespace.data_layer.sqlite.events.store import (
+    EventReadError,
+    SQLiteEventStore,
+    read_events_by_type,
+    read_events_by_type_after,
+)
 from branespace.kernel.domain.events import EventValidationError
 
 
@@ -117,6 +122,49 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, ())
             self.assertFalse(missing_path.exists())
+
+    def test_read_events_by_type_after_filters_sequence_type_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+            with closing(connect_database(db_path)) as connection:
+                repository = SQLiteEventStore(connection)
+                repository.append(
+                    event_type="target", actor_id=None, source="test", payload={"n": 1}
+                )
+                repository.append(
+                    event_type="other", actor_id=None, source="test", payload={"n": 2}
+                )
+                repository.append(
+                    event_type="target", actor_id=None, source="test", payload={"n": 3}
+                )
+                repository.append(
+                    event_type="target", actor_id=None, source="test", payload={"n": 4}
+                )
+
+            events = read_events_by_type_after(
+                db_path,
+                event_type="target",
+                after_sequence=1,
+                limit=1,
+            )
+
+        self.assertEqual([event.payload["n"] for event in events], [3])
+
+    def test_read_events_by_type_after_missing_database_raises_without_creating_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "missing.sqlite3"
+
+            with self.assertRaises(EventReadError):
+                read_events_by_type_after(
+                    db_path,
+                    event_type="target",
+                    after_sequence=0,
+                    limit=1,
+                )
+
+            self.assertFalse(db_path.exists())
 
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

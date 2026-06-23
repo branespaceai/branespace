@@ -13,6 +13,28 @@ from branespace.kernel.domain.json_values import freeze_json_like
 CAPABILITY_INVOCATION_TRACED_EVENT_TYPE = "kernel.capability.invocation.traced"
 CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE = "kernel.capabilities.invocation"
 CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION = 1
+CAPABILITY_INVOCATION_TRACE_PAYLOAD_FIELDS = frozenset(
+    {
+        "schema_version",
+        "invocation_id",
+        "command_name",
+        "command_origin",
+        "caller_plugin_id",
+        "capability_name",
+        "requested_provider_id",
+        "selected_provider_id",
+        "selected_provider_plugin_id",
+        "selected_capability_name",
+        "selected_risk_class",
+        "invocation_state",
+        "invocation_reason",
+        "provider_error_type",
+        "provider_error_reason",
+        "response_error",
+        "payload_persisted",
+        "response_data_persisted",
+    }
+)
 
 TRACEABLE_CAPABILITY_INVOCATION_STATES = frozenset(
     {
@@ -95,6 +117,32 @@ def capability_invocation_trace_payload(
     except EventValidationError as exc:
         raise CapabilityInvocationTraceValidationError(str(exc)) from exc
     return freeze_json_like(payload)
+
+
+def parse_capability_invocation_trace_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    if frozenset(payload) != CAPABILITY_INVOCATION_TRACE_PAYLOAD_FIELDS:
+        raise CapabilityInvocationTraceValidationError("trace payload fields do not match schema.")
+    if payload["schema_version"] != CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION:
+        raise CapabilityInvocationTraceValidationError("unsupported trace schema_version.")
+    return capability_invocation_trace_payload(
+        invocation_id=payload["invocation_id"],
+        command_name=payload["command_name"],
+        command_origin=payload["command_origin"],
+        caller_plugin_id=payload["caller_plugin_id"],
+        capability_name=payload["capability_name"],
+        requested_provider_id=payload["requested_provider_id"],
+        selected_provider_id=payload["selected_provider_id"],
+        selected_provider_plugin_id=payload["selected_provider_plugin_id"],
+        selected_capability_name=payload["selected_capability_name"],
+        selected_risk_class=payload["selected_risk_class"],
+        invocation_state=payload["invocation_state"],
+        invocation_reason=payload["invocation_reason"],
+        provider_error_type=payload["provider_error_type"],
+        provider_error_reason=payload["provider_error_reason"],
+        response_error=payload["response_error"],
+        payload_persisted=payload["payload_persisted"],
+        response_data_persisted=payload["response_data_persisted"],
+    )
 
 
 def _required_text(field_name: str, value: Any) -> str:

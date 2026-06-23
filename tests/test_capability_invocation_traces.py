@@ -32,6 +32,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     capability_invocation_trace_payload,
+    parse_capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.test_capability_admission_inspection import (
@@ -106,6 +107,88 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertFalse(payload["response_data_persisted"])
         self.assertNotIn("payload", payload)
         self.assertNotIn("response_data", payload)
+
+    def test_parse_trace_payload_accepts_exact_schema_version_one_payload(self) -> None:
+        payload = capability_invocation_trace_payload(
+            invocation_id="invocation-1",
+            command_name="kernel.capability_invocations.invoke",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            capability_name=CAPABILITY_NAME,
+            requested_provider_id=None,
+            selected_provider_id=PROVIDER_ID,
+            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+            selected_capability_name=CAPABILITY_NAME,
+            selected_risk_class="low",
+            invocation_state="succeeded",
+            invocation_reason="provider handler returned a JSON object.",
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=None,
+        )
+
+        parsed = parse_capability_invocation_trace_payload(payload)
+
+        self.assertEqual(parsed, payload)
+        with self.assertRaises(TypeError):
+            parsed["capability_name"] = "changed"
+
+    def test_parse_trace_payload_rejects_schema_drift_without_exposing_payload_values(self) -> None:
+        payload = dict(
+            capability_invocation_trace_payload(
+                invocation_id="invocation-1",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                requested_provider_id=None,
+                selected_provider_id=PROVIDER_ID,
+                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                selected_capability_name=CAPABILITY_NAME,
+                selected_risk_class="low",
+                invocation_state="succeeded",
+                invocation_reason="provider handler returned a JSON object.",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
+        )
+        payload["raw_secret"] = "never-print-this"
+
+        with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
+            parse_capability_invocation_trace_payload(payload)
+
+        self.assertIn("trace payload fields do not match schema", str(raised.exception))
+        self.assertNotIn("never-print-this", str(raised.exception))
+        self.assertNotIn("raw_secret", str(raised.exception))
+
+    def test_parse_trace_payload_rejects_unknown_schema_version_without_echoing_value(self) -> None:
+        payload = dict(
+            capability_invocation_trace_payload(
+                invocation_id="invocation-1",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                requested_provider_id=None,
+                selected_provider_id=PROVIDER_ID,
+                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                selected_capability_name=CAPABILITY_NAME,
+                selected_risk_class="low",
+                invocation_state="succeeded",
+                invocation_reason="provider handler returned a JSON object.",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
+        )
+        payload["schema_version"] = 999
+
+        with self.assertRaisesRegex(
+            CapabilityInvocationTraceValidationError,
+            "unsupported trace schema_version",
+        ):
+            parse_capability_invocation_trace_payload(payload)
 
     def test_allows_missing_invocation_id_before_request_envelope(self) -> None:
         payload = capability_invocation_trace_payload(
