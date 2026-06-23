@@ -324,13 +324,15 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_database(app_home)
             event = append_trace_event(app_home)
+            before_event_ids = event_ids(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/capability-invocations/traces",
                 params={"plugin_source_root": "plugins"},
             )
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["returned_count"], 1)
-        self.assertEqual(response.json()["traces"][0]["sequence"], event.sequence)
-        self.assertNotIn("plugin_source_root", repr(response.json()))
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["returned_count"], 1)
+            self.assertEqual(response.json()["traces"][0]["sequence"], event.sequence)
+            self.assertNotIn("plugin_source_root", repr(response.json()))
+            self.assertEqual(event_ids(app_home), before_event_ids)
