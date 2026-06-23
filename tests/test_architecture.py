@@ -1045,7 +1045,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         or reference.module_name.startswith(f"{allowed_import}.")
                         for allowed_import in allowed_data_layer_imports
                     )
-                    if path.name != "commands.py" or not data_layer_import_allowed:
+                    if (
+                        path.name not in {"commands.py", "queries.py"}
+                        or not data_layer_import_allowed
+                    ):
                         offenders.append(
                             f"{path.relative_to(PACKAGE_ROOT)} imports "
                             f"{reference.module_name} on line {reference.lineno}"

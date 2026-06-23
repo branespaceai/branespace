@@ -16,6 +16,7 @@ from branespace.app.services.capability_invocation_traces import (
     TRACE_SKIPPED_STATE,
     CapabilityProviderTracedInvocationResult,
     invoke_capability_provider_with_trace,
+    list_capability_invocation_traces,
 )
 from branespace.app.services.capability_invocations.dtos import (
     CapabilityProviderInvocationResult,
@@ -688,6 +689,216 @@ class CapabilityInvocationTraceServiceTests(unittest.TestCase):
             self.assertEqual(result.trace_reason, TRACE_FAILED_REASON)
             self.assertIsNone(result.trace_event_id)
             self.assertIsNone(result.trace_event_sequence)
+
+
+class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
+    def test_missing_database_returns_diagnostic_without_creating_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = (Path(tmpdir) / ".branespace").resolve()
+
+            result = list_capability_invocation_traces(home=app_home)
+
+            self.assertEqual(result.app_home, app_home)
+            self.assertIsNotNone(result.database_error)
+            self.assertEqual(result.returned_count, 0)
+            self.assertEqual(result.invalid_trace_count, 0)
+            self.assertEqual(result.traces, ())
+            self.assertEqual(result.invalid_traces, ())
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_invalid_pagination_arguments_raise_value_error(self) -> None:
+        with self.assertRaisesRegex(ValueError, "after_sequence must be non-negative"):
+            list_capability_invocation_traces(home=None, after_sequence=-1)
+        with self.assertRaisesRegex(ValueError, "limit must be between 1 and 100"):
+            list_capability_invocation_traces(home=None, limit=0)
+        with self.assertRaisesRegex(ValueError, "limit must be between 1 and 100"):
+            list_capability_invocation_traces(home=None, limit=101)
+
+    def test_successful_invocation_trace_inspection_returns_typed_metadata_only_entry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            invocation = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={"message": "secret payload should stay out"},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(invocation.trace_state, TRACE_RECORDED_STATE)
+        self.assertEqual(result.database_error, None)
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.invalid_trace_count, 0)
+        self.assertEqual(len(result.traces), 1)
+        trace = result.traces[0]
+        self.assertEqual(trace.sequence, invocation.trace_event_sequence)
+        self.assertEqual(trace.event_id, invocation.trace_event_id)
+        self.assertEqual(trace.actor_id, CALLER_PLUGIN_ID)
+        self.assertEqual(trace.source, CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE)
+        self.assertEqual(trace.schema_version, CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION)
+        self.assertEqual(trace.command_origin, LOCAL_CLI_COMMAND_ORIGIN)
+        self.assertEqual(trace.caller_plugin_id, CALLER_PLUGIN_ID)
+        self.assertEqual(trace.capability_name, CAPABILITY_NAME)
+        self.assertEqual(trace.selected_provider_id, PROVIDER_ID)
+        self.assertEqual(trace.selected_provider_plugin_id, PROVIDER_PLUGIN_ID)
+        self.assertEqual(trace.selected_capability_name, CAPABILITY_NAME)
+        self.assertEqual(trace.selected_risk_class, "low")
+        self.assertEqual(trace.invocation_state, "succeeded")
+        self.assertFalse(trace.payload_persisted)
+        self.assertFalse(trace.response_data_persisted)
+        self.assertNotIn("secret payload should stay out", repr(result))
+        self.assertNotIn("provider_probe", trace.command_name)
+
+    def test_provider_failure_trace_inspection_keeps_exception_message_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_failing_provider_fixture(plugin_source_root)
+            write_failing_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                FAILING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                FAILING_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
+                capability_name=FAILING_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.traces[0].invocation_state, "provider_failed")
+        self.assertEqual(result.traces[0].provider_error_type, "RuntimeError")
+        self.assertNotIn("provider exploded", repr(result))
+        self.assertNotIn("secret-token-123", repr(result))
+
+    def test_response_invalid_trace_inspection_keeps_hostile_response_data_out(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_hostile_return_provider_fixture(plugin_source_root)
+            write_hostile_return_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                HOSTILE_RETURN_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
+                capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.traces[0].invocation_state, "response_invalid")
+        self.assertNotIn("HOSTILE", repr(result))
+        self.assertNotIn("secret-token-123", repr(result))
+
+    def test_trace_inspection_applies_after_sequence_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            first = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={"n": 1},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+            invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={"n": 2},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+            invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={"n": 3},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            result = list_capability_invocation_traces(
+                home=app_home,
+                after_sequence=first.trace_event_sequence or 0,
+                limit=1,
+            )
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(len(result.traces), 1)
+        self.assertGreater(result.traces[0].sequence, first.trace_event_sequence or 0)
+
+    def test_invalid_trace_payload_reports_bounded_diagnostic_without_raw_payload(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                invalid_event = SQLiteEventStore(connection).append(
+                    event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    actor_id=CALLER_PLUGIN_ID,
+                    source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                    payload={
+                        "schema_version": 1,
+                        "raw_secret": "never-print-this",
+                    },
+                )
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.invalid_trace_count, 1)
+        self.assertEqual(result.traces, ())
+        self.assertEqual(result.invalid_traces[0].sequence, invalid_event.sequence)
+        self.assertEqual(result.invalid_traces[0].event_id, invalid_event.id)
+        self.assertIn(
+            "trace payload fields do not match schema",
+            result.invalid_traces[0].error,
+        )
+        self.assertNotIn("never-print-this", repr(result))
+        self.assertNotIn("raw_secret", repr(result))
+
+    def test_trace_inspection_does_not_append_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            before_event_types = event_types(app_home)
+
+            list_capability_invocation_traces(home=app_home)
+
+            self.assertEqual(event_types(app_home), before_event_types)
 
 
 def read_events(app_home: Path):
