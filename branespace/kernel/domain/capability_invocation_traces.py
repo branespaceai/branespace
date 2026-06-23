@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from branespace.kernel.domain.events import (
+    EventValidationError,
+    require_non_empty,
+    validate_payload,
+)
+from branespace.kernel.domain.json_values import freeze_json_like
+
+CAPABILITY_INVOCATION_TRACED_EVENT_TYPE = "kernel.capability.invocation.traced"
+CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE = "kernel.capabilities.invocation"
+CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION = 1
+
+TRACEABLE_CAPABILITY_INVOCATION_STATES = frozenset(
+    {
+        "unavailable",
+        "not_routed",
+        "admission_denied",
+        "handler_missing",
+        "provider_failed",
+        "response_invalid",
+        "succeeded",
+    }
+)
+
+
+class CapabilityInvocationTraceValidationError(ValueError):
+    """Raised when capability invocation trace payload data violates invariants."""
+
+
+def capability_invocation_trace_payload(
+    *,
+    invocation_id: str | None,
+    command_name: str,
+    command_origin: str,
+    caller_plugin_id: str,
+    capability_name: str,
+    requested_provider_id: str | None,
+    selected_provider_id: str | None,
+    selected_provider_plugin_id: str | None,
+    selected_capability_name: str | None,
+    selected_risk_class: str | None,
+    invocation_state: str,
+    invocation_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+    payload_persisted: bool = False,
+    response_data_persisted: bool = False,
+) -> Mapping[str, Any]:
+    validated_state = _required_text("invocation_state", invocation_state)
+    if validated_state not in TRACEABLE_CAPABILITY_INVOCATION_STATES:
+        raise CapabilityInvocationTraceValidationError("invocation_state is not traceable.")
+
+    payload = {
+        "schema_version": CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
+        "invocation_id": _optional_text("invocation_id", invocation_id),
+        "command_name": _required_text("command_name", command_name),
+        "command_origin": _required_text("command_origin", command_origin),
+        "caller_plugin_id": _required_text("caller_plugin_id", caller_plugin_id),
+        "capability_name": _required_text("capability_name", capability_name),
+        "requested_provider_id": _optional_text(
+            "requested_provider_id",
+            requested_provider_id,
+        ),
+        "selected_provider_id": _optional_text("selected_provider_id", selected_provider_id),
+        "selected_provider_plugin_id": _optional_text(
+            "selected_provider_plugin_id",
+            selected_provider_plugin_id,
+        ),
+        "selected_capability_name": _optional_text(
+            "selected_capability_name",
+            selected_capability_name,
+        ),
+        "selected_risk_class": _optional_text("selected_risk_class", selected_risk_class),
+        "invocation_state": validated_state,
+        "invocation_reason": _required_text("invocation_reason", invocation_reason),
+        "provider_error_type": _optional_text("provider_error_type", provider_error_type),
+        "provider_error_reason": _optional_text(
+            "provider_error_reason",
+            provider_error_reason,
+        ),
+        "response_error": _optional_text("response_error", response_error),
+        "payload_persisted": _required_boolean("payload_persisted", payload_persisted),
+        "response_data_persisted": _required_boolean(
+            "response_data_persisted",
+            response_data_persisted,
+        ),
+    }
+    try:
+        validate_payload(payload)
+    except EventValidationError as exc:
+        raise CapabilityInvocationTraceValidationError(str(exc)) from exc
+    return freeze_json_like(payload)
+
+
+def _required_text(field_name: str, value: Any) -> str:
+    try:
+        return require_non_empty(field_name, value)
+    except EventValidationError as exc:
+        raise CapabilityInvocationTraceValidationError(str(exc)) from exc
+
+
+def _optional_text(field_name: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise CapabilityInvocationTraceValidationError(
+            f"{field_name} must be a string or None."
+        )
+    return _required_text(field_name, value)
+
+
+def _required_boolean(field_name: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise CapabilityInvocationTraceValidationError(f"{field_name} must be a boolean.")
+    return value
