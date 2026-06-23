@@ -107,6 +107,29 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(result.provider_handler_count, 0)
             self.assertFalse(app_home.exists())
 
+    def test_disallowed_origin_is_command_denied_before_selector_validation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            result = inspect_capability_invocation_preflight(
+                home=app_home,
+                caller_plugin_id=" padded.caller ",
+                capability_name=" padded.capability ",
+                command_origin="local.http",
+                provider_id=" padded.provider ",
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertIsNone(result.app_home)
+            self.assertFalse(result.command_allowed)
+            self.assertEqual(result.preflight_state, "command_denied")
+            self.assertEqual(result.caller_plugin_id, " padded.caller ")
+            self.assertEqual(result.capability_name, " padded.capability ")
+            self.assertEqual(result.requested_provider_id, " padded.provider ")
+            self.assertFalse(app_home.exists())
+
     def test_missing_database_is_unavailable_after_command_allow_without_creating_database(
         self,
     ) -> None:

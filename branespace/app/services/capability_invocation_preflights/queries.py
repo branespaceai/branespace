@@ -11,6 +11,7 @@ from branespace.app.services.capability_admissions import (
 from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    CommandDecision,
     CommandDescriptor,
     CommandRequest,
 )
@@ -34,6 +35,18 @@ CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
 )
 
 
+def decide_capability_invocation_command(
+    *,
+    command_origin: str,
+) -> CommandDecision:
+    return CAPABILITY_INVOCATION_COMMAND_POLICY.decide(
+        CommandRequest(
+            command_name=CAPABILITY_INVOCATION_COMMAND,
+            origin=command_origin,
+        )
+    )
+
+
 def inspect_capability_invocation_preflight(
     *,
     home: Path | None,
@@ -43,6 +56,20 @@ def inspect_capability_invocation_preflight(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
 ) -> CapabilityInvocationPreflightInspectionResult:
+    command_decision = decide_capability_invocation_command(
+        command_origin=command_origin,
+    )
+
+    if not command_decision.allowed:
+        return command_denied_result(
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_reason=command_decision.reason,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+        )
+
     permission_request = PermissionRequest(
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
@@ -51,22 +78,6 @@ def inspect_capability_invocation_preflight(
         capability_name=capability_name,
         provider_id=provider_id,
     )
-    command_decision = CAPABILITY_INVOCATION_COMMAND_POLICY.decide(
-        CommandRequest(
-            command_name=CAPABILITY_INVOCATION_COMMAND,
-            origin=command_origin,
-            caller_plugin_id=permission_request.caller_plugin_id,
-        )
-    )
-
-    if not command_decision.allowed:
-        return command_denied_result(
-            command_name=command_decision.command_name,
-            command_origin=command_decision.origin,
-            command_reason=command_decision.reason,
-            permission_request=permission_request,
-            requested_provider_id=route_request.provider_id,
-        )
 
     admission = inspect_capability_admission(
         home=home,
@@ -88,7 +99,8 @@ def command_denied_result(
     command_name: str,
     command_origin: str,
     command_reason: str,
-    permission_request: PermissionRequest,
+    caller_plugin_id: str,
+    capability_name: str,
     requested_provider_id: str | None,
 ) -> CapabilityInvocationPreflightInspectionResult:
     return CapabilityInvocationPreflightInspectionResult(
@@ -97,8 +109,8 @@ def command_denied_result(
         command_origin=command_origin,
         command_allowed=False,
         command_reason=command_reason,
-        caller_plugin_id=permission_request.caller_plugin_id,
-        capability_name=permission_request.capability_name,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
         requested_provider_id=requested_provider_id,
         preflight_state="command_denied",
         preflight_reason=command_reason,

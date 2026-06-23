@@ -45,7 +45,7 @@
 - Create: `branespace/kernel/domain/capability_invocations.py`
 - Create: `tests/test_capability_invocation_envelopes.py`
 
-- [ ] **Step 1: Write failing kernel envelope tests**
+- [x] **Step 1: Write failing kernel envelope tests**
 
 Create `tests/test_capability_invocation_envelopes.py` with this initial content:
 
@@ -185,7 +185,7 @@ class CapabilityInvocationEnvelopeDomainTests(unittest.TestCase):
             frozen["nested"] = {}
 ```
 
-- [ ] **Step 2: Run kernel envelope tests to verify RED**
+- [x] **Step 2: Run kernel envelope tests to verify RED**
 
 Run:
 
@@ -195,7 +195,7 @@ Run:
 
 Expected: import failure for `branespace.kernel.domain.capability_invocations`.
 
-- [ ] **Step 3: Add kernel envelope implementation**
+- [x] **Step 3: Add kernel envelope implementation**
 
 Create `branespace/kernel/domain/capability_invocations.py`:
 
@@ -353,7 +353,7 @@ def require_non_empty(field_name: str, value: str) -> str:
     return value
 ```
 
-- [ ] **Step 4: Run kernel envelope tests to verify GREEN**
+- [x] **Step 4: Run kernel envelope tests to verify GREEN**
 
 Run:
 
@@ -375,7 +375,7 @@ Expected: all tests in `tests.test_capability_invocation_envelopes` pass.
 - Create: `branespace/app/services/capability_invocation_envelopes/queries.py`
 - Modify: `tests/test_capability_invocation_envelopes.py`
 
-- [ ] **Step 1: Add failing app-service tests**
+- [x] **Step 1: Add failing app-service tests**
 
 Append these imports near the top of `tests/test_capability_invocation_envelopes.py`:
 
@@ -661,7 +661,7 @@ class CapabilityInvocationEnvelopePreparationTests(unittest.TestCase):
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 ```
 
-- [ ] **Step 2: Run app-service tests to verify RED**
+- [x] **Step 2: Run app-service tests to verify RED**
 
 Run:
 
@@ -671,7 +671,7 @@ Run:
 
 Expected: import failure for `branespace.app.services.capability_invocation_envelopes`.
 
-- [ ] **Step 3: Extract reusable command decision helper**
+- [x] **Step 3: Extract reusable command decision helper**
 
 In `branespace/app/services/capability_invocation_preflights/queries.py`, add this helper below `CAPABILITY_INVOCATION_COMMAND_POLICY`:
 
@@ -712,7 +712,7 @@ from branespace.app.services.capability_invocation_preflights.queries import (
 
 and add `"decide_capability_invocation_command"` to `__all__`.
 
-- [ ] **Step 4: Add envelope service DTOs**
+- [x] **Step 4: Add envelope service DTOs**
 
 Create `branespace/app/services/capability_invocation_envelopes/dtos.py`:
 
@@ -747,7 +747,7 @@ class CapabilityInvocationEnvelopePreparationResult:
     request_envelope: CapabilityInvocationRequestEnvelope | None
 ```
 
-- [ ] **Step 5: Add envelope service implementation**
+- [x] **Step 5: Add envelope service implementation**
 
 Create `branespace/app/services/capability_invocation_envelopes/queries.py`:
 
@@ -922,7 +922,7 @@ def request_envelope_from_preflight(
     )
 ```
 
-- [ ] **Step 6: Add envelope service exports**
+- [x] **Step 6: Add envelope service exports**
 
 Create `branespace/app/services/capability_invocation_envelopes/__init__.py`:
 
@@ -940,7 +940,7 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 7: Run envelope service tests to verify GREEN**
+- [x] **Step 7: Run envelope service tests to verify GREEN**
 
 Run:
 
@@ -950,7 +950,7 @@ Run:
 
 Expected: all tests in `tests.test_capability_invocation_envelopes` pass.
 
-- [ ] **Step 8: Run existing preflight tests for regression coverage**
+- [x] **Step 8: Run existing preflight tests for regression coverage**
 
 Run:
 
@@ -968,7 +968,7 @@ Expected: existing ADR-032 preflight tests still pass.
 - Modify: `tests/test_architecture.py`
 - Modify: `docs/adr/ADR-033-capability-invocation-envelope-boundary.md`
 
-- [ ] **Step 1: Add envelope architecture guard**
+- [x] **Step 1: Add envelope architecture guard**
 
 In `tests/test_architecture.py`, add this test method after
 `test_capability_invocation_preflight_does_not_import_provider_invocation_or_mutation_paths`:
@@ -1028,7 +1028,7 @@ In `tests/test_architecture.py`, add this test method after
         self.assertEqual(offenders, [])
 ```
 
-- [ ] **Step 2: Mark ADR-033 accepted**
+- [x] **Step 2: Mark ADR-033 accepted**
 
 In `docs/adr/ADR-033-capability-invocation-envelope-boundary.md`, change:
 
@@ -1042,7 +1042,7 @@ to:
 Accepted
 ```
 
-- [ ] **Step 3: Run targeted verification**
+- [x] **Step 3: Run targeted verification**
 
 Run:
 
@@ -1062,7 +1062,7 @@ Expected: targeted tests pass.
 **Files:**
 - Modify: `docs/superpowers/plans/2026-06-23-capability-invocation-envelope-boundary.md`
 
-- [ ] **Step 1: Run full verification**
+- [x] **Step 1: Run full verification**
 
 Run:
 
@@ -1075,7 +1075,7 @@ git diff --check
 
 Expected: all tests and quality checks pass.
 
-- [ ] **Step 2: Commit implementation**
+- [x] **Step 2: Commit implementation**
 
 Run:
 

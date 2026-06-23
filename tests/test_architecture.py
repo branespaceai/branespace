@@ -875,6 +875,56 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_capability_invocation_envelopes_do_not_import_invocation_or_mutation_paths(
+        self,
+    ) -> None:
+        envelope_paths = tuple(
+            sorted(
+                (PACKAGE_ROOT / "app" / "services" / "capability_invocation_envelopes").rglob(
+                    "*.py"
+                )
+            )
+        ) + (PACKAGE_ROOT / "kernel" / "domain" / "capability_invocations.py",)
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugins.commands",
+            "branespace.app.services.plugin_runtime",
+            "branespace.data_layer",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "activate_plugin",
+            "append_event",
+            "create_job",
+            "disable_plugin",
+            "enable_plugin",
+            "grant_permission",
+            "install_plugin",
+            "invoke_provider",
+            "CallableProvider",
+            "ProviderHandler",
+            "ProviderHandlerReference",
+            "ProviderInvocation",
+            "provider_handlers",
+        )
+        offenders = []
+
+        for path in envelope_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_plugin_settings_schema_catalog_remains_runtime_and_settings_write_inert(
         self,
     ) -> None:
