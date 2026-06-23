@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from fastapi.testclient import TestClient  # noqa: F401
@@ -9,18 +10,50 @@ from fastapi.testclient import TestClient  # noqa: F401
 from branespace.app.server.capability_invocation_preflights import (
     AppCapabilityInvocationPreflightReader,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.test_capability_admission_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
+    HIGH_CALLER_PLUGIN_ID,
+    HIGH_CAPABILITY_NAME,
+    HIGH_PROVIDER_ID,
+    HIGH_PROVIDER_PLUGIN_ID,
+    HIGH_RISK_REASON,
     LOW_RISK_REASON,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
+    RUNTIME_OBSERVATION_EVENT_TYPE,
+    RUNTIME_PROBE_PLUGIN_ID,
+    event_types,
     initialized_home,
     install_enable_activate_plugin,
+    write_caller_fixture,
+    write_provider_fixture,
 )
+from tests.test_capability_invocation_preflight import (
+    LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+    LOW_HANDLERLESS_CAPABILITY_NAME,
+    LOW_HANDLERLESS_PROVIDER_ID,
+    LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
+    RAISING_HANDLER_CALLER_PLUGIN_ID,
+    RAISING_HANDLER_CAPABILITY_NAME,
+    RAISING_HANDLER_PROVIDER_PLUGIN_ID,
+    write_low_risk_handlerless_caller_fixture,
+    write_low_risk_handlerless_provider_fixture,
+    write_raising_handler_caller_fixture,
+    write_raising_handler_provider_fixture,
+)
+
+
+def event_ids(app_home: Path) -> tuple[str, ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
 
 
 class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
@@ -172,6 +205,242 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
             self.assertEqual(body["providers"], [])
             self.assertFalse(database_path(app_home).exists())
             self.assertFalse(app_home.exists())
+
+    def test_preflight_endpoint_reports_handler_missing(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_low_risk_handlerless_provider_fixture(plugin_source_root)
+            write_low_risk_handlerless_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get(
+                "/api/v1/capability-invocations/preflight",
+                params={
+                    "caller_plugin_id": LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+                    "capability_name": LOW_HANDLERLESS_CAPABILITY_NAME,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
+        self.assertEqual(body["preflight_state"], "handler_missing")
+        self.assertEqual(body["admission_state"], "admitted")
+        self.assertEqual(body["selected_provider_id"], LOW_HANDLERLESS_PROVIDER_ID)
+        self.assertFalse(body["handler_ready"])
+        self.assertFalse(body["selected_provider_handler_registered"])
+        self.assertEqual(body["provider_handler_count"], 0)
+        self.assertFalse(body["providers"][0]["handler_registered"])
+
+    def test_preflight_endpoint_reports_not_routed_for_unknown_provider(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
+            write_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                HIGH_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                HIGH_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get(
+                "/api/v1/capability-invocations/preflight",
+                params={
+                    "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
+                    "capability_name": HIGH_CAPABILITY_NAME,
+                    "provider_id": "ai.branespace.fixture.missing.default",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["preflight_state"], "not_routed")
+        self.assertEqual(body["admission_state"], "not_routed")
+        self.assertEqual(body["route_state"], "invalid_provider")
+        self.assertIsNone(body["selected_provider_id"])
+        self.assertIsNone(body["permission_allowed"])
+
+    def test_preflight_endpoint_reports_admission_denied(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
+            write_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                HIGH_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                HIGH_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get(
+                "/api/v1/capability-invocations/preflight",
+                params={
+                    "caller_plugin_id": HIGH_CALLER_PLUGIN_ID,
+                    "capability_name": HIGH_CAPABILITY_NAME,
+                    "provider_id": HIGH_PROVIDER_ID,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["preflight_state"], "admission_denied")
+        self.assertEqual(body["preflight_reason"], HIGH_RISK_REASON)
+        self.assertEqual(body["admission_state"], "denied")
+        self.assertEqual(body["selected_provider_id"], HIGH_PROVIDER_ID)
+        self.assertFalse(body["permission_allowed"])
+        self.assertFalse(body["handler_ready"])
+
+    def test_preflight_endpoint_ignores_unsupported_query_parameters(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            client = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+            )
+            before_event_ids = event_ids(app_home)
+
+            response = client.get(
+                "/api/v1/capability-invocations/preflight",
+                params={
+                    "caller_plugin_id": CALLER_PLUGIN_ID,
+                    "capability_name": CAPABILITY_NAME,
+                    "command_origin": "local.http",
+                    "payload_json": '{"probe": true}',
+                    "plugin_source_root": "ignored",
+                },
+            )
+
+            self.assertEqual(event_ids(app_home), before_event_ids)
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
+        self.assertEqual(body["preflight_state"], "ready")
+        response_repr = (
+            repr(body).replace("provider_probe", "provider").replace("caller_probe", "caller")
+        )
+        self.assertNotIn("local.http", response_repr)
+        self.assertNotIn("payload_json", response_repr)
+        self.assertNotIn("probe", response_repr)
+        self.assertNotIn("plugin_source_root", response_repr)
+
+    def test_preflight_endpoint_does_not_invoke_provider_handler(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_raising_handler_provider_fixture(plugin_source_root)
+            write_raising_handler_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                RAISING_HANDLER_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                RAISING_HANDLER_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get(
+                "/api/v1/capability-invocations/preflight",
+                params={
+                    "caller_plugin_id": RAISING_HANDLER_CALLER_PLUGIN_ID,
+                    "capability_name": RAISING_HANDLER_CAPABILITY_NAME,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["preflight_state"], "ready")
+        self.assertTrue(body["handler_ready"])
+
+    def test_preflight_endpoint_does_not_record_runtime_observations(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            with TestClient(app) as client:
+                before_event_types = event_types(app_home)
+                response = client.get(
+                    "/api/v1/capability-invocations/preflight",
+                    params={
+                        "caller_plugin_id": CALLER_PLUGIN_ID,
+                        "capability_name": CAPABILITY_NAME,
+                    },
+                )
+                after_event_types = event_types(app_home)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(after_event_types, before_event_types)
+        self.assertNotIn(
+            RUNTIME_OBSERVATION_EVENT_TYPE,
+            after_event_types[len(before_event_types) :],
+        )
 
     def test_preflight_endpoint_rejects_invalid_identifier_parameters(self) -> None:
         from branespace.app.server.main import create_server_app
