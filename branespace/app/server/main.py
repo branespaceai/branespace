@@ -9,6 +9,9 @@ from branespace.app.runtime.status import local_status_service
 from branespace.app.server.activated_plugin_contracts import AppActivatedPluginContractReader
 from branespace.app.server.branes import AppBraneRegistryReader
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
+from branespace.app.server.capability_invocation_traces import (
+    AppCapabilityInvocationTraceReader,
+)
 from branespace.app.server.events import AppEventLedgerReader
 from branespace.app.server.objects import AppObjectStoreReader
 from branespace.app.server.permissions import AppPermissionGrantReader
@@ -72,6 +75,9 @@ def create_server_app(
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
         capability_catalog_reader=AppCapabilityCatalogReader(
             plugin_source_roots=source_roots,
+        ),
+        capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
+            app_home=app_home,
         ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
