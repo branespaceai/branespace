@@ -90,6 +90,11 @@ Fields:
 - `payload_persisted`
 - `response_data_persisted`
 
+`invocation_id` is nullable. It is present only after ADR-033 request-envelope
+creation. `not_routed`, `admission_denied`, and missing-database
+`unavailable`-style results can stop before an invocation id exists. Selected
+provider fields are nullable for the same reason.
+
 `payload_persisted` and `response_data_persisted` are always `false` in this
 slice.
 

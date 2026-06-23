@@ -4,7 +4,7 @@ Date: 2026-06-23
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -124,6 +124,10 @@ The payload schema version starts at `1` and includes:
 - `response_error`;
 - `payload_persisted`;
 - `response_data_persisted`.
+
+`invocation_id` is a string when an ADR-033 request envelope was created and
+`null` when the invocation stopped before request-envelope creation. Selected
+provider metadata is `null` when no provider was selected.
 
 The first implementation sets:
 
