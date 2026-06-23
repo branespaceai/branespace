@@ -1007,6 +1007,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         forbidden_import_roots = (
             "branespace.app.server",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.capability_invocation_envelopes",
+            "branespace.app.services.capability_invocation_traces.commands",
             "branespace.app.services.permissions.commands",
             "branespace.app.services.plugins.commands",
             "branespace.data_layer.sqlite.events",
@@ -1022,11 +1025,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "activate_plugin",
             "append_event",
             "create_job",
+            "create_move",
+            "create_run",
             "disable_plugin",
             "enable_plugin",
             "grant_permission",
+            "invoke_capability_provider",
             "install_plugin",
             "invoke_provider",
+            "prepare_capability_invocation_envelope",
+            "record_capability_invocation_trace",
+            "record_plugin_runtime_observation",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
             "CallableProvider",
             "ProviderHandler",
             "ProviderHandlerReference",
@@ -1164,11 +1175,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
-    def test_capability_invocation_trace_http_route_does_not_import_mutation_paths(
+    def test_capability_invocation_http_routes_do_not_import_mutation_paths(
         self,
     ) -> None:
-        route_path = (
-            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_traces.py"
+        route_paths = (
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_traces.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_preflights.py",
         )
         forbidden_import_roots = (
             "branespace.kernel.ports.events",
@@ -1176,6 +1188,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.kernel.services.events",
             "branespace.kernel.services.permissions.grants",
             "branespace.kernel.services.runtime",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.capability_invocation_envelopes",
+            "branespace.app.services.capability_invocation_traces.commands",
         )
         forbidden_symbols = (
             "append_event",
@@ -1183,17 +1198,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "create_run",
             "create_move",
             "grant_permission",
+            "invoke_capability_provider",
+            "prepare_capability_invocation_envelope",
             "record_plugin_runtime_observation",
         )
         offenders = []
 
-        for reference in import_references(route_path):
-            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
-                offenders.append(
-                    f"{route_path.relative_to(PACKAGE_ROOT)} imports "
-                    f"{reference.module_name} on line {reference.lineno}"
-                )
-        offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+        for route_path in route_paths:
+            for reference in import_references(route_path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{route_path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(route_path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
 
@@ -1209,6 +1227,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
             PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "capability_invocation_traces.py",
             PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_traces.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "capability_invocation_preflights.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_preflights.py",
         )
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -1221,10 +1241,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "format_exc",
         )
         forbidden_public_output_substring_tokens = {
-            "payload_json",
-            "response_data_json",
             "handler_name",
+            "handler_ref",
             "module_name",
+            "payload_json",
+            "provider_handler_ids",
+            "response_data_json",
             "source_path",
             "traceback",
         }
