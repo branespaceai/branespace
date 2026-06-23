@@ -138,6 +138,41 @@ class ImportReferenceTests(unittest.TestCase):
             references,
         )
 
+    def test_broad_data_layer_import_references_include_package_member_import(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "from branespace import data_layer",
+                "from branespace import app",
+                "import branespace.data_layer.sqlite",
+            )
+        )
+
+        references = broad_data_layer_import_references(write_temporary_source(source))
+
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.data_layer",
+                lineno=1,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.data_layer.sqlite",
+                lineno=3,
+            ),
+            references,
+        )
+        self.assertNotIn(
+            ImportReference(
+                module_name="branespace.app",
+                lineno=2,
+            ),
+            references,
+        )
+
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
@@ -1413,13 +1448,19 @@ def broad_data_layer_import_references(path: Path) -> tuple[ImportReference, ...
     tree = ast.parse(path.read_text(encoding="utf-8"))
     references = []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Import):
+        if isinstance(node, ast.Import):
+            references.extend(
+                ImportReference(module_name=alias.name, lineno=node.lineno)
+                for alias in node.names
+                if alias.name.startswith("branespace.data_layer")
+            )
             continue
-        references.extend(
-            ImportReference(module_name=alias.name, lineno=node.lineno)
-            for alias in node.names
-            if alias.name.startswith("branespace.data_layer")
-        )
+        if isinstance(node, ast.ImportFrom) and node.module == "branespace":
+            references.extend(
+                ImportReference(module_name=f"{node.module}.{alias.name}", lineno=node.lineno)
+                for alias in node.names
+                if alias.name == "data_layer"
+            )
     return tuple(references)
 
 
