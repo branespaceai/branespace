@@ -9,6 +9,9 @@ from branespace.app.runtime.status import local_status_service
 from branespace.app.server.activated_plugin_contracts import AppActivatedPluginContractReader
 from branespace.app.server.branes import AppBraneRegistryReader
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
+from branespace.app.server.capability_invocation_preflights import (
+    AppCapabilityInvocationPreflightReader,
+)
 from branespace.app.server.capability_invocation_traces import (
     AppCapabilityInvocationTraceReader,
 )
@@ -74,6 +77,10 @@ def create_server_app(
         ),
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
         capability_catalog_reader=AppCapabilityCatalogReader(
+            plugin_source_roots=source_roots,
+        ),
+        capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
+            app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
