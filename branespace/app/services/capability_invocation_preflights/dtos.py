@@ -1,0 +1,50 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class CapabilityInvocationPreflightProviderResult:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    risk_class: str
+
+
+@dataclass(frozen=True)
+class CapabilityInvocationPreflightInspectionResult:
+    app_home: Path | None
+    command_name: str
+    command_origin: str
+    command_allowed: bool
+    command_reason: str
+    caller_plugin_id: str
+    capability_name: str
+    requested_provider_id: str | None
+    preflight_state: str
+    preflight_reason: str
+    admission_state: str | None
+    admission_reason: str | None
+    database_error: str | None
+    grant_read_error: str | None
+    runtime_lifecycle_error: str | None
+    runtime_activation_error: str | None
+    runtime_failed_import_count: int
+    runtime_failed_entrypoint_count: int
+    runtime_failed_provider_validation_count: int
+    source_error_count: int
+    source_conflict_count: int
+    route_state: str | None
+    route_reason: str | None
+    provider_count: int
+    provider_omitted_count: int
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_capability_name: str | None
+    selected_risk_class: str | None
+    permission_allowed: bool | None
+    permission_reason: str | None
+    caller_active: bool
+    caller_declares_capability: bool
+    providers: tuple[CapabilityInvocationPreflightProviderResult, ...]

@@ -899,6 +899,135 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_capability_invocations_preflight_reports_ready_probe_request(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.provider_probe",
+                plugin_source_root,
+            )
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.caller_probe",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation preflight: ready", stdout)
+            self.assertIn("reason: declared low-risk capability allowed.", stdout)
+            self.assertIn(
+                "command_name: kernel.capability_invocations.invoke",
+                stdout,
+            )
+            self.assertIn("command_origin: local.cli", stdout)
+            self.assertIn("command_allowed: yes", stdout)
+            self.assertIn("admission_state: admitted", stdout)
+            self.assertIn("route_state: selected", stdout)
+            self.assertIn("permission_allowed: yes", stdout)
+            self.assertIn(
+                "selected_provider_id: ai.branespace.system.provider_probe.default",
+                stdout,
+            )
+
+    def test_capability_invocations_preflight_reports_missing_database_unavailable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_source_root = PROJECT_ROOT / "plugins"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation preflight: unavailable", stdout)
+            self.assertIn("reason: database unavailable (database missing)", stdout)
+            self.assertIn("command_allowed: yes", stdout)
+            self.assertIn("admission_state: unavailable", stdout)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_capability_invocations_preflight_rejects_invalid_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    " padded ",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_capability_invocations_preflight_does_not_accept_command_origin(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--command-origin",
+                    "local.http",
+                ]
+            )
+
+            self.assertEqual(code, 2)
+            self.assertEqual(stdout, "")
+            self.assertIn("unrecognized arguments: --command-origin local.http", stderr)
+            self.assertFalse(app_home.exists())
+
     def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

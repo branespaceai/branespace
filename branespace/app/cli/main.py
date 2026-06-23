@@ -23,6 +23,10 @@ from branespace.app.services.capability_admissions import (
     CapabilityAdmissionInspectionResult,
     inspect_capability_admission,
 )
+from branespace.app.services.capability_invocation_preflights import (
+    CapabilityInvocationPreflightInspectionResult,
+    inspect_capability_invocation_preflight,
+)
 from branespace.app.services.capability_routes import (
     CapabilityRouteInspectionResult,
     inspect_capability_route,
@@ -296,6 +300,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional active provider id to inspect.",
     )
     capability_admissions_inspect_parser.set_defaults(func=run_capability_admissions_inspect)
+
+    capability_invocations_parser = subcommands.add_parser(
+        "capability-invocations",
+        help="Inspect read-only capability invocation preflight.",
+    )
+    capability_invocation_subcommands = capability_invocations_parser.add_subparsers(
+        dest="capability_invocations_command",
+        required=True,
+    )
+    capability_invocations_preflight_parser = capability_invocation_subcommands.add_parser(
+        "preflight",
+        help="Inspect whether a future capability invocation would be ready.",
+    )
+    add_home_argument(capability_invocations_preflight_parser)
+    add_plugin_source_roots_argument(capability_invocations_preflight_parser)
+    capability_invocations_preflight_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting the capability.",
+    )
+    capability_invocations_preflight_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability name to preflight.",
+    )
+    capability_invocations_preflight_parser.add_argument(
+        "--provider-id",
+        default=None,
+        help="Optional active provider id to preflight.",
+    )
+    capability_invocations_preflight_parser.set_defaults(func=run_capability_invocations_preflight)
 
     capability_routes_parser = subcommands.add_parser(
         "capability-routes",
@@ -660,6 +695,24 @@ def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_capability_invocation_preflight(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            provider_id=args.provider_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_invocation_preflight_result(result)
+    return 0
+
+
 def run_capability_routes_inspect(args: argparse.Namespace) -> int:
     try:
         result = inspect_capability_route(
@@ -822,6 +875,92 @@ def print_capability_admission_inspection_result(
         f"{result.runtime_failed_provider_validation_count}"
     )
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
+
+
+def print_capability_invocation_preflight_result(
+    result: CapabilityInvocationPreflightInspectionResult,
+) -> None:
+    print(f"Branespace home: {result.app_home or 'none'}")
+    print(f"Capability invocation preflight: {result.preflight_state}")
+    print(f"reason: {capability_invocation_preflight_reason(result)}")
+    print(f"command_name: {result.command_name}")
+    print(f"command_origin: {result.command_origin}")
+    print(f"command_allowed: {yes_no(result.command_allowed)}")
+    print(f"command_reason: {result.command_reason}")
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
+    print(f"admission_state: {result.admission_state or 'none'}")
+    print(f"admission_reason: {result.admission_reason or 'none'}")
+    print(f"route_state: {result.route_state or 'none'}")
+    print(f"route_reason: {result.route_reason or 'none'}")
+    print(f"provider_count: {result.provider_count}")
+    print(f"provider_omitted_count: {result.provider_omitted_count}")
+    print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
+    print(f"selected_provider_plugin_id: {result.selected_provider_plugin_id or 'none'}")
+    print(f"selected_capability: {result.selected_capability_name or 'none'}")
+    print(f"selected_risk_class: {result.selected_risk_class or 'none'}")
+    permission_allowed = (
+        "none" if result.permission_allowed is None else yes_no(result.permission_allowed)
+    )
+    print(f"permission_allowed: {permission_allowed}")
+    print(f"permission_reason: {result.permission_reason or 'none'}")
+    print(f"caller_active: {yes_no(result.caller_active)}")
+    print(f"caller_declares_capability: {yes_no(result.caller_declares_capability)}")
+    if result.providers:
+        print("providers:")
+        for provider in result.providers:
+            print(f"  id: {provider.provider_id}")
+            print(f"    plugin_id: {provider.provider_plugin_id}")
+            print(f"    capability: {provider.capability_name}")
+            print(f"    risk_class: {provider.risk_class}")
+    else:
+        print("providers: none")
+    print(f"source_error_count: {result.source_error_count}")
+    print(f"source_conflict_count: {result.source_conflict_count}")
+    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
+    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
+    print(f"grant_read_error: {result.grant_read_error or 'none'}")
+
+
+def capability_invocation_preflight_reason(
+    result: CapabilityInvocationPreflightInspectionResult,
+) -> str:
+    if result.preflight_state == "command_denied":
+        return result.preflight_reason
+    if result.database_error is not None:
+        return f"database unavailable ({result.database_error})"
+    if result.source_error_count > 0 or result.source_conflict_count > 0:
+        return (
+            "source discovery unavailable "
+            f"(source_error_count={result.source_error_count}, "
+            f"source_conflict_count={result.source_conflict_count})"
+        )
+    if result.runtime_lifecycle_error is not None:
+        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
+    if result.runtime_activation_error is not None:
+        return f"runtime activation unavailable ({result.runtime_activation_error})"
+    if (
+        result.runtime_failed_import_count
+        + result.runtime_failed_entrypoint_count
+        + result.runtime_failed_provider_validation_count
+    ) > 0:
+        return (
+            "runtime loading unavailable "
+            f"(failed_import_count={result.runtime_failed_import_count}, "
+            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
+            "failed_provider_validation_count="
+            f"{result.runtime_failed_provider_validation_count})"
+        )
+    if result.grant_read_error is not None:
+        return f"permission grants unavailable ({result.grant_read_error})"
+    return result.preflight_reason
 
 
 def capability_admission_unavailable_reason(

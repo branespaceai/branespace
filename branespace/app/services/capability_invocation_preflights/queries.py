@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from branespace.app.services.capability_admissions import (
+    CapabilityAdmissionInspectionResult,
+    CapabilityAdmissionProviderResult,
+    inspect_capability_admission,
+)
+from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    CommandDescriptor,
+    CommandRequest,
+)
+from branespace.kernel.domain.permissions import PermissionRequest
+from branespace.kernel.services.commands import CommandPolicy
+
+from .dtos import (
+    CapabilityInvocationPreflightInspectionResult,
+    CapabilityInvocationPreflightProviderResult,
+)
+
+CAPABILITY_INVOCATION_COMMAND = "kernel.capability_invocations.invoke"
+
+CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=CAPABILITY_INVOCATION_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+    )
+)
+
+
+def inspect_capability_invocation_preflight(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+) -> CapabilityInvocationPreflightInspectionResult:
+    permission_request = PermissionRequest(
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+    )
+    route_request = CapabilityRouteRequest(
+        capability_name=capability_name,
+        provider_id=provider_id,
+    )
+    command_decision = CAPABILITY_INVOCATION_COMMAND_POLICY.decide(
+        CommandRequest(
+            command_name=CAPABILITY_INVOCATION_COMMAND,
+            origin=command_origin,
+            caller_plugin_id=permission_request.caller_plugin_id,
+        )
+    )
+
+    if not command_decision.allowed:
+        return command_denied_result(
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_reason=command_decision.reason,
+            permission_request=permission_request,
+            requested_provider_id=route_request.provider_id,
+        )
+
+    admission = inspect_capability_admission(
+        home=home,
+        caller_plugin_id=permission_request.caller_plugin_id,
+        capability_name=permission_request.capability_name,
+        provider_id=route_request.provider_id,
+        plugin_source_roots=plugin_source_roots,
+    )
+    return result_from_admission(
+        command_name=command_decision.command_name,
+        command_origin=command_decision.origin,
+        command_reason=command_decision.reason,
+        admission=admission,
+    )
+
+
+def command_denied_result(
+    *,
+    command_name: str,
+    command_origin: str,
+    command_reason: str,
+    permission_request: PermissionRequest,
+    requested_provider_id: str | None,
+) -> CapabilityInvocationPreflightInspectionResult:
+    return CapabilityInvocationPreflightInspectionResult(
+        app_home=None,
+        command_name=command_name,
+        command_origin=command_origin,
+        command_allowed=False,
+        command_reason=command_reason,
+        caller_plugin_id=permission_request.caller_plugin_id,
+        capability_name=permission_request.capability_name,
+        requested_provider_id=requested_provider_id,
+        preflight_state="command_denied",
+        preflight_reason=command_reason,
+        admission_state=None,
+        admission_reason=None,
+        database_error=None,
+        grant_read_error=None,
+        runtime_lifecycle_error=None,
+        runtime_activation_error=None,
+        runtime_failed_import_count=0,
+        runtime_failed_entrypoint_count=0,
+        runtime_failed_provider_validation_count=0,
+        source_error_count=0,
+        source_conflict_count=0,
+        route_state=None,
+        route_reason=None,
+        provider_count=0,
+        provider_omitted_count=0,
+        selected_provider_id=None,
+        selected_provider_plugin_id=None,
+        selected_capability_name=None,
+        selected_risk_class=None,
+        permission_allowed=None,
+        permission_reason=None,
+        caller_active=False,
+        caller_declares_capability=False,
+        providers=(),
+    )
+
+
+def result_from_admission(
+    *,
+    command_name: str,
+    command_origin: str,
+    command_reason: str,
+    admission: CapabilityAdmissionInspectionResult,
+) -> CapabilityInvocationPreflightInspectionResult:
+    return CapabilityInvocationPreflightInspectionResult(
+        app_home=admission.app_home,
+        command_name=command_name,
+        command_origin=command_origin,
+        command_allowed=True,
+        command_reason=command_reason,
+        caller_plugin_id=admission.caller_plugin_id,
+        capability_name=admission.capability_name,
+        requested_provider_id=admission.requested_provider_id,
+        preflight_state=preflight_state_from_admission(admission),
+        preflight_reason=preflight_reason_from_admission(admission),
+        admission_state=admission.admission_state,
+        admission_reason=admission.admission_reason,
+        database_error=admission.database_error,
+        grant_read_error=admission.grant_read_error,
+        runtime_lifecycle_error=admission.runtime_lifecycle_error,
+        runtime_activation_error=admission.runtime_activation_error,
+        runtime_failed_import_count=admission.runtime_failed_import_count,
+        runtime_failed_entrypoint_count=admission.runtime_failed_entrypoint_count,
+        runtime_failed_provider_validation_count=(
+            admission.runtime_failed_provider_validation_count
+        ),
+        source_error_count=admission.source_error_count,
+        source_conflict_count=admission.source_conflict_count,
+        route_state=admission.route_state,
+        route_reason=admission.route_reason,
+        provider_count=admission.provider_count,
+        provider_omitted_count=admission.provider_omitted_count,
+        selected_provider_id=admission.selected_provider_id,
+        selected_provider_plugin_id=admission.selected_provider_plugin_id,
+        selected_capability_name=admission.selected_capability_name,
+        selected_risk_class=admission.selected_risk_class,
+        permission_allowed=admission.permission_allowed,
+        permission_reason=admission.permission_reason,
+        caller_active=admission.caller_active,
+        caller_declares_capability=admission.caller_declares_capability,
+        providers=provider_results(admission.providers),
+    )
+
+
+def preflight_state_from_admission(admission: CapabilityAdmissionInspectionResult) -> str:
+    if not admission.admission_available:
+        return "unavailable"
+    if admission.admission_state == "not_routed":
+        return "not_routed"
+    if admission.admission_state == "denied":
+        return "admission_denied"
+    if admission.admission_state == "admitted":
+        return "ready"
+    return "unavailable"
+
+
+def preflight_reason_from_admission(admission: CapabilityAdmissionInspectionResult) -> str:
+    if admission.admission_reason is not None:
+        return admission.admission_reason
+    if not admission.admission_available:
+        return "capability admission unavailable."
+    return f"capability admission state {admission.admission_state}."
+
+
+def provider_results(
+    providers: Iterable[CapabilityAdmissionProviderResult],
+) -> tuple[CapabilityInvocationPreflightProviderResult, ...]:
+    return tuple(provider_result(provider) for provider in providers)
+
+
+def provider_result(
+    provider: CapabilityAdmissionProviderResult,
+) -> CapabilityInvocationPreflightProviderResult:
+    return CapabilityInvocationPreflightProviderResult(
+        provider_id=provider.provider_id,
+        provider_plugin_id=provider.provider_plugin_id,
+        capability_name=provider.capability_name,
+        risk_class=provider.risk_class,
+    )
