@@ -51,7 +51,7 @@
 - Create: `branespace/kernel/domain/capability_invocation_traces.py`
 - Create: `tests/test_capability_invocation_traces.py`
 
-- [ ] **Step 1: Write failing kernel payload tests**
+- [x] **Step 1: Write failing kernel payload tests**
 
 Create `tests/test_capability_invocation_traces.py` with this initial content:
 
@@ -273,7 +273,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             )
 ```
 
-- [ ] **Step 2: Run kernel payload tests and verify the expected import failure**
+- [x] **Step 2: Run kernel payload tests and verify the expected import failure**
 
 Run:
 
@@ -283,7 +283,7 @@ Run:
 
 Expected: FAIL because `branespace.kernel.domain.capability_invocation_traces` does not exist.
 
-- [ ] **Step 3: Implement the kernel trace payload builder**
+- [x] **Step 3: Implement the kernel trace payload builder**
 
 Create `branespace/kernel/domain/capability_invocation_traces.py`:
 
@@ -414,7 +414,7 @@ def _required_boolean(field_name: str, value: bool) -> bool:
     raise CapabilityInvocationTraceValidationError(f"{field_name} must be a boolean.")
 ```
 
-- [ ] **Step 4: Run kernel payload tests and verify they pass**
+- [x] **Step 4: Run kernel payload tests and verify they pass**
 
 Run:
 
@@ -436,7 +436,7 @@ Expected: PASS.
 - Create: `branespace/app/services/capability_invocation_traces/commands.py`
 - Modify: `tests/test_capability_invocation_traces.py`
 
-- [ ] **Step 1: Write failing data-layer existing-database safety test**
+- [x] **Step 1: Write failing data-layer existing-database safety test**
 
 Modify the import block in `tests/test_database.py` to include `connect_existing_database`:
 
@@ -470,7 +470,7 @@ Add this test to `DatabaseInitializationTests` after `test_database_connection_s
             self.assertFalse(db_path.exists())
 ```
 
-- [ ] **Step 2: Run the data-layer test and verify the expected import failure**
+- [x] **Step 2: Run the data-layer test and verify the expected import failure**
 
 Run:
 
@@ -480,7 +480,7 @@ Run:
 
 Expected: FAIL because `connect_existing_database` does not exist.
 
-- [ ] **Step 3: Implement existing-database connection helper**
+- [x] **Step 3: Implement existing-database connection helper**
 
 Add this function to `branespace/data_layer/sqlite/database/manager.py` immediately after `connect_database`:
 
@@ -500,7 +500,7 @@ def connect_existing_database(path: Path) -> sqlite3.Connection:
     return connection
 ```
 
-- [ ] **Step 4: Run the data-layer test and verify it passes**
+- [x] **Step 4: Run the data-layer test and verify it passes**
 
 Run:
 
@@ -510,7 +510,7 @@ Run:
 
 Expected: PASS.
 
-- [ ] **Step 5: Append failing trace app-service tests**
+- [x] **Step 5: Append failing trace app-service tests**
 
 Append these tests and helpers to `tests/test_capability_invocation_traces.py`:
 
@@ -809,7 +809,7 @@ def read_events(app_home: Path):
         return SQLiteEventStore(connection).list_events()
 ```
 
-- [ ] **Step 6: Run trace service tests and verify the expected import failure**
+- [x] **Step 6: Run trace service tests and verify the expected import failure**
 
 Run:
 
@@ -819,7 +819,7 @@ Run:
 
 Expected: FAIL because `branespace.app.services.capability_invocation_traces` does not exist.
 
-- [ ] **Step 7: Implement trace DTO exports**
+- [x] **Step 7: Implement trace DTO exports**
 
 Create `branespace/app/services/capability_invocation_traces/dtos.py`:
 
@@ -875,7 +875,7 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 8: Implement trace composition command**
+- [x] **Step 8: Implement trace composition command**
 
 Create `branespace/app/services/capability_invocation_traces/commands.py`:
 
@@ -1022,7 +1022,7 @@ def trace_payload_from_result(
     )
 ```
 
-- [ ] **Step 9: Run trace service tests and verify they pass**
+- [x] **Step 9: Run trace service tests and verify they pass**
 
 Run:
 
@@ -1040,7 +1040,7 @@ Expected: PASS.
 - Modify: `branespace/app/cli/main.py`
 - Modify: `tests/test_cli.py`
 
-- [ ] **Step 1: Write failing CLI trace output tests**
+- [x] **Step 1: Write failing CLI trace output tests**
 
 Modify imports in `tests/test_cli.py`:
 
@@ -1138,7 +1138,7 @@ Add this test after `test_capability_invocations_invoke_rejects_non_object_json_
             self.assertIn("trace_event_sequence: none", stdout)
 ```
 
-- [ ] **Step 2: Run CLI tests and verify failure before implementation**
+- [x] **Step 2: Run CLI tests and verify failure before implementation**
 
 Run:
 
@@ -1148,7 +1148,7 @@ Run:
 
 Expected: FAIL because CLI still calls `invoke_capability_provider` and does not print trace diagnostics.
 
-- [ ] **Step 3: Switch CLI invocation command to traced wrapper**
+- [x] **Step 3: Switch CLI invocation command to traced wrapper**
 
 Modify the imports in `branespace/app/cli/main.py`:
 
@@ -1204,7 +1204,7 @@ def print_capability_provider_traced_invocation_result(
     print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
 ```
 
-- [ ] **Step 4: Run CLI trace tests and verify they pass**
+- [x] **Step 4: Run CLI trace tests and verify they pass**
 
 Run:
 
@@ -1221,7 +1221,7 @@ Expected: PASS.
 **Files:**
 - Modify: `tests/test_architecture.py`
 
-- [ ] **Step 1: Write failing architecture guard for trace package**
+- [x] **Step 1: Write failing architecture guard for trace package**
 
 Add this test after `test_capability_invocations_do_not_import_http_sql_or_mutation_paths`:
 
@@ -1309,7 +1309,7 @@ Update `test_capability_invocation_public_outputs_do_not_expose_handler_callable
         )
 ```
 
-- [ ] **Step 2: Run architecture tests and verify the guard passes or shows actionable offenders**
+- [x] **Step 2: Run architecture tests and verify the guard passes or shows actionable offenders**
 
 Run:
 
@@ -1327,7 +1327,7 @@ Expected: PASS after Task 2 and Task 3 implementations. If this fails, change th
 - Modify: `docs/adr/ADR-035-durable-capability-invocation-trace-event.md`
 - Modify: `docs/superpowers/plans/2026-06-23-durable-capability-invocation-trace-event.md`
 
-- [ ] **Step 1: Confirm ADR status is accepted**
+- [x] **Step 1: Confirm ADR status is accepted**
 
 Run:
 
@@ -1343,7 +1343,7 @@ Expected output includes:
 Accepted
 ```
 
-- [ ] **Step 2: Run focused regression suite**
+- [x] **Step 2: Run focused regression suite**
 
 Run:
 
@@ -1353,7 +1353,7 @@ Run:
 
 Expected: PASS.
 
-- [ ] **Step 3: Run full verification**
+- [x] **Step 3: Run full verification**
 
 Run:
 
@@ -1374,7 +1374,7 @@ would reformat: no files
 
 For `git diff --check`, expected: no output and exit code 0.
 
-- [ ] **Step 4: Review changed files**
+- [x] **Step 4: Review changed files**
 
 Run:
 
@@ -1393,7 +1393,7 @@ Expected:
 - CLI prints trace fields after invocation diagnostics.
 - No handler callable references enter DTOs or CLI output.
 
-- [ ] **Step 5: Commit implementation**
+- [x] **Step 5: Commit implementation**
 
 Run:
 

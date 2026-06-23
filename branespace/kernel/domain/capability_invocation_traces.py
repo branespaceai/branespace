@@ -108,9 +108,7 @@ def _optional_text(field_name: str, value: Any) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
-        raise CapabilityInvocationTraceValidationError(
-            f"{field_name} must be a string or None."
-        )
+        raise CapabilityInvocationTraceValidationError(f"{field_name} must be a string or None.")
     return _required_text(field_name, value)
 
 
