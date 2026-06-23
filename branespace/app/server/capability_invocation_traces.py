@@ -45,8 +45,7 @@ def capability_invocation_trace_list_projection_from_result(
         returned_count=result.returned_count,
         invalid_trace_count=result.invalid_trace_count,
         traces=tuple(
-            capability_invocation_trace_projection_from_entry(trace)
-            for trace in result.traces
+            capability_invocation_trace_projection_from_entry(trace) for trace in result.traces
         ),
         invalid_traces=tuple(
             invalid_capability_invocation_trace_projection_from_entry(invalid_trace)

@@ -1168,11 +1168,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         route_path = (
-            PACKAGE_ROOT
-            / "surfaces"
-            / "http"
-            / "routes"
-            / "capability_invocation_traces.py"
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_traces.py"
         )
         forbidden_import_roots = (
             "branespace.kernel.ports.events",
@@ -1211,16 +1207,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         trace_public_output_paths = (
             PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
-            PACKAGE_ROOT
-            / "surfaces"
-            / "http"
-            / "schemas"
-            / "capability_invocation_traces.py",
-            PACKAGE_ROOT
-            / "surfaces"
-            / "http"
-            / "routes"
-            / "capability_invocation_traces.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "capability_invocation_traces.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_traces.py",
         )
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -1248,9 +1236,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in public_output_paths:
             offenders.extend(text_symbol_references(path, forbidden_symbols))
         for path in trace_public_output_paths:
-            offenders.extend(
-                text_symbol_references(path, forbidden_public_output_substring_tokens)
-            )
+            offenders.extend(text_symbol_references(path, forbidden_public_output_substring_tokens))
             offenders.extend(exact_symbol_references(path, forbidden_public_output_exact_tokens))
         offenders.extend(
             function_text_symbol_references(
