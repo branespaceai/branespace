@@ -175,6 +175,108 @@ class ImportReferenceTests(unittest.TestCase):
         )
 
 
+class TraceArchitectureGuardTests(unittest.TestCase):
+    def test_rejects_query_data_layer_module_alias_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            query_path = trace_root / "queries.py"
+            query_path.write_text(
+                "\n".join(
+                    (
+                        "import branespace.data_layer.sqlite.events.store as event_store",
+                        "",
+                        "event_store.read_events_by_type('db', event_type='x')",
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (query_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(
+            offenders,
+            [
+                "queries.py imports branespace.data_layer.sqlite.events.store on line 1",
+            ],
+        )
+
+    def test_allows_query_direct_allowed_data_layer_member_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            query_path = trace_root / "queries.py"
+            query_path.write_text(
+                "\n".join(
+                    (
+                        "from branespace.data_layer.sqlite.database.manager import database_path",
+                        (
+                            "from branespace.data_layer.sqlite.events.store import "
+                            "EventReadError, read_events_by_type_after"
+                        ),
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (query_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(offenders, [])
+
+    def test_allows_command_direct_allowed_data_layer_member_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            command_path = trace_root / "commands.py"
+            command_path.write_text(
+                "\n".join(
+                    (
+                        (
+                            "from branespace.data_layer.sqlite.database.manager import "
+                            "connect_existing_database, database_path, inspect_database"
+                        ),
+                        "from branespace.data_layer.sqlite.events.store import SQLiteEventStore",
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (command_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(offenders, [])
+
+    def test_nested_query_basename_does_not_inherit_trace_query_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            query_path = trace_root / "nested" / "queries.py"
+            query_path.parent.mkdir()
+            query_path.write_text(
+                "from branespace.data_layer.sqlite.database.manager import database_path\n",
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (query_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(
+            offenders,
+            [
+                (
+                    "nested/queries.py imports "
+                    "branespace.data_layer.sqlite.database.manager.database_path on line 1"
+                ),
+            ],
+        )
+
+
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
         offenders = []
@@ -1026,112 +1128,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_capability_invocation_traces_confine_storage_and_mutation_imports(
         self,
     ) -> None:
-        trace_paths = tuple(
-            sorted(
-                (PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces").rglob("*.py")
-            )
-        )
-        allowed_data_layer_modules_by_file = {
-            "commands.py": {
-                "branespace.data_layer.sqlite.database.manager",
-                "branespace.data_layer.sqlite.events.store",
-            },
-            "queries.py": {
-                "branespace.data_layer.sqlite.database.manager",
-                "branespace.data_layer.sqlite.events.store",
-            },
-        }
-        allowed_data_layer_members_by_file = {
-            "commands.py": {
-                "branespace.data_layer.sqlite.database.manager.connect_existing_database",
-                "branespace.data_layer.sqlite.database.manager.database_path",
-                "branespace.data_layer.sqlite.database.manager.inspect_database",
-                "branespace.data_layer.sqlite.events.store.SQLiteEventStore",
-            },
-            "queries.py": {
-                "branespace.data_layer.sqlite.database.manager.database_path",
-                "branespace.data_layer.sqlite.events.store.EventReadError",
-                "branespace.data_layer.sqlite.events.store.read_events_by_type_after",
-            },
-        }
-        forbidden_import_roots = (
-            "branespace.app.server",
-            "branespace.app.services.permissions.commands",
-            "branespace.app.services.plugins.commands",
-            "branespace.kernel.ports.events",
-            "branespace.kernel.ports.permissions",
-            "branespace.kernel.services.events",
-            "branespace.kernel.services.permissions.grants",
-            "branespace.kernel.services.runtime",
-            "branespace.surfaces.http",
-            "plugins",
-        )
-        forbidden_symbols = (
-            "EventAppender",
-            "EventBus",
-            "EventPublisher",
-            "InMemoryEventBus",
-            "PermissionGrantService",
-            "PermissionGrantStore",
-            "PublishingEventAppender",
-            "PublishingTransactionManager",
-            "SQLitePermissionGrantStore",
-            "SQLitePluginLifecycleStore",
-            "SQLiteRuntimeStore",
-            "RuntimeService",
-            "activate_plugin",
-            "append_event",
-            "create_job",
-            "create_run",
-            "create_move",
-            "disable_plugin",
-            "enable_plugin",
-            "grant_permission",
-            "install_plugin",
-            "record_plugin_runtime_observation",
-        )
-        query_forbidden_symbols = {
-            "SQLiteEventStore",
-            "connect_database",
-            "connect_existing_database",
-            "initialize_database",
-            "invoke_capability_provider",
-            "invoke_capability_provider_with_trace",
-            "load_plugin_runtime",
-            "load_plugin_runtime_providers",
-            "deliver_app_lifecycle_signal",
-        }
-        offenders = []
+        trace_root = PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces"
+        trace_paths = tuple(sorted(trace_root.rglob("*.py")))
 
-        for path in trace_paths:
-            allowed_data_layer_modules = allowed_data_layer_modules_by_file.get(path.name, set())
-            allowed_data_layer_members = allowed_data_layer_members_by_file.get(path.name, set())
-            for reference in data_layer_import_member_references(path):
-                if (
-                    reference.module_name not in allowed_data_layer_modules
-                    and reference.module_name not in allowed_data_layer_members
-                ):
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            for reference in broad_data_layer_import_references(path):
-                if reference.module_name not in allowed_data_layer_modules:
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            for reference in import_references(path):
-                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            offenders.extend(text_symbol_references(path, forbidden_symbols))
-            if path.name == "queries.py":
-                offenders.extend(text_symbol_references(path, query_forbidden_symbols))
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(
+            trace_storage_and_mutation_import_offenders(trace_paths, trace_root=trace_root),
+            [],
+        )
 
     def test_capability_invocation_public_outputs_do_not_expose_handler_callables(
         self,
@@ -1409,6 +1412,101 @@ def attribute_root_name(node: ast.Attribute) -> str | None:
     if isinstance(value, ast.Name):
         return value.id
     return None
+
+
+def trace_storage_and_mutation_import_offenders(
+    trace_paths: tuple[Path, ...],
+    *,
+    trace_root: Path,
+) -> list[str]:
+    allowed_data_layer_members_by_trace_path = {
+        Path("commands.py"): {
+            "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+            "branespace.data_layer.sqlite.database.manager.database_path",
+            "branespace.data_layer.sqlite.database.manager.inspect_database",
+            "branespace.data_layer.sqlite.events.store.SQLiteEventStore",
+        },
+        Path("queries.py"): {
+            "branespace.data_layer.sqlite.database.manager.database_path",
+            "branespace.data_layer.sqlite.events.store.EventReadError",
+            "branespace.data_layer.sqlite.events.store.read_events_by_type_after",
+        },
+    }
+    forbidden_import_roots = (
+        "branespace.app.server",
+        "branespace.app.services.permissions.commands",
+        "branespace.app.services.plugins.commands",
+        "branespace.kernel.ports.events",
+        "branespace.kernel.ports.permissions",
+        "branespace.kernel.services.events",
+        "branespace.kernel.services.permissions.grants",
+        "branespace.kernel.services.runtime",
+        "branespace.surfaces.http",
+        "plugins",
+    )
+    forbidden_symbols = (
+        "EventAppender",
+        "EventBus",
+        "EventPublisher",
+        "InMemoryEventBus",
+        "PermissionGrantService",
+        "PermissionGrantStore",
+        "PublishingEventAppender",
+        "PublishingTransactionManager",
+        "SQLitePermissionGrantStore",
+        "SQLitePluginLifecycleStore",
+        "SQLiteRuntimeStore",
+        "RuntimeService",
+        "activate_plugin",
+        "append_event",
+        "create_job",
+        "create_run",
+        "create_move",
+        "disable_plugin",
+        "enable_plugin",
+        "grant_permission",
+        "install_plugin",
+        "record_plugin_runtime_observation",
+    )
+    query_forbidden_symbols = {
+        "SQLiteEventStore",
+        "connect_database",
+        "connect_existing_database",
+        "initialize_database",
+        "invoke_capability_provider",
+        "invoke_capability_provider_with_trace",
+        "load_plugin_runtime",
+        "load_plugin_runtime_providers",
+        "deliver_app_lifecycle_signal",
+    }
+    offenders = []
+
+    for path in trace_paths:
+        trace_path = path.relative_to(trace_root)
+        display = trace_path.as_posix()
+        allowed_data_layer_members = allowed_data_layer_members_by_trace_path.get(
+            trace_path,
+            set(),
+        )
+        for reference in data_layer_import_member_references(path):
+            if reference.module_name not in allowed_data_layer_members:
+                offenders.append(
+                    f"{display} imports {reference.module_name} on line {reference.lineno}"
+                )
+        for reference in broad_data_layer_import_references(path):
+            offenders.append(
+                f"{display} imports {reference.module_name} on line {reference.lineno}"
+            )
+        for reference in import_references(path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                offenders.append(
+                    f"{display} imports {reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(path, forbidden_symbols))
+        if trace_path == Path("queries.py"):
+            offenders.extend(text_symbol_references(path, query_forbidden_symbols))
+
+    return offenders
 
 
 def text_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
