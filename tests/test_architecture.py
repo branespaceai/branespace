@@ -1144,6 +1144,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
             PACKAGE_ROOT / "app" / "cli" / "main.py",
         )
+        trace_public_output_paths = (
+            PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
+            PACKAGE_ROOT
+            / "surfaces"
+            / "http"
+            / "schemas"
+            / "capability_invocation_traces.py",
+            PACKAGE_ROOT
+            / "surfaces"
+            / "http"
+            / "routes"
+            / "capability_invocation_traces.py",
+        )
         forbidden_symbols = (
             "ProviderHandlerReference",
             "ProviderHandler",
@@ -1158,6 +1171,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "payload_json",
             "response_data_json",
             "handler",
+            "handler_name",
             "module_name",
             "source_path",
             "traceback",
@@ -1166,12 +1180,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for path in public_output_paths:
             offenders.extend(text_symbol_references(path, forbidden_symbols))
-        offenders.extend(
-            text_symbol_references(
-                PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
-                forbidden_public_output_tokens,
-            )
-        )
+        for path in trace_public_output_paths:
+            offenders.extend(text_symbol_references(path, forbidden_public_output_tokens))
         offenders.extend(
             function_text_symbol_references(
                 PACKAGE_ROOT / "app" / "cli" / "main.py",
