@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import tempfile
 import unittest
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -1030,6 +1031,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 (PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces").rglob("*.py")
             )
         )
+        allowed_data_layer_modules_by_file = {
+            "commands.py": {
+                "branespace.data_layer.sqlite.database.manager",
+                "branespace.data_layer.sqlite.events.store",
+            },
+            "queries.py": {
+                "branespace.data_layer.sqlite.database.manager",
+                "branespace.data_layer.sqlite.events.store",
+            },
+        }
         allowed_data_layer_members_by_file = {
             "commands.py": {
                 "branespace.data_layer.sqlite.database.manager.connect_existing_database",
@@ -1079,26 +1090,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "install_plugin",
             "record_plugin_runtime_observation",
         )
-        query_forbidden_symbols = (
+        query_forbidden_symbols = {
             "SQLiteEventStore",
             "connect_database",
             "connect_existing_database",
-        )
+            "initialize_database",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "load_plugin_runtime",
+            "load_plugin_runtime_providers",
+            "deliver_app_lifecycle_signal",
+        }
         offenders = []
 
         for path in trace_paths:
+            allowed_data_layer_modules = allowed_data_layer_modules_by_file.get(path.name, set())
             allowed_data_layer_members = allowed_data_layer_members_by_file.get(path.name, set())
             for reference in data_layer_import_member_references(path):
-                if reference.module_name not in allowed_data_layer_members:
+                if (
+                    reference.module_name not in allowed_data_layer_modules
+                    and reference.module_name not in allowed_data_layer_members
+                ):
                     offenders.append(
                         f"{path.relative_to(PACKAGE_ROOT)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
                     )
             for reference in broad_data_layer_import_references(path):
-                offenders.append(
-                    f"{path.relative_to(PACKAGE_ROOT)} imports "
-                    f"{reference.module_name} on line {reference.lineno}"
-                )
+                if reference.module_name not in allowed_data_layer_modules:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
             for reference in import_references(path):
                 if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
                     offenders.append(
@@ -1129,10 +1151,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "traceback",
             "format_exc",
         )
+        forbidden_public_output_tokens = {
+            "payload_json",
+            "response_data_json",
+            "handler",
+            "module_name",
+            "source_path",
+            "traceback",
+        }
         offenders = []
 
         for path in public_output_paths:
             offenders.extend(text_symbol_references(path, forbidden_symbols))
+        offenders.extend(
+            text_symbol_references(
+                PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces" / "dtos.py",
+                forbidden_public_output_tokens,
+            )
+        )
+        offenders.extend(
+            function_text_symbol_references(
+                PACKAGE_ROOT / "app" / "cli" / "main.py",
+                function_name="print_capability_invocation_trace_list_result",
+                forbidden_symbols=forbidden_public_output_tokens,
+            )
+        )
 
         self.assertEqual(offenders, [])
 
@@ -1368,15 +1411,40 @@ def attribute_root_name(node: ast.Attribute) -> str | None:
     return None
 
 
-def text_symbol_references(path: Path, forbidden_symbols: tuple[str, ...]) -> tuple[str, ...]:
+def text_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
     offenders = []
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
-        for forbidden_symbol in forbidden_symbols:
+        for forbidden_symbol in sorted(forbidden_symbols):
             if forbidden_symbol in line:
                 offenders.append(
                     f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
                 )
     return tuple(offenders)
+
+
+def function_text_symbol_references(
+    path: Path,
+    *,
+    function_name: str,
+    forbidden_symbols: Iterable[str],
+) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.name != function_name:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        end_lineno = node.end_lineno or node.lineno
+        offenders = []
+        for lineno in range(node.lineno, end_lineno + 1):
+            line = lines[lineno - 1]
+            for forbidden_symbol in sorted(forbidden_symbols):
+                if forbidden_symbol in line:
+                    offenders.append(
+                        f"{display_path(path)} function {function_name} references "
+                        f"{forbidden_symbol} on line {lineno}"
+                    )
+        return tuple(offenders)
+    return (f"{display_path(path)} does not define function {function_name}",)
 
 
 def display_path(path: Path) -> str:
