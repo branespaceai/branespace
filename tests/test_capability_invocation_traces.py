@@ -1,21 +1,6 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from contextlib import closing
-from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
-
-from branespace.app.services.capability_invocations.dtos import (
-    CapabilityProviderInvocationResult,
-)
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
@@ -30,29 +15,8 @@ from tests.test_capability_admission_inspection import (
     HIGH_CALLER_PLUGIN_ID,
     HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
-    HIGH_PROVIDER_PLUGIN_ID,
-    PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
-    event_types,
-    initialized_home,
-    install_enable_activate_plugin,
-    write_caller_fixture,
-    write_manifest,
-    write_provider_fixture,
-)
-from tests.test_capability_invocations import (
-    FAILING_CALLER_PLUGIN_ID,
-    FAILING_CAPABILITY_NAME,
-    FAILING_PROVIDER_PLUGIN_ID,
-    HOSTILE_RETURN_CALLER_PLUGIN_ID,
-    HOSTILE_RETURN_CAPABILITY_NAME,
-    HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
-    write_caller_fixture_for_capability,
-    write_failing_caller_fixture,
-    write_failing_provider_fixture,
-    write_hostile_return_caller_fixture,
-    write_hostile_return_provider_fixture,
 )
 
 
@@ -204,6 +168,28 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 capability_name=CAPABILITY_NAME,
                 requested_provider_id=None,
                 selected_provider_id=object(),
+                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                selected_capability_name=CAPABILITY_NAME,
+                selected_risk_class="low",
+                invocation_state="succeeded",
+                invocation_reason="provider handler returned a JSON object.",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
+
+        with self.assertRaisesRegex(
+            CapabilityInvocationTraceValidationError,
+            "selected_provider_id must not be empty or padded",
+        ):
+            capability_invocation_trace_payload(
+                invocation_id="invocation-1",
+                command_name="branespace capability-invocations invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                requested_provider_id=None,
+                selected_provider_id=" padded ",
                 selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
                 selected_capability_name=CAPABILITY_NAME,
                 selected_risk_class="low",
