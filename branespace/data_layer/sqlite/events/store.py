@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,15 @@ class EventReadError(RuntimeError):
     """Raised when the event ledger cannot be read from SQLite."""
 
 
+@dataclass(frozen=True)
+class EventReadResult:
+    sequence: int
+    event_id: str
+    created_at: str
+    event: Event | None
+    error: str | None
+
+
 def read_events_after(
     path: Path,
     *,
@@ -108,6 +118,35 @@ def read_events_after(
     except sqlite3.Error as exc:
         raise EventReadError(str(exc)) from exc
     return tuple(event_from_row(row) for row in rows)
+
+
+def read_event_results_by_type_after(
+    path: Path,
+    *,
+    event_type: str,
+    after_sequence: int,
+    limit: int,
+) -> tuple[EventReadResult, ...]:
+    normalized_event_type = require_non_empty("event_type", event_type)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE event_type = ?
+                  AND sequence > ?
+                ORDER BY sequence
+                LIMIT ?
+                """,
+                (normalized_event_type, after_sequence, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    return tuple(_event_read_result_from_row(row) for row in rows)
 
 
 def read_events_by_type_after(
@@ -195,3 +234,32 @@ def event_from_row(row: sqlite3.Row) -> Event:
         payload=payload,
         created_at=row["created_at"],
     )
+
+
+def _event_read_result_from_row(row: sqlite3.Row) -> EventReadResult:
+    try:
+        event = event_from_row(row)
+    except EventValidationError as exc:
+        return EventReadResult(
+            sequence=row["sequence"],
+            event_id=row["id"],
+            created_at=row["created_at"],
+            event=None,
+            error=_bounded_event_read_error(str(exc)),
+        )
+    return EventReadResult(
+        sequence=event.sequence,
+        event_id=event.id,
+        created_at=event.created_at,
+        event=event,
+        error=None,
+    )
+
+
+def _bounded_event_read_error(error: str) -> str:
+    stripped = error.strip()
+    if not stripped:
+        return "event row could not be materialized."
+    if len(stripped) <= 200:
+        return stripped
+    return stripped[:197].rstrip() + "..."

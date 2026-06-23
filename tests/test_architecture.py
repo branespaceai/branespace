@@ -213,7 +213,7 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                         "from branespace.data_layer.sqlite.database.manager import database_path",
                         (
                             "from branespace.data_layer.sqlite.events.store import "
-                            "EventReadError, read_events_by_type_after"
+                            "EventReadError, EventReadResult, read_event_results_by_type_after"
                         ),
                     )
                 ),
@@ -1429,7 +1429,8 @@ def trace_storage_and_mutation_import_offenders(
         Path("queries.py"): {
             "branespace.data_layer.sqlite.database.manager.database_path",
             "branespace.data_layer.sqlite.events.store.EventReadError",
-            "branespace.data_layer.sqlite.events.store.read_events_by_type_after",
+            "branespace.data_layer.sqlite.events.store.EventReadResult",
+            "branespace.data_layer.sqlite.events.store.read_event_results_by_type_after",
         },
     }
     forbidden_import_roots = (

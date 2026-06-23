@@ -4,7 +4,11 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import EventReadError, read_events_by_type_after
+from branespace.data_layer.sqlite.events.store import (
+    EventReadError,
+    EventReadResult,
+    read_event_results_by_type_after,
+)
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -47,7 +51,7 @@ def list_capability_invocation_traces(
         )
 
     try:
-        events = read_events_by_type_after(
+        event_results = read_event_results_by_type_after(
             db_path,
             event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
             after_sequence=normalized_after_sequence,
@@ -67,18 +71,23 @@ def list_capability_invocation_traces(
 
     traces: list[CapabilityInvocationTraceEntry] = []
     invalid_traces: list[InvalidCapabilityInvocationTraceEntry] = []
-    for event in events:
+    for event_result in event_results:
+        if event_result.event is None:
+            invalid_traces.append(_invalid_trace_entry_from_read_result(event_result))
+            continue
         try:
-            traces.append(_trace_entry_from_event(event))
+            traces.append(_trace_entry_from_event(event_result.event))
         except CapabilityInvocationTraceValidationError as exc:
-            invalid_traces.append(_invalid_trace_entry_from_event(event, error=str(exc)))
+            invalid_traces.append(
+                _invalid_trace_entry_from_event(event_result.event, error=str(exc))
+            )
 
     return CapabilityInvocationTraceListResult(
         app_home=app_home,
         database_error=None,
         after_sequence=normalized_after_sequence,
         limit=normalized_limit,
-        returned_count=len(events),
+        returned_count=len(event_results),
         invalid_trace_count=len(invalid_traces),
         traces=tuple(traces),
         invalid_traces=tuple(invalid_traces),
@@ -152,4 +161,15 @@ def _invalid_trace_entry_from_event(
         event_id=event.id,
         created_at=event.created_at,
         error=error,
+    )
+
+
+def _invalid_trace_entry_from_read_result(
+    event_result: EventReadResult,
+) -> InvalidCapabilityInvocationTraceEntry:
+    return InvalidCapabilityInvocationTraceEntry(
+        sequence=event_result.sequence,
+        event_id=event_result.event_id,
+        created_at=event_result.created_at,
+        error=event_result.error or "event row could not be materialized.",
     )

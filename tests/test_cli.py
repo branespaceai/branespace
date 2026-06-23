@@ -1477,6 +1477,66 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertNotIn("never-print-this", stdout)
         self.assertNotIn("raw_secret", stdout)
 
+    def test_capability_invocations_traces_prints_row_level_invalid_trace_without_raw_payload(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            event_id = "row-level-invalid-trace-event"
+            raw_payload_json = (
+                '{"token":"never-print-this","response":"provider-response-should-not-print"}'
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event_id,
+                        CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                        "ai.branespace.system.caller_probe",
+                        CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                        raw_payload_json,
+                    ),
+                )
+                row = connection.execute(
+                    """
+                    SELECT sequence, created_at
+                    FROM events
+                    WHERE id = ?
+                    """,
+                    (event_id,),
+                ).fetchone()
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("Capability invocation traces: 0", stdout)
+        self.assertIn("returned_count: 1", stdout)
+        self.assertIn("invalid_trace_count: 1", stdout)
+        self.assertIn(f"  - sequence: {row['sequence']}", stdout)
+        self.assertIn(f"    event_id: {event_id}", stdout)
+        self.assertIn(f"    created_at: {row['created_at']}", stdout)
+        self.assertIn("error: payload must not contain raw secret values.", stdout)
+        self.assertNotIn("Traceback", stdout)
+        self.assertNotIn("Traceback", stderr)
+        self.assertNotIn("never-print-this", stdout)
+        self.assertNotIn("provider-response-should-not-print", stdout)
+        self.assertNotIn("token", stdout)
+        self.assertNotIn(raw_payload_json, stdout)
+
     def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

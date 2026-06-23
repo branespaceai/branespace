@@ -50,7 +50,7 @@
 - `tests/test_events.py`
 - `tests/test_capability_invocation_traces.py`
 
-- [ ] **Step 1: Extend event-store tests first**
+- [x] **Step 1: Extend event-store tests first**
 
 Add tests to `EventRepositoryTests` in `tests/test_events.py`:
 
@@ -114,7 +114,7 @@ Run the focused red test:
 
 Expected failure: `read_events_by_type_after` is not importable.
 
-- [ ] **Step 2: Implement the bounded read helper**
+- [x] **Step 2: Implement the bounded read helper**
 
 In `branespace/data_layer/sqlite/events/store.py`, add:
 
@@ -156,7 +156,7 @@ Run:
 .venv/bin/python -m unittest tests.test_events
 ```
 
-- [ ] **Step 3: Add trace parser tests before parser implementation**
+- [x] **Step 3: Add trace parser tests before parser implementation**
 
 Add parser tests to `CapabilityInvocationTracePayloadTests` in `tests/test_capability_invocation_traces.py`:
 
@@ -269,7 +269,7 @@ Run the focused red test:
 
 Expected failure: parser is not importable.
 
-- [ ] **Step 4: Implement the pure parser**
+- [x] **Step 4: Implement the pure parser**
 
 In `branespace/kernel/domain/capability_invocation_traces.py`, add a schema field set next to the constants:
 
@@ -347,7 +347,7 @@ Run:
 - `branespace/app/services/capability_invocation_traces/__init__.py`
 - `tests/test_capability_invocation_traces.py`
 
-- [ ] **Step 1: Add query tests before implementation**
+- [x] **Step 1: Add query tests before implementation**
 
 Extend `tests/test_capability_invocation_traces.py` with a new class:
 
@@ -566,7 +566,7 @@ Run the focused red test:
 .venv/bin/python -m unittest tests.test_capability_invocation_traces.CapabilityInvocationTraceInspectionTests
 ```
 
-- [ ] **Step 2: Add DTOs**
+- [x] **Step 2: Add DTOs**
 
 In `branespace/app/services/capability_invocation_traces/dtos.py`, add:
 
@@ -623,7 +623,7 @@ class CapabilityInvocationTraceListResult:
 
 Do not add raw payload, response data, handler callable, module path, file path, traceback, or provider exception message fields.
 
-- [ ] **Step 3: Implement the query module**
+- [x] **Step 3: Implement the query module**
 
 Create `branespace/app/services/capability_invocation_traces/queries.py`:
 
@@ -790,7 +790,7 @@ The query module must not import:
 - `connect_database`;
 - `connect_existing_database`.
 
-- [ ] **Step 4: Export query DTOs**
+- [x] **Step 4: Export query DTOs**
 
 Update `branespace/app/services/capability_invocation_traces/__init__.py`:
 
@@ -822,7 +822,7 @@ Run:
 - `branespace/app/cli/main.py`
 - `tests/test_cli.py`
 
-- [ ] **Step 1: Add CLI tests first**
+- [x] **Step 1: Add CLI tests first**
 
 Add tests to `tests/test_cli.py` near existing capability invocation tests:
 
@@ -962,7 +962,7 @@ Run the focused red tests:
 .venv/bin/python -m unittest tests.test_cli
 ```
 
-- [ ] **Step 2: Add parser wiring**
+- [x] **Step 2: Add parser wiring**
 
 In `branespace/app/cli/main.py`, import query/DTO types:
 
@@ -999,7 +999,7 @@ capability_invocations_traces_parser.set_defaults(func=run_capability_invocation
 
 Do not call `add_plugin_source_roots_argument` for this command.
 
-- [ ] **Step 3: Add the CLI runner and printer**
+- [x] **Step 3: Add the CLI runner and printer**
 
 Add:
 
@@ -1087,7 +1087,7 @@ Run:
 **Files:**
 - `tests/test_architecture.py`
 
-- [ ] **Step 1: Extend trace storage import confinement test**
+- [x] **Step 1: Extend trace storage import confinement test**
 
 Update `test_capability_invocation_traces_confine_storage_and_mutation_imports` so:
 
@@ -1117,7 +1117,7 @@ query_forbidden_symbols = {
 
 Fail if `queries.py` references any of those symbols. This prevents the read boundary from silently becoming an invocation/runtime/mutation path.
 
-- [ ] **Step 2: Keep public output guard covering the expanded DTO file**
+- [x] **Step 2: Keep public output guard covering the expanded DTO file**
 
 Confirm `test_capability_invocation_public_outputs_do_not_expose_handler_callables` still includes:
 
@@ -1153,7 +1153,7 @@ Run:
 **Files:**
 - All files changed in Tasks 1-4.
 
-- [ ] **Step 1: Run focused tests**
+- [x] **Step 1: Run focused tests**
 
 ```bash
 .venv/bin/python -m unittest \
@@ -1163,7 +1163,7 @@ Run:
   tests.test_architecture
 ```
 
-- [ ] **Step 2: Run full verification**
+- [x] **Step 2: Run full verification**
 
 ```bash
 .venv/bin/python -m unittest
@@ -1172,7 +1172,7 @@ Run:
 git diff --check
 ```
 
-- [ ] **Step 3: Inspect the final diff**
+- [x] **Step 3: Inspect the final diff**
 
 ```bash
 git diff --stat
@@ -1197,7 +1197,7 @@ Review specifically for:
 - no raw payload/response fields in trace inspection DTOs;
 - missing database path does not call `ensure_home` or initialize SQLite.
 
-- [ ] **Step 4: Commit implementation**
+- [x] **Step 4: Commit implementation**
 
 ```bash
 git status --short

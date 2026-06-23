@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import (
     EventReadError,
     SQLiteEventStore,
+    read_event_results_by_type_after,
     read_events_by_type,
     read_events_by_type_after,
 )
@@ -168,6 +169,62 @@ class EventRepositoryTests(unittest.TestCase):
                 )
 
             self.assertFalse(db_path.exists())
+
+    def test_read_event_results_by_type_after_returns_row_errors_without_aborting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+            invalid_event_id = "invalid-target-event"
+            raw_payload_json = '{"token":"never-print-this"}'
+            with closing(connect_database(db_path)) as connection:
+                valid_event = SQLiteEventStore(connection).append(
+                    event_type="target",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 1},
+                )
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        invalid_event_id,
+                        "target",
+                        None,
+                        "test",
+                        raw_payload_json,
+                    ),
+                )
+                invalid_row = connection.execute(
+                    """
+                    SELECT sequence, created_at
+                    FROM events
+                    WHERE id = ?
+                    """,
+                    (invalid_event_id,),
+                ).fetchone()
+
+            results = read_event_results_by_type_after(
+                db_path,
+                event_type="target",
+                after_sequence=0,
+                limit=10,
+            )
+
+        self.assertEqual(len(results), 2)
+        self.assertEqual(results[0].event, valid_event)
+        self.assertIsNone(results[0].error)
+        self.assertIsNone(results[1].event)
+        self.assertEqual(results[1].sequence, invalid_row["sequence"])
+        self.assertEqual(results[1].event_id, invalid_event_id)
+        self.assertEqual(results[1].created_at, invalid_row["created_at"])
+        self.assertIn("payload must not contain raw secret values", results[1].error or "")
+        self.assertLessEqual(len(results[1].error or ""), 200)
+        self.assertNotIn("never-print-this", repr(results))
+        self.assertNotIn("token", repr(results))
+        self.assertNotIn(raw_payload_json, repr(results))
 
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -26,7 +26,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.events.store import EventReadResult, SQLiteEventStore
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
@@ -909,6 +909,55 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("raw_secret", repr(result))
 
+    def test_row_level_invalid_trace_event_reports_diagnostic_without_raw_payload(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            event_id = "row-level-invalid-trace-event"
+            raw_payload_json = (
+                '{"token":"never-print-this","response":"provider-response-should-not-print"}'
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        event_id,
+                        CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                        CALLER_PLUGIN_ID,
+                        CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                        raw_payload_json,
+                    ),
+                )
+                row = connection.execute(
+                    """
+                    SELECT sequence, created_at
+                    FROM events
+                    WHERE id = ?
+                    """,
+                    (event_id,),
+                ).fetchone()
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.invalid_trace_count, 1)
+        self.assertEqual(result.traces, ())
+        self.assertEqual(len(result.invalid_traces), 1)
+        invalid_trace = result.invalid_traces[0]
+        self.assertEqual(invalid_trace.sequence, row["sequence"])
+        self.assertEqual(invalid_trace.event_id, event_id)
+        self.assertEqual(invalid_trace.created_at, row["created_at"])
+        self.assertIn("payload must not contain raw secret values", invalid_trace.error)
+        self.assertLessEqual(len(invalid_trace.error), 200)
+        self.assertNotIn("never-print-this", repr(result))
+        self.assertNotIn("provider-response-should-not-print", repr(result))
+        self.assertNotIn("token", repr(result))
+        self.assertNotIn(raw_payload_json, repr(result))
+
     def test_trace_source_mismatch_reports_bounded_invalid_diagnostic(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -976,8 +1025,16 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
 
             with patch(
                 "branespace.app.services.capability_invocation_traces.queries."
-                "read_events_by_type_after",
-                return_value=(event,),
+                "read_event_results_by_type_after",
+                return_value=(
+                    EventReadResult(
+                        sequence=event.sequence,
+                        event_id=event.id,
+                        created_at=event.created_at,
+                        event=event,
+                        error=None,
+                    ),
+                ),
             ):
                 result = list_capability_invocation_traces(home=app_home)
 
