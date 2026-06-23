@@ -905,6 +905,12 @@ def print_capability_invocation_preflight_result(
     )
     print(f"permission_allowed: {permission_allowed}")
     print(f"permission_reason: {result.permission_reason or 'none'}")
+    print(f"handler_ready: {yes_no_unknown(result.handler_ready)}")
+    print(
+        "selected_provider_handler_registered: "
+        f"{yes_no_unknown(result.selected_provider_handler_registered)}"
+    )
+    print(f"provider_handler_count: {result.provider_handler_count}")
     print(f"caller_active: {yes_no(result.caller_active)}")
     print(f"caller_declares_capability: {yes_no(result.caller_declares_capability)}")
     if result.providers:
@@ -914,6 +920,7 @@ def print_capability_invocation_preflight_result(
             print(f"    plugin_id: {provider.provider_plugin_id}")
             print(f"    capability: {provider.capability_name}")
             print(f"    risk_class: {provider.risk_class}")
+            print(f"    handler_registered: {yes_no(provider.handler_registered)}")
     else:
         print("providers: none")
     print(f"source_error_count: {result.source_error_count}")
@@ -1067,6 +1074,10 @@ def capability_route_unavailable_reason(
 
 def yes_no(value: bool) -> str:
     return "yes" if value else "no"
+
+
+def yes_no_unknown(value: bool | None) -> str:
+    return "unknown" if value is None else yes_no(value)
 
 
 def print_plugin_lifecycle_change_result(result: PluginLifecycleChangeResult) -> None:

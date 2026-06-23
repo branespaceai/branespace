@@ -126,6 +126,9 @@ def command_denied_result(
         caller_active=False,
         caller_declares_capability=False,
         providers=(),
+        provider_handler_count=0,
+        selected_provider_handler_registered=None,
+        handler_ready=None,
     )
 
 
@@ -173,6 +176,11 @@ def result_from_admission(
         caller_active=admission.caller_active,
         caller_declares_capability=admission.caller_declares_capability,
         providers=provider_results(admission.providers),
+        provider_handler_count=admission.provider_handler_count,
+        selected_provider_handler_registered=(
+            selected_provider_handler_registered_from_admission(admission)
+        ),
+        handler_ready=handler_ready_from_admission(admission),
     )
 
 
@@ -184,16 +192,42 @@ def preflight_state_from_admission(admission: CapabilityAdmissionInspectionResul
     if admission.admission_state == "denied":
         return "admission_denied"
     if admission.admission_state == "admitted":
-        return "ready"
+        if admission.selected_provider_handler_registered is True:
+            return "ready"
+        return "handler_missing"
     return "unavailable"
 
 
 def preflight_reason_from_admission(admission: CapabilityAdmissionInspectionResult) -> str:
+    if admission.admission_state == "admitted" and (
+        admission.selected_provider_handler_registered is not True
+    ):
+        return "selected provider has no registered handler."
     if admission.admission_reason is not None:
         return admission.admission_reason
     if not admission.admission_available:
         return "capability admission unavailable."
     return f"capability admission state {admission.admission_state}."
+
+
+def selected_provider_handler_registered_from_admission(
+    admission: CapabilityAdmissionInspectionResult,
+) -> bool | None:
+    if admission.admission_state not in {"admitted", "denied"}:
+        return None
+    return admission.selected_provider_handler_registered
+
+
+def handler_ready_from_admission(
+    admission: CapabilityAdmissionInspectionResult,
+) -> bool | None:
+    if admission.admission_state in {"unavailable", "not_routed"}:
+        return None
+    if admission.admission_state == "denied":
+        return False
+    if admission.admission_state == "admitted":
+        return admission.selected_provider_handler_registered is True
+    return None
 
 
 def provider_results(
@@ -210,4 +244,5 @@ def provider_result(
         provider_plugin_id=provider.provider_plugin_id,
         capability_name=provider.capability_name,
         risk_class=provider.risk_class,
+        handler_registered=provider.handler_registered,
     )

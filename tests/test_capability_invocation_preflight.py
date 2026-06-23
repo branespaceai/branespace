@@ -21,7 +21,6 @@ from tests.test_capability_admission_inspection import (
     BROKEN_RUNTIME_PLUGIN_ID,
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    GRANT_MATCHED_REASON,
     HIGH_CALLER_PLUGIN_ID,
     HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
@@ -42,8 +41,18 @@ from tests.test_capability_admission_inspection import (
     lifecycle_states,
     write_broken_runtime_fixture,
     write_caller_fixture,
+    write_manifest,
     write_provider_fixture,
 )
+
+LOW_HANDLERLESS_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.low_handlerless_provider"
+LOW_HANDLERLESS_CALLER_PLUGIN_ID = "ai.branespace.fixture.low_handlerless_caller"
+LOW_HANDLERLESS_CAPABILITY_NAME = "fixture.low.observe"
+LOW_HANDLERLESS_PROVIDER_ID = "ai.branespace.fixture.low_handlerless_provider.default"
+RAISING_HANDLER_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.raising_handler_provider"
+RAISING_HANDLER_CALLER_PLUGIN_ID = "ai.branespace.fixture.raising_handler_caller"
+RAISING_HANDLER_CAPABILITY_NAME = "fixture.raising.observe"
+RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.default"
 
 
 class CapabilityInvocationPreflightTests(unittest.TestCase):
@@ -93,6 +102,9 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertIsNone(result.database_error)
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.providers, ())
+            self.assertIsNone(result.handler_ready)
+            self.assertIsNone(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 0)
             self.assertFalse(app_home.exists())
 
     def test_missing_database_is_unavailable_after_command_allow_without_creating_database(
@@ -122,6 +134,9 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertIsNone(result.route_state)
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.providers, ())
+            self.assertIsNone(result.handler_ready)
+            self.assertIsNone(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 0)
             self.assertFalse(database_path(app_home).exists())
 
     def test_repo_local_provider_and_caller_probe_are_ready(self) -> None:
@@ -153,6 +168,62 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(
                 tuple(provider.provider_id for provider in result.providers),
                 (PROVIDER_ID,),
+            )
+            self.assertTrue(result.handler_ready)
+            self.assertTrue(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 1)
+            self.assertEqual(
+                [
+                    (provider.provider_id, provider.handler_registered)
+                    for provider in result.providers
+                ],
+                [(PROVIDER_ID, True)],
+            )
+
+    def test_handlerless_low_risk_selected_provider_is_handler_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_low_risk_handlerless_provider_fixture(plugin_source_root)
+            write_low_risk_handlerless_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            result = inspect_capability_invocation_preflight(
+                home=app_home,
+                caller_plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+                capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(result.preflight_state, "handler_missing")
+            self.assertEqual(
+                result.preflight_reason,
+                "selected provider has no registered handler.",
+            )
+            self.assertEqual(result.admission_state, "admitted")
+            self.assertEqual(result.route_state, "selected")
+            self.assertEqual(result.selected_provider_id, LOW_HANDLERLESS_PROVIDER_ID)
+            self.assertTrue(result.permission_allowed)
+            self.assertFalse(result.handler_ready)
+            self.assertFalse(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 0)
+            self.assertEqual(
+                [
+                    (provider.provider_id, provider.handler_registered)
+                    for provider in result.providers
+                ],
+                [(LOW_HANDLERLESS_PROVIDER_ID, False)],
             )
 
     def test_multiple_providers_without_explicit_provider_are_not_routed(self) -> None:
@@ -193,6 +264,69 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(result.provider_count, 2)
             self.assertIsNone(result.selected_provider_id)
             self.assertIsNone(result.permission_allowed)
+
+    def test_explicit_handlerless_provider_with_multiple_high_providers_is_handler_missing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
+            write_provider_fixture(
+                plugin_source_root,
+                SECOND_HIGH_PROVIDER_PLUGIN_ID,
+                SECOND_HIGH_PROVIDER_ID,
+            )
+            write_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                SECOND_HIGH_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+                capability_name=HIGH_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = inspect_capability_invocation_preflight(
+                home=app_home,
+                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
+                capability_name=HIGH_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                provider_id=SECOND_HIGH_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(result.preflight_state, "handler_missing")
+            self.assertEqual(
+                result.preflight_reason,
+                "selected provider has no registered handler.",
+            )
+            self.assertEqual(result.admission_state, "admitted")
+            self.assertEqual(result.route_state, "selected")
+            self.assertEqual(result.route_reason, "explicit provider matched capability.")
+            self.assertEqual(result.provider_count, 2)
+            self.assertEqual(result.selected_provider_id, SECOND_HIGH_PROVIDER_ID)
+            self.assertTrue(result.permission_allowed)
+            self.assertFalse(result.handler_ready)
+            self.assertFalse(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 0)
+            self.assertEqual(
+                [
+                    (provider.provider_id, provider.handler_registered)
+                    for provider in result.providers
+                ],
+                [
+                    (HIGH_PROVIDER_ID, False),
+                    (SECOND_HIGH_PROVIDER_ID, False),
+                ],
+            )
 
     def test_unknown_explicit_provider_id_is_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -249,6 +383,9 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(denied.selected_provider_id, HIGH_PROVIDER_ID)
             self.assertFalse(denied.permission_allowed)
             self.assertEqual(denied.permission_reason, HIGH_RISK_REASON)
+            self.assertFalse(denied.handler_ready)
+            self.assertFalse(denied.selected_provider_handler_registered)
+            self.assertEqual(denied.provider_handler_count, 0)
 
             grant_permission(
                 home=app_home,
@@ -267,11 +404,50 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            self.assertEqual(ready.preflight_state, "ready")
-            self.assertEqual(ready.preflight_reason, GRANT_MATCHED_REASON)
+            self.assertEqual(ready.preflight_state, "handler_missing")
+            self.assertEqual(
+                ready.preflight_reason,
+                "selected provider has no registered handler.",
+            )
             self.assertEqual(ready.admission_state, "admitted")
             self.assertEqual(ready.selected_provider_id, HIGH_PROVIDER_ID)
             self.assertTrue(ready.permission_allowed)
+            self.assertFalse(ready.handler_ready)
+            self.assertFalse(ready.selected_provider_handler_registered)
+            self.assertEqual(ready.provider_handler_count, 0)
+
+    def test_handler_aware_preflight_does_not_invoke_registered_provider_handler(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_raising_handler_provider_fixture(plugin_source_root)
+            write_raising_handler_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                RAISING_HANDLER_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                RAISING_HANDLER_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            result = inspect_capability_invocation_preflight(
+                home=app_home,
+                caller_plugin_id=RAISING_HANDLER_CALLER_PLUGIN_ID,
+                capability_name=RAISING_HANDLER_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(result.preflight_state, "ready")
+            self.assertTrue(result.handler_ready)
+            self.assertTrue(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 1)
 
     def test_source_discovery_error_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -380,6 +556,123 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             )
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
+
+
+def write_low_risk_handlerless_provider_fixture(source_root: Path) -> Path:
+    plugin_dir = source_root / "low_handlerless_provider"
+    module_name = "low_handlerless_provider"
+    write_manifest(
+        plugin_dir,
+        plugin_id=LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
+        entrypoint=f"{module_name}:register",
+        provides=[{"name": LOW_HANDLERLESS_CAPABILITY_NAME, "risk_class": "low"}],
+        requires=[],
+    )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    context.provide_capability(",
+                f"        provider_id={LOW_HANDLERLESS_PROVIDER_ID!r},",
+                f"        capability_name={LOW_HANDLERLESS_CAPABILITY_NAME!r},",
+                "        risk_class='low',",
+                "    )",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return plugin_dir / "plugin.json"
+
+
+def write_low_risk_handlerless_caller_fixture(source_root: Path) -> Path:
+    plugin_dir = source_root / "low_handlerless_caller"
+    module_name = "low_handlerless_caller"
+    write_manifest(
+        plugin_dir,
+        plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
+        entrypoint=f"{module_name}:register",
+        provides=[],
+        requires=[LOW_HANDLERLESS_CAPABILITY_NAME],
+    )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    return None",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return plugin_dir / "plugin.json"
+
+
+def write_raising_handler_provider_fixture(source_root: Path) -> Path:
+    plugin_dir = source_root / "raising_handler_provider"
+    module_name = "raising_handler_provider"
+    write_manifest(
+        plugin_dir,
+        plugin_id=RAISING_HANDLER_PROVIDER_PLUGIN_ID,
+        entrypoint=f"{module_name}:register",
+        provides=[{"name": RAISING_HANDLER_CAPABILITY_NAME, "risk_class": "low"}],
+        requires=[],
+    )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def handle(*args, **kwargs):",
+                "    raise AssertionError('provider handler must not be invoked')",
+                "",
+                "",
+                "def register(context):",
+                "    context.provide_capability(",
+                f"        provider_id={RAISING_HANDLER_PROVIDER_ID!r},",
+                f"        capability_name={RAISING_HANDLER_CAPABILITY_NAME!r},",
+                "        risk_class='low',",
+                "        handler=handle,",
+                "    )",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return plugin_dir / "plugin.json"
+
+
+def write_raising_handler_caller_fixture(source_root: Path) -> Path:
+    plugin_dir = source_root / "raising_handler_caller"
+    module_name = "raising_handler_caller"
+    write_manifest(
+        plugin_dir,
+        plugin_id=RAISING_HANDLER_CALLER_PLUGIN_ID,
+        entrypoint=f"{module_name}:register",
+        provides=[],
+        requires=[RAISING_HANDLER_CAPABILITY_NAME],
+    )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    return None",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return plugin_dir / "plugin.json"
 
 
 if __name__ == "__main__":

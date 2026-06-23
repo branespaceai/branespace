@@ -949,6 +949,50 @@ class BranespaceCliTests(unittest.TestCase):
                 "selected_provider_id: ai.branespace.system.provider_probe.default",
                 stdout,
             )
+            self.assertIn("handler_ready: yes", stdout)
+            self.assertIn("selected_provider_handler_registered: yes", stdout)
+            self.assertIn("provider_handler_count: 1", stdout)
+            self.assertIn("    handler_registered: yes", stdout)
+
+    def test_capability_invocations_preflight_reports_handler_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugins"
+            provider_plugin_id, caller_plugin_id, capability_name, provider_id = (
+                write_cli_low_risk_handlerless_fixture(plugin_source_root)
+            )
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(app_home, provider_plugin_id, plugin_source_root)
+            self.install_enable_activate(app_home, caller_plugin_id, plugin_source_root)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "preflight",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    caller_plugin_id,
+                    "--capability-name",
+                    capability_name,
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation preflight: handler_missing", stdout)
+            self.assertIn("reason: selected provider has no registered handler.", stdout)
+            self.assertIn(f"selected_provider_id: {provider_id}", stdout)
+            self.assertIn("permission_allowed: yes", stdout)
+            self.assertIn("handler_ready: no", stdout)
+            self.assertIn("selected_provider_handler_registered: no", stdout)
+            self.assertIn("provider_handler_count: 0", stdout)
+            self.assertIn("    handler_registered: no", stdout)
 
     def test_capability_invocations_preflight_reports_missing_database_unavailable(
         self,
@@ -978,6 +1022,9 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("reason: database unavailable (database missing)", stdout)
             self.assertIn("command_allowed: yes", stdout)
             self.assertIn("admission_state: unavailable", stdout)
+            self.assertIn("handler_ready: unknown", stdout)
+            self.assertIn("selected_provider_handler_registered: unknown", stdout)
+            self.assertIn("provider_handler_count: 0", stdout)
             self.assertFalse(database_path(app_home).exists())
 
     def test_capability_invocations_preflight_rejects_invalid_input(self) -> None:
@@ -2050,6 +2097,63 @@ def permission_grants_and_event_types(
             event.event_type for event in SQLiteEventStore(connection).list_events()
         )
     return grants, event_types
+
+
+def write_cli_low_risk_handlerless_fixture(source_root: Path) -> tuple[str, str, str, str]:
+    provider_plugin_id = "ai.branespace.fixture.cli_handlerless_provider"
+    caller_plugin_id = "ai.branespace.fixture.cli_handlerless_caller"
+    capability_name = "fixture.cli_handlerless.observe"
+    provider_id = "ai.branespace.fixture.cli_handlerless_provider.default"
+
+    provider_dir = source_root / "cli-handlerless-provider"
+    write_manifest(
+        provider_dir / "plugin.json",
+        plugin_id=provider_plugin_id,
+        name="CLI Handlerless Provider",
+        provides=(capability_name,),
+        entrypoints={"python": "provider_runtime:register"},
+    )
+    (provider_dir / "provider_runtime.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    context.provide_capability(",
+                f"        provider_id={provider_id!r},",
+                f"        capability_name={capability_name!r},",
+                "        risk_class='low',",
+                "    )",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    caller_dir = source_root / "cli-handlerless-caller"
+    write_manifest(
+        caller_dir / "plugin.json",
+        plugin_id=caller_plugin_id,
+        name="CLI Handlerless Caller",
+        requires=(capability_name,),
+        entrypoints={"python": "caller_runtime:register"},
+    )
+    (caller_dir / "caller_runtime.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    return None",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    return provider_plugin_id, caller_plugin_id, capability_name, provider_id
 
 
 def append_malformed_activation_event(app_home: Path, *, plugin_id: str) -> None:

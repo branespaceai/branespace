@@ -10,6 +10,7 @@ class CapabilityAdmissionProviderResult:
     provider_plugin_id: str
     capability_name: str
     risk_class: str
+    handler_registered: bool = False
 
 
 @dataclass(frozen=True)
@@ -43,3 +44,5 @@ class CapabilityAdmissionInspectionResult:
     caller_active: bool
     caller_declares_capability: bool
     providers: tuple[CapabilityAdmissionProviderResult, ...]
+    provider_handler_count: int = 0
+    selected_provider_handler_registered: bool | None = None

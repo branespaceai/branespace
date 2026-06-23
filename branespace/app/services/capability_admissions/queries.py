@@ -8,6 +8,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
+    runtime_inspection_from_loading_result,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -94,10 +95,21 @@ def inspect_capability_admission(
             caller_declares_capability=False,
         )
 
+    runtime_source_roots = tuple(plugin_source_roots)
     runtime_result = load_plugin_runtime_providers(
         home=app_home,
-        plugin_source_roots=plugin_source_roots,
+        plugin_source_roots=runtime_source_roots,
     )
+    runtime_inspection = runtime_inspection_from_loading_result(
+        runtime_result,
+        source_roots=runtime_source_roots,
+    )
+    handler_provider_ids = {
+        provider.provider_id
+        for provider in runtime_inspection.active_providers
+        if provider.handler_registered
+    }
+    provider_handler_count = runtime_inspection.provider_handler_count
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
     caller_active = runtime_result.active_capabilities.has_plugin(
         permission_request.caller_plugin_id
@@ -121,6 +133,7 @@ def inspect_capability_admission(
             source_conflict_count=runtime_result.source_conflict_count,
             caller_active=caller_active,
             caller_declares_capability=caller_declares_capability,
+            provider_handler_count=provider_handler_count,
         )
 
     if (
@@ -141,6 +154,7 @@ def inspect_capability_admission(
             source_conflict_count=runtime_result.source_conflict_count,
             caller_active=caller_active,
             caller_declares_capability=caller_declares_capability,
+            provider_handler_count=provider_handler_count,
         )
 
     try:
@@ -159,6 +173,7 @@ def inspect_capability_admission(
             source_conflict_count=runtime_result.source_conflict_count,
             caller_active=caller_active,
             caller_declares_capability=caller_declares_capability,
+            provider_handler_count=provider_handler_count,
         )
 
     route_decision = CapabilityRoutePolicy(runtime_result.active_capabilities).decide(route_request)
@@ -173,6 +188,8 @@ def inspect_capability_admission(
             source_conflict_count=runtime_result.source_conflict_count,
             caller_active=caller_active,
             caller_declares_capability=caller_declares_capability,
+            provider_handler_count=provider_handler_count,
+            handler_provider_ids=handler_provider_ids,
         )
 
     selected_provider = route_decision.selected_provider
@@ -186,6 +203,8 @@ def inspect_capability_admission(
             source_conflict_count=runtime_result.source_conflict_count,
             caller_active=caller_active,
             caller_declares_capability=caller_declares_capability,
+            provider_handler_count=provider_handler_count,
+            handler_provider_ids=handler_provider_ids,
         )
 
     permission_decision = PermissionBroker(
@@ -207,6 +226,8 @@ def inspect_capability_admission(
         source_conflict_count=runtime_result.source_conflict_count,
         caller_active=caller_active,
         caller_declares_capability=caller_declares_capability,
+        provider_handler_count=provider_handler_count,
+        handler_provider_ids=handler_provider_ids,
     )
 
 
@@ -249,9 +270,14 @@ def selected_result(
     source_conflict_count: int,
     caller_active: bool,
     caller_declares_capability: bool,
+    provider_handler_count: int,
+    handler_provider_ids: set[str],
 ) -> CapabilityAdmissionInspectionResult:
     selected_provider = route_decision.selected_provider
-    providers = provider_results(route_decision.providers)
+    selected_provider_handler_registered = (
+        selected_provider.provider_id in handler_provider_ids if selected_provider else None
+    )
+    providers = provider_results(route_decision.providers, handler_provider_ids)
     return CapabilityAdmissionInspectionResult(
         app_home=app_home,
         caller_plugin_id=permission_request.caller_plugin_id,
@@ -284,6 +310,8 @@ def selected_result(
         caller_active=caller_active,
         caller_declares_capability=caller_declares_capability,
         providers=providers,
+        provider_handler_count=provider_handler_count,
+        selected_provider_handler_registered=selected_provider_handler_registered,
     )
 
 
@@ -297,8 +325,10 @@ def not_routed_result(
     source_conflict_count: int,
     caller_active: bool,
     caller_declares_capability: bool,
+    provider_handler_count: int,
+    handler_provider_ids: set[str],
 ) -> CapabilityAdmissionInspectionResult:
-    providers = provider_results(decision.providers)
+    providers = provider_results(decision.providers, handler_provider_ids)
     route_state = decision.state.value
     route_reason = decision.reason
     return CapabilityAdmissionInspectionResult(
@@ -331,6 +361,8 @@ def not_routed_result(
         caller_active=caller_active,
         caller_declares_capability=caller_declares_capability,
         providers=providers,
+        provider_handler_count=provider_handler_count,
+        selected_provider_handler_registered=None,
     )
 
 
@@ -348,6 +380,7 @@ def unavailable_result(
     source_conflict_count: int,
     caller_active: bool,
     caller_declares_capability: bool,
+    provider_handler_count: int = 0,
 ) -> CapabilityAdmissionInspectionResult:
     return CapabilityAdmissionInspectionResult(
         app_home=app_home,
@@ -379,23 +412,31 @@ def unavailable_result(
         caller_active=caller_active,
         caller_declares_capability=caller_declares_capability,
         providers=(),
+        provider_handler_count=provider_handler_count,
+        selected_provider_handler_registered=None,
     )
 
 
 def provider_results(
     providers: Iterable[CapabilityRouteProvider],
+    handler_provider_ids: set[str],
 ) -> tuple[CapabilityAdmissionProviderResult, ...]:
     return tuple(
-        provider_result(provider) for provider in tuple(providers)[:PROVIDER_DIAGNOSTIC_LIMIT]
+        provider_result(provider, handler_provider_ids)
+        for provider in tuple(providers)[:PROVIDER_DIAGNOSTIC_LIMIT]
     )
 
 
-def provider_result(provider: CapabilityRouteProvider) -> CapabilityAdmissionProviderResult:
+def provider_result(
+    provider: CapabilityRouteProvider,
+    handler_provider_ids: set[str],
+) -> CapabilityAdmissionProviderResult:
     return CapabilityAdmissionProviderResult(
         provider_id=provider.provider_id,
         provider_plugin_id=provider.provider_plugin_id,
         capability_name=provider.capability_name,
         risk_class=provider.risk_class,
+        handler_registered=provider.provider_id in handler_provider_ids,
     )
 
 

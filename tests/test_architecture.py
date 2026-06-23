@@ -858,7 +858,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "invoke_provider",
             "CallableProvider",
             "ProviderHandler",
+            "ProviderHandlerReference",
             "ProviderInvocation",
+            "provider_handlers",
         )
         offenders = []
 

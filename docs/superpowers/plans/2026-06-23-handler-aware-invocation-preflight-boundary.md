@@ -15,7 +15,7 @@
 **Files:**
 - Modify: `tests/test_capability_invocation_preflight.py`
 
-- [ ] **Step 1: Add handlerless low-risk fixture helpers**
+- [x] **Step 1: Add handlerless low-risk fixture helpers**
 
 Add `write_manifest` to the import list from `tests.test_capability_admission_inspection`:
 
@@ -183,7 +183,7 @@ def write_raising_handler_caller_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 ```
 
-- [ ] **Step 2: Update the repo-local ready test expectations**
+- [x] **Step 2: Update the repo-local ready test expectations**
 
 In `test_repo_local_provider_and_caller_probe_are_ready`, add these assertions after the existing selected provider assertions:
 
@@ -200,7 +200,7 @@ self.assertEqual(
 )
 ```
 
-- [ ] **Step 3: Add handler-missing low-risk test**
+- [x] **Step 3: Add handler-missing low-risk test**
 
 Add this test method to `CapabilityInvocationPreflightTests`:
 
@@ -252,7 +252,7 @@ def test_handlerless_low_risk_selected_provider_is_handler_missing(self) -> None
         )
 ```
 
-- [ ] **Step 4: Update high-risk grant test for handler readiness ordering**
+- [x] **Step 4: Update high-risk grant test for handler readiness ordering**
 
 In `test_high_risk_selected_provider_denies_without_grant_then_ready_after_grant`, keep the `denied` expectations as `admission_denied` and add:
 
@@ -278,7 +278,7 @@ self.assertFalse(ready.selected_provider_handler_registered)
 self.assertEqual(ready.provider_handler_count, 0)
 ```
 
-- [ ] **Step 5: Add non-invocation proof with raising handler**
+- [x] **Step 5: Add non-invocation proof with raising handler**
 
 Add this test method:
 
@@ -317,7 +317,7 @@ def test_handler_aware_preflight_does_not_invoke_registered_provider_handler(
         self.assertEqual(result.provider_handler_count, 1)
 ```
 
-- [ ] **Step 6: Add command-denied and unavailable handler diagnostic assertions**
+- [x] **Step 6: Add command-denied and unavailable handler diagnostic assertions**
 
 In `test_disallowed_origin_is_command_denied_before_home_creation`, add:
 
@@ -335,7 +335,7 @@ self.assertIsNone(result.selected_provider_handler_registered)
 self.assertEqual(result.provider_handler_count, 0)
 ```
 
-- [ ] **Step 7: Run tests to verify RED**
+- [x] **Step 7: Run tests to verify RED**
 
 Run:
 
@@ -353,7 +353,7 @@ Expected: failures or errors for missing `handler_ready`, `selected_provider_han
 - Modify: `branespace/app/services/capability_invocation_preflights/dtos.py`
 - Modify: `branespace/app/services/capability_invocation_preflights/queries.py`
 
-- [ ] **Step 1: Add sanitized handler diagnostics to admission DTOs**
+- [x] **Step 1: Add sanitized handler diagnostics to admission DTOs**
 
 Update `CapabilityAdmissionProviderResult`:
 
@@ -375,7 +375,7 @@ Add these fields to the end of `CapabilityAdmissionInspectionResult`, after
     selected_provider_handler_registered: bool | None = None
 ```
 
-- [ ] **Step 2: Carry handler diagnostics through capability admission**
+- [x] **Step 2: Carry handler diagnostics through capability admission**
 
 In `inspect_capability_admission`, immediately after the `load_plugin_runtime_providers` call, add:
 
@@ -399,7 +399,7 @@ For every `unavailable_result` call after runtime loading, including the grant-r
             provider_handler_count=provider_handler_count,
 ```
 
-- [ ] **Step 3: Update admission result helpers**
+- [x] **Step 3: Update admission result helpers**
 
 Update `selected_result` signature to include:
 
@@ -462,7 +462,7 @@ Set:
         selected_provider_handler_registered=None,
 ```
 
-- [ ] **Step 4: Update admission provider diagnostic helpers**
+- [x] **Step 4: Update admission provider diagnostic helpers**
 
 Replace `provider_results` and `provider_result` with:
 
@@ -490,7 +490,7 @@ def provider_result(
     )
 ```
 
-- [ ] **Step 5: Add handler diagnostics to invocation preflight DTOs**
+- [x] **Step 5: Add handler diagnostics to invocation preflight DTOs**
 
 Update `CapabilityInvocationPreflightProviderResult`:
 
@@ -513,7 +513,7 @@ after `providers`, so existing non-default dataclass fields keep valid ordering:
     handler_ready: bool | None = None
 ```
 
-- [ ] **Step 6: Update command-denied preflight result**
+- [x] **Step 6: Update command-denied preflight result**
 
 In `command_denied_result`, set:
 
@@ -523,7 +523,7 @@ In `command_denied_result`, set:
         handler_ready=None,
 ```
 
-- [ ] **Step 7: Update preflight result mapping**
+- [x] **Step 7: Update preflight result mapping**
 
 In `result_from_admission`, set:
 
@@ -558,7 +558,7 @@ def handler_ready_from_admission(
     return None
 ```
 
-- [ ] **Step 8: Update preflight state and reason mapping**
+- [x] **Step 8: Update preflight state and reason mapping**
 
 Replace `preflight_state_from_admission` with:
 
@@ -592,7 +592,7 @@ def preflight_reason_from_admission(admission: CapabilityAdmissionInspectionResu
     return f"capability admission state {admission.admission_state}."
 ```
 
-- [ ] **Step 9: Update preflight provider mapping**
+- [x] **Step 9: Update preflight provider mapping**
 
 Update `provider_result` in `capability_invocation_preflights/queries.py`:
 
@@ -609,7 +609,7 @@ def provider_result(
     )
 ```
 
-- [ ] **Step 10: Run service tests to verify GREEN**
+- [x] **Step 10: Run service tests to verify GREEN**
 
 Run:
 
@@ -625,7 +625,7 @@ Expected: all capability invocation preflight tests pass.
 - Modify: `branespace/app/cli/main.py`
 - Modify: `tests/test_cli.py`
 
-- [ ] **Step 1: Write failing CLI expectations for ready output**
+- [x] **Step 1: Write failing CLI expectations for ready output**
 
 In `test_capability_invocations_preflight_reports_ready_probe_request`, add:
 
@@ -636,7 +636,7 @@ self.assertIn("provider_handler_count: 1", stdout)
 self.assertIn("    handler_registered: yes", stdout)
 ```
 
-- [ ] **Step 2: Add handler-missing CLI test**
+- [x] **Step 2: Add handler-missing CLI test**
 
 Add this helper near the other test helper functions:
 
@@ -742,7 +742,7 @@ def test_capability_invocations_preflight_reports_handler_missing(self) -> None:
         self.assertIn("    handler_registered: no", stdout)
 ```
 
-- [ ] **Step 3: Add missing database CLI expectations**
+- [x] **Step 3: Add missing database CLI expectations**
 
 In `test_capability_invocations_preflight_reports_missing_database_unavailable`, add:
 
@@ -752,7 +752,7 @@ self.assertIn("selected_provider_handler_registered: unknown", stdout)
 self.assertIn("provider_handler_count: 0", stdout)
 ```
 
-- [ ] **Step 4: Run CLI tests to verify RED**
+- [x] **Step 4: Run CLI tests to verify RED**
 
 Run:
 
@@ -762,7 +762,7 @@ Run:
 
 Expected: failures for missing handler diagnostic output lines.
 
-- [ ] **Step 5: Add CLI bool-or-unknown formatter**
+- [x] **Step 5: Add CLI bool-or-unknown formatter**
 
 In `branespace/app/cli/main.py`, near `yes_no`, add:
 
@@ -771,7 +771,7 @@ def yes_no_unknown(value: bool | None) -> str:
     return "unknown" if value is None else yes_no(value)
 ```
 
-- [ ] **Step 6: Print handler diagnostics in invocation preflight output**
+- [x] **Step 6: Print handler diagnostics in invocation preflight output**
 
 In `print_capability_invocation_preflight_result`, after `permission_reason`, add:
 
@@ -790,7 +790,7 @@ Inside the provider loop, after `risk_class`, add:
             print(f"    handler_registered: {yes_no(provider.handler_registered)}")
 ```
 
-- [ ] **Step 7: Run CLI tests to verify GREEN**
+- [x] **Step 7: Run CLI tests to verify GREEN**
 
 Run:
 
@@ -806,7 +806,7 @@ Expected: all CLI tests pass.
 - Modify: `tests/test_architecture.py`
 - Modify: `docs/adr/ADR-032-handler-aware-invocation-preflight-boundary.md`
 
-- [ ] **Step 1: Strengthen invocation preflight architecture guard**
+- [x] **Step 1: Strengthen invocation preflight architecture guard**
 
 In `test_capability_invocation_preflight_does_not_import_provider_invocation_or_mutation_paths`, extend `forbidden_symbols` with:
 
@@ -819,7 +819,7 @@ Keep `handler_registered`, `provider_handler_count`, and
 `selected_provider_handler_registered` allowed because they are sanitized
 diagnostics.
 
-- [ ] **Step 2: Mark ADR-032 accepted**
+- [x] **Step 2: Mark ADR-032 accepted**
 
 Change:
 
@@ -833,7 +833,7 @@ to:
 Accepted
 ```
 
-- [ ] **Step 3: Run targeted verification**
+- [x] **Step 3: Run targeted verification**
 
 Run:
 
@@ -846,7 +846,7 @@ Run:
 
 Expected: targeted tests pass.
 
-- [ ] **Step 4: Run full verification**
+- [x] **Step 4: Run full verification**
 
 Run:
 
@@ -859,7 +859,7 @@ git diff --check
 
 Expected: all tests and quality checks pass.
 
-- [ ] **Step 5: Commit implementation**
+- [x] **Step 5: Commit implementation**
 
 Run:
 
