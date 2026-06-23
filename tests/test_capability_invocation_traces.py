@@ -215,11 +215,41 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         )
         payload["schema_version"] = 999
 
-        with self.assertRaisesRegex(
-            CapabilityInvocationTraceValidationError,
-            "unsupported trace schema_version",
-        ):
+        with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
             parse_capability_invocation_trace_payload(payload)
+
+        self.assertIn("unsupported trace schema_version", str(raised.exception))
+        self.assertNotIn("999", str(raised.exception))
+
+    def test_parse_trace_payload_rejects_non_integer_schema_version_values(self) -> None:
+        for schema_version in (True, 1.0):
+            with self.subTest(schema_version=schema_version):
+                payload = dict(
+                    capability_invocation_trace_payload(
+                        invocation_id="invocation-1",
+                        command_name="kernel.capability_invocations.invoke",
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        caller_plugin_id=CALLER_PLUGIN_ID,
+                        capability_name=CAPABILITY_NAME,
+                        requested_provider_id=None,
+                        selected_provider_id=PROVIDER_ID,
+                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                        selected_capability_name=CAPABILITY_NAME,
+                        selected_risk_class="low",
+                        invocation_state="succeeded",
+                        invocation_reason="provider handler returned a JSON object.",
+                        provider_error_type=None,
+                        provider_error_reason=None,
+                        response_error=None,
+                    )
+                )
+                payload["schema_version"] = schema_version
+
+                with self.assertRaises(CapabilityInvocationTraceValidationError) as raised:
+                    parse_capability_invocation_trace_payload(payload)
+
+                self.assertIn("unsupported trace schema_version", str(raised.exception))
+                self.assertNotIn(str(schema_version), str(raised.exception))
 
     def test_allows_missing_invocation_id_before_request_envelope(self) -> None:
         payload = capability_invocation_trace_payload(
