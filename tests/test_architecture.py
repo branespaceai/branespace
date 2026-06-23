@@ -1136,6 +1136,43 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
+    def test_capability_invocation_trace_http_route_does_not_import_mutation_paths(
+        self,
+    ) -> None:
+        route_path = (
+            PACKAGE_ROOT
+            / "surfaces"
+            / "http"
+            / "routes"
+            / "capability_invocation_traces.py"
+        )
+        forbidden_import_roots = (
+            "branespace.kernel.ports.events",
+            "branespace.kernel.ports.permissions",
+            "branespace.kernel.services.events",
+            "branespace.kernel.services.permissions.grants",
+            "branespace.kernel.services.runtime",
+        )
+        forbidden_symbols = (
+            "append_event",
+            "create_job",
+            "create_run",
+            "create_move",
+            "grant_permission",
+            "record_plugin_runtime_observation",
+        )
+        offenders = []
+
+        for reference in import_references(route_path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                offenders.append(
+                    f"{route_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_capability_invocation_public_outputs_do_not_expose_handler_callables(
         self,
     ) -> None:
