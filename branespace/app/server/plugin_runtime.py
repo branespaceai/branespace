@@ -74,6 +74,7 @@ def plugin_runtime_inspection_projection_from_result(
         failed_entrypoint_count=result.failed_entrypoint_count,
         failed_provider_validation_count=result.failed_provider_validation_count,
         active_provider_count=result.active_provider_count,
+        provider_handler_count=result.provider_handler_count,
         app_lifecycle_hook_count=result.app_lifecycle_hook_count,
         started=result.started,
         app_lifecycle_ready_delivery=(
@@ -87,6 +88,7 @@ def plugin_runtime_inspection_projection_from_result(
                 state=plugin_result.state.value,
                 detail=plugin_result.detail,
                 provider_ids=plugin_result.provider_ids,
+                provider_handler_ids=plugin_result.provider_handler_ids,
             )
             for plugin_result in result.plugin_results
         ),
@@ -96,6 +98,7 @@ def plugin_runtime_inspection_projection_from_result(
                 provider_plugin_id=provider.provider_plugin_id,
                 capability_name=provider.capability_name,
                 risk_class=provider.risk_class,
+                handler_registered=provider.handler_registered,
             )
             for provider in result.active_providers
         ),

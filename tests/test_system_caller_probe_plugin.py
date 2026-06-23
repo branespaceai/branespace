@@ -222,9 +222,12 @@ class SystemCallerProbePluginTests(unittest.TestCase):
             self.assertIsNone(body["app_lifecycle_ready_delivery"])
             self.assertEqual(provider_result["state"], "loaded")
             self.assertEqual(provider_result["provider_ids"], [PROVIDER_ID])
+            self.assertEqual(provider_result["provider_handler_ids"], [PROVIDER_ID])
             self.assertEqual(caller_result["state"], "loaded")
             self.assertEqual(caller_result["provider_ids"], [])
+            self.assertEqual(caller_result["provider_handler_ids"], [])
             self.assertEqual(body["active_provider_count"], 1)
+            self.assertEqual(body["provider_handler_count"], 1)
             self.assertEqual(
                 body["active_providers"],
                 [
@@ -233,6 +236,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
                         "provider_plugin_id": PROVIDER_PLUGIN_ID,
                         "capability_name": REQUIRED_CAPABILITY_NAME,
                         "risk_class": "low",
+                        "handler_registered": True,
                     }
                 ],
             )

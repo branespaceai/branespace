@@ -86,6 +86,7 @@ class PluginRuntimeLoadProjection:
     state: str
     detail: str
     provider_ids: tuple[str, ...]
+    provider_handler_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -94,6 +95,7 @@ class ActiveProviderRuntimeProjection:
     provider_plugin_id: str
     capability_name: str
     risk_class: str
+    handler_registered: bool = False
 
 
 @dataclass(frozen=True)
@@ -135,6 +137,7 @@ class PluginRuntimeInspectionProjection:
     failed_entrypoint_count: int
     failed_provider_validation_count: int
     active_provider_count: int
+    provider_handler_count: int
     app_lifecycle_hook_count: int
     started: bool
     app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryRuntimeProjection | None

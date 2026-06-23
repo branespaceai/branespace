@@ -361,6 +361,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_provider_handler_callables_stay_confined_to_app_plugin_runtime_service(
+        self,
+    ) -> None:
+        allowed_prefix = ("app", "services", "plugin_runtime")
+        forbidden_symbols = (
+            "ProviderHandlerReference",
+            "ProviderHandler",
+            "provider_handlers",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:3] == allowed_prefix:
+                continue
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_kernel_data_and_surfaces_do_not_import_plugin_runtime_loader(self) -> None:
         forbidden_prefixes = ("branespace.app.services.plugin_runtime",)
         boundary_roots = (

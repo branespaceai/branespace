@@ -44,6 +44,48 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(descriptor.capability_name, "model.chat.infer")
         self.assertIs(descriptor.risk_class, RiskClass.MEDIUM)
 
+    def test_registration_context_collects_provider_handler_references(self) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        def handle(*args, **kwargs):
+            raise AssertionError("provider handler must not be invoked")
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        context.provide_capability(
+            provider_id="openai.gpt_4o.chat",
+            capability_name="model.chat.infer",
+            risk_class="medium",
+            handler=handle,
+        )
+
+        self.assertEqual(len(context.provider_descriptors), 1)
+        self.assertEqual(len(context.provider_handlers), 1)
+        handler_ref = context.provider_handlers[0]
+        self.assertEqual(handler_ref.provider_id, "openai.gpt_4o.chat")
+        self.assertEqual(
+            handler_ref.provider_plugin_id,
+            "ai.branespace.models.openai",
+        )
+        self.assertEqual(handler_ref.capability_name, "model.chat.infer")
+        self.assertIs(handler_ref.handler, handle)
+
+    def test_registration_context_rejects_non_callable_provider_handler(self) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        with self.assertRaises(TypeError):
+            context.provide_capability(
+                provider_id="openai.gpt_4o.chat",
+                capability_name="model.chat.infer",
+                risk_class="medium",
+                handler="not-callable",
+            )
+
+        self.assertEqual(context.provider_descriptors, ())
+        self.assertEqual(context.provider_handlers, ())
+
     def test_registration_context_does_not_allow_plugin_id_override(self) -> None:
         from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
 
@@ -902,6 +944,132 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
         self.assertFalse(hasattr(inspection.app_lifecycle_hooks[0], "handler"))
 
+    def test_runtime_inspection_from_loading_result_reports_provider_handler_diagnostics(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadingResult,
+            ProviderHandlerReference,
+            runtime_inspection_from_loading_result,
+        )
+        from branespace.kernel.services.capabilities.registry import (
+            ActiveCapabilityProviderDescriptor,
+            ActiveCapabilityRegistry,
+            ActivePluginDescriptor,
+        )
+
+        def handle(*args, **kwargs):
+            raise AssertionError("inspection must not invoke provider handlers")
+
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(ActivePluginDescriptor(plugin_id="ai.branespace.fixture.models"),),
+            providers=(
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="fixture.chat.default",
+                    provider_plugin_id="ai.branespace.fixture.models",
+                    capability_name="model.chat.infer",
+                    risk_class="medium",
+                ),
+                ActiveCapabilityProviderDescriptor(
+                    provider_id="fixture.chat.fallback",
+                    provider_plugin_id="ai.branespace.fixture.models",
+                    capability_name="model.chat.infer",
+                    risk_class="medium",
+                ),
+            ),
+        )
+        loading_result = PluginRuntimeLoadingResult(
+            plugin_results=(),
+            active_capabilities=active_capabilities,
+            provider_handlers=(
+                ProviderHandlerReference(
+                    provider_id="fixture.chat.default",
+                    provider_plugin_id="ai.branespace.fixture.models",
+                    capability_name="model.chat.infer",
+                    handler=handle,
+                ),
+            ),
+        )
+
+        inspection = runtime_inspection_from_loading_result(
+            loading_result,
+            source_roots=(Path("/fixture/plugins"),),
+        )
+
+        self.assertEqual(inspection.provider_handler_count, 1)
+        self.assertEqual(
+            [
+                (
+                    provider.provider_id,
+                    provider.handler_registered,
+                    hasattr(provider, "handler"),
+                )
+                for provider in inspection.active_providers
+            ],
+            [
+                ("fixture.chat.default", True, False),
+                ("fixture.chat.fallback", False, False),
+            ],
+        )
+
+    def test_runtime_loading_stages_provider_handler_without_invoking_it(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "def handle(*args, **kwargs):",
+                    "    raise AssertionError('provider handler must not be invoked')",
+                    "",
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='fixture.chat.default',",
+                    "        capability_name='model.chat.infer',",
+                    "        risk_class='low',",
+                    "        handler=handle,",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="low",
+        )
+
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(result.provider_handler_count, 1)
+        self.assertEqual(
+            tuple(handler.provider_id for handler in result.provider_handlers),
+            ("fixture.chat.default",),
+        )
+        self.assertEqual(
+            result.plugin_results[0].provider_handler_ids,
+            ("fixture.chat.default",),
+        )
+
+    def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='fixture.chat.default',",
+                    "        capability_name='model.chat.infer',",
+                    "        risk_class='low',",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="low",
+        )
+
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(result.provider_handler_count, 0)
+        self.assertEqual(result.provider_handlers, ())
+        self.assertEqual(result.plugin_results[0].provider_handler_ids, ())
+
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
 
@@ -987,6 +1155,135 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             "provider plugin id does not match loaded plugin",
             result.plugin_results[0].detail,
         )
+
+    def test_runtime_loading_rejects_provider_handler_without_matching_provider(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "from branespace.app.services.plugin_runtime import ProviderHandlerReference",
+                    "",
+                    "def handle(*args, **kwargs):",
+                    "    raise AssertionError('provider handler must not be invoked')",
+                    "",
+                    "def register(context):",
+                    "    context._provider_handlers.append(",
+                    "        ProviderHandlerReference(",
+                    "            provider_id='fixture.missing.chat',",
+                    "            provider_plugin_id='ai.branespace.fixture.activated',",
+                    "            capability_name='model.chat.infer',",
+                    "            handler=handle,",
+                    "        )",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="low",
+        )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(result.provider_handlers, ())
+        self.assertEqual(
+            result.plugin_results[0].state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertIn(
+            "provider handler has no matching provider descriptor",
+            result.plugin_results[0].detail,
+        )
+
+    def test_runtime_loading_rejects_provider_handler_capability_mismatch(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "from branespace.app.services.plugin_runtime import ProviderHandlerReference",
+                    "",
+                    "def handle(*args, **kwargs):",
+                    "    raise AssertionError('provider handler must not be invoked')",
+                    "",
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='fixture.chat.default',",
+                    "        capability_name='model.chat.infer',",
+                    "        risk_class='low',",
+                    "    )",
+                    "    context._provider_handlers.append(",
+                    "        ProviderHandlerReference(",
+                    "            provider_id='fixture.chat.default',",
+                    "            provider_plugin_id='ai.branespace.fixture.activated',",
+                    "            capability_name='model.embedding.create',",
+                    "            handler=handle,",
+                    "        )",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="low",
+        )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(result.provider_handlers, ())
+        self.assertEqual(
+            result.plugin_results[0].state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertIn(
+            "provider handler capability does not match provider descriptor",
+            result.plugin_results[0].detail,
+        )
+
+    def test_runtime_loading_rejects_duplicate_provider_handlers(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            runtime_source="\n".join(
+                [
+                    "from branespace.app.services.plugin_runtime import ProviderHandlerReference",
+                    "",
+                    "def handle_one(*args, **kwargs):",
+                    "    raise AssertionError('provider handler must not be invoked')",
+                    "",
+                    "def handle_two(*args, **kwargs):",
+                    "    raise AssertionError('provider handler must not be invoked')",
+                    "",
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='fixture.chat.default',",
+                    "        capability_name='model.chat.infer',",
+                    "        risk_class='low',",
+                    "        handler=handle_one,",
+                    "    )",
+                    "    context._provider_handlers.append(",
+                    "        ProviderHandlerReference(",
+                    "            provider_id='fixture.chat.default',",
+                    "            provider_plugin_id='ai.branespace.fixture.activated',",
+                    "            capability_name='model.chat.infer',",
+                    "            handler=handle_two,",
+                    "        )",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.chat.infer",),
+            risk_class="low",
+        )
+
+        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+        self.assertEqual(result.provider_handlers, ())
+        self.assertEqual(
+            result.plugin_results[0].state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertIn("provider handler is already registered", result.plugin_results[0].detail)
 
     def test_runtime_loading_registers_active_caller_requirements_from_activation(self) -> None:
         result = runtime_result_for_single_activated_plugin(

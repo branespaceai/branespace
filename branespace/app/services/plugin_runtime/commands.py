@@ -42,6 +42,8 @@ from .dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     PluginRuntimeObservationResult,
+    ProviderHandler,
+    ProviderHandlerReference,
     require_non_empty,
     validate_app_lifecycle_signal,
 )
@@ -52,6 +54,10 @@ from .lifecycle import AppLifecycleHookHandler, AppLifecycleHookHandlerReference
 class RuntimeRegistrationContext:
     plugin_id: str
     _provider_descriptors: list[ActiveCapabilityProviderDescriptor] = field(
+        default_factory=list,
+        init=False,
+    )
+    _provider_handlers: list[ProviderHandlerReference] = field(
         default_factory=list,
         init=False,
     )
@@ -69,6 +75,10 @@ class RuntimeRegistrationContext:
         return tuple(self._provider_descriptors)
 
     @property
+    def provider_handlers(self) -> tuple[ProviderHandlerReference, ...]:
+        return tuple(self._provider_handlers)
+
+    @property
     def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
         return tuple(self._app_lifecycle_hook_descriptors)
 
@@ -82,15 +92,25 @@ class RuntimeRegistrationContext:
         provider_id: str,
         capability_name: str,
         risk_class: RiskClass | str,
+        handler: ProviderHandler | None = None,
     ) -> None:
-        self._provider_descriptors.append(
-            ActiveCapabilityProviderDescriptor(
-                provider_id=provider_id,
-                provider_plugin_id=self.plugin_id,
-                capability_name=capability_name,
-                risk_class=risk_class,
-            )
+        descriptor = ActiveCapabilityProviderDescriptor(
+            provider_id=provider_id,
+            provider_plugin_id=self.plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
         )
+        handler_ref = None
+        if handler is not None:
+            handler_ref = ProviderHandlerReference(
+                provider_id=descriptor.provider_id,
+                provider_plugin_id=descriptor.provider_plugin_id,
+                capability_name=descriptor.capability_name,
+                handler=handler,
+            )
+        self._provider_descriptors.append(descriptor)
+        if handler_ref is not None:
+            self._provider_handlers.append(handler_ref)
 
     def register_app_lifecycle_hook(
         self,
@@ -130,6 +150,7 @@ class RuntimeContribution:
     plugin_result: PluginRuntimeLoadResult
     active_plugin: ActivePluginDescriptor
     provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
+    provider_handlers: tuple[ProviderHandlerReference, ...]
     app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
 
@@ -138,6 +159,7 @@ class RuntimeContribution:
 class PluginRuntimeLoadingResult:
     plugin_results: tuple[PluginRuntimeLoadResult, ...]
     active_capabilities: ActiveCapabilityRegistry
+    provider_handlers: tuple[ProviderHandlerReference, ...] = ()
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = ()
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...] = ()
     source_error_count: int = 0
@@ -149,6 +171,10 @@ class PluginRuntimeLoadingResult:
     def empty(cls) -> PluginRuntimeLoadingResult:
         return cls(plugin_results=(), active_capabilities=ActiveCapabilityRegistry())
 
+    @property
+    def provider_handler_count(self) -> int:
+        return len(self.provider_handlers)
+
 
 def runtime_inspection_from_loading_result(
     result: PluginRuntimeLoadingResult,
@@ -156,6 +182,7 @@ def runtime_inspection_from_loading_result(
     source_roots: Iterable[Path],
 ) -> PluginRuntimeInspectionResult:
     source_roots = tuple(source_roots)
+    provider_handler_ids = {handler.provider_id for handler in result.provider_handlers}
     return PluginRuntimeInspectionResult(
         source_roots=source_roots,
         source_error_count=result.source_error_count,
@@ -189,7 +216,10 @@ def runtime_inspection_from_loading_result(
         ),
         active_provider_count=len(result.active_capabilities.descriptors()),
         active_providers=tuple(
-            active_provider_inspection_result(descriptor)
+            active_provider_inspection_result(
+                descriptor,
+                handler_registered=descriptor.provider_id in provider_handler_ids,
+            )
             for descriptor in result.active_capabilities.descriptors()
         ),
         app_lifecycle_hook_count=len(result.app_lifecycle_hooks),
@@ -197,6 +227,7 @@ def runtime_inspection_from_loading_result(
             app_lifecycle_hook_inspection_result(descriptor)
             for descriptor in result.app_lifecycle_hooks
         ),
+        provider_handler_count=result.provider_handler_count,
     )
 
 
@@ -209,12 +240,15 @@ def count_plugin_results(
 
 def active_provider_inspection_result(
     descriptor: ActiveCapabilityProviderDescriptor,
+    *,
+    handler_registered: bool = False,
 ) -> ActiveProviderInspectionResult:
     return ActiveProviderInspectionResult(
         provider_id=descriptor.provider_id,
         provider_plugin_id=descriptor.provider_plugin_id,
         capability_name=descriptor.capability_name,
         risk_class=descriptor.risk_class.value,
+        handler_registered=handler_registered,
     )
 
 
@@ -329,6 +363,7 @@ def load_plugin_runtime_providers(
             plugin_result,
             active_plugin,
             provider_descriptors,
+            provider_handlers,
             app_lifecycle_hook_descriptors,
             app_lifecycle_hook_handlers,
         ) = load_runtime_contribution(activated)
@@ -339,6 +374,7 @@ def load_plugin_runtime_providers(
                     plugin_result=plugin_result,
                     active_plugin=active_plugin,
                     provider_descriptors=provider_descriptors,
+                    provider_handlers=provider_handlers,
                     app_lifecycle_hook_descriptors=app_lifecycle_hook_descriptors,
                     app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
                 )
@@ -347,6 +383,7 @@ def load_plugin_runtime_providers(
     (
         plugin_results,
         active_capabilities,
+        provider_handlers,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
     ) = publish_runtime_contributions(
@@ -357,6 +394,7 @@ def load_plugin_runtime_providers(
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
+        provider_handlers=provider_handlers,
         app_lifecycle_hooks=app_lifecycle_hooks,
         app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
         source_error_count=len(discovery.errors),
@@ -565,10 +603,14 @@ def publish_runtime_contributions(
 ) -> tuple[
     list[PluginRuntimeLoadResult],
     ActiveCapabilityRegistry,
+    tuple[ProviderHandlerReference, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(contributions)
+    for plugin_id, detail in provider_handler_validation_failures_for(contributions).items():
+        provider_validation_failures.setdefault(plugin_id, detail)
+
     eligible_contributions = [
         contribution
         for contribution in contributions
@@ -590,7 +632,17 @@ def publish_runtime_contributions(
                 contribution.plugin_result.plugin_id,
                 str(exc),
             )
+        eligible_contributions = [
+            contribution
+            for contribution in contributions
+            if contribution.plugin_result.plugin_id not in provider_validation_failures
+        ]
 
+    provider_handlers = tuple(
+        handler
+        for contribution in eligible_contributions
+        for handler in contribution.provider_handlers
+    )
     app_lifecycle_hooks = tuple(
         hook
         for contribution in eligible_contributions
@@ -606,6 +658,7 @@ def publish_runtime_contributions(
         return (
             plugin_results,
             active_capabilities,
+            provider_handlers,
             app_lifecycle_hooks,
             app_lifecycle_hook_handlers,
         )
@@ -618,6 +671,7 @@ def publish_runtime_contributions(
             for result in plugin_results
         ],
         active_capabilities,
+        provider_handlers,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
     )
@@ -649,6 +703,48 @@ def provider_validation_failures_for(
     return failures
 
 
+def provider_handler_validation_failures_for(
+    contributions: Iterable[RuntimeContribution],
+) -> dict[str, str]:
+    failures: dict[str, str] = {}
+    for contribution in contributions:
+        plugin_id = contribution.plugin_result.plugin_id
+        providers_by_id = {
+            provider.provider_id: provider for provider in contribution.provider_descriptors
+        }
+        handlers_by_provider_id: dict[str, list[ProviderHandlerReference]] = {}
+        for handler in contribution.provider_handlers:
+            handlers_by_provider_id.setdefault(handler.provider_id, []).append(handler)
+            if handler.provider_plugin_id != plugin_id:
+                failures.setdefault(
+                    plugin_id,
+                    "provider handler plugin id does not match loaded plugin",
+                )
+                continue
+            provider = providers_by_id.get(handler.provider_id)
+            if provider is None:
+                failures.setdefault(
+                    plugin_id,
+                    f"provider handler has no matching provider descriptor: {handler.provider_id}.",
+                )
+                continue
+            if handler.capability_name != provider.capability_name:
+                failures.setdefault(
+                    plugin_id,
+                    "provider handler capability does not match provider descriptor: "
+                    f"{handler.provider_id}.",
+                )
+
+        for provider_id, handlers in handlers_by_provider_id.items():
+            if len(handlers) > 1:
+                failures.setdefault(
+                    plugin_id,
+                    f"provider handler is already registered: {provider_id}.",
+                )
+
+    return failures
+
+
 def fail_provider_validation(
     result: PluginRuntimeLoadResult,
     *,
@@ -659,6 +755,7 @@ def fail_provider_validation(
         state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
         detail=detail,
         provider_ids=(),
+        provider_handler_ids=(),
     )
 
 
@@ -694,11 +791,29 @@ def typed_provider_descriptors_from_context(
     return tuple(providers), None
 
 
+def typed_provider_handlers_from_context(
+    context: RuntimeRegistrationContext,
+) -> tuple[tuple[ProviderHandlerReference, ...], str | None]:
+    handlers: list[ProviderHandlerReference] = []
+    for index, handler in enumerate(context.provider_handlers):
+        if not isinstance(handler, ProviderHandlerReference):
+            return (), malformed_provider_handler_detail(index, handler)
+        handlers.append(handler)
+    return tuple(handlers), None
+
+
 def malformed_provider_descriptor_detail(index: int, provider: Any) -> str:
     return (
         "malformed provider descriptor at index "
         f"{index}: expected ActiveCapabilityProviderDescriptor, "
         f"got {type(provider).__name__}"
+    )
+
+
+def malformed_provider_handler_detail(index: int, handler: Any) -> str:
+    return (
+        "malformed provider handler at index "
+        f"{index}: expected ProviderHandlerReference, got {type(handler).__name__}"
     )
 
 
@@ -708,6 +823,7 @@ def load_runtime_contribution(
     PluginRuntimeLoadResult,
     ActivePluginDescriptor | None,
     tuple[ActiveCapabilityProviderDescriptor, ...],
+    tuple[ProviderHandlerReference, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
@@ -720,6 +836,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -743,6 +860,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except CapabilityRegistrationError as exc:
         return (
@@ -752,6 +870,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -767,6 +886,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
@@ -778,6 +898,21 @@ def load_runtime_contribution(
                 detail=staged_descriptor_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+        )
+    provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
+    if staged_handler_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_handler_error,
+            ),
+            None,
+            (),
             (),
             (),
             (),
@@ -798,6 +933,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     active_plugin = ActivePluginDescriptor(
@@ -810,9 +946,13 @@ def load_runtime_contribution(
             state=PluginRuntimeLoadState.LOADED,
             detail="runtime loaded",
             provider_ids=tuple(sorted(provider.provider_id for provider in provider_descriptors)),
+            provider_handler_ids=tuple(
+                sorted(handler.provider_id for handler in provider_handlers)
+            ),
         ),
         active_plugin,
         provider_descriptors,
+        provider_handlers,
         context.app_lifecycle_hook_descriptors,
         context.app_lifecycle_hook_handlers,
     )

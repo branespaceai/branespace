@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
 PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
@@ -36,6 +38,36 @@ class AppLifecycleHookDescriptor:
             "signal_name",
             validate_app_lifecycle_signal(self.signal_name),
         )
+
+
+ProviderHandler = Callable[..., Any]
+
+
+@dataclass(frozen=True)
+class ProviderHandlerReference:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    handler: ProviderHandler
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "provider_id",
+            require_non_empty("provider_id", self.provider_id),
+        )
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty("capability_name", self.capability_name),
+        )
+        if not callable(self.handler):
+            raise TypeError("provider handler must be callable.")
 
 
 @dataclass(frozen=True)
@@ -75,6 +107,7 @@ class PluginRuntimeLoadResult:
     state: PluginRuntimeLoadState
     detail: str
     provider_ids: tuple[str, ...] = ()
+    provider_handler_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -83,6 +116,7 @@ class ActiveProviderInspectionResult:
     provider_plugin_id: str
     capability_name: str
     risk_class: str
+    handler_registered: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,6 +137,7 @@ class PluginRuntimeInspectionResult:
     active_providers: tuple[ActiveProviderInspectionResult, ...]
     app_lifecycle_hook_count: int
     app_lifecycle_hooks: tuple[AppLifecycleHookInspectionResult, ...]
+    provider_handler_count: int = 0
     started: bool = False
     app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryInspectionResult | None = None
 

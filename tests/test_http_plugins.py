@@ -222,6 +222,9 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "from pathlib import Path",
                         f"MARKER = Path({str(runtime_marker)!r})",
                         "",
+                        "def handle(*args, **kwargs):",
+                        "    raise AssertionError('provider handler must not be invoked')",
+                        "",
                         "def register(context):",
                         "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
                         "    MARKER.write_text(str(count + 1), encoding='utf-8')",
@@ -233,6 +236,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "        provider_id='fixture.chat.default',",
                         "        capability_name='model.chat.infer',",
                         "        risk_class='low',",
+                        "        handler=handle,",
                         "    )",
                         "",
                     ]
@@ -287,6 +291,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     "failed_entrypoint_count": 0,
                     "failed_provider_validation_count": 0,
                     "active_provider_count": 1,
+                    "provider_handler_count": 1,
                     "app_lifecycle_hook_count": 1,
                     "started": False,
                     "app_lifecycle_ready_delivery": None,
@@ -296,6 +301,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "state": "loaded",
                             "detail": "runtime loaded",
                             "provider_ids": ["fixture.chat.default"],
+                            "provider_handler_ids": ["fixture.chat.default"],
                         }
                     ],
                     "active_providers": [
@@ -304,6 +310,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "provider_plugin_id": plugin_id,
                             "capability_name": "model.chat.infer",
                             "risk_class": "low",
+                            "handler_registered": True,
                         }
                     ],
                     "app_lifecycle_hooks": [

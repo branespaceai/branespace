@@ -19,6 +19,8 @@ from branespace.app.services.plugin_runtime.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     PluginRuntimeObservationResult,
+    ProviderHandler,
+    ProviderHandlerReference,
 )
 from branespace.app.services.plugin_runtime.lifecycle import (
     AppLifecycleHookDeliveryResult,
@@ -55,6 +57,8 @@ __all__ = [
     "PluginRuntimeLoadState",
     "PluginRuntimeObservationRecorder",
     "PluginRuntimeObservationResult",
+    "ProviderHandler",
+    "ProviderHandlerReference",
     "RuntimeRegistrationContext",
     "MountedPluginRuntime",
     "deliver_app_lifecycle_ready",

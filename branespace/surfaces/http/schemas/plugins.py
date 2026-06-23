@@ -207,6 +207,7 @@ class PluginRuntimeLoadResponse(BaseModel):
     state: str
     detail: str
     provider_ids: tuple[str, ...]
+    provider_handler_ids: tuple[str, ...]
 
     @classmethod
     def from_projection(
@@ -218,6 +219,7 @@ class PluginRuntimeLoadResponse(BaseModel):
             state=result.state,
             detail=result.detail,
             provider_ids=result.provider_ids,
+            provider_handler_ids=result.provider_handler_ids,
         )
 
 
@@ -226,6 +228,7 @@ class ActiveProviderRuntimeResponse(BaseModel):
     provider_plugin_id: str
     capability_name: str
     risk_class: str
+    handler_registered: bool
 
     @classmethod
     def from_projection(
@@ -237,6 +240,7 @@ class ActiveProviderRuntimeResponse(BaseModel):
             provider_plugin_id=provider.provider_plugin_id,
             capability_name=provider.capability_name,
             risk_class=provider.risk_class,
+            handler_registered=provider.handler_registered,
         )
 
 
@@ -315,6 +319,7 @@ class PluginRuntimeInspectionResponse(BaseModel):
     failed_entrypoint_count: int
     failed_provider_validation_count: int
     active_provider_count: int
+    provider_handler_count: int
     app_lifecycle_hook_count: int
     started: bool
     app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryRuntimeResponse | None
@@ -340,6 +345,7 @@ class PluginRuntimeInspectionResponse(BaseModel):
             failed_entrypoint_count=projection.failed_entrypoint_count,
             failed_provider_validation_count=projection.failed_provider_validation_count,
             active_provider_count=projection.active_provider_count,
+            provider_handler_count=projection.provider_handler_count,
             app_lifecycle_hook_count=projection.app_lifecycle_hook_count,
             started=projection.started,
             app_lifecycle_ready_delivery=(

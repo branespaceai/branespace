@@ -109,6 +109,12 @@ class SystemProviderProbePluginTests(unittest.TestCase):
             probe_result = provider_probe_load_result(runtime_result.plugin_results)
             self.assertIs(probe_result.state, PluginRuntimeLoadState.LOADED)
             self.assertEqual(probe_result.provider_ids, (PROVIDER_ID,))
+            self.assertEqual(probe_result.provider_handler_ids, (PROVIDER_ID,))
+            self.assertEqual(runtime_result.provider_handler_count, 1)
+            self.assertEqual(
+                tuple(handler.provider_id for handler in runtime_result.provider_handlers),
+                (PROVIDER_ID,),
+            )
             self.assertEqual(runtime_result.app_lifecycle_hooks, ())
             descriptors = runtime_result.active_capabilities.descriptors()
             self.assertEqual(len(descriptors), 1)
@@ -155,7 +161,9 @@ class SystemProviderProbePluginTests(unittest.TestCase):
             self.assertIsNone(body["app_lifecycle_ready_delivery"])
             self.assertEqual(probe_result["state"], "loaded")
             self.assertEqual(probe_result["provider_ids"], [PROVIDER_ID])
+            self.assertEqual(probe_result["provider_handler_ids"], [PROVIDER_ID])
             self.assertEqual(body["active_provider_count"], 1)
+            self.assertEqual(body["provider_handler_count"], 1)
             self.assertEqual(
                 body["active_providers"],
                 [
@@ -164,6 +172,7 @@ class SystemProviderProbePluginTests(unittest.TestCase):
                         "provider_plugin_id": PLUGIN_ID,
                         "capability_name": CAPABILITY_NAME,
                         "risk_class": "low",
+                        "handler_registered": True,
                     }
                 ],
             )
@@ -266,6 +275,8 @@ class SystemProviderProbePluginTests(unittest.TestCase):
                 PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
             )
             self.assertEqual(probe_result.provider_ids, ())
+            self.assertEqual(probe_result.provider_handler_ids, ())
+            self.assertEqual(runtime_result.provider_handlers, ())
             self.assertEqual(runtime_result.active_capabilities.descriptors(), ())
             self.assertEqual(
                 runtime_result.active_capabilities.providers_for(CAPABILITY_NAME),
@@ -303,6 +314,8 @@ class SystemProviderProbePluginTests(unittest.TestCase):
                 PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
             )
             self.assertEqual(probe_result.provider_ids, ())
+            self.assertEqual(probe_result.provider_handler_ids, ())
+            self.assertEqual(runtime_result.provider_handlers, ())
             self.assertEqual(runtime_result.active_capabilities.descriptors(), ())
             self.assertEqual(
                 runtime_result.active_capabilities.providers_for(CAPABILITY_NAME),
