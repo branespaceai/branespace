@@ -30,8 +30,10 @@ from branespace.app.services.capability_invocation_preflights import (
 )
 from branespace.app.services.capability_invocation_traces import (
     TRACE_FAILED_STATE,
+    CapabilityInvocationTraceListResult,
     CapabilityProviderTracedInvocationResult,
     invoke_capability_provider_with_trace,
+    list_capability_invocation_traces,
 )
 from branespace.app.services.capability_invocations import CapabilityProviderInvocationResult
 from branespace.app.services.capability_routes import (
@@ -368,6 +370,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON object payload to pass to the selected provider.",
     )
     capability_invocations_invoke_parser.set_defaults(func=run_capability_invocations_invoke)
+
+    capability_invocations_traces_parser = capability_invocation_subcommands.add_parser(
+        "traces",
+        help="Inspect durable capability invocation trace events.",
+    )
+    add_home_argument(capability_invocations_traces_parser)
+    capability_invocations_traces_parser.add_argument(
+        "--after-sequence",
+        type=int,
+        default=0,
+        help="Only include trace events after this ledger sequence.",
+    )
+    capability_invocations_traces_parser.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum number of trace events to inspect.",
+    )
+    capability_invocations_traces_parser.set_defaults(func=run_capability_invocations_traces)
 
     capability_routes_parser = subcommands.add_parser(
         "capability-routes",
@@ -777,6 +798,21 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_capability_invocations_traces(args: argparse.Namespace) -> int:
+    try:
+        result = list_capability_invocation_traces(
+            home=args.home,
+            after_sequence=args.after_sequence,
+            limit=args.limit,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_invocation_trace_list_result(result)
+    return 0
+
+
 def run_capability_routes_inspect(args: argparse.Namespace) -> int:
     try:
         result = inspect_capability_route(
@@ -1008,6 +1044,55 @@ def print_capability_provider_traced_invocation_result(
     print(f"trace_reason: {result.trace_reason}")
     print(f"trace_event_id: {result.trace_event_id or 'none'}")
     print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
+
+
+def print_capability_invocation_trace_list_result(
+    result: CapabilityInvocationTraceListResult,
+) -> None:
+    print(f"Branespace home: {result.app_home}")
+    print(f"Capability invocation traces: {len(result.traces)}")
+    print(f"database_error: {result.database_error or 'none'}")
+    print(f"after_sequence: {result.after_sequence}")
+    print(f"limit: {result.limit}")
+    print(f"returned_count: {result.returned_count}")
+    print(f"invalid_trace_count: {result.invalid_trace_count}")
+    if result.traces:
+        print("traces:")
+        for trace in result.traces:
+            print(f"  - sequence: {trace.sequence}")
+            print(f"    event_id: {trace.event_id}")
+            print(f"    actor_id: {trace.actor_id or 'none'}")
+            print(f"    source: {trace.source}")
+            print(f"    created_at: {trace.created_at}")
+            print(f"    schema_version: {trace.schema_version}")
+            print(f"    invocation_id: {trace.invocation_id or 'none'}")
+            print(f"    command_name: {trace.command_name}")
+            print(f"    command_origin: {trace.command_origin}")
+            print(f"    caller_plugin_id: {trace.caller_plugin_id}")
+            print(f"    capability: {trace.capability_name}")
+            print(f"    requested_provider_id: {trace.requested_provider_id or 'none'}")
+            print(f"    selected_provider_id: {trace.selected_provider_id or 'none'}")
+            print(f"    selected_provider_plugin_id: {trace.selected_provider_plugin_id or 'none'}")
+            print(f"    selected_capability: {trace.selected_capability_name or 'none'}")
+            print(f"    selected_risk_class: {trace.selected_risk_class or 'none'}")
+            print(f"    invocation_state: {trace.invocation_state}")
+            print(f"    invocation_reason: {trace.invocation_reason}")
+            print(f"    provider_error_type: {trace.provider_error_type or 'none'}")
+            print(f"    provider_error_reason: {trace.provider_error_reason or 'none'}")
+            print(f"    response_error: {trace.response_error or 'none'}")
+            print(f"    payload_persisted: {yes_no(trace.payload_persisted)}")
+            print(f"    response_data_persisted: {yes_no(trace.response_data_persisted)}")
+    else:
+        print("traces: none")
+    if result.invalid_traces:
+        print("invalid_traces:")
+        for invalid_trace in result.invalid_traces:
+            print(f"  - sequence: {invalid_trace.sequence}")
+            print(f"    event_id: {invalid_trace.event_id}")
+            print(f"    created_at: {invalid_trace.created_at}")
+            print(f"    error: {invalid_trace.error}")
+    else:
+        print("invalid_traces: none")
 
 
 def print_capability_provider_invocation_result(

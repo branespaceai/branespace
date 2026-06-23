@@ -34,6 +34,7 @@ from branespace.data_layer.sqlite.plugins.migrations import (
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.capability_invocations import (
@@ -1321,6 +1322,160 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stdout, "")
             self.assertIn("unrecognized arguments: --command-origin local.http", stderr)
             self.assertFalse(app_home.exists())
+
+    def test_capability_invocations_traces_lists_typed_trace_without_payload_data(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.provider_probe",
+                plugin_source_root,
+            )
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.caller_probe",
+                plugin_source_root,
+            )
+            invoke_code, invoke_stdout, invoke_stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    '{"message":"secret payload should not print"}',
+                ]
+            )
+            self.assertEqual(invoke_code, 0, invoke_stdout + invoke_stderr)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("Capability invocation traces: 1", stdout)
+        self.assertIn("database_error: none", stdout)
+        self.assertIn("caller_plugin_id: ai.branespace.system.caller_probe", stdout)
+        self.assertIn("capability: system.provider_probe.observe", stdout)
+        self.assertIn(
+            "selected_provider_id: ai.branespace.system.provider_probe.default",
+            stdout,
+        )
+        self.assertIn("payload_persisted: no", stdout)
+        self.assertIn("response_data_persisted: no", stdout)
+        self.assertIn("invalid_traces: none", stdout)
+        self.assertNotIn("secret payload should not print", stdout)
+        self.assertNotIn("response_data_json", stdout)
+
+    def test_capability_invocations_traces_missing_database_exits_zero_without_creating_database(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation traces: 0", stdout)
+            self.assertIn("database_error: database does not exist.", stdout)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_capability_invocations_traces_rejects_invalid_limit_and_plugin_source_root(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                    "--limit",
+                    "0",
+                ]
+            )
+            self.assertEqual(code, 1, stdout + stderr)
+            self.assertEqual(stdout, "")
+            self.assertIn("limit must be between 1 and 100", stderr)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                ]
+            )
+            self.assertEqual(code, 2, stdout + stderr)
+            self.assertEqual(stdout, "")
+            self.assertIn("unrecognized arguments: --plugin-source-root", stderr)
+
+    def test_capability_invocations_traces_prints_invalid_trace_without_raw_payload(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    actor_id="ai.branespace.system.caller_probe",
+                    source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                    payload={"schema_version": 1, "raw_secret": "never-print-this"},
+                )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "traces",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("Capability invocation traces: 0", stdout)
+        self.assertIn("invalid_trace_count: 1", stdout)
+        self.assertIn("invalid_traces:", stdout)
+        self.assertIn("error: trace payload fields do not match schema.", stdout)
+        self.assertNotIn("never-print-this", stdout)
+        self.assertNotIn("raw_secret", stdout)
 
     def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
