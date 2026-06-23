@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-from branespace.app.services.capability_invocations import CapabilityProviderInvocationResult
+from typing import Any
 
 TRACE_RECORDED_STATE = "recorded"
 TRACE_SKIPPED_STATE = "skipped"
@@ -14,7 +13,7 @@ TRACE_FAILED_REASON = "trace event could not be recorded."
 
 @dataclass(frozen=True)
 class CapabilityProviderTracedInvocationResult:
-    invocation_result: CapabilityProviderInvocationResult
+    invocation_result: Any
     trace_state: str
     trace_reason: str
     trace_event_id: str | None

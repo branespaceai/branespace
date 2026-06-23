@@ -81,7 +81,7 @@ def connect_database(path: Path) -> sqlite3.Connection:
 def connect_existing_database(path: Path) -> sqlite3.Connection:
     database_file = path.expanduser().resolve()
     connection = sqlite3.connect(
-        f"file:{database_file}?mode=rw",
+        f"{database_file.as_uri()}?mode=rw",
         uri=True,
         isolation_level=None,
         timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,

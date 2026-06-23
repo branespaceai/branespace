@@ -418,6 +418,29 @@ class CapabilityInvocationTraceServiceTests(unittest.TestCase):
                 else:
                     self.assertFalse(database_path(app_home).exists())
 
+    def test_uninitialized_database_file_is_not_trace_eligible(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = ensure_home(root / ".branespace")
+            db_path = database_path(app_home)
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            db_path.touch()
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertEqual(result.invocation_result.invocation_state, "unavailable")
+            self.assertEqual(result.trace_state, TRACE_SKIPPED_STATE)
+            self.assertEqual(result.trace_reason, TRACE_SKIPPED_REASON)
+            self.assertIsNone(result.trace_event_id)
+            self.assertIsNone(result.trace_event_sequence)
+
     def test_unavailable_runtime_failure_with_existing_ledger_is_traced(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

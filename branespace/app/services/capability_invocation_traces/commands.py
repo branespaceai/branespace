@@ -12,6 +12,7 @@ from branespace.app.services.capability_invocations import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
+    inspect_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.capability_invocation_traces import (
@@ -90,7 +91,14 @@ def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
         return False
     if result.app_home is None:
         return False
-    return database_path(result.app_home).is_file()
+
+    inspection = inspect_database(database_path(result.app_home))
+    return (
+        inspection.exists
+        and inspection.reachable
+        and inspection.migration_problem is None
+        and "events" in inspection.tables
+    )
 
 
 def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
