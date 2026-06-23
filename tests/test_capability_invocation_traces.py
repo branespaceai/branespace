@@ -36,6 +36,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     parse_capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.events import Event
 from tests.test_capability_admission_inspection import (
     PLUGIN_SOURCE_ROOT,
     event_types,
@@ -704,7 +705,24 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             self.assertEqual(result.invalid_trace_count, 0)
             self.assertEqual(result.traces, ())
             self.assertEqual(result.invalid_traces, ())
+            self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
+
+    def test_unreadable_database_returns_database_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            db_path = database_path(app_home)
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            db_path.write_text("not a sqlite database", encoding="utf-8")
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.app_home, app_home)
+        self.assertIsNotNone(result.database_error)
+        self.assertEqual(result.returned_count, 0)
+        self.assertEqual(result.invalid_trace_count, 0)
+        self.assertEqual(result.traces, ())
+        self.assertEqual(result.invalid_traces, ())
 
     def test_invalid_pagination_arguments_raise_value_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "after_sequence must be non-negative"):
@@ -890,6 +908,121 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         )
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("raw_secret", repr(result))
+
+    def test_trace_source_mismatch_reports_bounded_invalid_diagnostic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                invalid_event = SQLiteEventStore(connection).append(
+                    event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    actor_id=CALLER_PLUGIN_ID,
+                    source="kernel.unexpected.source",
+                    payload=capability_invocation_trace_payload(
+                        invocation_id="invocation-1",
+                        command_name="kernel.capability_invocations.invoke",
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        caller_plugin_id=CALLER_PLUGIN_ID,
+                        capability_name=CAPABILITY_NAME,
+                        requested_provider_id=None,
+                        selected_provider_id=PROVIDER_ID,
+                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                        selected_capability_name=CAPABILITY_NAME,
+                        selected_risk_class="low",
+                        invocation_state="succeeded",
+                        invocation_reason="provider handler returned a JSON object.",
+                        provider_error_type=None,
+                        provider_error_reason=None,
+                        response_error=None,
+                    ),
+                )
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.invalid_trace_count, 1)
+        self.assertEqual(result.traces, ())
+        self.assertEqual(result.invalid_traces[0].sequence, invalid_event.sequence)
+        self.assertEqual(result.invalid_traces[0].event_id, invalid_event.id)
+        self.assertIn("trace event source does not match", result.invalid_traces[0].error)
+
+    def test_trace_event_type_mismatch_reports_bounded_invalid_diagnostic(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            event = Event(
+                sequence=1,
+                id="event-1",
+                event_type="kernel.unexpected.event",
+                actor_id=CALLER_PLUGIN_ID,
+                source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                payload=capability_invocation_trace_payload(
+                    invocation_id="invocation-1",
+                    command_name="kernel.capability_invocations.invoke",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    requested_provider_id=None,
+                    selected_provider_id=PROVIDER_ID,
+                    selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                    selected_capability_name=CAPABILITY_NAME,
+                    selected_risk_class="low",
+                    invocation_state="succeeded",
+                    invocation_reason="provider handler returned a JSON object.",
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=None,
+                ),
+                created_at="2026-06-23T00:00:00Z",
+            )
+
+            with patch(
+                "branespace.app.services.capability_invocation_traces.queries."
+                "read_events_by_type_after",
+                return_value=(event,),
+            ):
+                result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.invalid_trace_count, 1)
+        self.assertEqual(result.traces, ())
+        self.assertEqual(result.invalid_traces[0].event_id, "event-1")
+        self.assertIn("event type does not match", result.invalid_traces[0].error)
+
+    def test_trace_conversion_programming_errors_are_not_invalid_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    actor_id=CALLER_PLUGIN_ID,
+                    source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                    payload=capability_invocation_trace_payload(
+                        invocation_id="invocation-1",
+                        command_name="kernel.capability_invocations.invoke",
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        caller_plugin_id=CALLER_PLUGIN_ID,
+                        capability_name=CAPABILITY_NAME,
+                        requested_provider_id=None,
+                        selected_provider_id=PROVIDER_ID,
+                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                        selected_capability_name=CAPABILITY_NAME,
+                        selected_risk_class="low",
+                        invocation_state="succeeded",
+                        invocation_reason="provider handler returned a JSON object.",
+                        provider_error_type=None,
+                        provider_error_reason=None,
+                        response_error=None,
+                    ),
+                )
+
+            with (
+                patch(
+                    "branespace.app.services.capability_invocation_traces.queries."
+                    "parse_capability_invocation_trace_payload",
+                    side_effect=RuntimeError("programming failure should not be diagnostic"),
+                ),
+                self.assertRaisesRegex(RuntimeError, "programming failure"),
+            ):
+                list_capability_invocation_traces(home=app_home)
 
     def test_trace_inspection_does_not_append_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

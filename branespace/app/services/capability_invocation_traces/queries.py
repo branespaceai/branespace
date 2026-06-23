@@ -8,6 +8,7 @@ from branespace.data_layer.sqlite.events.store import EventReadError, read_event
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.events import Event
@@ -69,7 +70,7 @@ def list_capability_invocation_traces(
     for event in events:
         try:
             traces.append(_trace_entry_from_event(event))
-        except Exception as exc:
+        except CapabilityInvocationTraceValidationError as exc:
             invalid_traces.append(_invalid_trace_entry_from_event(event, error=str(exc)))
 
     return CapabilityInvocationTraceListResult(
@@ -105,9 +106,13 @@ def _validate_limit(value: int) -> int:
 
 def _trace_entry_from_event(event: Event) -> CapabilityInvocationTraceEntry:
     if event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
-        raise ValueError("event type does not match capability invocation trace event.")
+        raise CapabilityInvocationTraceValidationError(
+            "event type does not match capability invocation trace event."
+        )
     if event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
-        raise ValueError("trace event source does not match expected source.")
+        raise CapabilityInvocationTraceValidationError(
+            "trace event source does not match expected source."
+        )
 
     payload = parse_capability_invocation_trace_payload(event.payload)
     return CapabilityInvocationTraceEntry(

@@ -995,9 +995,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 (PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces").rglob("*.py")
             )
         )
-        allowed_data_layer_imports = {
-            "branespace.data_layer.sqlite.database.manager",
-            "branespace.data_layer.sqlite.events.store",
+        allowed_data_layer_members_by_file = {
+            "commands.py": {
+                "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+                "branespace.data_layer.sqlite.database.manager.database_path",
+                "branespace.data_layer.sqlite.database.manager.inspect_database",
+                "branespace.data_layer.sqlite.events.store.SQLiteEventStore",
+            },
+            "queries.py": {
+                "branespace.data_layer.sqlite.database.manager.database_path",
+                "branespace.data_layer.sqlite.events.store.EventReadError",
+                "branespace.data_layer.sqlite.events.store.read_events_by_type_after",
+            },
         }
         forbidden_import_roots = (
             "branespace.app.server",
@@ -1035,30 +1044,35 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "install_plugin",
             "record_plugin_runtime_observation",
         )
+        query_forbidden_symbols = (
+            "SQLiteEventStore",
+            "connect_database",
+            "connect_existing_database",
+        )
         offenders = []
 
         for path in trace_paths:
-            for reference in import_references(path):
-                if reference.module_name.startswith("branespace.data_layer"):
-                    data_layer_import_allowed = any(
-                        reference.module_name == allowed_import
-                        or reference.module_name.startswith(f"{allowed_import}.")
-                        for allowed_import in allowed_data_layer_imports
+            allowed_data_layer_members = allowed_data_layer_members_by_file.get(path.name, set())
+            for reference in data_layer_import_member_references(path):
+                if reference.module_name not in allowed_data_layer_members:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
                     )
-                    if (
-                        path.name not in {"commands.py", "queries.py"}
-                        or not data_layer_import_allowed
-                    ):
-                        offenders.append(
-                            f"{path.relative_to(PACKAGE_ROOT)} imports "
-                            f"{reference.module_name} on line {reference.lineno}"
-                        )
+            for reference in broad_data_layer_import_references(path):
+                offenders.append(
+                    f"{path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+            for reference in import_references(path):
                 if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
                     offenders.append(
                         f"{path.relative_to(PACKAGE_ROOT)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
                     )
             offenders.extend(text_symbol_references(path, forbidden_symbols))
+            if path.name == "queries.py":
+                offenders.extend(text_symbol_references(path, query_forbidden_symbols))
 
         self.assertEqual(offenders, [])
 
@@ -1374,6 +1388,38 @@ def import_references(path: Path) -> tuple[ImportReference, ...]:
                 for alias in node.names
                 if alias.name != "*"
             )
+    return tuple(references)
+
+
+def data_layer_import_member_references(path: Path) -> tuple[ImportReference, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    references = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or node.module is None:
+            continue
+        if not node.module.startswith("branespace.data_layer"):
+            continue
+        references.extend(
+            ImportReference(
+                module_name=f"{node.module}.{alias.name}",
+                lineno=node.lineno,
+            )
+            for alias in node.names
+        )
+    return tuple(references)
+
+
+def broad_data_layer_import_references(path: Path) -> tuple[ImportReference, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    references = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Import):
+            continue
+        references.extend(
+            ImportReference(module_name=alias.name, lineno=node.lineno)
+            for alias in node.names
+            if alias.name.startswith("branespace.data_layer")
+        )
     return tuple(references)
 
 
