@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
@@ -9,15 +10,15 @@ from branespace.kernel.domain.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.test_capability_admission_inspection import (
-    CALLER_PLUGIN_ID,
-    CAPABILITY_NAME,
-    HIGH_CALLER_PLUGIN_ID,
-    HIGH_CAPABILITY_NAME,
-    HIGH_PROVIDER_ID,
-    PROVIDER_ID,
-    PROVIDER_PLUGIN_ID,
-)
+
+PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
+PROVIDER_ID = "ai.branespace.system.provider_probe.default"
+CALLER_PLUGIN_ID = "ai.branespace.system.caller_probe"
+CAPABILITY_NAME = "system.provider_probe.observe"
+
+HIGH_CALLER_PLUGIN_ID = "ai.branespace.fixture.high_caller"
+HIGH_CAPABILITY_NAME = "fixture.high.observe"
+HIGH_PROVIDER_ID = "ai.branespace.fixture.high_provider.default"
 
 
 class CapabilityInvocationTracePayloadTests(unittest.TestCase):
