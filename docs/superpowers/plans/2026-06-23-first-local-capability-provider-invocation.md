@@ -48,7 +48,7 @@
 - Create: `branespace/app/services/capability_invocations/queries.py`
 - Create: `tests/test_capability_invocations.py`
 
-- [ ] **Step 1: Write failing app-service invocation tests**
+- [x] **Step 1: Write failing app-service invocation tests**
 
 Create `tests/test_capability_invocations.py` with this content:
 
@@ -605,7 +605,7 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-- [ ] **Step 2: Run app-service invocation tests to verify RED**
+- [x] **Step 2: Run app-service invocation tests to verify RED**
 
 Run:
 
@@ -615,7 +615,7 @@ Run:
 
 Expected: import failure for `branespace.app.services.capability_invocations`.
 
-- [ ] **Step 3: Add invocation result DTO**
+- [x] **Step 3: Add invocation result DTO**
 
 Create `branespace/app/services/capability_invocations/dtos.py`:
 
@@ -647,7 +647,7 @@ class CapabilityProviderInvocationResult:
     response_error: str | None
 ```
 
-- [ ] **Step 4: Add invocation service implementation**
+- [x] **Step 4: Add invocation service implementation**
 
 Create `branespace/app/services/capability_invocations/queries.py`:
 
@@ -813,7 +813,7 @@ def result_from_preparation(
     )
 ```
 
-- [ ] **Step 5: Add invocation service exports**
+- [x] **Step 5: Add invocation service exports**
 
 Create `branespace/app/services/capability_invocations/__init__.py`:
 
@@ -831,7 +831,7 @@ __all__ = [
 ]
 ```
 
-- [ ] **Step 6: Run app-service invocation tests to verify GREEN**
+- [x] **Step 6: Run app-service invocation tests to verify GREEN**
 
 Run:
 
@@ -841,7 +841,7 @@ Run:
 
 Expected: all tests in `tests.test_capability_invocations` pass.
 
-- [ ] **Step 7: Run envelope and preflight regression tests**
+- [x] **Step 7: Run envelope and preflight regression tests**
 
 Run:
 
@@ -861,7 +861,7 @@ Expected: existing envelope and preflight tests still pass.
 - Modify: `branespace/app/cli/main.py`
 - Modify: `tests/test_cli.py`
 
-- [ ] **Step 1: Add failing CLI invocation tests**
+- [x] **Step 1: Add failing CLI invocation tests**
 
 Append these tests to `CliTests` in `tests/test_cli.py` near the existing
 `capability-invocations preflight` tests:
@@ -999,7 +999,7 @@ Append these tests to `CliTests` in `tests/test_cli.py` near the existing
             self.assertFalse(app_home.exists())
 ```
 
-- [ ] **Step 2: Run CLI tests to verify RED**
+- [x] **Step 2: Run CLI tests to verify RED**
 
 Run:
 
@@ -1009,7 +1009,7 @@ Run:
 
 Expected: failures because `capability-invocations invoke` does not exist.
 
-- [ ] **Step 3: Add CLI imports**
+- [x] **Step 3: Add CLI imports**
 
 In `branespace/app/cli/main.py`, add `json` to the stdlib imports:
 
@@ -1035,7 +1035,7 @@ Add `to_json_compatible` near the existing kernel imports:
 from branespace.kernel.domain.json_values import to_json_compatible
 ```
 
-- [ ] **Step 4: Add CLI parser for invocation**
+- [x] **Step 4: Add CLI parser for invocation**
 
 In `build_parser()`, after the existing `capability_invocations_preflight_parser`
 setup, add:
@@ -1074,7 +1074,7 @@ setup, add:
 
 Do not add a `--command-origin` argument.
 
-- [ ] **Step 5: Add CLI invocation runner**
+- [x] **Step 5: Add CLI invocation runner**
 
 Add this function after `run_capability_invocations_preflight`:
 
@@ -1104,7 +1104,7 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
     return 0
 ```
 
-- [ ] **Step 6: Add CLI output helpers**
+- [x] **Step 6: Add CLI output helpers**
 
 Add these helpers near `print_capability_invocation_preflight_result`:
 
@@ -1152,7 +1152,7 @@ def response_data_json(result: CapabilityProviderInvocationResult) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 ```
 
-- [ ] **Step 7: Run CLI tests to verify GREEN**
+- [x] **Step 7: Run CLI tests to verify GREEN**
 
 Run:
 
@@ -1162,7 +1162,7 @@ Run:
 
 Expected: all CLI tests pass.
 
-- [ ] **Step 8: Run app-service and CLI targeted regression tests**
+- [x] **Step 8: Run app-service and CLI targeted regression tests**
 
 Run:
 
@@ -1184,7 +1184,7 @@ Expected: targeted invocation, envelope, preflight, and CLI tests pass.
 - Modify: `tests/test_architecture.py`
 - Modify: `docs/adr/ADR-034-first-local-capability-provider-invocation.md`
 
-- [ ] **Step 1: Add invocation architecture guards**
+- [x] **Step 1: Add invocation architecture guards**
 
 In `tests/test_architecture.py`, add this test method after
 `test_capability_invocation_envelopes_do_not_import_invocation_or_mutation_paths`:
@@ -1270,7 +1270,7 @@ process-local app-service composition. It forbids data-layer mutation,
 permission/plugin lifecycle mutation, runtime job/run/move mutation, HTTP, and
 callable leakage through public output paths.
 
-- [ ] **Step 2: Mark ADR-034 accepted**
+- [x] **Step 2: Mark ADR-034 accepted**
 
 In `docs/adr/ADR-034-first-local-capability-provider-invocation.md`, change:
 
@@ -1284,7 +1284,7 @@ to:
 Accepted
 ```
 
-- [ ] **Step 3: Run targeted architecture verification**
+- [x] **Step 3: Run targeted architecture verification**
 
 Run:
 
@@ -1294,7 +1294,7 @@ Run:
 
 Expected: architecture tests pass.
 
-- [ ] **Step 4: Run full targeted invocation verification**
+- [x] **Step 4: Run full targeted invocation verification**
 
 Run:
 
@@ -1316,7 +1316,7 @@ Expected: targeted tests pass.
 **Files:**
 - Modify: `docs/superpowers/plans/2026-06-23-first-local-capability-provider-invocation.md`
 
-- [ ] **Step 1: Run full verification**
+- [x] **Step 1: Run full verification**
 
 Run:
 
@@ -1329,7 +1329,7 @@ git diff --check
 
 Expected: all tests and quality checks pass.
 
-- [ ] **Step 2: Commit implementation**
+- [x] **Step 2: Commit implementation**
 
 Run:
 

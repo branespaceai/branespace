@@ -1,0 +1,25 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class CapabilityProviderInvocationResult:
+    app_home: Path | None
+    command_name: str
+    command_origin: str
+    command_allowed: bool
+    command_reason: str
+    caller_plugin_id: str
+    capability_name: str
+    requested_provider_id: str | None
+    invocation_state: str
+    invocation_reason: str
+    preparation: Any | None
+    request_envelope: Any | None
+    response_envelope: Any | None
+    provider_error_type: str | None
+    provider_error_reason: str | None
+    response_error: str | None

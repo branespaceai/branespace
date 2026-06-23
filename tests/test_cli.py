@@ -1075,6 +1075,150 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("unrecognized arguments: --command-origin local.http", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_capability_invocations_help_describes_preflight_and_local_invoke(
+        self,
+    ) -> None:
+        code, stdout, stderr = self.run_cli(["capability-invocations", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn(
+            "Inspect capability invocation preflight and run trusted local invocations.",
+            stdout,
+        )
+        self.assertIn("preflight", stdout)
+        self.assertIn("invoke", stdout)
+
+    def test_capability_invocations_invoke_reports_success_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.provider_probe",
+                plugin_source_root,
+            )
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.caller_probe",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    "{}",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: succeeded", stdout)
+            self.assertIn("reason: provider handler returned a JSON object.", stdout)
+            self.assertIn("command_origin: local.cli", stdout)
+            self.assertIn(
+                "selected_provider_id: ai.branespace.system.provider_probe.default",
+                stdout,
+            )
+            self.assertIn("provider_error_type: none", stdout)
+            self.assertIn("response_error: none", stdout)
+            self.assertIn('response_data_json: {"probe":"system.provider_probe"}', stdout)
+
+    def test_capability_invocations_invoke_rejects_invalid_json_before_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    "{invalid",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("payload_json must be valid JSON.", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_capability_invocations_invoke_rejects_non_object_json_before_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    "[]",
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: payload_invalid", stdout)
+            self.assertIn("reason: payload must be a JSON object.", stdout)
+            self.assertIn("response_data_json: none", stdout)
+            self.assertFalse(app_home.exists())
+
+    def test_capability_invocations_invoke_does_not_accept_command_origin(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    "{}",
+                    "--command-origin",
+                    "local.http",
+                ]
+            )
+
+            self.assertEqual(code, 2)
+            self.assertEqual(stdout, "")
+            self.assertIn("unrecognized arguments: --command-origin local.http", stderr)
+            self.assertFalse(app_home.exists())
+
     def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

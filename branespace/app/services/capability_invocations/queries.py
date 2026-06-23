@@ -1,0 +1,212 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from branespace.app.services.capability_invocation_envelopes import (
+    prepare_capability_invocation_envelope,
+)
+from branespace.app.services.plugin_runtime import (
+    ProviderHandlerReference,
+    load_plugin_runtime_providers,
+)
+from branespace.kernel.domain.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+    CapabilityInvocationResponseEnvelope,
+    CapabilityInvocationValidationError,
+)
+
+from .dtos import CapabilityProviderInvocationResult
+
+PROVIDER_FAILED_REASON = "provider handler raised an exception."
+PROVIDER_SUCCEEDED_REASON = "provider handler returned a JSON object."
+RESPONSE_INVALID_REASON = "provider response was not a valid JSON object."
+HANDLER_MISSING_AT_INVOCATION_REASON = (
+    "selected provider handler was not available at invocation time."
+)
+
+
+def invoke_capability_provider(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    payload: Any,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+) -> CapabilityProviderInvocationResult:
+    source_roots = tuple(plugin_source_roots)
+    preparation = prepare_capability_invocation_envelope(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=command_origin,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=source_roots,
+    )
+
+    if preparation.preparation_state != "ready":
+        return result_from_preparation(preparation=preparation)
+
+    request_envelope = preparation.request_envelope
+    if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        return handler_missing_result(preparation=preparation)
+
+    runtime = load_plugin_runtime_providers(
+        home=preparation.app_home,
+        plugin_source_roots=source_roots,
+    )
+    handler_ref = selected_provider_handler(
+        runtime.provider_handlers,
+        request_envelope=request_envelope,
+    )
+    if handler_ref is None:
+        return handler_missing_result(preparation=preparation)
+
+    try:
+        provider_return = handler_ref.handler(request_envelope)
+    except Exception as exc:
+        return CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state="provider_failed",
+            invocation_reason=PROVIDER_FAILED_REASON,
+            preparation=preparation,
+            request_envelope=request_envelope,
+            response_envelope=None,
+            provider_error_type=type(exc).__name__,
+            provider_error_reason=PROVIDER_FAILED_REASON,
+            response_error=None,
+        )
+
+    try:
+        response_envelope = CapabilityInvocationResponseEnvelope(
+            invocation_id=request_envelope.invocation_id,
+            provider_id=request_envelope.selected_provider_id,
+            provider_plugin_id=request_envelope.selected_provider_plugin_id,
+            capability_name=request_envelope.selected_capability_name,
+            data=provider_return,
+        )
+    except CapabilityInvocationValidationError as exc:
+        return CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state="response_invalid",
+            invocation_reason=str(exc),
+            preparation=preparation,
+            request_envelope=request_envelope,
+            response_envelope=None,
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=str(exc),
+        )
+    except Exception:
+        return CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state="response_invalid",
+            invocation_reason=RESPONSE_INVALID_REASON,
+            preparation=preparation,
+            request_envelope=request_envelope,
+            response_envelope=None,
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=RESPONSE_INVALID_REASON,
+        )
+
+    return CapabilityProviderInvocationResult(
+        app_home=preparation.app_home,
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        command_allowed=preparation.command_allowed,
+        command_reason=preparation.command_reason,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        invocation_state="succeeded",
+        invocation_reason=PROVIDER_SUCCEEDED_REASON,
+        preparation=preparation,
+        request_envelope=request_envelope,
+        response_envelope=response_envelope,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
+def selected_provider_handler(
+    provider_handlers: Iterable[ProviderHandlerReference],
+    *,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+) -> ProviderHandlerReference | None:
+    for handler_ref in provider_handlers:
+        if (
+            handler_ref.provider_id == request_envelope.selected_provider_id
+            and handler_ref.provider_plugin_id == request_envelope.selected_provider_plugin_id
+            and handler_ref.capability_name == request_envelope.selected_capability_name
+        ):
+            return handler_ref
+    return None
+
+
+def result_from_preparation(*, preparation: Any) -> CapabilityProviderInvocationResult:
+    return CapabilityProviderInvocationResult(
+        app_home=preparation.app_home,
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        command_allowed=preparation.command_allowed,
+        command_reason=preparation.command_reason,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        invocation_state=preparation.preparation_state,
+        invocation_reason=preparation.preparation_reason,
+        preparation=preparation,
+        request_envelope=preparation.request_envelope,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
+def handler_missing_result(*, preparation: Any) -> CapabilityProviderInvocationResult:
+    return CapabilityProviderInvocationResult(
+        app_home=preparation.app_home,
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        command_allowed=preparation.command_allowed,
+        command_reason=preparation.command_reason,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        invocation_state="handler_missing",
+        invocation_reason=HANDLER_MISSING_AT_INVOCATION_REASON,
+        preparation=preparation,
+        request_envelope=preparation.request_envelope,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )

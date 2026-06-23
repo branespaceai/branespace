@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import platform
 import sys
 from collections.abc import Sequence
@@ -26,6 +27,10 @@ from branespace.app.services.capability_admissions import (
 from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
+)
+from branespace.app.services.capability_invocations import (
+    CapabilityProviderInvocationResult,
+    invoke_capability_provider,
 )
 from branespace.app.services.capability_routes import (
     CapabilityRouteInspectionResult,
@@ -71,6 +76,7 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database_with_result,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.json_values import to_json_compatible
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -303,7 +309,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     capability_invocations_parser = subcommands.add_parser(
         "capability-invocations",
-        help="Inspect read-only capability invocation preflight.",
+        description=("Inspect capability invocation preflight and run trusted local invocations."),
+        help="Inspect capability invocation preflight and run trusted local invocations.",
     )
     capability_invocation_subcommands = capability_invocations_parser.add_subparsers(
         dest="capability_invocations_command",
@@ -331,6 +338,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional active provider id to preflight.",
     )
     capability_invocations_preflight_parser.set_defaults(func=run_capability_invocations_preflight)
+
+    capability_invocations_invoke_parser = capability_invocation_subcommands.add_parser(
+        "invoke",
+        help="Invoke a capability provider through the trusted local CLI path.",
+    )
+    add_home_argument(capability_invocations_invoke_parser)
+    add_plugin_source_roots_argument(capability_invocations_invoke_parser)
+    capability_invocations_invoke_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting the capability.",
+    )
+    capability_invocations_invoke_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability name to invoke.",
+    )
+    capability_invocations_invoke_parser.add_argument(
+        "--provider-id",
+        default=None,
+        help="Optional active provider id to invoke.",
+    )
+    capability_invocations_invoke_parser.add_argument(
+        "--payload-json",
+        required=True,
+        help="JSON object payload to pass to the selected provider.",
+    )
+    capability_invocations_invoke_parser.set_defaults(func=run_capability_invocations_invoke)
 
     capability_routes_parser = subcommands.add_parser(
         "capability-routes",
@@ -713,6 +748,31 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
+    try:
+        payload = json.loads(args.payload_json)
+    except json.JSONDecodeError:
+        print("payload_json must be valid JSON.", file=sys.stderr)
+        return 1
+
+    try:
+        result = invoke_capability_provider(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            payload=payload,
+            provider_id=args.provider_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_provider_invocation_result(result)
+    return 0
+
+
 def run_capability_routes_inspect(args: argparse.Namespace) -> int:
     try:
         result = inspect_capability_route(
@@ -934,6 +994,40 @@ def print_capability_invocation_preflight_result(
         f"{result.runtime_failed_provider_validation_count}"
     )
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
+
+
+def print_capability_provider_invocation_result(
+    result: CapabilityProviderInvocationResult,
+) -> None:
+    print(f"Branespace home: {result.app_home or 'none'}")
+    print(f"Capability invocation: {result.invocation_state}")
+    print(f"reason: {result.invocation_reason}")
+    print(f"command_name: {result.command_name}")
+    print(f"command_origin: {result.command_origin}")
+    print(f"command_allowed: {yes_no(result.command_allowed)}")
+    print(f"command_reason: {result.command_reason}")
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
+    request = result.request_envelope
+    print(f"selected_provider_id: {getattr(request, 'selected_provider_id', None) or 'none'}")
+    print(
+        "selected_provider_plugin_id: "
+        f"{getattr(request, 'selected_provider_plugin_id', None) or 'none'}"
+    )
+    print(f"selected_capability: {getattr(request, 'selected_capability_name', None) or 'none'}")
+    print(f"selected_risk_class: {getattr(request, 'selected_risk_class', None) or 'none'}")
+    print(f"provider_error_type: {result.provider_error_type or 'none'}")
+    print(f"provider_error_reason: {result.provider_error_reason or 'none'}")
+    print(f"response_error: {result.response_error or 'none'}")
+    print(f"response_data_json: {response_data_json(result)}")
+
+
+def response_data_json(result: CapabilityProviderInvocationResult) -> str:
+    if result.response_envelope is None:
+        return "none"
+    data = to_json_compatible(result.response_envelope.data)
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
 def capability_invocation_preflight_reason(

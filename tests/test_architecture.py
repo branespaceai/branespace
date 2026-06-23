@@ -365,6 +365,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         allowed_prefix = ("app", "services", "plugin_runtime")
+        allowed_paths = {
+            Path("app") / "services" / "capability_invocations" / "queries.py",
+        }
         forbidden_symbols = (
             "ProviderHandlerReference",
             "ProviderHandler",
@@ -375,6 +378,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
             if relative_path.parts[:3] == allowed_prefix:
+                continue
+            if relative_path in allowed_paths:
                 continue
             offenders.extend(text_symbol_references(path, forbidden_symbols))
 
@@ -921,6 +926,87 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{path.relative_to(PACKAGE_ROOT)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
                     )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocations_do_not_import_http_sql_or_mutation_paths(
+        self,
+    ) -> None:
+        invocation_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "capability_invocations").rglob("*.py"))
+        )
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugins.commands",
+            "branespace.data_layer",
+            "branespace.kernel.ports.events",
+            "branespace.kernel.ports.permissions",
+            "branespace.kernel.services.events",
+            "branespace.kernel.services.permissions.grants",
+            "branespace.kernel.services.runtime",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "EventAppender",
+            "EventBus",
+            "EventPublisher",
+            "InMemoryEventBus",
+            "PermissionGrantService",
+            "PermissionGrantStore",
+            "PublishingEventAppender",
+            "PublishingTransactionManager",
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "SQLiteRuntimeStore",
+            "RuntimeService",
+            "activate_plugin",
+            "append_event",
+            "create_job",
+            "create_run",
+            "create_move",
+            "disable_plugin",
+            "enable_plugin",
+            "grant_permission",
+            "install_plugin",
+            "record_plugin_runtime_observation",
+        )
+        offenders = []
+
+        for path in invocation_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocation_public_outputs_do_not_expose_handler_callables(
+        self,
+    ) -> None:
+        public_output_paths = (
+            PACKAGE_ROOT / "app" / "services" / "capability_invocations" / "dtos.py",
+            PACKAGE_ROOT / "app" / "cli" / "main.py",
+        )
+        forbidden_symbols = (
+            "ProviderHandlerReference",
+            "ProviderHandler",
+            "handler_ref",
+            "__module__",
+            "__qualname__",
+            "__name__",
+            "traceback",
+            "format_exc",
+        )
+        offenders = []
+
+        for path in public_output_paths:
             offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
