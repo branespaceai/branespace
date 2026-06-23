@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from branespace.app.services.capability_invocations import (
+    CapabilityProviderInvocationResult,
+    invoke_capability_provider,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    capability_invocation_trace_payload,
+)
+from branespace.kernel.domain.events import Event
+
+from .dtos import (
+    TRACE_FAILED_REASON,
+    TRACE_FAILED_STATE,
+    TRACE_RECORDED_REASON,
+    TRACE_RECORDED_STATE,
+    TRACE_SKIPPED_REASON,
+    TRACE_SKIPPED_STATE,
+    CapabilityProviderTracedInvocationResult,
+)
+
+UNTRACEABLE_INVOCATION_STATES = frozenset({"command_denied", "payload_invalid"})
+
+
+def invoke_capability_provider_with_trace(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    payload: Any,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+) -> CapabilityProviderTracedInvocationResult:
+    invocation_result = invoke_capability_provider(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=command_origin,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+    )
+
+    if not is_trace_eligible(invocation_result):
+        return CapabilityProviderTracedInvocationResult(
+            invocation_result=invocation_result,
+            trace_state=TRACE_SKIPPED_STATE,
+            trace_reason=TRACE_SKIPPED_REASON,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
+    try:
+        trace_event = record_trace_event(invocation_result)
+    except Exception:
+        return CapabilityProviderTracedInvocationResult(
+            invocation_result=invocation_result,
+            trace_state=TRACE_FAILED_STATE,
+            trace_reason=TRACE_FAILED_REASON,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
+    return CapabilityProviderTracedInvocationResult(
+        invocation_result=invocation_result,
+        trace_state=TRACE_RECORDED_STATE,
+        trace_reason=TRACE_RECORDED_REASON,
+        trace_event_id=trace_event.id,
+        trace_event_sequence=trace_event.sequence,
+    )
+
+
+def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
+    if not result.command_allowed:
+        return False
+    if result.invocation_state in UNTRACEABLE_INVOCATION_STATES:
+        return False
+    if result.app_home is None:
+        return False
+    return database_path(result.app_home).is_file()
+
+
+def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
+    if result.app_home is None:
+        raise ValueError("trace-eligible invocation result must include app_home.")
+
+    with closing(connect_existing_database(database_path(result.app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            actor_id=result.caller_plugin_id,
+            source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+            payload=trace_payload_from_result(result),
+        )
+
+
+def trace_payload_from_result(result: CapabilityProviderInvocationResult) -> dict[str, Any]:
+    request_envelope = result.request_envelope
+    selected_metadata = _selected_metadata(result)
+    return dict(
+        capability_invocation_trace_payload(
+            invocation_id=_optional_attribute(request_envelope, "invocation_id"),
+            command_name=result.command_name,
+            command_origin=result.command_origin,
+            caller_plugin_id=result.caller_plugin_id,
+            capability_name=result.capability_name,
+            requested_provider_id=result.requested_provider_id,
+            selected_provider_id=selected_metadata["selected_provider_id"],
+            selected_provider_plugin_id=selected_metadata["selected_provider_plugin_id"],
+            selected_capability_name=selected_metadata["selected_capability_name"],
+            selected_risk_class=selected_metadata["selected_risk_class"],
+            invocation_state=result.invocation_state,
+            invocation_reason=result.invocation_reason,
+            provider_error_type=result.provider_error_type,
+            provider_error_reason=result.provider_error_reason,
+            response_error=result.response_error,
+        )
+    )
+
+
+def _selected_metadata(result: CapabilityProviderInvocationResult) -> dict[str, str | None]:
+    request_envelope = result.request_envelope
+    if request_envelope is not None:
+        return {
+            "selected_provider_id": _optional_attribute(
+                request_envelope,
+                "selected_provider_id",
+            ),
+            "selected_provider_plugin_id": _optional_attribute(
+                request_envelope,
+                "selected_provider_plugin_id",
+            ),
+            "selected_capability_name": _optional_attribute(
+                request_envelope,
+                "selected_capability_name",
+            ),
+            "selected_risk_class": _optional_attribute(
+                request_envelope,
+                "selected_risk_class",
+            ),
+        }
+
+    preflight = getattr(result.preparation, "preflight", None)
+    return {
+        "selected_provider_id": _optional_attribute(preflight, "selected_provider_id"),
+        "selected_provider_plugin_id": _optional_attribute(
+            preflight,
+            "selected_provider_plugin_id",
+        ),
+        "selected_capability_name": _optional_attribute(preflight, "selected_capability_name"),
+        "selected_risk_class": _optional_attribute(preflight, "selected_risk_class"),
+    }
+
+
+def _optional_attribute(source: Any, name: str) -> Any:
+    if source is None:
+        return None
+    return getattr(source, name, None)

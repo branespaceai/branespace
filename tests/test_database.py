@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.database.manager import (
     MigrationError,
     applied_migrations,
     connect_database,
+    connect_existing_database,
     database_path,
     initialize_database,
     load_migrations,
@@ -46,6 +47,15 @@ class DatabaseInitializationTests(unittest.TestCase):
                 busy_timeout = connection.execute("PRAGMA busy_timeout").fetchone()[0]
 
             self.assertEqual(busy_timeout, DATABASE_BUSY_TIMEOUT_MS)
+
+    def test_connect_existing_database_does_not_create_missing_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "missing.sqlite3"
+
+            with self.assertRaises(sqlite3.Error):
+                connect_existing_database(db_path)
+
+            self.assertFalse(db_path.exists())
 
     def test_initialize_database_creates_kernel_schema(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -78,6 +78,21 @@ def connect_database(path: Path) -> sqlite3.Connection:
     return connection
 
 
+def connect_existing_database(path: Path) -> sqlite3.Connection:
+    database_file = path.expanduser().resolve()
+    connection = sqlite3.connect(
+        f"file:{database_file}?mode=rw",
+        uri=True,
+        isolation_level=None,
+        timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
+    )
+    connection.row_factory = sqlite3.Row
+    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+    connection.execute("PRAGMA foreign_keys = ON")
+    connection.execute("PRAGMA journal_mode = WAL")
+    return connection
+
+
 def connect_readonly_database(path: Path) -> sqlite3.Connection:
     """Open read-only without creating WAL sidecars when none exist."""
 

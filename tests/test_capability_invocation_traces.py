@@ -1,7 +1,31 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from branespace.app.services.capability_invocation_traces import (
+    TRACE_FAILED_REASON,
+    TRACE_FAILED_STATE,
+    TRACE_RECORDED_REASON,
+    TRACE_RECORDED_STATE,
+    TRACE_SKIPPED_REASON,
+    TRACE_SKIPPED_STATE,
+    CapabilityProviderTracedInvocationResult,
+    invoke_capability_provider_with_trace,
+)
+from branespace.app.services.capability_invocations.dtos import (
+    CapabilityProviderInvocationResult,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
@@ -10,6 +34,26 @@ from branespace.kernel.domain.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.test_capability_admission_inspection import (
+    PLUGIN_SOURCE_ROOT,
+    event_types,
+    initialized_home,
+    install_enable_activate_plugin,
+    write_manifest,
+)
+from tests.test_capability_invocations import (
+    FAILING_CALLER_PLUGIN_ID,
+    FAILING_CAPABILITY_NAME,
+    FAILING_PROVIDER_PLUGIN_ID,
+    HOSTILE_RETURN_CALLER_PLUGIN_ID,
+    HOSTILE_RETURN_CAPABILITY_NAME,
+    HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
+    write_caller_fixture_for_capability,
+    write_failing_caller_fixture,
+    write_failing_provider_fixture,
+    write_hostile_return_caller_fixture,
+    write_hostile_return_provider_fixture,
+)
 
 PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
 PROVIDER_ID = "ai.branespace.system.provider_probe.default"
@@ -200,3 +244,285 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
                 provider_error_reason=None,
                 response_error=None,
             )
+
+
+class CapabilityInvocationTraceServiceTests(unittest.TestCase):
+    def test_successful_invocation_records_metadata_only_trace_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            before_event_types = event_types(app_home)
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={"user_payload": "not persisted"},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertIsInstance(result, CapabilityProviderTracedInvocationResult)
+            self.assertEqual(result.invocation_result.invocation_state, "succeeded")
+            self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
+            self.assertEqual(result.trace_reason, TRACE_RECORDED_REASON)
+            self.assertIsNotNone(result.trace_event_id)
+            self.assertIsNotNone(result.trace_event_sequence)
+
+            events = read_events(app_home)
+            self.assertEqual(len(events), len(before_event_types) + 1)
+            trace_event = events[-1]
+            request = result.invocation_result.request_envelope
+            self.assertEqual(trace_event.event_type, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
+            self.assertEqual(trace_event.source, CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE)
+            self.assertEqual(trace_event.actor_id, CALLER_PLUGIN_ID)
+            self.assertEqual(trace_event.id, result.trace_event_id)
+            self.assertEqual(trace_event.sequence, result.trace_event_sequence)
+            self.assertEqual(trace_event.payload["invocation_id"], request.invocation_id)
+            self.assertEqual(trace_event.payload["caller_plugin_id"], CALLER_PLUGIN_ID)
+            self.assertEqual(trace_event.payload["capability_name"], CAPABILITY_NAME)
+            self.assertEqual(trace_event.payload["selected_provider_id"], PROVIDER_ID)
+            self.assertEqual(
+                trace_event.payload["selected_provider_plugin_id"],
+                PROVIDER_PLUGIN_ID,
+            )
+            self.assertEqual(trace_event.payload["selected_capability_name"], CAPABILITY_NAME)
+            self.assertEqual(trace_event.payload["selected_risk_class"], "low")
+            self.assertEqual(trace_event.payload["invocation_state"], "succeeded")
+            self.assertFalse(trace_event.payload["payload_persisted"])
+            self.assertFalse(trace_event.payload["response_data_persisted"])
+            self.assertNotIn("payload", trace_event.payload)
+            self.assertNotIn("response_data", trace_event.payload)
+            self.assertNotIn("user_payload", str(trace_event.payload))
+            self.assertNotIn("system.provider_probe", str(trace_event.payload.get("response_data")))
+
+    def test_provider_failure_trace_excludes_provider_exception_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_failing_provider_fixture(plugin_source_root)
+            write_failing_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, FAILING_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
+                capability_name=FAILING_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            trace_event = read_events(app_home)[-1]
+            self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
+            self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
+            self.assertEqual(trace_event.payload["invocation_state"], "provider_failed")
+            self.assertEqual(trace_event.payload["provider_error_type"], "RuntimeError")
+            self.assertEqual(
+                trace_event.payload["provider_error_reason"],
+                "provider handler raised an exception.",
+            )
+            self.assertNotIn("secret-token-123", str(trace_event.payload))
+
+    def test_hostile_response_invalid_trace_excludes_provider_controlled_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_hostile_return_provider_fixture(plugin_source_root)
+            write_hostile_return_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                HOSTILE_RETURN_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                HOSTILE_RETURN_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
+                capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            trace_event = read_events(app_home)[-1]
+            self.assertEqual(result.invocation_result.invocation_state, "response_invalid")
+            self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
+            self.assertEqual(trace_event.payload["invocation_state"], "response_invalid")
+            self.assertNotIn("secret-token-123", str(trace_event.payload))
+
+    def test_short_circuit_results_are_not_trace_eligible(self) -> None:
+        cases = (
+            {
+                "name": "command denied",
+                "home_preparer": lambda root: root / ".branespace",
+                "caller_plugin_id": " padded.caller ",
+                "capability_name": " padded.capability ",
+                "command_origin": "local.http",
+                "payload": object(),
+                "provider_id": " padded.provider ",
+                "expected_state": "command_denied",
+            },
+            {
+                "name": "payload invalid",
+                "home_preparer": lambda root: root / ".branespace",
+                "caller_plugin_id": CALLER_PLUGIN_ID,
+                "capability_name": CAPABILITY_NAME,
+                "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+                "payload": [],
+                "provider_id": None,
+                "expected_state": "payload_invalid",
+            },
+            {
+                "name": "missing database",
+                "home_preparer": lambda root: ensure_home(root / ".branespace"),
+                "caller_plugin_id": CALLER_PLUGIN_ID,
+                "capability_name": CAPABILITY_NAME,
+                "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+                "payload": {},
+                "provider_id": None,
+                "expected_state": "unavailable",
+            },
+        )
+        for case in cases:
+            with self.subTest(case=case["name"]), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = case["home_preparer"](root)
+
+                result = invoke_capability_provider_with_trace(
+                    home=app_home,
+                    caller_plugin_id=case["caller_plugin_id"],
+                    capability_name=case["capability_name"],
+                    command_origin=case["command_origin"],
+                    payload=case["payload"],
+                    provider_id=case["provider_id"],
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+
+                self.assertEqual(result.invocation_result.invocation_state, case["expected_state"])
+                self.assertEqual(result.trace_state, TRACE_SKIPPED_STATE)
+                self.assertEqual(result.trace_reason, TRACE_SKIPPED_REASON)
+                self.assertIsNone(result.trace_event_id)
+                self.assertIsNone(result.trace_event_sequence)
+                if result.invocation_result.app_home is None:
+                    self.assertFalse(app_home.exists())
+                else:
+                    self.assertFalse(database_path(app_home).exists())
+
+    def test_unavailable_runtime_failure_with_existing_ledger_is_traced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            broken_provider_plugin_id = "ai.branespace.fixture.trace_broken_runtime_provider"
+            broken_caller_plugin_id = "ai.branespace.fixture.trace_broken_runtime_caller"
+            broken_capability_name = "fixture.trace_broken_runtime.invoke"
+            write_manifest(
+                plugin_source_root / "broken_runtime_provider",
+                plugin_id=broken_provider_plugin_id,
+                entrypoint="missing_runtime:register",
+                provides=[{"name": broken_capability_name, "risk_class": "low"}],
+                requires=[],
+            )
+            write_caller_fixture_for_capability(
+                plugin_source_root,
+                plugin_dir_name="broken_runtime_caller",
+                plugin_id=broken_caller_plugin_id,
+                capability_name=broken_capability_name,
+            )
+            install_enable_activate_plugin(app_home, broken_provider_plugin_id, plugin_source_root)
+            install_enable_activate_plugin(app_home, broken_caller_plugin_id, plugin_source_root)
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=broken_caller_plugin_id,
+                capability_name=broken_capability_name,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            trace_event = read_events(app_home)[-1]
+            self.assertEqual(result.invocation_result.invocation_state, "unavailable")
+            self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
+            self.assertEqual(trace_event.event_type, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
+            self.assertEqual(trace_event.payload["invocation_state"], "unavailable")
+
+    def test_trace_append_failure_does_not_reinvoke_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            invocation_call_count = 0
+
+            def fake_invoke_capability_provider(
+                **kwargs: object,
+            ) -> CapabilityProviderInvocationResult:
+                nonlocal invocation_call_count
+                invocation_call_count += 1
+                return CapabilityProviderInvocationResult(
+                    app_home=app_home,
+                    command_name="branespace capability-invocations invoke",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    command_allowed=True,
+                    command_reason="command origin allowed.",
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    requested_provider_id=None,
+                    invocation_state="succeeded",
+                    invocation_reason="provider handler returned a JSON object.",
+                    preparation=None,
+                    request_envelope=SimpleNamespace(
+                        invocation_id="invocation-1",
+                        selected_provider_id=PROVIDER_ID,
+                        selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                        selected_capability_name=CAPABILITY_NAME,
+                        selected_risk_class="low",
+                    ),
+                    response_envelope=None,
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=None,
+                )
+
+            with (
+                patch(
+                    "branespace.app.services.capability_invocation_traces.commands."
+                    "invoke_capability_provider",
+                    side_effect=fake_invoke_capability_provider,
+                ),
+                patch(
+                    "branespace.app.services.capability_invocation_traces.commands."
+                    "SQLiteEventStore",
+                ) as store_class,
+            ):
+                store_class.return_value.append.side_effect = RuntimeError(
+                    "database /tmp/secret.sqlite3 failed"
+                )
+                result = invoke_capability_provider_with_trace(
+                    home=app_home,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload={},
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+
+            self.assertEqual(invocation_call_count, 1)
+            self.assertEqual(result.invocation_result.invocation_state, "succeeded")
+            self.assertEqual(result.trace_state, TRACE_FAILED_STATE)
+            self.assertEqual(result.trace_reason, TRACE_FAILED_REASON)
+            self.assertIsNone(result.trace_event_id)
+            self.assertIsNone(result.trace_event_sequence)
+
+
+def read_events(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).list_events()
