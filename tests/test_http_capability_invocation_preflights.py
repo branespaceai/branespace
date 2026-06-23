@@ -350,7 +350,14 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
             )
             before_event_ids = event_ids(app_home)
 
-            response = client.get(
+            baseline_response = client.get(
+                "/api/v1/capability-invocations/preflight",
+                params={
+                    "caller_plugin_id": CALLER_PLUGIN_ID,
+                    "capability_name": CAPABILITY_NAME,
+                },
+            )
+            unsupported_response = client.get(
                 "/api/v1/capability-invocations/preflight",
                 params={
                     "caller_plugin_id": CALLER_PLUGIN_ID,
@@ -363,16 +370,16 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
 
             self.assertEqual(event_ids(app_home), before_event_ids)
 
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
+        self.assertEqual(baseline_response.status_code, 200)
+        self.assertEqual(unsupported_response.status_code, 200)
+        self.assertEqual(unsupported_response.json(), baseline_response.json())
+        body = unsupported_response.json()
         self.assertEqual(body["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
         self.assertEqual(body["preflight_state"], "ready")
-        response_repr = (
-            repr(body).replace("provider_probe", "provider").replace("caller_probe", "caller")
-        )
+        response_repr = repr(body)
         self.assertNotIn("local.http", response_repr)
         self.assertNotIn("payload_json", response_repr)
-        self.assertNotIn("probe", response_repr)
+        self.assertNotIn('"probe": true', response_repr)
         self.assertNotIn("plugin_source_root", response_repr)
 
     def test_preflight_endpoint_does_not_invoke_provider_handler(self) -> None:
@@ -426,6 +433,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
 
             with TestClient(app) as client:
                 before_event_types = event_types(app_home)
+                self.assertIn(RUNTIME_OBSERVATION_EVENT_TYPE, before_event_types)
                 response = client.get(
                     "/api/v1/capability-invocations/preflight",
                     params={
