@@ -1,0 +1,322 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from branespace.app.services.capability_invocation_traces import (
+    CapabilityProviderTracedInvocationResult,
+    trace_capability_provider_invocation_result,
+)
+from branespace.app.services.capability_invocations import (
+    CapabilityProviderInvocationResult,
+    invoke_prepared_capability_provider,
+    prepare_capability_provider_invocation,
+)
+from branespace.app.services.command_idempotency import (
+    complete_command_idempotency,
+    fail_command_idempotency,
+    reserve_command_idempotency,
+)
+from branespace.kernel.domain.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+    CapabilityInvocationResponseEnvelope,
+)
+from branespace.kernel.domain.command_idempotency import (
+    CommandIdempotencyRecord,
+    CommandIdempotencyReservationResult,
+    CommandIdempotencyReservationState,
+    CommandIdempotencyScope,
+    command_idempotency_request_digest,
+)
+from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+
+from .dtos import (
+    CapabilityInvocationEnvelopeMetadata,
+    CapabilityInvocationResponseData,
+    LocalHttpCapabilityInvocationResult,
+)
+
+IDEMPOTENCY_TTL = timedelta(hours=24)
+PROVIDER_INVOCATION_FAILURE_CATEGORY = "provider_invocation"
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def idempotency_timestamps(clock: Callable[[], datetime]) -> tuple[str, str]:
+    now = clock()
+    expires_at = now + IDEMPOTENCY_TTL
+    return timestamp_string(now), timestamp_string(expires_at)
+
+
+def timestamp_string(value: datetime) -> str:
+    normalized = value.astimezone(UTC).replace(microsecond=0)
+    return normalized.isoformat().replace("+00:00", "Z")
+
+
+def invoke_capability_from_local_http(
+    *,
+    home: Path | None,
+    authority_scope: str,
+    idempotency_key: str,
+    caller_plugin_id: str,
+    capability_name: str,
+    payload: Any,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    clock: Callable[[], datetime] = utc_now,
+) -> LocalHttpCapabilityInvocationResult:
+    prepared = prepare_capability_provider_invocation(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+    )
+    preparation = prepared.preparation
+    if preparation.preparation_state != "ready":
+        return result_from_preparation(preparation=preparation)
+
+    request = prepared.request_envelope
+    if not isinstance(request, CapabilityInvocationRequestEnvelope):
+        return LocalHttpCapabilityInvocationResult(
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            result_state="handler_missing",
+            result_reason="prepared invocation did not include a request envelope.",
+            idempotency_state=None,
+            idempotency_reason=None,
+            idempotency_record_state=None,
+            idempotency_failure_category=None,
+            idempotency_failure_reason=None,
+            invocation_state=None,
+            invocation_reason=None,
+            request_envelope=None,
+            response_envelope=None,
+            trace_state=None,
+            trace_reason=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
+    scope = CommandIdempotencyScope(
+        command_name=request.command_name,
+        command_origin=request.command_origin,
+        authority_scope=authority_scope,
+        caller_plugin_id=request.caller_plugin_id,
+        capability_name=request.capability_name,
+        requested_provider_id=request.requested_provider_id,
+    )
+    request_digest = command_idempotency_request_digest(
+        scope=scope,
+        payload=request.payload,
+    )
+    now, expires_at = idempotency_timestamps(clock)
+    reservation = reserve_command_idempotency(
+        home=preparation.app_home,
+        scope=scope,
+        idempotency_key=idempotency_key,
+        request_digest=request_digest,
+        selected_provider_id=request.selected_provider_id,
+        invocation_id=request.invocation_id,
+        now=now,
+        expires_at=expires_at,
+    )
+
+    if reservation.state is CommandIdempotencyReservationState.RESERVED:
+        return invoke_reserved_provider(
+            prepared=prepared,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            clock=clock,
+            reservation=reservation,
+        )
+
+    return result_from_duplicate_or_conflict(
+        preparation=preparation,
+        reservation=reservation,
+    )
+
+
+def invoke_reserved_provider(
+    *,
+    prepared: Any,
+    scope: CommandIdempotencyScope,
+    idempotency_key: str,
+    clock: Callable[[], datetime],
+    reservation: CommandIdempotencyReservationResult,
+) -> LocalHttpCapabilityInvocationResult:
+    invocation_result = invoke_prepared_capability_provider(prepared)
+    traced = trace_capability_provider_invocation_result(invocation_result)
+    final_record = finalize_idempotency(
+        invocation_result=invocation_result,
+        traced=traced,
+        scope=scope,
+        idempotency_key=idempotency_key,
+        now=timestamp_string(clock()),
+    )
+
+    succeeded = invocation_result.invocation_state == "succeeded"
+    return LocalHttpCapabilityInvocationResult(
+        command_name=invocation_result.command_name,
+        command_origin=invocation_result.command_origin,
+        caller_plugin_id=invocation_result.caller_plugin_id,
+        capability_name=invocation_result.capability_name,
+        requested_provider_id=invocation_result.requested_provider_id,
+        result_state="completed" if succeeded else "failed",
+        result_reason=invocation_result.invocation_reason,
+        idempotency_state=reservation.state.value,
+        idempotency_reason=reservation.reason,
+        idempotency_record_state=final_record.state.value,
+        idempotency_failure_category=final_record.failure_category,
+        idempotency_failure_reason=final_record.failure_reason,
+        invocation_state=invocation_result.invocation_state,
+        invocation_reason=invocation_result.invocation_reason,
+        request_envelope=request_metadata_from_invocation(invocation_result),
+        response_envelope=response_data_from_invocation(invocation_result) if succeeded else None,
+        trace_state=traced.trace_state,
+        trace_reason=traced.trace_reason,
+        trace_event_id=traced.trace_event_id,
+        trace_event_sequence=traced.trace_event_sequence,
+    )
+
+
+def finalize_idempotency(
+    *,
+    invocation_result: CapabilityProviderInvocationResult,
+    traced: CapabilityProviderTracedInvocationResult,
+    scope: CommandIdempotencyScope,
+    idempotency_key: str,
+    now: str,
+) -> CommandIdempotencyRecord:
+    request = invocation_result.request_envelope
+    selected_provider_id = (
+        request.selected_provider_id
+        if isinstance(request, CapabilityInvocationRequestEnvelope)
+        else None
+    )
+    invocation_id = (
+        request.invocation_id if isinstance(request, CapabilityInvocationRequestEnvelope) else None
+    )
+    if invocation_result.invocation_state == "succeeded":
+        return complete_command_idempotency(
+            home=invocation_result.app_home,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            selected_provider_id=selected_provider_id,
+            invocation_id=invocation_id,
+            trace_event_id=traced.trace_event_id,
+            trace_event_sequence=traced.trace_event_sequence,
+            now=now,
+        )
+
+    return fail_command_idempotency(
+        home=invocation_result.app_home,
+        scope=scope,
+        idempotency_key=idempotency_key,
+        selected_provider_id=selected_provider_id,
+        invocation_id=invocation_id,
+        trace_event_id=traced.trace_event_id,
+        trace_event_sequence=traced.trace_event_sequence,
+        failure_category=PROVIDER_INVOCATION_FAILURE_CATEGORY,
+        failure_reason=invocation_result.invocation_state,
+        now=now,
+    )
+
+
+def result_from_preparation(*, preparation: Any) -> LocalHttpCapabilityInvocationResult:
+    return LocalHttpCapabilityInvocationResult(
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        result_state=preparation.preparation_state,
+        result_reason=preparation.preparation_reason,
+        idempotency_state=None,
+        idempotency_reason=None,
+        idempotency_record_state=None,
+        idempotency_failure_category=None,
+        idempotency_failure_reason=None,
+        invocation_state=None,
+        invocation_reason=None,
+        request_envelope=None,
+        response_envelope=None,
+        trace_state=None,
+        trace_reason=None,
+        trace_event_id=None,
+        trace_event_sequence=None,
+    )
+
+
+def result_from_duplicate_or_conflict(
+    *,
+    preparation: Any,
+    reservation: CommandIdempotencyReservationResult,
+) -> LocalHttpCapabilityInvocationResult:
+    record = reservation.record
+    result_state = (
+        "idempotency_conflict"
+        if reservation.state is CommandIdempotencyReservationState.CONFLICT
+        else reservation.state.value
+    )
+    return LocalHttpCapabilityInvocationResult(
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        result_state=result_state,
+        result_reason=reservation.reason,
+        idempotency_state=reservation.state.value,
+        idempotency_reason=reservation.reason,
+        idempotency_record_state=record.state.value if record is not None else None,
+        idempotency_failure_category=record.failure_category if record is not None else None,
+        idempotency_failure_reason=record.failure_reason if record is not None else None,
+        invocation_state=None,
+        invocation_reason=None,
+        request_envelope=None,
+        response_envelope=None,
+        trace_state=None,
+        trace_reason=None,
+        trace_event_id=None,
+        trace_event_sequence=None,
+    )
+
+
+def request_metadata_from_invocation(
+    invocation_result: CapabilityProviderInvocationResult,
+) -> CapabilityInvocationEnvelopeMetadata | None:
+    request = invocation_result.request_envelope
+    if not isinstance(request, CapabilityInvocationRequestEnvelope):
+        return None
+    return CapabilityInvocationEnvelopeMetadata(
+        invocation_id=request.invocation_id,
+        selected_provider_id=request.selected_provider_id,
+        selected_provider_plugin_id=request.selected_provider_plugin_id,
+        selected_capability_name=request.selected_capability_name,
+        selected_risk_class=request.selected_risk_class,
+    )
+
+
+def response_data_from_invocation(
+    invocation_result: CapabilityProviderInvocationResult,
+) -> CapabilityInvocationResponseData | None:
+    response = invocation_result.response_envelope
+    if not isinstance(response, CapabilityInvocationResponseEnvelope):
+        return None
+    return CapabilityInvocationResponseData(
+        invocation_id=response.invocation_id,
+        provider_id=response.provider_id,
+        provider_plugin_id=response.provider_plugin_id,
+        capability_name=response.capability_name,
+        data=response.data,
+    )
