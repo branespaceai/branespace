@@ -5,6 +5,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.services.command_idempotency import (
+    CommandIdempotencyCommandError,
+    reserve_command_idempotency,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.command_idempotency import (
     SQLiteCommandIdempotencyRegistry,
@@ -29,6 +33,83 @@ EXPIRES_AT = "2026-06-25T10:00:00Z"
 
 
 class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
+    def test_app_service_reserve_does_not_create_missing_home_or_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            scope = command_scope()
+
+            with self.assertRaisesRegex(CommandIdempotencyCommandError, "not initialized"):
+                reserve_command_idempotency(
+                    home=app_home,
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+            self.assertFalse(app_home.exists())
+
+    def test_app_service_reserve_uses_existing_database_and_passes_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope(requested_provider_id="provider.requested")
+
+            result = reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest_for(scope, value=1),
+                selected_provider_id="provider.selected",
+                invocation_id="invocation-1",
+                now=NOW,
+                expires_at=EXPIRES_AT,
+            )
+
+        self.assertEqual(result.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertIsNotNone(result.record)
+        assert result.record is not None
+        self.assertEqual(result.record.selected_provider_id, "provider.selected")
+        self.assertEqual(result.record.invocation_id, "invocation-1")
+
+    def test_app_service_duplicate_reserve_does_not_overwrite_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope(requested_provider_id="provider.requested")
+            digest = digest_for(scope, value=1)
+            reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest,
+                selected_provider_id="provider.selected",
+                invocation_id="invocation-1",
+                now=NOW,
+                expires_at=EXPIRES_AT,
+            )
+
+            duplicate = reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest,
+                selected_provider_id="provider.other",
+                invocation_id="invocation-2",
+                now=LATER,
+                expires_at=EXPIRES_AT,
+            )
+
+        self.assertEqual(
+            duplicate.state,
+            CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
+        )
+        self.assertIsNotNone(duplicate.record)
+        assert duplicate.record is not None
+        self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
+        self.assertEqual(duplicate.record.invocation_id, "invocation-1")
+
     def test_reserve_creates_in_progress_record_without_payload_response_or_token_columns(
         self,
     ) -> None:
