@@ -11,6 +11,7 @@ from branespace.app.services.capability_admissions import (
 from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDecision,
     CommandDescriptor,
     CommandRequest,
@@ -29,7 +30,7 @@ CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
     descriptors=(
         CommandDescriptor(
             name=CAPABILITY_INVOCATION_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
         ),
     )
 )

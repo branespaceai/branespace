@@ -7,7 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.capability_invocations import invoke_capability_provider
+from branespace.app.services.capability_invocations import (
+    invoke_capability_provider,
+    invoke_prepared_capability_provider,
+    prepare_capability_provider_invocation,
+)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -138,6 +142,43 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertEqual(response.data["payload_provider_id"], "attacker.provider")
             self.assertEqual(response.data["provider_id"], "attacker.provider")
 
+    def test_prepared_invocation_does_not_call_provider_until_invoked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_capturing_provider_fixture(plugin_source_root)
+            write_capturing_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CAPTURING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CAPTURING_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            prepared = prepare_capability_provider_invocation(
+                home=app_home,
+                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
+                capability_name=CAPTURING_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={"nested": {"items": [1]}},
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(prepared.preparation.preparation_state, "ready")
+            self.assertIsNotNone(prepared.request_envelope)
+            self.assertIsNone(prepared.response_envelope)
+
+            invoked = invoke_prepared_capability_provider(prepared)
+
+        self.assertEqual(invoked.invocation_state, "succeeded")
+        self.assertIsNotNone(invoked.response_envelope)
+        self.assertEqual(invoked.response_envelope.data["nested_items"], [1])
+
     def test_command_denied_short_circuits_before_payload_validation_and_home_resolution(
         self,
     ) -> None:
@@ -148,7 +189,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 home=app_home,
                 caller_plugin_id=" padded.caller ",
                 capability_name=" padded.capability ",
-                command_origin="local.http",
+                command_origin="remote.http",
                 payload=object(),
                 provider_id=" padded.provider ",
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),

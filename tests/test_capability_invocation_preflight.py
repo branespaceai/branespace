@@ -82,18 +82,18 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
-                command_origin="local.http",
+                command_origin="remote.http",
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
 
             self.assertIsNone(result.app_home)
             self.assertEqual(result.command_name, CAPABILITY_INVOCATION_COMMAND)
-            self.assertEqual(result.command_origin, "local.http")
+            self.assertEqual(result.command_origin, "remote.http")
             self.assertFalse(result.command_allowed)
             self.assertEqual(
                 result.command_reason,
                 "command kernel.capability_invocations.invoke is not allowed "
-                "from origin local.http.",
+                "from origin remote.http.",
             )
             self.assertEqual(result.preflight_state, "command_denied")
             self.assertEqual(result.preflight_reason, result.command_reason)
@@ -117,7 +117,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 home=app_home,
                 caller_plugin_id=" padded.caller ",
                 capability_name=" padded.capability ",
-                command_origin="local.http",
+                command_origin="remote.http",
                 provider_id=" padded.provider ",
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
@@ -160,6 +160,28 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertIsNone(result.handler_ready)
             self.assertIsNone(result.selected_provider_handler_registered)
             self.assertEqual(result.provider_handler_count, 0)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_local_http_origin_is_admitted_without_creating_missing_database(
+        self,
+    ) -> None:
+        from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            result = inspect_capability_invocation_preflight(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertTrue(result.command_allowed)
+            self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
+            self.assertEqual(result.preflight_state, "unavailable")
+            self.assertEqual(result.database_error, "database missing")
             self.assertFalse(database_path(app_home).exists())
 
     def test_repo_local_provider_and_caller_probe_are_ready(self) -> None:

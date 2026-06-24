@@ -4,6 +4,7 @@ import unittest
 
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDecision,
     CommandDescriptor,
     CommandRequest,
@@ -87,8 +88,6 @@ class CommandPolicyTests(unittest.TestCase):
         )
 
     def test_local_http_origin_constant_is_valid_but_not_implicitly_allowed(self) -> None:
-        from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
-
         policy = CommandPolicy(
             descriptors=(
                 CommandDescriptor(
@@ -107,6 +106,37 @@ class CommandPolicyTests(unittest.TestCase):
 
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.origin, "local.http")
+
+    def test_capability_invocation_policy_allows_local_http_only_for_that_command(
+        self,
+    ) -> None:
+        from branespace.app.services.capability_invocation_preflights.queries import (
+            CAPABILITY_INVOCATION_COMMAND_POLICY,
+        )
+
+        allowed = CAPABILITY_INVOCATION_COMMAND_POLICY.decide(
+            CommandRequest(
+                command_name="kernel.capability_invocations.invoke",
+                origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+        )
+        denied = CommandPolicy(
+            descriptors=(
+                CommandDescriptor(
+                    name="kernel.plugins.install",
+                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+                ),
+            )
+        ).decide(
+            CommandRequest(
+                command_name="kernel.plugins.install",
+                origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+        )
+
+        self.assertTrue(allowed.allowed)
+        self.assertEqual(allowed.origin, LOCAL_HTTP_COMMAND_ORIGIN)
+        self.assertFalse(denied.allowed)
 
     def test_policy_allows_listed_origin(self) -> None:
         policy = CommandPolicy(

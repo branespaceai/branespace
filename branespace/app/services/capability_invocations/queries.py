@@ -17,7 +17,10 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationValidationError,
 )
 
-from .dtos import CapabilityProviderInvocationResult
+from .dtos import (
+    CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
+)
 
 PROVIDER_FAILED_REASON = "provider handler raised an exception."
 PROVIDER_SUCCEEDED_REASON = "provider handler returned a JSON object."
@@ -37,6 +40,28 @@ def invoke_capability_provider(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
 ) -> CapabilityProviderInvocationResult:
+    prepared = prepare_capability_provider_invocation(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=command_origin,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+    )
+    return invoke_prepared_capability_provider(prepared)
+
+
+def prepare_capability_provider_invocation(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    payload: Any,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+) -> PreparedCapabilityProviderInvocation:
     source_roots = tuple(plugin_source_roots)
     preparation = prepare_capability_invocation_envelope(
         home=home,
@@ -47,17 +72,28 @@ def invoke_capability_provider(
         provider_id=provider_id,
         plugin_source_roots=source_roots,
     )
+    return PreparedCapabilityProviderInvocation(
+        preparation=preparation,
+        request_envelope=preparation.request_envelope,
+        response_envelope=None,
+        plugin_source_roots=source_roots,
+    )
 
+
+def invoke_prepared_capability_provider(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> CapabilityProviderInvocationResult:
+    preparation = prepared.preparation
     if preparation.preparation_state != "ready":
         return result_from_preparation(preparation=preparation)
 
-    request_envelope = preparation.request_envelope
+    request_envelope = prepared.request_envelope
     if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
         return handler_missing_result(preparation=preparation)
 
     runtime = load_plugin_runtime_providers(
         home=preparation.app_home,
-        plugin_source_roots=source_roots,
+        plugin_source_roots=prepared.plugin_source_roots,
     )
     handler_ref = selected_provider_handler(
         runtime.provider_handlers,
@@ -66,6 +102,19 @@ def invoke_capability_provider(
     if handler_ref is None:
         return handler_missing_result(preparation=preparation)
 
+    return invoke_provider_handler(
+        preparation=preparation,
+        request_envelope=request_envelope,
+        handler_ref=handler_ref,
+    )
+
+
+def invoke_provider_handler(
+    *,
+    preparation: Any,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+    handler_ref: ProviderHandlerReference,
+) -> CapabilityProviderInvocationResult:
     try:
         provider_return = handler_ref.handler(request_envelope)
     except Exception as exc:
@@ -88,6 +137,19 @@ def invoke_capability_provider(
             response_error=None,
         )
 
+    return result_from_provider_return(
+        preparation=preparation,
+        request_envelope=request_envelope,
+        provider_return=provider_return,
+    )
+
+
+def result_from_provider_return(
+    *,
+    preparation: Any,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+    provider_return: Any,
+) -> CapabilityProviderInvocationResult:
     try:
         response_envelope = CapabilityInvocationResponseEnvelope(
             invocation_id=request_envelope.invocation_id,

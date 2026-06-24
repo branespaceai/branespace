@@ -23,3 +23,11 @@ class CapabilityProviderInvocationResult:
     provider_error_type: str | None
     provider_error_reason: str | None
     response_error: str | None
+
+
+@dataclass(frozen=True)
+class PreparedCapabilityProviderInvocation:
+    preparation: Any
+    request_envelope: Any | None
+    response_envelope: None
+    plugin_source_roots: tuple[Path, ...]
