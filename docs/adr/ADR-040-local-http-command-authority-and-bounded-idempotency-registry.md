@@ -4,7 +4,7 @@ Date: 2026-06-24
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -280,9 +280,12 @@ Every idempotency record must have an expiration timestamp.
 
 The first retention policy should use a short default TTL suitable for local
 browser retries, such as 24 hours, with command-specific TTLs allowed later.
-Expired records are operational state and may be deleted. Cleanup may be
-opportunistic on registry access in the first implementation, with a later
-maintenance command or background worker only if needed.
+Expired records are operational state and may be deleted.
+
+The first implementation must use opportunistic cleanup on registry access. It
+must not add a background worker, scheduler, maintenance daemon, long-running
+loop, or standalone pruning command. Background work is a separate architecture
+topic and should not be introduced as part of HTTP command idempotency.
 
 This is why SQLite is acceptable here. The table is not intended to grow with:
 

@@ -169,8 +169,12 @@ suppression.
 Every record has `expires_at`.
 
 The first default TTL should be short and local-browser-retry-oriented, such as
-24 hours. Expired rows may be deleted. Opportunistic cleanup on registry access
-is enough for the first slice; a background maintenance worker is not required.
+24 hours. Expired rows may be deleted.
+
+The first implementation must use opportunistic cleanup on registry access. It
+must not add a background worker, scheduler, maintenance daemon, long-running
+loop, or standalone pruning command. Background work is a separate architecture
+topic and should not be introduced here.
 
 This keeps the registry bounded by recent external mutating HTTP command
 attempts, not by all plugin activity or streaming data volume.
