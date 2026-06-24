@@ -513,7 +513,7 @@ class CapabilityInvocationTraceServiceTests(unittest.TestCase):
                 "home_preparer": lambda root: root / ".branespace",
                 "caller_plugin_id": " padded.caller ",
                 "capability_name": " padded.capability ",
-                "command_origin": "local.http",
+                "command_origin": "remote.http",
                 "payload": object(),
                 "provider_id": " padded.provider ",
                 "expected_state": "command_denied",
