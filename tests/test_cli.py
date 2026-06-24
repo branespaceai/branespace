@@ -406,6 +406,35 @@ class BranespaceCliTests(unittest.TestCase):
                     uvicorn_run.assert_not_called()
                     self.assertFalse(app_home.exists())
 
+    def test_serve_command_reports_invalid_generated_handoff_code_without_traceback(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with patch(
+                "branespace.app.server.main.generate_shell_authority_handoff_code",
+                return_value="bad code",
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "serve",
+                        "--home",
+                        str(app_home),
+                        "--shell-url",
+                        "http://127.0.0.1:5173/",
+                    ]
+                )
+
+            self.assertEqual(code, 1)
+            self.assertIn("Starting Branespace HTTP server", stdout)
+            self.assertIn("handoff_code", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertNotIn("bad code", stdout + stderr)
+            self.assertNotIn("branespace_handoff", stdout + stderr)
+            self.assertNotIn("local-secret", stdout + stderr)
+            self.assertFalse(app_home.exists())
+
     def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

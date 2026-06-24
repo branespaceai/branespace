@@ -103,11 +103,15 @@ def create_server_app(
         expected_token=authority_token,
         authority_scope=f"app_home:{app_home}",
     )
-    shell_authority_handoff_command = InMemoryShellAuthorityHandoffCommand(
-        authority_token=authority_token,
-        handoff_code=local_shell_authority_handoff_code,
-        ttl_seconds=local_shell_authority_handoff_ttl_seconds,
-    )
+    shell_authority_handoff_command = None
+    if local_shell_authority_handoff_code is not None:
+        shell_authority_handoff_command = AppShellAuthorityHandoffCommand(
+            command=InMemoryShellAuthorityHandoffCommand(
+                authority_token=authority_token,
+                handoff_code=local_shell_authority_handoff_code,
+                ttl_seconds=local_shell_authority_handoff_ttl_seconds,
+            )
+        )
     services = HttpServices(
         status_service=local_status_service(
             app_home,
@@ -116,9 +120,7 @@ def create_server_app(
         ),
         lifespan_startup_service=mounted_runtime,
         local_http_command_authority_verifier=local_http_command_authority_verifier,
-        shell_authority_handoff_command=AppShellAuthorityHandoffCommand(
-            command=shell_authority_handoff_command,
-        ),
+        shell_authority_handoff_command=shell_authority_handoff_command,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,

@@ -17,8 +17,10 @@ from branespace.app.runtime.status import local_kernel_status
 from branespace.app.server.main import (
     DEFAULT_SERVER_HOST,
     DEFAULT_SERVER_PORT,
+    SHELL_AUTHORITY_HANDOFF_CODE_ERROR,
     SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR,
     ServerDependencyError,
+    ShellAuthorityHandoffCodeError,
     ShellAuthorityHandoffLaunchUrlError,
     run_server,
 )
@@ -553,6 +555,9 @@ def run_serve(args: argparse.Namespace) -> int:
         return 1
     except ShellAuthorityHandoffLaunchUrlError:
         print(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR, file=sys.stderr)
+        return 1
+    except ShellAuthorityHandoffCodeError:
+        print(SHELL_AUTHORITY_HANDOFF_CODE_ERROR, file=sys.stderr)
         return 1
 
 

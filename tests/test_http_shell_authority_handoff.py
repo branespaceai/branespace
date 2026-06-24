@@ -197,6 +197,28 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("handoff-secret", response.text)
 
+    def test_create_server_app_without_handoff_code_leaves_service_unconfigured(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    local_http_command_authority_token="local-secret",
+                )
+            ).post(
+                "/api/v1/shell/authority-handoff",
+                json={"handoff_code": "handoff-secret"},
+            )
+
+            self.assertEqual(response.status_code, 503)
+            self.assertFalse(app_home.exists())
+            self.assertFalse(database_path(app_home).exists())
+            self.assertNotIn("handoff-secret", response.text)
+            self.assertNotIn("local-secret", response.text)
+
     def test_create_server_app_redeems_valid_handoff_code_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
