@@ -214,6 +214,18 @@ class DatabaseInitializationTests(unittest.TestCase):
                         {"trace_event_id": "event-1", "trace_event_sequence": 0},
                     ),
                     (
+                        "trace event sequence must reject real values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": 1.5},
+                    ),
+                    (
+                        "trace event sequence must reject numeric text values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": "1.5"},
+                    ),
+                    (
+                        "trace event sequence must reject text values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": "abc"},
+                    ),
+                    (
                         "trace event id requires sequence",
                         {"trace_event_id": "event-1", "trace_event_sequence": None},
                     ),
@@ -221,10 +233,18 @@ class DatabaseInitializationTests(unittest.TestCase):
                         "trace event sequence requires id",
                         {"trace_event_id": "", "trace_event_sequence": 1},
                     ),
+                    (
+                        "failure category must be bounded",
+                        {"failure_category": "c" * 65},
+                    ),
+                    (
+                        "failure reason must be bounded",
+                        {"failure_reason": "r" * 257},
+                    ),
                 )
 
-                for label, overrides in invalid_writes:
-                    values = valid_values | overrides
+                for index, (label, overrides) in enumerate(invalid_writes, start=1):
+                    values = valid_values | {"idempotency_key": f"request-{index}"} | overrides
                     with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
                         connection.execute(insert_sql, values)
 

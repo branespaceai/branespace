@@ -18,6 +18,7 @@ from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
+    CommandIdempotencyValidationError,
     command_idempotency_request_digest,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
@@ -260,6 +261,51 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         self.assertEqual(duplicate.record.trace_event_sequence, 8)
         self.assertEqual(duplicate.record.failure_category, "provider_error")
         self.assertEqual(duplicate.record.failure_reason, "timeout")
+
+    def test_fail_rejects_oversized_failure_metadata_before_writing(self) -> None:
+        invalid_failures = (
+            ("category", {"failure_category": "c" * 65, "failure_reason": "timeout"}),
+            ("reason", {"failure_category": "provider_error", "failure_reason": "r" * 257}),
+        )
+
+        for label, overrides in invalid_failures:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app_home = initialize_home(tmpdir)
+                with closing(connect_database(database_path(app_home))) as connection:
+                    registry = SQLiteCommandIdempotencyRegistry(connection)
+                    scope = command_scope()
+                    registry.reserve(
+                        scope=scope,
+                        idempotency_key="request-1",
+                        request_digest=digest_for(scope, value=1),
+                        selected_provider_id=None,
+                        invocation_id=None,
+                        now=NOW,
+                        expires_at=EXPIRES_AT,
+                    )
+
+                    with (
+                        self.subTest(label=label),
+                        self.assertRaises(CommandIdempotencyValidationError),
+                    ):
+                        registry.fail(
+                            scope=scope,
+                            idempotency_key="request-1",
+                            selected_provider_id="provider.selected",
+                            invocation_id="invocation-1",
+                            trace_event_id="event-1",
+                            trace_event_sequence=8,
+                            now=LATER,
+                            **overrides,
+                        )
+
+                    record = registry.get(scope=scope, idempotency_key="request-1")
+
+            self.assertIsNotNone(record)
+            assert record is not None
+            self.assertEqual(record.state, CommandIdempotencyRecordState.IN_PROGRESS)
+            self.assertIsNone(record.failure_category)
+            self.assertIsNone(record.failure_reason)
 
     def test_reserve_prunes_expired_records_opportunistically_during_registry_access(
         self,

@@ -79,7 +79,10 @@ CREATE TABLE command_idempotency (
     ),
     trace_event_sequence INTEGER CHECK (
         trace_event_sequence IS NULL
-        OR trace_event_sequence > 0
+        OR (
+            typeof(trace_event_sequence) = 'integer'
+            AND trace_event_sequence > 0
+        )
     ),
     failure_category TEXT NOT NULL DEFAULT '' CHECK (
         failure_category = ''
@@ -87,6 +90,7 @@ CREATE TABLE command_idempotency (
             typeof(failure_category) = 'text'
             AND length(trim(failure_category)) > 0
             AND failure_category = trim(failure_category)
+            AND length(failure_category) <= 64
         )
     ),
     failure_reason TEXT NOT NULL DEFAULT '' CHECK (
@@ -95,6 +99,7 @@ CREATE TABLE command_idempotency (
             typeof(failure_reason) = 'text'
             AND length(trim(failure_reason)) > 0
             AND failure_reason = trim(failure_reason)
+            AND length(failure_reason) <= 256
         )
     ),
     created_at TEXT NOT NULL CHECK (
