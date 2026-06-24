@@ -95,13 +95,18 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(decision.authority_scope, f"app_home:{app_home}")
         self.assertEqual(status_response.status_code, 200)
         self.assertNotIn("local-secret", status_response.text)
-        route_methods = {
-            method for route in app.routes for method in getattr(route, "methods", set())
+        route_methods_by_path = {
+            getattr(route, "path", ""): getattr(route, "methods", set())
+            for route in app.routes
         }
-        self.assertNotIn("POST", route_methods)
-        self.assertNotIn("PUT", route_methods)
-        self.assertNotIn("PATCH", route_methods)
-        self.assertNotIn("DELETE", route_methods)
+        self.assertIn("POST", route_methods_by_path["/api/v1/capability-invocations"])
+        for path, methods in route_methods_by_path.items():
+            if path == "/api/v1/capability-invocations":
+                continue
+            self.assertNotIn("POST", methods)
+            self.assertNotIn("PUT", methods)
+            self.assertNotIn("PATCH", methods)
+            self.assertNotIn("DELETE", methods)
 
 
 if __name__ == "__main__":
