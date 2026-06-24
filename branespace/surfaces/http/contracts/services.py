@@ -40,6 +40,9 @@ from branespace.surfaces.http.contracts.runtime import (
     RuntimeRunReader,
 )
 from branespace.surfaces.http.contracts.settings import SettingRegistryReader
+from branespace.surfaces.http.contracts.shell_authority_handoff import (
+    ShellAuthorityHandoffCommand,
+)
 
 
 class StatusReader(Protocol):
@@ -85,3 +88,4 @@ class HttpServices:
     runtime_move_reader: RuntimeMoveReader | None = None
     runtime_run_reader: RuntimeRunReader | None = None
     setting_registry_reader: SettingRegistryReader | None = None
+    shell_authority_handoff_command: ShellAuthorityHandoffCommand | None = None
