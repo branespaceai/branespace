@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import inspect
 import math
 import unittest
 
 from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
+    CommandIdempotencyReservationResult,
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
@@ -14,6 +16,7 @@ from branespace.kernel.domain.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.command_idempotency import CommandIdempotencyRegistry
 
 
 def command_scope(
@@ -27,6 +30,32 @@ def command_scope(
         authority_scope=authority_scope,
         caller_plugin_id="ai.branespace.system.caller_probe",
         capability_name="system.provider_probe.observe",
+    )
+
+
+def command_record(
+    *,
+    state: CommandIdempotencyRecordState | str = CommandIdempotencyRecordState.IN_PROGRESS,
+    trace_event_sequence: int | None = None,
+) -> CommandIdempotencyRecord:
+    scope = command_scope()
+    return CommandIdempotencyRecord(
+        scope=scope,
+        idempotency_key="abc-123",
+        request_digest=command_idempotency_request_digest(
+            scope=scope,
+            payload={"value": 1},
+        ),
+        state=state,  # type: ignore[arg-type]
+        selected_provider_id=None,
+        invocation_id=None,
+        trace_event_id="event-1" if trace_event_sequence is not None else None,
+        trace_event_sequence=trace_event_sequence,
+        failure_category=None,
+        failure_reason=None,
+        created_at="2026-06-24T00:00:00Z",
+        updated_at="2026-06-24T00:00:00Z",
+        expires_at="2026-06-25T00:00:00Z",
     )
 
 
@@ -136,6 +165,165 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
                 updated_at="2026-06-24T00:00:00Z",
                 expires_at="2026-06-25T00:00:00Z",
             )
+
+    def test_record_trace_event_sequence_accepts_none_or_positive_int_only(self) -> None:
+        self.assertIsNone(command_record(trace_event_sequence=None).trace_event_sequence)
+        self.assertEqual(command_record(trace_event_sequence=1).trace_event_sequence, 1)
+
+        invalid_sequences = (True, False, "1", 0, -1)
+        for sequence in invalid_sequences:
+            with (
+                self.subTest(sequence=sequence),
+                self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "trace_event_sequence",
+                ),
+            ):
+                command_record(trace_event_sequence=sequence)  # type: ignore[arg-type]
+
+    def test_record_wraps_invalid_state_as_domain_validation_error(self) -> None:
+        with self.assertRaisesRegex(CommandIdempotencyValidationError, "state"):
+            command_record(state="unknown")
+
+    def test_reservation_result_validates_record_when_present(self) -> None:
+        record = command_record()
+
+        result = CommandIdempotencyReservationResult(
+            state=CommandIdempotencyReservationState.RESERVED,
+            record=record,
+            reason="reserved",
+        )
+
+        self.assertIs(result.record, record)
+        with self.assertRaisesRegex(CommandIdempotencyValidationError, "record"):
+            CommandIdempotencyReservationResult(
+                state=CommandIdempotencyReservationState.RESERVED,
+                record="not-a-record",  # type: ignore[arg-type]
+                reason="reserved",
+            )
+
+    def test_reservation_result_wraps_invalid_state_as_domain_validation_error(self) -> None:
+        with self.assertRaisesRegex(CommandIdempotencyValidationError, "state"):
+            CommandIdempotencyReservationResult(
+                state="unknown",  # type: ignore[arg-type]
+                record=None,
+                reason="reserved",
+            )
+
+    def test_registry_port_preserves_optional_reservation_and_failure_metadata(self) -> None:
+        reserve_signature = inspect.signature(CommandIdempotencyRegistry.reserve)
+        fail_signature = inspect.signature(CommandIdempotencyRegistry.fail)
+        for parameter_name in ("selected_provider_id", "invocation_id"):
+            self.assertIn(parameter_name, reserve_signature.parameters)
+        for parameter_name in (
+            "selected_provider_id",
+            "invocation_id",
+            "trace_event_id",
+            "trace_event_sequence",
+        ):
+            self.assertIn(parameter_name, fail_signature.parameters)
+
+        class RecordingCommandIdempotencyRegistry:
+            def __init__(self) -> None:
+                self.reserved_metadata: dict[str, object] = {}
+                self.failed_metadata: dict[str, object] = {}
+
+            def reserve(
+                self,
+                *,
+                scope: CommandIdempotencyScope,
+                idempotency_key: str,
+                request_digest: str,
+                selected_provider_id: str | None,
+                invocation_id: str | None,
+                now: str,
+                expires_at: str,
+            ) -> CommandIdempotencyReservationResult:
+                self.reserved_metadata = {
+                    "scope": scope,
+                    "idempotency_key": idempotency_key,
+                    "request_digest": request_digest,
+                    "selected_provider_id": selected_provider_id,
+                    "invocation_id": invocation_id,
+                    "now": now,
+                    "expires_at": expires_at,
+                }
+                return CommandIdempotencyReservationResult(
+                    state=CommandIdempotencyReservationState.RESERVED,
+                    record=None,
+                    reason="reserved",
+                )
+
+            def complete(
+                self,
+                *,
+                scope: CommandIdempotencyScope,
+                idempotency_key: str,
+                selected_provider_id: str | None,
+                invocation_id: str | None,
+                trace_event_id: str | None,
+                trace_event_sequence: int | None,
+                now: str,
+            ) -> CommandIdempotencyRecord:
+                return command_record(trace_event_sequence=trace_event_sequence)
+
+            def fail(
+                self,
+                *,
+                scope: CommandIdempotencyScope,
+                idempotency_key: str,
+                selected_provider_id: str | None,
+                invocation_id: str | None,
+                trace_event_id: str | None,
+                trace_event_sequence: int | None,
+                failure_category: str,
+                failure_reason: str,
+                now: str,
+            ) -> CommandIdempotencyRecord:
+                self.failed_metadata = {
+                    "scope": scope,
+                    "idempotency_key": idempotency_key,
+                    "selected_provider_id": selected_provider_id,
+                    "invocation_id": invocation_id,
+                    "trace_event_id": trace_event_id,
+                    "trace_event_sequence": trace_event_sequence,
+                    "failure_category": failure_category,
+                    "failure_reason": failure_reason,
+                    "now": now,
+                }
+                return command_record(trace_event_sequence=trace_event_sequence)
+
+        registry: CommandIdempotencyRegistry = RecordingCommandIdempotencyRegistry()
+        scope = command_scope()
+        digest = command_idempotency_request_digest(scope=scope, payload={"value": 1})
+
+        registry.reserve(
+            scope=scope,
+            idempotency_key="abc-123",
+            request_digest=digest,
+            selected_provider_id="provider-1",
+            invocation_id="invocation-1",
+            now="2026-06-24T00:00:00Z",
+            expires_at="2026-06-25T00:00:00Z",
+        )
+        registry.fail(
+            scope=scope,
+            idempotency_key="abc-123",
+            selected_provider_id="provider-1",
+            invocation_id="invocation-1",
+            trace_event_id="event-1",
+            trace_event_sequence=7,
+            failure_category="provider_error",
+            failure_reason="failed",
+            now="2026-06-24T00:00:01Z",
+        )
+
+        self.assertEqual(registry.reserved_metadata["selected_provider_id"], "provider-1")
+        self.assertEqual(registry.reserved_metadata["invocation_id"], "invocation-1")
+        self.assertEqual(registry.failed_metadata["selected_provider_id"], "provider-1")
+        self.assertEqual(registry.failed_metadata["invocation_id"], "invocation-1")
+        self.assertEqual(registry.failed_metadata["trace_event_id"], "event-1")
+        self.assertEqual(registry.failed_metadata["trace_event_sequence"], 7)
 
     def test_states_are_exact_operational_values(self) -> None:
         self.assertEqual(CommandIdempotencyRecordState.IN_PROGRESS.value, "in_progress")

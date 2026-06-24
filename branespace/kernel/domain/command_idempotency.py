@@ -94,8 +94,7 @@ class CommandIdempotencyRecord:
             "request_digest",
             validate_digest(self.request_digest),
         )
-        if not isinstance(self.state, CommandIdempotencyRecordState):
-            object.__setattr__(self, "state", CommandIdempotencyRecordState(self.state))
+        object.__setattr__(self, "state", validate_record_state(self.state))
         for field_name in (
             "selected_provider_id",
             "invocation_id",
@@ -106,8 +105,12 @@ class CommandIdempotencyRecord:
             value = getattr(self, field_name)
             if value is not None:
                 object.__setattr__(self, field_name, require_non_empty(field_name, value))
-        if self.trace_event_sequence is not None and self.trace_event_sequence < 1:
-            raise CommandIdempotencyValidationError("trace_event_sequence must be positive.")
+        if self.trace_event_sequence is not None and (
+            isinstance(self.trace_event_sequence, bool)
+            or not isinstance(self.trace_event_sequence, int)
+            or self.trace_event_sequence < 1
+        ):
+            raise CommandIdempotencyValidationError("trace_event_sequence must be a positive int.")
         for field_name in ("created_at", "updated_at", "expires_at"):
             object.__setattr__(
                 self, field_name, require_non_empty(field_name, getattr(self, field_name))
@@ -121,8 +124,9 @@ class CommandIdempotencyReservationResult:
     reason: str
 
     def __post_init__(self) -> None:
-        if not isinstance(self.state, CommandIdempotencyReservationState):
-            object.__setattr__(self, "state", CommandIdempotencyReservationState(self.state))
+        object.__setattr__(self, "state", validate_reservation_state(self.state))
+        if self.record is not None and not isinstance(self.record, CommandIdempotencyRecord):
+            raise CommandIdempotencyValidationError("record must be a CommandIdempotencyRecord.")
         object.__setattr__(self, "reason", require_non_empty("reason", self.reason))
 
 
@@ -177,6 +181,30 @@ def validate_digest(value: str) -> str:
             "request_digest must be sha256: plus 64 lowercase hex characters."
         )
     return normalized
+
+
+def validate_record_state(value: CommandIdempotencyRecordState) -> CommandIdempotencyRecordState:
+    if isinstance(value, CommandIdempotencyRecordState):
+        return value
+    try:
+        return CommandIdempotencyRecordState(value)
+    except (TypeError, ValueError) as exc:
+        raise CommandIdempotencyValidationError(
+            "state must be a valid CommandIdempotencyRecordState."
+        ) from exc
+
+
+def validate_reservation_state(
+    value: CommandIdempotencyReservationState,
+) -> CommandIdempotencyReservationState:
+    if isinstance(value, CommandIdempotencyReservationState):
+        return value
+    try:
+        return CommandIdempotencyReservationState(value)
+    except (TypeError, ValueError) as exc:
+        raise CommandIdempotencyValidationError(
+            "state must be a valid CommandIdempotencyReservationState."
+        ) from exc
 
 
 def require_non_empty(field_name: str, value: str | None) -> str:
