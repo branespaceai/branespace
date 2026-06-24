@@ -29,8 +29,17 @@ python -m branespace serve \
   --port 8774
 ```
 
-To test the command-authority handoff, ask the Python host to print a trusted
-launch URL:
+Install Node dependencies once, then start the Web Shell in another terminal:
+
+```sh
+npm --prefix shell/web install
+BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev
+```
+
+For the default read-only flow, open Chrome at `http://127.0.0.1:5173/`.
+
+As an alternative handoff flow, stop the Python server above and restart it
+with a trusted launch URL while the Web Shell dev server is already running:
 
 ```sh
 python -m branespace serve \
@@ -44,15 +53,6 @@ python -m branespace serve \
 Open the printed `Trusted Web Shell launch URL`. It contains a short-lived
 one-time handoff code in the URL fragment. It never contains the command
 authority token.
-
-Install Node dependencies once, then start the Web Shell in another terminal:
-
-```sh
-npm --prefix shell/web install
-BRANESPACE_API_TARGET=http://127.0.0.1:8774 npm --prefix shell/web run dev
-```
-
-Open Chrome at `http://127.0.0.1:5173/`.
 
 The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to
 `BRANESPACE_API_TARGET` during development. This variable is read by

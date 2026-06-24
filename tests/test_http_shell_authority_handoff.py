@@ -270,19 +270,53 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("handoff-secret", response.text)
             self.assertNotIn("local-secret", response.text)
 
-    def test_shell_launch_url_contains_handoff_code_not_authority_token(self) -> None:
+    def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
+        self,
+    ) -> None:
         from branespace.app.server.main import shell_authority_handoff_launch_url
 
-        launch_url = shell_authority_handoff_launch_url(
-            shell_url="http://127.0.0.1:5173/#old",
-            handoff_code="handoff-secret",
+        cases = (
+            (
+                "http://127.0.0.1:5173/#old",
+                "http://127.0.0.1:5173/#branespace_handoff=handoff-secret",
+            ),
+            (
+                "http://127.0.0.1:5173?dev=1#old",
+                "http://127.0.0.1:5173?dev=1#branespace_handoff=handoff-secret",
+            ),
+            (
+                "http://127.0.0.1:5173/shell/index.html?dev=1&mode=test#old",
+                (
+                    "http://127.0.0.1:5173/shell/index.html?dev=1&mode=test"
+                    "#branespace_handoff=handoff-secret"
+                ),
+            ),
         )
 
-        self.assertEqual(
-            launch_url,
-            "http://127.0.0.1:5173/#branespace_handoff=handoff-secret",
-        )
-        self.assertNotIn("local-secret", launch_url)
+        for shell_url, expected in cases:
+            with self.subTest(shell_url=shell_url):
+                launch_url = shell_authority_handoff_launch_url(
+                    shell_url=shell_url,
+                    handoff_code="handoff-secret",
+                )
+
+                self.assertEqual(launch_url, expected)
+                self.assertNotIn("local-secret", launch_url)
+
+    def test_shell_launch_url_rejects_empty_shell_url_or_handoff_code(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        for kwargs in (
+            {"shell_url": "", "handoff_code": "handoff-secret"},
+            {"shell_url": " ", "handoff_code": "handoff-secret"},
+            {"shell_url": "http://127.0.0.1:5173/", "handoff_code": ""},
+            {"shell_url": "http://127.0.0.1:5173/", "handoff_code": " "},
+        ):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError) as context:
+                shell_authority_handoff_launch_url(**kwargs)
+            message = str(context.exception)
+            self.assertNotIn("handoff-secret", message)
+            self.assertNotIn("local-secret", message)
 
 
 def app_for_command(command: object):

@@ -549,6 +549,9 @@ def run_serve(args: argparse.Namespace) -> int:
     except ServerDependencyError as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 def run_plugins_list(args: argparse.Namespace) -> int:

@@ -223,6 +223,7 @@ class BranespaceCliTests(unittest.TestCase):
                 host="127.0.0.1",
                 port=8765,
                 plugin_source_roots=(),
+                shell_launch_url=None,
             )
 
     def test_serve_command_passes_explicit_plugin_source_roots(self) -> None:
@@ -251,7 +252,58 @@ class BranespaceCliTests(unittest.TestCase):
                 host="127.0.0.1",
                 port=8765,
                 plugin_source_roots=(plugin_source_root,),
+                shell_launch_url=None,
             )
+
+    def test_serve_command_forwards_shell_url(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            shell_url = "http://127.0.0.1:5173/?dev=1#old"
+
+            with patch("branespace.app.cli.main.run_server") as run_server:
+                run_server.return_value = 0
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "serve",
+                        "--home",
+                        str(app_home),
+                        "--shell-url",
+                        shell_url,
+                    ]
+                )
+
+            self.assertEqual(code, 0)
+            self.assertIn("Starting Branespace HTTP server", stdout)
+            self.assertEqual(stderr, "")
+            run_server.assert_called_once_with(
+                app_home=resolve_home(app_home),
+                host="127.0.0.1",
+                port=8765,
+                plugin_source_roots=(),
+                shell_launch_url=shell_url,
+            )
+
+    def test_serve_command_reports_invalid_shell_url_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "serve",
+                    "--home",
+                    str(app_home),
+                    "--shell-url",
+                    " ",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertIn("Starting Branespace HTTP server", stdout)
+            self.assertIn("shell_url must not be empty.", stderr)
+            self.assertNotIn("Traceback", stderr)
+            self.assertNotIn("handoff-secret", stdout + stderr)
+            self.assertNotIn("local-secret", stdout + stderr)
+            self.assertFalse(app_home.exists())
 
     def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

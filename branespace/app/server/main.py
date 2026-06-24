@@ -64,9 +64,7 @@ def create_server_app(
     plugin_source_roots: Iterable[str | Path] = (),
     local_http_command_authority_token: str | None = None,
     local_shell_authority_handoff_code: str | None = None,
-    local_shell_authority_handoff_ttl_seconds: int = (
-        DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS
-    ),
+    local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
@@ -165,25 +163,26 @@ def run_server(
     plugin_source_roots: Iterable[str | Path] = (),
     shell_launch_url: str | None = None,
 ) -> int:
+    handoff_code = None
+    launch_url = None
+    if shell_launch_url is not None:
+        handoff_code = generate_shell_authority_handoff_code()
+        launch_url = shell_authority_handoff_launch_url(
+            shell_url=shell_launch_url,
+            handoff_code=handoff_code,
+        )
+
     require_server_dependency("uvicorn")
 
     import uvicorn
 
-    handoff_code = (
-        generate_shell_authority_handoff_code()
-        if shell_launch_url is not None
-        else None
-    )
     app = create_server_app(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         local_shell_authority_handoff_code=handoff_code,
     )
-    if shell_launch_url is not None and handoff_code is not None:
-        print(
-            "Trusted Web Shell launch URL: "
-            f"{shell_authority_handoff_launch_url(shell_url=shell_launch_url, handoff_code=handoff_code)}"
-        )
+    if launch_url is not None:
+        print(f"Trusted Web Shell launch URL: {launch_url}")
     uvicorn.run(app, host=host, port=port)
     return 0
 
@@ -194,8 +193,7 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
     if not isinstance(handoff_code, str) or not handoff_code.strip():
         raise ValueError("handoff_code must not be empty.")
     parts = urlsplit(shell_url.strip())
-    path = parts.path or "/"
-    base_without_fragment = urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+    base_without_fragment = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
     return f"{base_without_fragment}#branespace_handoff={handoff_code.strip()}"
 
 
