@@ -77,7 +77,7 @@ CREATE TABLE command_idempotency (
             AND trace_event_id = trim(trace_event_id)
         )
     ),
-    trace_event_sequence INTEGER CHECK (
+    trace_event_sequence CHECK (
         trace_event_sequence IS NULL
         OR (
             typeof(trace_event_sequence) = 'integer'

@@ -222,6 +222,10 @@ class DatabaseInitializationTests(unittest.TestCase):
                         {"trace_event_id": "event-1", "trace_event_sequence": "1.5"},
                     ),
                     (
+                        "trace event sequence must reject integer text values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": "1"},
+                    ),
+                    (
                         "trace event sequence must reject text values",
                         {"trace_event_id": "event-1", "trace_event_sequence": "abc"},
                     ),
