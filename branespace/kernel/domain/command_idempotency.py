@@ -13,6 +13,9 @@ from branespace.kernel.domain.json_values import (
 )
 
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
+SHA256_DIGEST_PREFIX = "sha256:"
+SHA256_HEX_LENGTH = 64
+LOWERCASE_HEX_DIGITS = frozenset("0123456789abcdef")
 
 
 class CommandIdempotencyValidationError(ValueError):
@@ -79,6 +82,8 @@ class CommandIdempotencyRecord:
     expires_at: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.scope, CommandIdempotencyScope):
+            raise CommandIdempotencyValidationError("scope must be a CommandIdempotencyScope.")
         object.__setattr__(
             self,
             "idempotency_key",
@@ -162,8 +167,15 @@ def validate_idempotency_key(value: str) -> str:
 
 def validate_digest(value: str) -> str:
     normalized = require_non_empty("request_digest", value)
-    if not normalized.startswith("sha256:"):
+    if not normalized.startswith(SHA256_DIGEST_PREFIX):
         raise CommandIdempotencyValidationError("request_digest must start with sha256:.")
+    digest_suffix = normalized[len(SHA256_DIGEST_PREFIX) :]
+    if len(digest_suffix) != SHA256_HEX_LENGTH or any(
+        char not in LOWERCASE_HEX_DIGITS for char in digest_suffix
+    ):
+        raise CommandIdempotencyValidationError(
+            "request_digest must be sha256: plus 64 lowercase hex characters."
+        )
     return normalized
 
 
