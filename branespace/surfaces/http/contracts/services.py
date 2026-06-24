@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from branespace.kernel.domain.http_command_authority import (
+    LocalHttpCommandAuthorityDecision,
+)
 from branespace.kernel.domain.status import KernelStatus
 from branespace.surfaces.http.contracts.activated_plugin_contracts import (
     ActivatedPluginContractReader,
@@ -44,10 +47,22 @@ class LifespanStartupService(Protocol):
     def start(self) -> object: ...
 
 
+class LocalHttpCommandAuthorityVerifier(Protocol):
+    @property
+    def authority_scope(self) -> str: ...
+
+    def verify(
+        self,
+        *,
+        authorization_header: str | None,
+    ) -> LocalHttpCommandAuthorityDecision: ...
+
+
 @dataclass(frozen=True)
 class HttpServices:
     status_service: StatusReader
     lifespan_startup_service: LifespanStartupService | None = None
+    local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     brane_registry_reader: BraneRegistryReader | None = None
     capability_catalog_reader: CapabilityCatalogReader | None = None

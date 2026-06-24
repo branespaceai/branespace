@@ -843,6 +843,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
+            Path("app/services/http_command_authority"): {"service.py"},
             Path("app/services/permissions"): {"decision_queries.py"},
             Path("app/services/plugin_runtime"): {"lifecycle.py", "mount.py"},
         }

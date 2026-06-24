@@ -31,6 +31,10 @@ from branespace.app.server.plugin_settings_schemas import (
 from branespace.app.server.relations import AppRelationRegistryReader
 from branespace.app.server.runtime import AppRuntimeReader
 from branespace.app.server.settings import AppSettingRegistryReader
+from branespace.app.services.http_command_authority import (
+    LocalHttpCommandAuthorityVerifier,
+    generate_local_http_command_authority_token,
+)
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadState,
@@ -50,6 +54,7 @@ def create_server_app(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[str | Path] = (),
+    local_http_command_authority_token: str | None = None,
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
@@ -64,6 +69,15 @@ def create_server_app(
     from branespace.surfaces.http.contracts.services import HttpServices
 
     runtime_reader = AppRuntimeReader(app_home=app_home)
+    authority_token = (
+        generate_local_http_command_authority_token()
+        if local_http_command_authority_token is None
+        else local_http_command_authority_token
+    )
+    local_http_command_authority_verifier = LocalHttpCommandAuthorityVerifier(
+        expected_token=authority_token,
+        authority_scope=f"app_home:{app_home}",
+    )
     services = HttpServices(
         status_service=local_status_service(
             app_home,
@@ -71,6 +85,7 @@ def create_server_app(
             runtime_inspection=runtime_inspection,
         ),
         lifespan_startup_service=mounted_runtime,
+        local_http_command_authority_verifier=local_http_command_authority_verifier,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,

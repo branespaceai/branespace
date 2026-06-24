@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import unittest
+
+from branespace.app.server.main import create_server_app
+from branespace.app.services.http_command_authority import (
+    LocalHttpCommandAuthorityVerifier,
+    bearer_token_from_authorization_header,
+    generate_local_http_command_authority_token,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.kernel.domain.http_command_authority import (
+    LocalHttpCommandAuthorityValidationError,
+)
+
+
+class LocalHttpCommandAuthorityTests(unittest.TestCase):
+    def test_bearer_token_parser_accepts_only_authorization_header(self) -> None:
+        self.assertEqual(
+            bearer_token_from_authorization_header("Bearer local-secret"),
+            "local-secret",
+        )
+        invalid_headers = (
+            None,
+            "",
+            " ",
+            "Basic local-secret",
+            "Bearer",
+            "Bearer ",
+            "Bearer  padded",
+            "Bearer padded ",
+            "Bearer two words",
+            "bearer local-secret",
+            "Bearer\tlocal-secret",
+        )
+        for header in invalid_headers:
+            with (
+                self.subTest(header=header),
+                self.assertRaises(
+                    LocalHttpCommandAuthorityValidationError,
+                ),
+            ):
+                bearer_token_from_authorization_header(header)
+
+    def test_verifier_allows_only_matching_bearer_token_without_exposing_secret(
+        self,
+    ) -> None:
+        verifier = LocalHttpCommandAuthorityVerifier(
+            expected_token="local-secret",
+            authority_scope="app_home:/tmp/branespace",
+        )
+
+        allowed = verifier.verify(authorization_header="Bearer local-secret")
+        denied = verifier.verify(authorization_header="Bearer wrong-secret")
+
+        self.assertTrue(allowed.allowed)
+        self.assertEqual(allowed.reason, "local HTTP command authority accepted.")
+        self.assertEqual(allowed.authority_scope, "app_home:/tmp/branespace")
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reason, "local HTTP command authority rejected.")
+        self.assertIsNone(denied.authority_scope)
+        self.assertNotIn("local-secret", repr(verifier))
+        self.assertNotIn("wrong-secret", repr(denied))
+
+    def test_generated_authority_token_is_non_empty_and_unpadded(self) -> None:
+        token = generate_local_http_command_authority_token()
+
+        self.assertIsInstance(token, str)
+        self.assertEqual(token, token.strip())
+        self.assertGreaterEqual(len(token), 32)
+
+    def test_server_composes_authority_verifier_without_exposing_mutation_route(
+        self,
+    ) -> None:
+        with self.subTest("server authority verifier"):
+            import tempfile
+            from pathlib import Path
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app_home = ensure_home(Path(tmpdir) / ".branespace")
+                initialize_database(app_home)
+                app = create_server_app(
+                    app_home=app_home,
+                    local_http_command_authority_token="local-secret",
+                )
+
+                verifier = app.state.services.local_http_command_authority_verifier
+                decision = verifier.verify(authorization_header="Bearer local-secret")
+
+        self.assertTrue(decision.allowed)
+        self.assertEqual(decision.authority_scope, f"app_home:{app_home}")
+        route_methods = {
+            method for route in app.routes for method in getattr(route, "methods", set())
+        }
+        self.assertNotIn("POST", route_methods)
+        self.assertNotIn("PUT", route_methods)
+        self.assertNotIn("PATCH", route_methods)
+        self.assertNotIn("DELETE", route_methods)
+
+
+if __name__ == "__main__":
+    unittest.main()

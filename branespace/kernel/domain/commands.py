@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 LOCAL_CLI_COMMAND_ORIGIN = "local.cli"
+LOCAL_HTTP_COMMAND_ORIGIN = "local.http"
 
 
 class CommandValidationError(ValueError):

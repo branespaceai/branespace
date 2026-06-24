@@ -86,6 +86,28 @@ class CommandPolicyTests(unittest.TestCase):
             "command kernel.plugins.install is not allowed from origin local.http.",
         )
 
+    def test_local_http_origin_constant_is_valid_but_not_implicitly_allowed(self) -> None:
+        from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+
+        policy = CommandPolicy(
+            descriptors=(
+                CommandDescriptor(
+                    name="kernel.capability_invocations.invoke",
+                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+                ),
+            )
+        )
+
+        decision = policy.decide(
+            CommandRequest(
+                command_name="kernel.capability_invocations.invoke",
+                origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+        )
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.origin, "local.http")
+
     def test_policy_allows_listed_origin(self) -> None:
         policy = CommandPolicy(
             descriptors=(
