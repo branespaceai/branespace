@@ -199,6 +199,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             body = response.json()
             self.assertEqual(body["result_state"], "unavailable")
+            self.assertEqual(body["result_reason"], "capability admission unavailable.")
             self.assertIsNone(body["invocation_state"])
             self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
