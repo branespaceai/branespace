@@ -1,5 +1,6 @@
 from branespace.app.services.capability_invocation_traces.commands import (
     invoke_capability_provider_with_trace,
+    trace_capability_provider_invocation_result,
 )
 from branespace.app.services.capability_invocation_traces.dtos import (
     TRACE_FAILED_REASON,
@@ -30,4 +31,5 @@ __all__ = [
     "TRACE_SKIPPED_STATE",
     "invoke_capability_provider_with_trace",
     "list_capability_invocation_traces",
+    "trace_capability_provider_invocation_result",
 ]

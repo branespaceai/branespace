@@ -55,6 +55,12 @@ def invoke_capability_provider_with_trace(
         plugin_source_roots=plugin_source_roots,
     )
 
+    return trace_capability_provider_invocation_result(invocation_result)
+
+
+def trace_capability_provider_invocation_result(
+    invocation_result: CapabilityProviderInvocationResult,
+) -> CapabilityProviderTracedInvocationResult:
     if not is_trace_eligible(invocation_result):
         return CapabilityProviderTracedInvocationResult(
             invocation_result=invocation_result,

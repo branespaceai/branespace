@@ -7,6 +7,8 @@ from pathlib import Path
 
 from branespace.app.services.command_idempotency import (
     CommandIdempotencyCommandError,
+    complete_command_idempotency,
+    fail_command_idempotency,
     reserve_command_idempotency,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -109,6 +111,68 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         assert duplicate.record is not None
         self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
         self.assertEqual(duplicate.record.invocation_id, "invocation-1")
+
+    def test_app_service_complete_updates_existing_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope()
+            reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest_for(scope, value=1),
+                selected_provider_id=None,
+                invocation_id=None,
+                now=NOW,
+                expires_at=EXPIRES_AT,
+            )
+
+            completed = complete_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                selected_provider_id="provider.selected",
+                invocation_id="invocation-1",
+                trace_event_id="event-1",
+                trace_event_sequence=7,
+                now=LATER,
+            )
+
+        self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
+        self.assertEqual(completed.selected_provider_id, "provider.selected")
+        self.assertEqual(completed.trace_event_sequence, 7)
+
+    def test_app_service_fail_updates_existing_record(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope()
+            reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest_for(scope, value=1),
+                selected_provider_id=None,
+                invocation_id=None,
+                now=NOW,
+                expires_at=EXPIRES_AT,
+            )
+
+            failed = fail_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                selected_provider_id="provider.selected",
+                invocation_id="invocation-1",
+                trace_event_id=None,
+                trace_event_sequence=None,
+                failure_category="provider_invocation",
+                failure_reason="provider_failed",
+                now=LATER,
+            )
+
+        self.assertEqual(failed.state, CommandIdempotencyRecordState.FAILED)
+        self.assertEqual(failed.failure_category, "provider_invocation")
+        self.assertEqual(failed.failure_reason, "provider_failed")
 
     def test_reserve_creates_in_progress_record_without_payload_response_or_token_columns(
         self,

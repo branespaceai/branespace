@@ -17,6 +17,7 @@ from branespace.app.services.capability_invocation_traces import (
     CapabilityProviderTracedInvocationResult,
     invoke_capability_provider_with_trace,
     list_capability_invocation_traces,
+    trace_capability_provider_invocation_result,
 )
 from branespace.app.services.capability_invocations.dtos import (
     CapabilityProviderInvocationResult,
@@ -442,6 +443,38 @@ class CapabilityInvocationTraceServiceTests(unittest.TestCase):
             self.assertNotIn("response_data", trace_event.payload)
             self.assertNotIn("user_payload", str(trace_event.payload))
             self.assertNotIn("system.provider_probe", str(trace_event.payload.get("response_data")))
+
+    def test_trace_existing_invocation_result_records_trace_without_reinvoking_provider(
+        self,
+    ) -> None:
+        from branespace.app.services.capability_invocations import invoke_capability_provider
+        from tests.test_capability_admission_inspection import (
+            CALLER_PLUGIN_ID,
+            CAPABILITY_NAME,
+            PROVIDER_PLUGIN_ID,
+            install_enable_activate_plugin,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            invocation_result = invoke_capability_provider(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+            before_event_count = len(event_types(app_home))
+
+            traced = trace_capability_provider_invocation_result(invocation_result)
+            after_event_count = len(event_types(app_home))
+
+        self.assertEqual(traced.trace_state, TRACE_RECORDED_STATE)
+        self.assertEqual(after_event_count, before_event_count + 1)
+        self.assertIs(traced.invocation_result, invocation_result)
 
     def test_provider_failure_trace_excludes_provider_exception_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
