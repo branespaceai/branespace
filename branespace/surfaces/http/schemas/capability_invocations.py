@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.surfaces.http.contracts.capability_invocations import (
     CapabilityInvocationCommandProjection,
     CapabilityInvocationEnvelopeMetadataProjection,
@@ -58,7 +59,7 @@ class CapabilityInvocationResponseDataResponse(BaseModel):
             provider_id=projection.provider_id,
             provider_plugin_id=projection.provider_plugin_id,
             capability_name=projection.capability_name,
-            data=dict(projection.data),
+            data=plain_response_data(projection.data),
         )
 
 
@@ -125,3 +126,10 @@ class CapabilityInvocationResponse(BaseModel):
             trace_event_id=projection.trace_event_id,
             trace_event_sequence=projection.trace_event_sequence,
         )
+
+
+def plain_response_data(data: Any) -> dict[str, Any]:
+    compatible = to_json_compatible(data)
+    if not isinstance(compatible, dict):
+        raise ValueError("capability invocation response data must be a JSON object.")
+    return compatible

@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
+from branespace.kernel.domain.command_idempotency import MAX_IDEMPOTENCY_KEY_LENGTH
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.capability_invocations import (
     CapabilityInvocationCommandProjection,
@@ -46,19 +47,31 @@ async def post_capability_invocation(
             detail="Local HTTP command authority scope was not configured.",
         )
 
-    validated_idempotency_key = require_unpadded_header(
+    validated_idempotency_key = require_idempotency_key(
         "Idempotency-Key",
         idempotency_key,
     )
     body = await parse_json_body(request)
     invocation_request = validate_invocation_request(body)
+    caller_plugin_id = require_unpadded_request_string(
+        "caller_plugin_id",
+        invocation_request.caller_plugin_id,
+    )
+    capability_name = require_unpadded_request_string(
+        "capability_name",
+        invocation_request.capability_name,
+    )
+    provider_id = require_optional_unpadded_request_string(
+        "provider_id",
+        invocation_request.provider_id,
+    )
 
     projection = command.invoke(
         authority_scope=authority.authority_scope,
         idempotency_key=validated_idempotency_key,
-        caller_plugin_id=invocation_request.caller_plugin_id,
-        capability_name=invocation_request.capability_name,
-        provider_id=invocation_request.provider_id,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        provider_id=provider_id,
         payload=invocation_request.payload,
     )
     response = CapabilityInvocationResponse.from_projection(projection)
@@ -75,6 +88,34 @@ def require_unpadded_header(field_name: str, value: str | None) -> str:
             detail=f"{field_name} must not be missing, empty, or padded.",
         )
     return value
+
+
+def require_idempotency_key(field_name: str, value: str | None) -> str:
+    normalized = require_unpadded_header(field_name, value)
+    if len(normalized) > MAX_IDEMPOTENCY_KEY_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} is too long.",
+        )
+    return normalized
+
+
+def require_unpadded_request_string(field_name: str, value: str) -> str:
+    if not value or value != value.strip():
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} must not be empty or padded.",
+        )
+    return value
+
+
+def require_optional_unpadded_request_string(
+    field_name: str,
+    value: str | None,
+) -> str | None:
+    if value is None:
+        return None
+    return require_unpadded_request_string(field_name, value)
 
 
 async def parse_json_body(request: Request) -> object:
@@ -98,11 +139,17 @@ def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]
     return [
         {
             "type": str(error.get("type", "value_error")),
-            "loc": tuple(error.get("loc", ())),
+            "loc": sanitized_error_location(error),
             "msg": str(error.get("msg", "Invalid request body.")),
         }
         for error in exc.errors()
     ]
+
+
+def sanitized_error_location(error: dict[str, object]) -> tuple[object, ...]:
+    if error.get("type") == "extra_forbidden":
+        return ("body", "extra")
+    return tuple(error.get("loc", ()))
 
 
 def status_code_for_projection(projection: CapabilityInvocationCommandProjection) -> int:

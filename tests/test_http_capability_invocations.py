@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.command_idempotency import MAX_IDEMPOTENCY_KEY_LENGTH
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -28,9 +29,14 @@ from tests.test_capability_admission_inspection import (
     install_enable_activate_plugin,
 )
 from tests.test_capability_invocations import (
+    CAPTURING_CALLER_PLUGIN_ID,
+    CAPTURING_CAPABILITY_NAME,
+    CAPTURING_PROVIDER_PLUGIN_ID,
     FAILING_CALLER_PLUGIN_ID,
     FAILING_CAPABILITY_NAME,
     FAILING_PROVIDER_PLUGIN_ID,
+    write_capturing_caller_fixture,
+    write_capturing_provider_fixture,
     write_failing_caller_fixture,
     write_failing_provider_fixture,
 )
@@ -81,11 +87,14 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                     "payload": {},
                     "command_origin": "local.cli",
                     "idempotency_key": "request-1",
+                    "secret_token_123": "must-not-echo",
                 },
             )
 
             self.assertEqual(response.status_code, 422)
             self.assertNotIn("system.provider_probe", response.text)
+            self.assertNotIn("secret_token_123", response.text)
+            self.assertNotIn("must-not-echo", response.text)
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
 
     def test_post_ready_first_attempt_invokes_and_returns_response_envelope(
@@ -114,6 +123,46 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(body["result_state"], "completed")
             self.assertEqual(body["response_envelope"]["data"]["probe"], "system.provider_probe")
             self.assertNotIn("payload-secret-456", response.text)
+
+    def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_capturing_provider_fixture(plugin_source_root)
+            write_capturing_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CAPTURING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CAPTURING_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                    local_http_command_authority_token="local-secret",
+                ),
+                raise_server_exceptions=False,
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json={
+                    "caller_plugin_id": CAPTURING_CALLER_PLUGIN_ID,
+                    "capability_name": CAPTURING_CAPABILITY_NAME,
+                    "payload": {"nested": {"items": [1]}},
+                },
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["result_state"], "completed")
+            self.assertEqual(body["response_envelope"]["data"]["nested_items"], [1])
 
     def test_post_duplicate_completed_returns_metadata_without_response_envelope(
         self,
@@ -203,6 +252,70 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertIsNone(body["invocation_state"])
             self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
+
+    def test_post_invalid_caller_and_capability_strings_reject_before_side_effects(
+        self,
+    ) -> None:
+        cases = (
+            ("caller_plugin_id", ""),
+            ("caller_plugin_id", " padded.caller "),
+            ("capability_name", ""),
+            ("capability_name", " padded.capability "),
+        )
+        for field_name, value in cases:
+            with (
+                self.subTest(field_name=field_name, value=value),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                app_home = initialized_home(Path(tmpdir))
+                install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+                install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+                body = valid_request_body(payload={})
+                body[field_name] = value
+
+                response = TestClient(
+                    create_server_app(
+                        app_home=app_home,
+                        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                        local_http_command_authority_token="local-secret",
+                    ),
+                    raise_server_exceptions=False,
+                ).post(
+                    "/api/v1/capability-invocations",
+                    headers={**AUTHORIZATION, **IDEMPOTENCY},
+                    json=body,
+                )
+
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+                self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
+
+    def test_post_too_long_idempotency_key_rejects_before_side_effects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            headers = {
+                **AUTHORIZATION,
+                "Idempotency-Key": "x" * (MAX_IDEMPOTENCY_KEY_LENGTH + 1),
+            }
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    local_http_command_authority_token="local-secret",
+                ),
+                raise_server_exceptions=False,
+            ).post(
+                "/api/v1/capability-invocations",
+                headers=headers,
+                json=valid_request_body(payload={}),
+            )
+
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
 
     def test_post_provider_failure_returns_bounded_diagnostics(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
