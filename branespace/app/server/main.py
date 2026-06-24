@@ -52,6 +52,9 @@ from branespace.app.services.shell_authority_handoff import (
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
 SERVER_EXTRA_INSTALL_HINT = 'Install with: python -m pip install -e ".[server]"'
+SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR = (
+    "shell_url must be an http or https URL with a network location."
+)
 
 
 class ServerDependencyError(RuntimeError):
@@ -188,13 +191,23 @@ def run_server(
 
 
 def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> str:
-    if not isinstance(shell_url, str) or not shell_url.strip():
-        raise ValueError("shell_url must not be empty.")
+    if not isinstance(shell_url, str):
+        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+    stripped_shell_url = shell_url.strip()
+    if not stripped_shell_url or any(character.isspace() for character in stripped_shell_url):
+        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if not isinstance(handoff_code, str) or not handoff_code.strip():
         raise ValueError("handoff_code must not be empty.")
-    parts = urlsplit(shell_url.strip())
-    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc.strip():
-        raise ValueError("shell_url must be an http or https URL with a network location.")
+    try:
+        parts = urlsplit(stripped_shell_url)
+        hostname = parts.hostname
+        _port = parts.port
+    except ValueError:
+        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR) from None
+    if parts.scheme.lower() not in {"http", "https"}:
+        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+    if not parts.netloc.strip() or not hostname:
+        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     base_without_fragment = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
     return f"{base_without_fragment}#branespace_handoff={handoff_code.strip()}"
 

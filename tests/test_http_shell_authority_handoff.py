@@ -326,6 +326,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             "://missing",
             "file:///tmp/index.html",
             "javascript:alert(1)",
+            "http://exa mple.com/",
+            "http://example.com/a b",
+            "http://example.com:bad/path",
         ):
             with self.subTest(shell_url=shell_url):
                 with self.assertRaises(ValueError) as context:
@@ -336,6 +339,8 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 message = str(context.exception)
                 self.assertIn("shell_url", message)
                 self.assertNotIn(shell_url, message)
+                self.assertNotIn("example.com", message)
+                self.assertNotIn("bad", message)
                 self.assertNotIn("handoff-secret", message)
                 self.assertNotIn("local-secret", message)
 

@@ -315,6 +315,45 @@ class BranespaceCliTests(unittest.TestCase):
                     self.assertNotIn("local-secret", stdout + stderr)
                     self.assertFalse(app_home.exists())
 
+    def test_serve_command_rejects_malformed_shell_url_without_leaks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            for shell_url in (
+                "http://exa mple.com/",
+                "http://example.com/a b",
+                "http://example.com:bad/path",
+            ):
+                with self.subTest(shell_url=shell_url):
+                    with (
+                        patch("branespace.app.server.main.create_server_app") as create_app,
+                        patch("uvicorn.run") as uvicorn_run,
+                    ):
+                        create_app.return_value = object()
+                        uvicorn_run.return_value = None
+
+                        code, stdout, stderr = self.run_cli(
+                            [
+                                "serve",
+                                "--home",
+                                str(app_home),
+                                "--shell-url",
+                                shell_url,
+                            ]
+                        )
+
+                    self.assertEqual(code, 1)
+                    self.assertIn("Starting Branespace HTTP server", stdout)
+                    self.assertIn("shell_url", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertNotIn(shell_url, stdout + stderr)
+                    self.assertNotIn("example.com", stdout + stderr)
+                    self.assertNotIn("bad", stdout + stderr)
+                    self.assertNotIn("branespace_handoff", stdout + stderr)
+                    self.assertNotIn("handoff-secret", stdout + stderr)
+                    self.assertNotIn("local-secret", stdout + stderr)
+                    self.assertFalse(app_home.exists())
+
     def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
