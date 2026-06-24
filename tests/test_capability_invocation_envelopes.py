@@ -20,7 +20,10 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationValidationError,
     freeze_invocation_json_object,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 from tests.test_capability_admission_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
@@ -183,14 +186,14 @@ class CapabilityInvocationEnvelopePreparationTests(unittest.TestCase):
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
-                command_origin="local.http",
+                command_origin="remote.http",
                 payload=object(),
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
 
             self.assertIsNone(result.app_home)
             self.assertEqual(result.command_name, CAPABILITY_INVOCATION_COMMAND)
-            self.assertEqual(result.command_origin, "local.http")
+            self.assertEqual(result.command_origin, "remote.http")
             self.assertFalse(result.command_allowed)
             self.assertEqual(result.preparation_state, "command_denied")
             self.assertEqual(result.preparation_reason, result.command_reason)
@@ -207,7 +210,7 @@ class CapabilityInvocationEnvelopePreparationTests(unittest.TestCase):
                 home=app_home,
                 caller_plugin_id=" padded.caller ",
                 capability_name=" padded.capability ",
-                command_origin="local.http",
+                command_origin="remote.http",
                 provider_id=" padded.provider ",
                 payload=object(),
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
@@ -223,6 +226,30 @@ class CapabilityInvocationEnvelopePreparationTests(unittest.TestCase):
             self.assertIsNone(result.preflight)
             self.assertIsNone(result.request_envelope)
             self.assertFalse(app_home.exists())
+
+    def test_local_http_origin_can_prepare_ready_request_envelope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+
+            result = prepare_capability_invocation_envelope(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertEqual(result.preparation_state, "ready")
+            self.assertTrue(result.command_allowed)
+            self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
+            self.assertIsNotNone(result.request_envelope)
+            self.assertEqual(
+                result.request_envelope.command_origin,
+                LOCAL_HTTP_COMMAND_ORIGIN,
+            )
 
     def test_payload_invalid_short_circuits_before_home_resolution_and_runtime_loading(
         self,

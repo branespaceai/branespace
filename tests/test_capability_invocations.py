@@ -159,25 +159,31 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 CAPTURING_CALLER_PLUGIN_ID,
                 plugin_source_root,
             )
+            call_log_path = root / "provider-calls.log"
 
             prepared = prepare_capability_provider_invocation(
                 home=app_home,
                 caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
                 capability_name=CAPTURING_CAPABILITY_NAME,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={"nested": {"items": [1]}},
+                payload={
+                    "call_log_path": str(call_log_path),
+                    "nested": {"items": [1]},
+                },
                 plugin_source_roots=(plugin_source_root,),
             )
 
             self.assertEqual(prepared.preparation.preparation_state, "ready")
             self.assertIsNotNone(prepared.request_envelope)
             self.assertIsNone(prepared.response_envelope)
+            self.assertFalse(call_log_path.exists())
 
             invoked = invoke_prepared_capability_provider(prepared)
 
-        self.assertEqual(invoked.invocation_state, "succeeded")
-        self.assertIsNotNone(invoked.response_envelope)
-        self.assertEqual(invoked.response_envelope.data["nested_items"], [1])
+            self.assertEqual(invoked.invocation_state, "succeeded")
+            self.assertIsNotNone(invoked.response_envelope)
+            self.assertEqual(invoked.response_envelope.data["nested_items"], [1])
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
     def test_command_denied_short_circuits_before_payload_validation_and_home_resolution(
         self,
@@ -504,6 +510,10 @@ def write_capturing_provider_fixture(source_root: Path) -> Path:
                 "",
                 "",
                 "def handle(request):",
+                "    call_log_path = request.payload.get('call_log_path')",
+                "    if call_log_path is not None:",
+                "        with open(call_log_path, 'a', encoding='utf-8') as call_log:",
+                "            call_log.write('called\\n')",
                 "    return {",
                 "        'request_invocation_id': request.invocation_id,",
                 "        'request_provider_id': request.selected_provider_id,",
