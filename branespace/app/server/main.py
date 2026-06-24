@@ -237,10 +237,16 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if not parts.netloc or not hostname:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+    if _has_explicit_empty_port(parts.netloc):
+        raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if hostname.lower() not in SHELL_AUTHORITY_HANDOFF_LOOPBACK_HOSTNAMES:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     base_without_fragment = shell_url.partition("#")[0]
     return f"{base_without_fragment}#branespace_handoff={validated_handoff_code}"
+
+
+def _has_explicit_empty_port(netloc: str) -> bool:
+    return netloc.rsplit("@", maxsplit=1)[-1].endswith(":")
 
 
 def _contains_c0_or_del_control_character(value: str) -> bool:
