@@ -393,7 +393,7 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
             )
 
 
-class CapabilityInvocationTraceServiceTests(unittest.TestCase):
+class CapabilityInvocationTraceCommandTests(unittest.TestCase):
     def test_successful_invocation_records_metadata_only_trace_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -469,12 +469,17 @@ class CapabilityInvocationTraceServiceTests(unittest.TestCase):
             )
             before_event_count = len(event_types(app_home))
 
-            traced = trace_capability_provider_invocation_result(invocation_result)
+            with patch(
+                "branespace.app.services.capability_invocation_traces.commands."
+                "invoke_capability_provider",
+            ) as invoke_provider:
+                traced = trace_capability_provider_invocation_result(invocation_result)
             after_event_count = len(event_types(app_home))
 
         self.assertEqual(traced.trace_state, TRACE_RECORDED_STATE)
         self.assertEqual(after_event_count, before_event_count + 1)
         self.assertIs(traced.invocation_result, invocation_result)
+        invoke_provider.assert_not_called()
 
     def test_provider_failure_trace_excludes_provider_exception_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
