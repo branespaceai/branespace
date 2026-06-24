@@ -289,6 +289,8 @@ class BranespaceCliTests(unittest.TestCase):
 
             for shell_url in (
                 " ",
+                " http://127.0.0.1:5173/",
+                "http://127.0.0.1:5173/ ",
                 "not-a-url",
                 "://missing",
                 "file:///tmp/index.html",

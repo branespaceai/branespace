@@ -55,6 +55,7 @@ SERVER_EXTRA_INSTALL_HINT = 'Install with: python -m pip install -e ".[server]"'
 SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR = (
     "shell_url must be an http or https URL with a network location."
 )
+SHELL_AUTHORITY_HANDOFF_CODE_ERROR = "handoff_code must not be empty or contain whitespace."
 
 
 class ServerDependencyError(RuntimeError):
@@ -191,25 +192,32 @@ def run_server(
 
 
 def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> str:
-    if not isinstance(shell_url, str):
+    if (
+        not isinstance(shell_url, str)
+        or not shell_url
+        or shell_url != shell_url.strip()
+        or any(character.isspace() for character in shell_url)
+    ):
         raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
-    stripped_shell_url = shell_url.strip()
-    if not stripped_shell_url or any(character.isspace() for character in stripped_shell_url):
-        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
-    if not isinstance(handoff_code, str) or not handoff_code.strip():
-        raise ValueError("handoff_code must not be empty.")
+    if (
+        not isinstance(handoff_code, str)
+        or not handoff_code
+        or handoff_code != handoff_code.strip()
+        or any(character.isspace() for character in handoff_code)
+    ):
+        raise ValueError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR)
     try:
-        parts = urlsplit(stripped_shell_url)
+        parts = urlsplit(shell_url)
         hostname = parts.hostname
         _port = parts.port
     except ValueError:
         raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR) from None
     if parts.scheme.lower() not in {"http", "https"}:
         raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
-    if not parts.netloc.strip() or not hostname:
+    if not parts.netloc or not hostname:
         raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     base_without_fragment = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
-    return f"{base_without_fragment}#branespace_handoff={handoff_code.strip()}"
+    return f"{base_without_fragment}#branespace_handoff={handoff_code}"
 
 
 def runtime_loaded_plugin_ids(
