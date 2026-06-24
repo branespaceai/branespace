@@ -287,23 +287,33 @@ class BranespaceCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            code, stdout, stderr = self.run_cli(
-                [
-                    "serve",
-                    "--home",
-                    str(app_home),
-                    "--shell-url",
-                    " ",
-                ]
-            )
+            for shell_url in (
+                " ",
+                "not-a-url",
+                "://missing",
+                "file:///tmp/index.html",
+                "javascript:alert(1)",
+            ):
+                with self.subTest(shell_url=shell_url):
+                    code, stdout, stderr = self.run_cli(
+                        [
+                            "serve",
+                            "--home",
+                            str(app_home),
+                            "--shell-url",
+                            shell_url,
+                        ]
+                    )
 
-            self.assertEqual(code, 1)
-            self.assertIn("Starting Branespace HTTP server", stdout)
-            self.assertIn("shell_url must not be empty.", stderr)
-            self.assertNotIn("Traceback", stderr)
-            self.assertNotIn("handoff-secret", stdout + stderr)
-            self.assertNotIn("local-secret", stdout + stderr)
-            self.assertFalse(app_home.exists())
+                    self.assertEqual(code, 1)
+                    self.assertIn("Starting Branespace HTTP server", stdout)
+                    self.assertIn("shell_url", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    if shell_url.strip():
+                        self.assertNotIn(shell_url, stderr)
+                    self.assertNotIn("handoff-secret", stdout + stderr)
+                    self.assertNotIn("local-secret", stdout + stderr)
+                    self.assertFalse(app_home.exists())
 
     def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

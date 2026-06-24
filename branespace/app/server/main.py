@@ -193,6 +193,8 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
     if not isinstance(handoff_code, str) or not handoff_code.strip():
         raise ValueError("handoff_code must not be empty.")
     parts = urlsplit(shell_url.strip())
+    if parts.scheme.lower() not in {"http", "https"} or not parts.netloc.strip():
+        raise ValueError("shell_url must be an http or https URL with a network location.")
     base_without_fragment = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
     return f"{base_without_fragment}#branespace_handoff={handoff_code.strip()}"
 

@@ -318,6 +318,27 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("handoff-secret", message)
             self.assertNotIn("local-secret", message)
 
+    def test_shell_launch_url_rejects_malformed_or_unsupported_shell_url(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        for shell_url in (
+            "not-a-url",
+            "://missing",
+            "file:///tmp/index.html",
+            "javascript:alert(1)",
+        ):
+            with self.subTest(shell_url=shell_url):
+                with self.assertRaises(ValueError) as context:
+                    shell_authority_handoff_launch_url(
+                        shell_url=shell_url,
+                        handoff_code="handoff-secret",
+                    )
+                message = str(context.exception)
+                self.assertIn("shell_url", message)
+                self.assertNotIn(shell_url, message)
+                self.assertNotIn("handoff-secret", message)
+                self.assertNotIn("local-secret", message)
+
 
 def app_for_command(command: object):
     status = KernelStatus(
