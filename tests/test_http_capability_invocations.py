@@ -354,9 +354,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
         status = KernelStatus(
             checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
         )
-        app = create_asgi_app(
-            services=HttpServices(status_service=StaticStatusService(status))
-        )
+        app = create_asgi_app(services=HttpServices(status_service=StaticStatusService(status)))
 
         response = TestClient(app).post(
             "/api/v1/capability-invocations",

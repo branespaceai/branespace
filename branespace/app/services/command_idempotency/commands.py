@@ -124,5 +124,5 @@ def fail_command_idempotency(
             failure_category=failure_category,
             failure_reason=failure_reason,
             now=now,
-        )
+        ),
     )

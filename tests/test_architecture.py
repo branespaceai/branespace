@@ -1438,9 +1438,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(observed_allowed_counts, allowed_counts)
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
-        route_path = (
-            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"
-        )
+        route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"
         forbidden_prefixes = (
             "branespace.app",
             "branespace.data_layer",

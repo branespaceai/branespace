@@ -72,9 +72,7 @@ def capability_invocation_command_projection_from_result(
         request_envelope=capability_invocation_envelope_metadata_projection(
             result.request_envelope
         ),
-        response_envelope=capability_invocation_response_data_projection(
-            result.response_envelope
-        ),
+        response_envelope=capability_invocation_response_data_projection(result.response_envelope),
         trace_state=result.trace_state,
         trace_reason=result.trace_reason,
         trace_event_id=result.trace_event_id,

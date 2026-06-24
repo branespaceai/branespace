@@ -98,9 +98,7 @@ class CapabilityInvocationResponse(BaseModel):
             else None
         )
         response_envelope = (
-            CapabilityInvocationResponseDataResponse.from_projection(
-                projection.response_envelope
-            )
+            CapabilityInvocationResponseDataResponse.from_projection(projection.response_envelope)
             if projection.response_envelope is not None
             else None
         )

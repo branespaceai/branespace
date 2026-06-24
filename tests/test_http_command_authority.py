@@ -96,8 +96,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(status_response.status_code, 200)
         self.assertNotIn("local-secret", status_response.text)
         route_entries = [
-            (getattr(route, "path", ""), getattr(route, "methods", set()))
-            for route in app.routes
+            (getattr(route, "path", ""), getattr(route, "methods", set())) for route in app.routes
         ]
         invocation_path = "/api/v1/capability-invocations"
         invocation_entries = [
