@@ -291,6 +291,10 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     "#branespace_handoff=handoff-secret"
                 ),
             ),
+            (
+                "http://127.0.0.1:5173/path?",
+                "http://127.0.0.1:5173/path?#branespace_handoff=handoff-secret",
+            ),
         )
 
         for shell_url, expected in cases:
@@ -362,6 +366,29 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn(handoff_code, message)
                 self.assertNotIn("handoff-secret", message)
                 self.assertNotIn("handoff secret", message)
+                self.assertNotIn("local-secret", message)
+
+    def test_shell_launch_url_rejects_unsafe_handoff_code_characters(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        cases = (
+            ("nul", "handoff\x00secret"),
+            ("escape", "handoff\x1bsecret"),
+            ("delete", "handoff\x7fsecret"),
+            ("backslash", "handoff\\secret"),
+        )
+
+        for label, handoff_code in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError) as context:
+                    shell_authority_handoff_launch_url(
+                        shell_url="http://127.0.0.1:5173/",
+                        handoff_code=handoff_code,
+                    )
+                message = str(context.exception)
+                self.assertIn("handoff_code", message)
+                self.assertNotIn("handoff", message.removeprefix("handoff_code"))
+                self.assertNotIn("127.0.0.1", message)
                 self.assertNotIn("local-secret", message)
 
     def test_shell_launch_url_rejects_malformed_or_unsupported_shell_url(self) -> None:

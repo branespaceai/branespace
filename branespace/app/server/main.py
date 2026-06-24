@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.activated_plugin_contracts import AppActivatedPluginContractReader
@@ -214,6 +214,8 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
         or not handoff_code
         or handoff_code != handoff_code.strip()
         or any(character.isspace() for character in handoff_code)
+        or _contains_c0_or_del_control_character(handoff_code)
+        or "\\" in handoff_code
     ):
         raise ShellAuthorityHandoffCodeError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR)
     try:
@@ -228,7 +230,7 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if not parts.netloc or not hostname:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
-    base_without_fragment = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
+    base_without_fragment = shell_url.partition("#")[0]
     return f"{base_without_fragment}#branespace_handoff={handoff_code}"
 
 
