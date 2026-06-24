@@ -1,0 +1,175 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from branespace.kernel.domain.json_values import (
+    JsonValueValidationError,
+    to_json_compatible,
+)
+
+MAX_IDEMPOTENCY_KEY_LENGTH = 128
+
+
+class CommandIdempotencyValidationError(ValueError):
+    """Raised when command idempotency data violates invariants."""
+
+
+class CommandIdempotencyRecordState(StrEnum):
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+class CommandIdempotencyReservationState(StrEnum):
+    RESERVED = "reserved"
+    DUPLICATE_IN_PROGRESS = "duplicate_in_progress"
+    DUPLICATE_COMPLETED = "duplicate_completed"
+    DUPLICATE_FAILED = "duplicate_failed"
+    CONFLICT = "conflict"
+
+
+@dataclass(frozen=True)
+class CommandIdempotencyScope:
+    command_name: str
+    command_origin: str
+    authority_scope: str
+    caller_plugin_id: str | None = None
+    capability_name: str | None = None
+    requested_provider_id: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "command_name", require_non_empty("command_name", self.command_name)
+        )
+        object.__setattr__(
+            self,
+            "command_origin",
+            require_non_empty("command_origin", self.command_origin),
+        )
+        object.__setattr__(
+            self,
+            "authority_scope",
+            require_non_empty("authority_scope", self.authority_scope),
+        )
+        for field_name in ("caller_plugin_id", "capability_name", "requested_provider_id"):
+            value = getattr(self, field_name)
+            if value is not None:
+                object.__setattr__(self, field_name, require_non_empty(field_name, value))
+
+
+@dataclass(frozen=True)
+class CommandIdempotencyRecord:
+    scope: CommandIdempotencyScope
+    idempotency_key: str
+    request_digest: str
+    state: CommandIdempotencyRecordState
+    selected_provider_id: str | None
+    invocation_id: str | None
+    trace_event_id: str | None
+    trace_event_sequence: int | None
+    failure_category: str | None
+    failure_reason: str | None
+    created_at: str
+    updated_at: str
+    expires_at: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "idempotency_key",
+            validate_idempotency_key(self.idempotency_key),
+        )
+        object.__setattr__(
+            self,
+            "request_digest",
+            validate_digest(self.request_digest),
+        )
+        if not isinstance(self.state, CommandIdempotencyRecordState):
+            object.__setattr__(self, "state", CommandIdempotencyRecordState(self.state))
+        for field_name in (
+            "selected_provider_id",
+            "invocation_id",
+            "trace_event_id",
+            "failure_category",
+            "failure_reason",
+        ):
+            value = getattr(self, field_name)
+            if value is not None:
+                object.__setattr__(self, field_name, require_non_empty(field_name, value))
+        if self.trace_event_sequence is not None and self.trace_event_sequence < 1:
+            raise CommandIdempotencyValidationError("trace_event_sequence must be positive.")
+        for field_name in ("created_at", "updated_at", "expires_at"):
+            object.__setattr__(
+                self, field_name, require_non_empty(field_name, getattr(self, field_name))
+            )
+
+
+@dataclass(frozen=True)
+class CommandIdempotencyReservationResult:
+    state: CommandIdempotencyReservationState
+    record: CommandIdempotencyRecord | None
+    reason: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.state, CommandIdempotencyReservationState):
+            object.__setattr__(self, "state", CommandIdempotencyReservationState(self.state))
+        object.__setattr__(self, "reason", require_non_empty("reason", self.reason))
+
+
+def command_idempotency_request_digest(
+    *,
+    scope: CommandIdempotencyScope,
+    payload: Mapping[str, Any],
+) -> str:
+    if not isinstance(scope, CommandIdempotencyScope):
+        raise CommandIdempotencyValidationError("scope must be a CommandIdempotencyScope.")
+    try:
+        compatible_payload = to_json_compatible(payload)
+    except JsonValueValidationError as exc:
+        raise CommandIdempotencyValidationError(f"payload must be JSON-compatible: {exc}") from exc
+    if not isinstance(compatible_payload, dict):
+        raise CommandIdempotencyValidationError("payload must be a JSON object.")
+    canonical = json.dumps(
+        {
+            "scope": {
+                "command_name": scope.command_name,
+                "command_origin": scope.command_origin,
+                "authority_scope": scope.authority_scope,
+                "caller_plugin_id": scope.caller_plugin_id,
+                "capability_name": scope.capability_name,
+                "requested_provider_id": scope.requested_provider_id,
+            },
+            "payload": compatible_payload,
+        },
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
+
+
+def validate_idempotency_key(value: str) -> str:
+    normalized = require_non_empty("idempotency_key", value)
+    if len(normalized) > MAX_IDEMPOTENCY_KEY_LENGTH:
+        raise CommandIdempotencyValidationError("idempotency_key is too long.")
+    return normalized
+
+
+def validate_digest(value: str) -> str:
+    normalized = require_non_empty("request_digest", value)
+    if not normalized.startswith("sha256:"):
+        raise CommandIdempotencyValidationError("request_digest must start with sha256:.")
+    return normalized
+
+
+def require_non_empty(field_name: str, value: str | None) -> str:
+    if not isinstance(value, str):
+        raise CommandIdempotencyValidationError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise CommandIdempotencyValidationError(f"{field_name} must not be empty or padded.")
+    return value
