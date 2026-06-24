@@ -38,7 +38,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             retired_migration = Migration(
-                version="0004",
+                version="9000",
                 name="events",
                 sql="SELECT 1;",
             )
@@ -51,7 +51,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(migrations.state, StatusState.FAIL)
-        self.assertIn("unexpected migration 0004", migrations.detail)
+        self.assertIn("unexpected migration 9000", migrations.detail)
 
     def test_kernel_migration_checksum_drift_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

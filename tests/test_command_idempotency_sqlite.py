@@ -212,6 +212,27 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         self.assertIsNone(duplicate.record.failure_category)
         self.assertIsNone(duplicate.record.failure_reason)
 
+    def test_complete_missing_record_raises_clear_validation_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+
+                with self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "command idempotency record not found.",
+                ):
+                    registry.complete(
+                        scope=scope,
+                        idempotency_key="missing",
+                        selected_provider_id="provider.selected",
+                        invocation_id="invocation-1",
+                        trace_event_id="event-1",
+                        trace_event_sequence=7,
+                        now=LATER,
+                    )
+
     def test_failed_then_duplicate_returns_bounded_failed_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialize_home(tmpdir)
@@ -261,6 +282,29 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         self.assertEqual(duplicate.record.trace_event_sequence, 8)
         self.assertEqual(duplicate.record.failure_category, "provider_error")
         self.assertEqual(duplicate.record.failure_reason, "timeout")
+
+    def test_fail_missing_record_raises_clear_validation_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+
+                with self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "command idempotency record not found.",
+                ):
+                    registry.fail(
+                        scope=scope,
+                        idempotency_key="missing",
+                        selected_provider_id="provider.selected",
+                        invocation_id="invocation-1",
+                        trace_event_id="event-1",
+                        trace_event_sequence=8,
+                        failure_category="provider_error",
+                        failure_reason="timeout",
+                        now=LATER,
+                    )
 
     def test_fail_rejects_oversized_failure_metadata_before_writing(self) -> None:
         invalid_failures = (
