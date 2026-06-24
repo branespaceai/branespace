@@ -37,6 +37,8 @@ def command_record(
     *,
     state: CommandIdempotencyRecordState | str = CommandIdempotencyRecordState.IN_PROGRESS,
     trace_event_sequence: int | None = None,
+    failure_category: str | None = None,
+    failure_reason: str | None = None,
 ) -> CommandIdempotencyRecord:
     scope = command_scope()
     return CommandIdempotencyRecord(
@@ -51,8 +53,8 @@ def command_record(
         invocation_id=None,
         trace_event_id="event-1" if trace_event_sequence is not None else None,
         trace_event_sequence=trace_event_sequence,
-        failure_category=None,
-        failure_reason=None,
+        failure_category=failure_category,
+        failure_reason=failure_reason,
         created_at="2026-06-24T00:00:00Z",
         updated_at="2026-06-24T00:00:00Z",
         expires_at="2026-06-25T00:00:00Z",
@@ -184,6 +186,63 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
     def test_record_wraps_invalid_state_as_domain_validation_error(self) -> None:
         with self.assertRaisesRegex(CommandIdempotencyValidationError, "state"):
             command_record(state="unknown")
+
+    def test_failure_metadata_accepts_only_conservative_codes(self) -> None:
+        valid_codes = ("provider_error", "timeout", "provider.error-1", "4xx_timeout")
+        for code in valid_codes:
+            with self.subTest(code=code):
+                record = command_record(failure_category=code, failure_reason=code)
+
+            self.assertEqual(record.failure_category, code)
+            self.assertEqual(record.failure_reason, code)
+
+    def test_failure_category_rejects_free_text_and_path_like_values(self) -> None:
+        invalid_codes = (
+            "",
+            " provider_error",
+            "provider_error ",
+            "provider error",
+            "ProviderError",
+            "x:y",
+            "secret=abc",
+            "/tmp/plugin.py",
+            r"tmp\plugin.py",
+            ".hidden",
+            "Traceback /Users/example/plugin.py SECRET=abc",
+            "line\nbreak",
+            "123",
+            "c" * 65,
+        )
+        for code in invalid_codes:
+            with (
+                self.subTest(code=code),
+                self.assertRaisesRegex(CommandIdempotencyValidationError, "failure_category"),
+            ):
+                command_record(failure_category=code, failure_reason="timeout")
+
+    def test_failure_reason_rejects_free_text_and_path_like_values(self) -> None:
+        invalid_codes = (
+            "",
+            " timeout",
+            "timeout ",
+            "provider error",
+            "ProviderError",
+            "x:y",
+            "secret=abc",
+            "/tmp/plugin.py",
+            r"tmp\plugin.py",
+            ".hidden",
+            "Traceback /Users/example/plugin.py SECRET=abc",
+            "line\nbreak",
+            "123",
+            "r" * 257,
+        )
+        for code in invalid_codes:
+            with (
+                self.subTest(code=code),
+                self.assertRaisesRegex(CommandIdempotencyValidationError, "failure_reason"),
+            ):
+                command_record(failure_category="provider_error", failure_reason=code)
 
     def test_reservation_result_validates_record_when_present(self) -> None:
         record = command_record()

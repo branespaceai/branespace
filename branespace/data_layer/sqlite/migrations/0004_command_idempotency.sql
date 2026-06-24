@@ -91,6 +91,9 @@ CREATE TABLE command_idempotency (
             AND length(trim(failure_category)) > 0
             AND failure_category = trim(failure_category)
             AND length(failure_category) <= 64
+            AND substr(failure_category, 1, 1) GLOB '[abcdefghijklmnopqrstuvwxyz0123456789]'
+            AND failure_category NOT GLOB '*[^abcdefghijklmnopqrstuvwxyz0123456789._-]*'
+            AND failure_category GLOB '*[abcdefghijklmnopqrstuvwxyz]*'
         )
     ),
     failure_reason TEXT NOT NULL DEFAULT '' CHECK (
@@ -100,6 +103,9 @@ CREATE TABLE command_idempotency (
             AND length(trim(failure_reason)) > 0
             AND failure_reason = trim(failure_reason)
             AND length(failure_reason) <= 256
+            AND substr(failure_reason, 1, 1) GLOB '[abcdefghijklmnopqrstuvwxyz0123456789]'
+            AND failure_reason NOT GLOB '*[^abcdefghijklmnopqrstuvwxyz0123456789._-]*'
+            AND failure_reason GLOB '*[abcdefghijklmnopqrstuvwxyz]*'
         )
     ),
     created_at TEXT NOT NULL CHECK (

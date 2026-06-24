@@ -10,12 +10,12 @@ from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
     require_non_empty,
+    validate_failure_category,
+    validate_failure_reason,
     validate_idempotency_key,
 )
 
 _UNIQUE_CONSTRAINT_MESSAGE = "UNIQUE constraint failed: command_idempotency."
-MAX_FAILURE_CATEGORY_LENGTH = 64
-MAX_FAILURE_REASON_LENGTH = 256
 
 
 class SQLiteCommandIdempotencyRegistry:
@@ -215,16 +215,8 @@ class SQLiteCommandIdempotencyRegistry:
                 _normalize_optional_text("invocation_id", invocation_id),
                 normalized_trace_event_id,
                 normalized_trace_event_sequence,
-                _normalize_bounded_text(
-                    "failure_category",
-                    failure_category,
-                    max_length=MAX_FAILURE_CATEGORY_LENGTH,
-                ),
-                _normalize_bounded_text(
-                    "failure_reason",
-                    failure_reason,
-                    max_length=MAX_FAILURE_REASON_LENGTH,
-                ),
+                validate_failure_category(failure_category),
+                validate_failure_reason(failure_reason),
                 require_non_empty("now", now),
                 *_scope_key(normalized_scope),
                 normalized_key,
@@ -345,13 +337,6 @@ def _normalize_optional_text(field_name: str, value: str | None) -> str:
     if value is None:
         return ""
     return require_non_empty(field_name, value)
-
-
-def _normalize_bounded_text(field_name: str, value: str, *, max_length: int) -> str:
-    normalized = require_non_empty(field_name, value)
-    if len(normalized) > max_length:
-        raise CommandIdempotencyValidationError(f"{field_name} is too long.")
-    return normalized
 
 
 def _optional_to_db(value: str | None) -> str:

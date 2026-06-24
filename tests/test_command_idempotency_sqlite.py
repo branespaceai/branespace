@@ -432,6 +432,46 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
             self.assertIsNone(record.failure_category)
             self.assertIsNone(record.failure_reason)
 
+    def test_fail_rejects_traceback_like_failure_reason_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                with self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "failure_reason",
+                ):
+                    registry.fail(
+                        scope=scope,
+                        idempotency_key="request-1",
+                        selected_provider_id="provider.selected",
+                        invocation_id="invocation-1",
+                        trace_event_id="event-1",
+                        trace_event_sequence=8,
+                        failure_category="provider_error",
+                        failure_reason="Traceback /Users/example/plugin.py SECRET=abc",
+                        now=LATER,
+                    )
+
+                record = registry.get(scope=scope, idempotency_key="request-1")
+
+        self.assertIsNotNone(record)
+        assert record is not None
+        self.assertEqual(record.state, CommandIdempotencyRecordState.IN_PROGRESS)
+        self.assertIsNone(record.failure_category)
+        self.assertIsNone(record.failure_reason)
+
     def test_reserve_prunes_expired_records_opportunistically_during_registry_access(
         self,
     ) -> None:

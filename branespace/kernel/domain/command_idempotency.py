@@ -13,9 +13,14 @@ from branespace.kernel.domain.json_values import (
 )
 
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
+MAX_FAILURE_CATEGORY_LENGTH = 64
+MAX_FAILURE_REASON_LENGTH = 256
 SHA256_DIGEST_PREFIX = "sha256:"
 SHA256_HEX_LENGTH = 64
 LOWERCASE_HEX_DIGITS = frozenset("0123456789abcdef")
+FAILURE_METADATA_CODE_LETTER_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz")
+FAILURE_METADATA_CODE_FIRST_CHARS = FAILURE_METADATA_CODE_LETTER_CHARS | frozenset("0123456789")
+FAILURE_METADATA_CODE_ALLOWED_CHARS = FAILURE_METADATA_CODE_FIRST_CHARS | frozenset("._-")
 
 
 class CommandIdempotencyValidationError(ValueError):
@@ -95,16 +100,22 @@ class CommandIdempotencyRecord:
             validate_digest(self.request_digest),
         )
         object.__setattr__(self, "state", validate_record_state(self.state))
-        for field_name in (
-            "selected_provider_id",
-            "invocation_id",
-            "trace_event_id",
-            "failure_category",
-            "failure_reason",
-        ):
+        for field_name in ("selected_provider_id", "invocation_id", "trace_event_id"):
             value = getattr(self, field_name)
             if value is not None:
                 object.__setattr__(self, field_name, require_non_empty(field_name, value))
+        if self.failure_category is not None:
+            object.__setattr__(
+                self,
+                "failure_category",
+                validate_failure_category(self.failure_category),
+            )
+        if self.failure_reason is not None:
+            object.__setattr__(
+                self,
+                "failure_reason",
+                validate_failure_reason(self.failure_reason),
+            )
         if self.trace_event_sequence is not None and (
             isinstance(self.trace_event_sequence, bool)
             or not isinstance(self.trace_event_sequence, int)
@@ -179,6 +190,39 @@ def validate_digest(value: str) -> str:
     ):
         raise CommandIdempotencyValidationError(
             "request_digest must be sha256: plus 64 lowercase hex characters."
+        )
+    return normalized
+
+
+def validate_failure_category(value: str) -> str:
+    return validate_failure_metadata_code(
+        "failure_category",
+        value,
+        max_length=MAX_FAILURE_CATEGORY_LENGTH,
+    )
+
+
+def validate_failure_reason(value: str) -> str:
+    return validate_failure_metadata_code(
+        "failure_reason",
+        value,
+        max_length=MAX_FAILURE_REASON_LENGTH,
+    )
+
+
+def validate_failure_metadata_code(field_name: str, value: str, *, max_length: int) -> str:
+    normalized = require_non_empty(field_name, value)
+    if len(normalized) > max_length:
+        raise CommandIdempotencyValidationError(f"{field_name} is too long.")
+    if (
+        normalized[0] not in FAILURE_METADATA_CODE_FIRST_CHARS
+        or any(char not in FAILURE_METADATA_CODE_ALLOWED_CHARS for char in normalized)
+        or not any(char in FAILURE_METADATA_CODE_LETTER_CHARS for char in normalized)
+    ):
+        raise CommandIdempotencyValidationError(
+            f"{field_name} must use lowercase ASCII letters, digits, '.', '_', or '-', "
+            "must start with a lowercase ASCII letter or digit, "
+            "and must include at least one lowercase ASCII letter."
         )
     return normalized
 

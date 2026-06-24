@@ -242,8 +242,64 @@ class DatabaseInitializationTests(unittest.TestCase):
                         {"failure_category": "c" * 65},
                     ),
                     (
+                        "failure category must reject spaces",
+                        {"failure_category": "provider error"},
+                    ),
+                    (
+                        "failure category must reject uppercase",
+                        {"failure_category": "ProviderError"},
+                    ),
+                    (
+                        "failure category must reject source paths",
+                        {"failure_category": "/tmp/plugin.py"},
+                    ),
+                    (
+                        "failure category must reject secret-shaped text",
+                        {"failure_category": "secret=abc"},
+                    ),
+                    (
+                        "failure category must reject leading dot",
+                        {"failure_category": ".hidden"},
+                    ),
+                    (
+                        "failure category must reject numeric text",
+                        {"failure_category": "123"},
+                    ),
+                    (
+                        "failure category must reject direct numeric values",
+                        {"failure_category": 123},
+                    ),
+                    (
                         "failure reason must be bounded",
                         {"failure_reason": "r" * 257},
+                    ),
+                    (
+                        "failure reason must reject spaces",
+                        {"failure_reason": "provider error"},
+                    ),
+                    (
+                        "failure reason must reject uppercase",
+                        {"failure_reason": "ProviderError"},
+                    ),
+                    (
+                        "failure reason must reject source paths",
+                        {"failure_reason": "/tmp/plugin.py"},
+                    ),
+                    (
+                        "failure reason must reject secret-shaped text",
+                        {"failure_reason": "secret=abc"},
+                    ),
+                    (
+                        "failure reason must reject leading dot",
+                        {"failure_reason": ".hidden"},
+                    ),
+                    (
+                        "failure reason must reject numeric text",
+                        {"failure_reason": "123"},
+                    ),
+                    (
+                        "failure reason must reject direct numeric values",
+                        {"failure_reason": 123},
                     ),
                 )
 
