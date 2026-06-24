@@ -325,6 +325,9 @@ class BranespaceCliTests(unittest.TestCase):
                 "http://exa mple.com/",
                 "http://example.com/a b",
                 "http://example.com:bad/path",
+                "https://example.com/",
+                "http://192.168.1.10:5173/",
+                "http://0.0.0.0:5173/",
             ):
                 with self.subTest(shell_url=shell_url):
                     with (
@@ -350,6 +353,8 @@ class BranespaceCliTests(unittest.TestCase):
                     self.assertNotIn("Traceback", stderr)
                     self.assertNotIn(shell_url, stdout + stderr)
                     self.assertNotIn("example.com", stdout + stderr)
+                    self.assertNotIn("192.168.1.10", stdout + stderr)
+                    self.assertNotIn("0.0.0.0", stdout + stderr)
                     self.assertNotIn("bad", stdout + stderr)
                     self.assertNotIn("branespace_handoff", stdout + stderr)
                     self.assertNotIn("handoff-secret", stdout + stderr)

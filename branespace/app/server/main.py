@@ -58,6 +58,7 @@ SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR = (
     "shell_url must be an http or https URL with a network location."
 )
 SHELL_AUTHORITY_HANDOFF_CODE_ERROR = "handoff_code must not be empty or contain whitespace."
+SHELL_AUTHORITY_HANDOFF_LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 class ServerDependencyError(RuntimeError):
@@ -235,6 +236,8 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
     if parts.scheme.lower() not in {"http", "https"}:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if not parts.netloc or not hostname:
+        raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+    if hostname.lower() not in SHELL_AUTHORITY_HANDOFF_LOOPBACK_HOSTNAMES:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     base_without_fragment = shell_url.partition("#")[0]
     return f"{base_without_fragment}#branespace_handoff={validated_handoff_code}"

@@ -307,6 +307,52 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertEqual(launch_url, expected)
                 self.assertNotIn("local-secret", launch_url)
 
+    def test_shell_launch_url_accepts_loopback_shell_hosts(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        cases = (
+            (
+                "http://localhost:5173/",
+                "http://localhost:5173/#branespace_handoff=handoff-secret",
+            ),
+            (
+                "http://[::1]:5173/path?dev=1#old",
+                "http://[::1]:5173/path?dev=1#branespace_handoff=handoff-secret",
+            ),
+        )
+
+        for shell_url, expected in cases:
+            with self.subTest(shell_url=shell_url):
+                launch_url = shell_authority_handoff_launch_url(
+                    shell_url=shell_url,
+                    handoff_code="handoff-secret",
+                )
+
+                self.assertEqual(launch_url, expected)
+
+    def test_shell_launch_url_rejects_remote_shell_hosts_without_leaks(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        cases = (
+            ("remote", "https://example.com/", "example.com"),
+            ("lan", "http://192.168.1.10:5173/", "192.168.1.10"),
+            ("bind_all", "http://0.0.0.0:5173/", "0.0.0.0"),
+        )
+
+        for label, shell_url, hostname in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError) as context:
+                    shell_authority_handoff_launch_url(
+                        shell_url=shell_url,
+                        handoff_code="handoff-secret",
+                    )
+                message = str(context.exception)
+                self.assertIn("shell_url", message)
+                self.assertNotIn(shell_url, message)
+                self.assertNotIn(hostname, message)
+                self.assertNotIn("handoff-secret", message)
+                self.assertNotIn("local-secret", message)
+
     def test_shell_launch_url_rejects_empty_shell_url_or_handoff_code(self) -> None:
         from branespace.app.server.main import shell_authority_handoff_launch_url
 
