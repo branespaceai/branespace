@@ -1416,21 +1416,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_http_surface_allows_only_capability_invocation_mutating_route(self) -> None:
-        allowed = {
-            ("routes/capability_invocations.py", "@router.post"),
+        allowed_counts = {
+            ("routes/capability_invocations.py", "@router.post"): 1,
         }
+        observed_allowed_counts = {}
         offenders = []
-        for path in (PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"):
+        for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")):
             relative = str(path.relative_to(PACKAGE_ROOT / "surfaces" / "http"))
             text = path.read_text(encoding="utf-8")
             for decorator in ("@router.post", "@router.put", "@router.patch", "@router.delete"):
-                if decorator in text and (relative, decorator) not in allowed:
-                    offenders.append(f"{relative} uses {decorator}")
+                count = text.count(decorator)
+                if count == 0:
+                    continue
+                key = (relative, decorator)
+                if key in allowed_counts:
+                    observed_allowed_counts[key] = count
+                else:
+                    offenders.append(f"{relative} uses {decorator} {count} time(s)")
 
         self.assertEqual(offenders, [])
+        self.assertEqual(observed_allowed_counts, allowed_counts)
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
-        route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"
+        route_path = (
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"
+        )
         forbidden_prefixes = (
             "branespace.app",
             "branespace.data_layer",
@@ -1438,9 +1448,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.services.plugin_runtime",
         )
         offenders = []
-        for imported_name in imported_module_names(route_path):
-            if imports_forbidden_prefix(imported_name, forbidden_prefixes):
-                offenders.append(f"{route_path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+        for reference in import_references(route_path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                offenders.append(
+                    f"{route_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
 
         self.assertEqual(offenders, [])
 

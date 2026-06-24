@@ -70,7 +70,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(token, token.strip())
         self.assertGreaterEqual(len(token), 32)
 
-    def test_server_composes_authority_verifier_without_exposing_mutation_route(
+    def test_server_composes_authority_verifier_with_single_invocation_command_route(
         self,
     ) -> None:
         with self.subTest("server authority verifier"):
@@ -95,18 +95,23 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(decision.authority_scope, f"app_home:{app_home}")
         self.assertEqual(status_response.status_code, 200)
         self.assertNotIn("local-secret", status_response.text)
-        route_methods_by_path = {
-            getattr(route, "path", ""): getattr(route, "methods", set())
+        route_entries = [
+            (getattr(route, "path", ""), getattr(route, "methods", set()))
             for route in app.routes
-        }
-        self.assertIn("POST", route_methods_by_path["/api/v1/capability-invocations"])
-        for path, methods in route_methods_by_path.items():
-            if path == "/api/v1/capability-invocations":
-                continue
-            self.assertNotIn("POST", methods)
-            self.assertNotIn("PUT", methods)
-            self.assertNotIn("PATCH", methods)
-            self.assertNotIn("DELETE", methods)
+        ]
+        invocation_path = "/api/v1/capability-invocations"
+        invocation_entries = [
+            (path, methods) for path, methods in route_entries if path == invocation_path
+        ]
+        self.assertEqual(len(invocation_entries), 1)
+        self.assertEqual(invocation_entries[0][1], {"POST"})
+
+        mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
+        for path, methods in route_entries:
+            if path == invocation_path:
+                self.assertEqual(methods & mutating_methods, {"POST"})
+            else:
+                self.assertEqual(methods & mutating_methods, set())
 
 
 if __name__ == "__main__":
