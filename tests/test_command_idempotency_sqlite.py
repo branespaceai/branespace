@@ -1,0 +1,361 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.command_idempotency import (
+    SQLiteCommandIdempotencyRegistry,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.kernel.domain.command_idempotency import (
+    CommandIdempotencyRecordState,
+    CommandIdempotencyReservationState,
+    CommandIdempotencyScope,
+    command_idempotency_request_digest,
+)
+from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+
+NOW = "2026-06-24T10:00:00Z"
+LATER = "2026-06-24T10:00:01Z"
+EXPIRES_AT = "2026-06-25T10:00:00Z"
+
+
+class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
+    def test_reserve_creates_in_progress_record_without_payload_response_or_token_columns(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                digest = digest_for(scope, value=1)
+
+                result = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                columns = table_columns(connection)
+                row_count = command_idempotency_count(connection)
+
+        self.assertEqual(result.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertIsNotNone(result.record)
+        self.assertEqual(result.reason, "idempotency key reserved.")
+        assert result.record is not None
+        self.assertEqual(result.record.scope, scope)
+        self.assertEqual(result.record.idempotency_key, "request-1")
+        self.assertEqual(result.record.request_digest, digest)
+        self.assertEqual(result.record.state, CommandIdempotencyRecordState.IN_PROGRESS)
+        self.assertIsNone(result.record.selected_provider_id)
+        self.assertIsNone(result.record.invocation_id)
+        self.assertEqual(result.record.created_at, NOW)
+        self.assertEqual(result.record.updated_at, NOW)
+        self.assertEqual(result.record.expires_at, EXPIRES_AT)
+        self.assertEqual(row_count, 1)
+        for forbidden in ("payload", "response", "token"):
+            self.assertFalse(any(forbidden in column for column in columns))
+
+    def test_reserve_stores_selected_provider_and_invocation_ids_when_supplied(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope(requested_provider_id="provider.requested")
+
+                result = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(scope, value=1),
+                    selected_provider_id="provider.selected",
+                    invocation_id="invocation-1",
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+        self.assertIsNotNone(result.record)
+        assert result.record is not None
+        self.assertEqual(result.record.selected_provider_id, "provider.selected")
+        self.assertEqual(result.record.invocation_id, "invocation-1")
+
+    def test_duplicate_same_request_is_classified_without_new_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                digest = digest_for(scope, value=1)
+                registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                duplicate = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id="provider.selected",
+                    invocation_id="invocation-duplicate",
+                    now=LATER,
+                    expires_at=EXPIRES_AT,
+                )
+                row_count = command_idempotency_count(connection)
+
+        self.assertEqual(
+            duplicate.state,
+            CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
+        )
+        self.assertEqual(duplicate.reason, "idempotency key already has matching request.")
+        self.assertIsNotNone(duplicate.record)
+        assert duplicate.record is not None
+        self.assertIsNone(duplicate.record.selected_provider_id)
+        self.assertIsNone(duplicate.record.invocation_id)
+        self.assertEqual(row_count, 1)
+
+    def test_same_key_different_request_is_conflict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                original_digest = digest_for(scope, value=1)
+                registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=original_digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                conflict = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(scope, value=2),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=LATER,
+                    expires_at=EXPIRES_AT,
+                )
+                row_count = command_idempotency_count(connection)
+
+        self.assertEqual(conflict.state, CommandIdempotencyReservationState.CONFLICT)
+        self.assertEqual(conflict.reason, "idempotency key reused for different request.")
+        self.assertIsNotNone(conflict.record)
+        assert conflict.record is not None
+        self.assertEqual(conflict.record.request_digest, original_digest)
+        self.assertEqual(row_count, 1)
+
+    def test_complete_then_duplicate_returns_bounded_completed_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                digest = digest_for(scope, value=1)
+                registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                completed = registry.complete(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    selected_provider_id="provider.selected",
+                    invocation_id="invocation-1",
+                    trace_event_id="event-1",
+                    trace_event_sequence=7,
+                    now=LATER,
+                )
+                duplicate = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now="2026-06-24T10:00:02Z",
+                    expires_at=EXPIRES_AT,
+                )
+
+        self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
+        self.assertEqual(duplicate.state, CommandIdempotencyReservationState.DUPLICATE_COMPLETED)
+        self.assertIsNotNone(duplicate.record)
+        assert duplicate.record is not None
+        self.assertEqual(duplicate.record.state, CommandIdempotencyRecordState.COMPLETED)
+        self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
+        self.assertEqual(duplicate.record.invocation_id, "invocation-1")
+        self.assertEqual(duplicate.record.trace_event_id, "event-1")
+        self.assertEqual(duplicate.record.trace_event_sequence, 7)
+        self.assertIsNone(duplicate.record.failure_category)
+        self.assertIsNone(duplicate.record.failure_reason)
+
+    def test_failed_then_duplicate_returns_bounded_failed_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                digest = digest_for(scope, value=1)
+                registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                failed = registry.fail(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    selected_provider_id="provider.selected",
+                    invocation_id="invocation-1",
+                    trace_event_id="event-1",
+                    trace_event_sequence=8,
+                    failure_category="provider_error",
+                    failure_reason="timeout",
+                    now=LATER,
+                )
+                duplicate = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now="2026-06-24T10:00:02Z",
+                    expires_at=EXPIRES_AT,
+                )
+
+        self.assertEqual(failed.state, CommandIdempotencyRecordState.FAILED)
+        self.assertEqual(duplicate.state, CommandIdempotencyReservationState.DUPLICATE_FAILED)
+        self.assertIsNotNone(duplicate.record)
+        assert duplicate.record is not None
+        self.assertEqual(duplicate.record.state, CommandIdempotencyRecordState.FAILED)
+        self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
+        self.assertEqual(duplicate.record.invocation_id, "invocation-1")
+        self.assertEqual(duplicate.record.trace_event_id, "event-1")
+        self.assertEqual(duplicate.record.trace_event_sequence, 8)
+        self.assertEqual(duplicate.record.failure_category, "provider_error")
+        self.assertEqual(duplicate.record.failure_reason, "timeout")
+
+    def test_reserve_prunes_expired_records_opportunistically_during_registry_access(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                expired_scope = command_scope(authority_scope="app_home:/tmp/expired")
+                fresh_scope = command_scope(authority_scope="app_home:/tmp/fresh")
+                registry.reserve(
+                    scope=expired_scope,
+                    idempotency_key="expired",
+                    request_digest=digest_for(expired_scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now="2026-06-24T09:00:00Z",
+                    expires_at="2026-06-24T09:30:00Z",
+                )
+
+                registry.reserve(
+                    scope=fresh_scope,
+                    idempotency_key="fresh",
+                    request_digest=digest_for(fresh_scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                expired = registry.get(scope=expired_scope, idempotency_key="expired")
+                fresh = registry.get(scope=fresh_scope, idempotency_key="fresh")
+                row_count = command_idempotency_count(connection)
+
+        self.assertIsNone(expired)
+        self.assertIsNotNone(fresh)
+        self.assertEqual(row_count, 1)
+
+    def test_rows_do_not_include_forbidden_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                columns = table_columns(connection)
+
+        forbidden_fragments = (
+            "payload",
+            "response",
+            "token",
+            "secret",
+            "handler",
+            "module",
+            "traceback",
+            "locals",
+            "source_path",
+            "permission",
+        )
+        for column in columns:
+            for fragment in forbidden_fragments:
+                with self.subTest(column=column, fragment=fragment):
+                    self.assertNotIn(fragment, column)
+
+
+def initialize_home(tmpdir: str) -> Path:
+    app_home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def command_scope(
+    *,
+    authority_scope: str = "app_home:/tmp/branespace",
+    requested_provider_id: str | None = None,
+) -> CommandIdempotencyScope:
+    return CommandIdempotencyScope(
+        command_name="kernel.capability_invocations.invoke",
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        authority_scope=authority_scope,
+        caller_plugin_id="ai.branespace.system.caller_probe",
+        capability_name="system.provider_probe.observe",
+        requested_provider_id=requested_provider_id,
+    )
+
+
+def digest_for(scope: CommandIdempotencyScope, *, value: int) -> str:
+    return command_idempotency_request_digest(scope=scope, payload={"value": value})
+
+
+def command_idempotency_count(connection) -> int:
+    row = connection.execute("SELECT COUNT(*) FROM command_idempotency").fetchone()
+    return int(row[0])
+
+
+def table_columns(connection) -> frozenset[str]:
+    return frozenset(
+        row["name"] for row in connection.execute("PRAGMA table_info(command_idempotency)")
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

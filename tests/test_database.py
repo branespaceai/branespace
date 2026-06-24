@@ -82,6 +82,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "moves",
                     "permission_grants",
                     "plugin_lifecycle",
+                    "command_idempotency",
                     "relation_participants",
                     "relations",
                     "runs",
@@ -90,7 +91,7 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003"],
+                ["0001", "0002", "0003", "0004"],
             )
 
     def test_relation_schema_supports_weighted_versioned_generic_targets(self) -> None:
@@ -127,29 +128,123 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 3)
+            self.assertEqual(len(migrations), 4)
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003"],
+                ["0001", "0002", "0003", "0004"],
             )
+
+    def test_command_idempotency_schema_rejects_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                valid_values = {
+                    "command_name": "kernel.capability_invocations.invoke",
+                    "command_origin": "local.http",
+                    "authority_scope": "app_home:/tmp/branespace",
+                    "caller_plugin_id": "",
+                    "capability_name": "",
+                    "requested_provider_id": "",
+                    "idempotency_key": "request-1",
+                    "request_digest": f"sha256:{'a' * 64}",
+                    "state": "in_progress",
+                    "selected_provider_id": "",
+                    "invocation_id": "",
+                    "trace_event_id": "",
+                    "trace_event_sequence": None,
+                    "failure_category": "",
+                    "failure_reason": "",
+                    "created_at": "2026-06-24T10:00:00Z",
+                    "updated_at": "2026-06-24T10:00:00Z",
+                    "expires_at": "2026-06-25T10:00:00Z",
+                }
+                insert_sql = """
+                    INSERT INTO command_idempotency (
+                        command_name,
+                        command_origin,
+                        authority_scope,
+                        caller_plugin_id,
+                        capability_name,
+                        requested_provider_id,
+                        idempotency_key,
+                        request_digest,
+                        state,
+                        selected_provider_id,
+                        invocation_id,
+                        trace_event_id,
+                        trace_event_sequence,
+                        failure_category,
+                        failure_reason,
+                        created_at,
+                        updated_at,
+                        expires_at
+                    )
+                    VALUES (
+                        :command_name,
+                        :command_origin,
+                        :authority_scope,
+                        :caller_plugin_id,
+                        :capability_name,
+                        :requested_provider_id,
+                        :idempotency_key,
+                        :request_digest,
+                        :state,
+                        :selected_provider_id,
+                        :invocation_id,
+                        :trace_event_id,
+                        :trace_event_sequence,
+                        :failure_category,
+                        :failure_reason,
+                        :created_at,
+                        :updated_at,
+                        :expires_at
+                    )
+                """
+                invalid_writes = (
+                    ("command name must not be padded", {"command_name": " padded.command "}),
+                    ("state must be supported", {"state": "unknown"}),
+                    ("idempotency key must not be blank", {"idempotency_key": "   "}),
+                    ("digest must not be short", {"request_digest": f"sha256:{'a' * 63}"}),
+                    ("digest must be lowercase", {"request_digest": f"sha256:{'A' * 64}"}),
+                    ("digest must be hex", {"request_digest": f"sha256:{'g' * 64}"}),
+                    (
+                        "trace event sequence must be positive",
+                        {"trace_event_id": "event-1", "trace_event_sequence": 0},
+                    ),
+                    (
+                        "trace event id requires sequence",
+                        {"trace_event_id": "event-1", "trace_event_sequence": None},
+                    ),
+                    (
+                        "trace event sequence requires id",
+                        {"trace_event_id": "", "trace_event_sequence": 1},
+                    ),
+                )
+
+                for label, overrides in invalid_writes:
+                    values = valid_values | overrides
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(insert_sql, values)
 
     def test_old_pre_squash_migration_history_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "test.sqlite3"
             retired_migration = Migration(
-                version="0004",
+                version="9000",
                 name="events",
                 sql="SELECT 1;",
             )
 
             with closing(connect_database(db_path)) as connection:
                 run_migrations(connection, [retired_migration])
-                with self.assertRaisesRegex(MigrationError, "unexpected migration 0004"):
+                with self.assertRaisesRegex(MigrationError, "unexpected migration 9000"):
                     run_migrations(connection, load_migrations())
 
                 migrations = applied_migrations(connection)
 
-            self.assertEqual([migration.version for migration in migrations], ["0004"])
+            self.assertEqual([migration.version for migration in migrations], ["9000"])
 
     def test_brane_relation_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
