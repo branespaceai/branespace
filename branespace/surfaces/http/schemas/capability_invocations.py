@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.surfaces.http.contracts.capability_invocations import (
@@ -18,7 +18,7 @@ class CapabilityInvocationRequest(BaseModel):
     caller_plugin_id: str
     capability_name: str
     provider_id: str | None = None
-    payload: dict[str, Any] = Field(default_factory=dict)
+    payload: dict[str, Any]
 
 
 class CapabilityInvocationEnvelopeMetadataResponse(BaseModel):

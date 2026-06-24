@@ -290,6 +290,32 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 self.assertEqual(len(command_idempotency_rows(app_home)), 0)
                 self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
 
+    def test_post_missing_payload_rejects_before_side_effects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    local_http_command_authority_token="local-secret",
+                ),
+                raise_server_exceptions=False,
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json={
+                    "caller_plugin_id": CALLER_PLUGIN_ID,
+                    "capability_name": CAPABILITY_NAME,
+                },
+            )
+
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
+
     def test_post_too_long_idempotency_key_rejects_before_side_effects(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
