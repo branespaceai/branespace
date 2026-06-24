@@ -15,6 +15,7 @@ from branespace.app.server.capability_invocation_preflights import (
 from branespace.app.server.capability_invocation_traces import (
     AppCapabilityInvocationTraceReader,
 )
+from branespace.app.server.capability_invocations import AppCapabilityInvocationCommand
 from branespace.app.server.events import AppEventLedgerReader
 from branespace.app.server.objects import AppObjectStoreReader
 from branespace.app.server.permissions import AppPermissionGrantReader
@@ -92,6 +93,10 @@ def create_server_app(
         ),
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
         capability_catalog_reader=AppCapabilityCatalogReader(
+            plugin_source_roots=source_roots,
+        ),
+        capability_invocation_command=AppCapabilityInvocationCommand(
+            app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(

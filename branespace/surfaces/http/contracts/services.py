@@ -18,6 +18,9 @@ from branespace.surfaces.http.contracts.capability_invocation_preflights import 
 from branespace.surfaces.http.contracts.capability_invocation_traces import (
     CapabilityInvocationTraceReader,
 )
+from branespace.surfaces.http.contracts.capability_invocations import (
+    CapabilityInvocationCommand,
+)
 from branespace.surfaces.http.contracts.events import EventLedgerReader
 from branespace.surfaces.http.contracts.objects import ObjectStoreReader
 from branespace.surfaces.http.contracts.permissions import PermissionGrantReader
@@ -66,6 +69,7 @@ class HttpServices:
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     brane_registry_reader: BraneRegistryReader | None = None
     capability_catalog_reader: CapabilityCatalogReader | None = None
+    capability_invocation_command: CapabilityInvocationCommand | None = None
     capability_invocation_preflight_reader: CapabilityInvocationPreflightReader | None = None
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
     event_ledger_reader: EventLedgerReader | None = None
