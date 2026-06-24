@@ -136,6 +136,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_SERVER_PORT,
         help="HTTP bind port.",
     )
+    serve_parser.add_argument(
+        "--shell-url",
+        default=None,
+        help=(
+            "Print a trusted Web Shell launch URL containing a one-time "
+            "handoff code. The authority token is never printed."
+        ),
+    )
     serve_parser.set_defaults(func=run_serve)
 
     plugins_parser = subcommands.add_parser(
@@ -536,6 +544,7 @@ def run_serve(args: argparse.Namespace) -> int:
             host=args.host,
             port=args.port,
             plugin_source_roots=plugin_source_roots_from_args(args),
+            shell_launch_url=args.shell_url,
         )
     except ServerDependencyError as exc:
         print(str(exc), file=sys.stderr)

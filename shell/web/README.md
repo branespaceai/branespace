@@ -29,6 +29,22 @@ python -m branespace serve \
   --port 8774
 ```
 
+To test the command-authority handoff, ask the Python host to print a trusted
+launch URL:
+
+```sh
+python -m branespace serve \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins \
+  --host 127.0.0.1 \
+  --port 8774 \
+  --shell-url http://127.0.0.1:5173/
+```
+
+Open the printed `Trusted Web Shell launch URL`. It contains a short-lived
+one-time handoff code in the URL fragment. It never contains the command
+authority token.
+
 Install Node dependencies once, then start the Web Shell in another terminal:
 
 ```sh

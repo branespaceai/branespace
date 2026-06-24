@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.activated_plugin_contracts import AppActivatedPluginContractReader
@@ -32,6 +33,7 @@ from branespace.app.server.plugin_settings_schemas import (
 from branespace.app.server.relations import AppRelationRegistryReader
 from branespace.app.server.runtime import AppRuntimeReader
 from branespace.app.server.settings import AppSettingRegistryReader
+from branespace.app.server.shell_authority_handoff import AppShellAuthorityHandoffCommand
 from branespace.app.services.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     generate_local_http_command_authority_token,
@@ -40,6 +42,11 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadState,
     load_and_mount_plugin_runtime,
+)
+from branespace.app.services.shell_authority_handoff import (
+    DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS,
+    InMemoryShellAuthorityHandoffCommand,
+    generate_shell_authority_handoff_code,
 )
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -56,6 +63,10 @@ def create_server_app(
     app_home: Path,
     plugin_source_roots: Iterable[str | Path] = (),
     local_http_command_authority_token: str | None = None,
+    local_shell_authority_handoff_code: str | None = None,
+    local_shell_authority_handoff_ttl_seconds: int = (
+        DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS
+    ),
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
@@ -79,6 +90,11 @@ def create_server_app(
         expected_token=authority_token,
         authority_scope=f"app_home:{app_home}",
     )
+    shell_authority_handoff_command = InMemoryShellAuthorityHandoffCommand(
+        authority_token=authority_token,
+        handoff_code=local_shell_authority_handoff_code,
+        ttl_seconds=local_shell_authority_handoff_ttl_seconds,
+    )
     services = HttpServices(
         status_service=local_status_service(
             app_home,
@@ -87,6 +103,9 @@ def create_server_app(
         ),
         lifespan_startup_service=mounted_runtime,
         local_http_command_authority_verifier=local_http_command_authority_verifier,
+        shell_authority_handoff_command=AppShellAuthorityHandoffCommand(
+            command=shell_authority_handoff_command,
+        ),
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -144,17 +163,40 @@ def run_server(
     host: str = DEFAULT_SERVER_HOST,
     port: int = DEFAULT_SERVER_PORT,
     plugin_source_roots: Iterable[str | Path] = (),
+    shell_launch_url: str | None = None,
 ) -> int:
     require_server_dependency("uvicorn")
 
     import uvicorn
 
+    handoff_code = (
+        generate_shell_authority_handoff_code()
+        if shell_launch_url is not None
+        else None
+    )
     app = create_server_app(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
+        local_shell_authority_handoff_code=handoff_code,
     )
+    if shell_launch_url is not None and handoff_code is not None:
+        print(
+            "Trusted Web Shell launch URL: "
+            f"{shell_authority_handoff_launch_url(shell_url=shell_launch_url, handoff_code=handoff_code)}"
+        )
     uvicorn.run(app, host=host, port=port)
     return 0
+
+
+def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> str:
+    if not isinstance(shell_url, str) or not shell_url.strip():
+        raise ValueError("shell_url must not be empty.")
+    if not isinstance(handoff_code, str) or not handoff_code.strip():
+        raise ValueError("handoff_code must not be empty.")
+    parts = urlsplit(shell_url.strip())
+    path = parts.path or "/"
+    base_without_fragment = urlunsplit((parts.scheme, parts.netloc, path, parts.query, ""))
+    return f"{base_without_fragment}#branespace_handoff={handoff_code.strip()}"
 
 
 def runtime_loaded_plugin_ids(

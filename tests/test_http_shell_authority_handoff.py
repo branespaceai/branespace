@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.main import create_server_app
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -192,6 +196,93 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("handoff-secret", response.text)
+
+    def test_create_server_app_redeems_valid_handoff_code_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            client = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    local_http_command_authority_token="local-secret",
+                    local_shell_authority_handoff_code="handoff-secret",
+                )
+            )
+
+            first = client.post(
+                "/api/v1/shell/authority-handoff",
+                json={"handoff_code": "handoff-secret"},
+            )
+            second = client.post(
+                "/api/v1/shell/authority-handoff",
+                json={"handoff_code": "handoff-secret"},
+            )
+
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(
+                first.json(),
+                {
+                    "authorization_scheme": "Bearer",
+                    "authority_token": "local-secret",
+                },
+            )
+            self.assertNotIn("handoff-secret", first.text)
+            self.assertEqual(second.status_code, 410)
+            self.assertNotIn("local-secret", second.text)
+
+    def test_create_server_app_invalid_handoff_rejects_before_home_database_access(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    local_http_command_authority_token="local-secret",
+                    local_shell_authority_handoff_code="handoff-secret",
+                )
+            ).post(
+                "/api/v1/shell/authority-handoff",
+                json={"handoff_code": "wrong-secret"},
+            )
+
+            self.assertEqual(response.status_code, 401)
+            self.assertFalse(app_home.exists())
+            self.assertFalse(database_path(app_home).exists())
+            self.assertNotIn("wrong-secret", response.text)
+            self.assertNotIn("handoff-secret", response.text)
+            self.assertNotIn("local-secret", response.text)
+
+    def test_status_does_not_expose_handoff_code_or_authority_token(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            client = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    local_http_command_authority_token="local-secret",
+                    local_shell_authority_handoff_code="handoff-secret",
+                )
+            )
+
+            response = client.get("/api/v1/status")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("handoff-secret", response.text)
+            self.assertNotIn("local-secret", response.text)
+
+    def test_shell_launch_url_contains_handoff_code_not_authority_token(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        launch_url = shell_authority_handoff_launch_url(
+            shell_url="http://127.0.0.1:5173/#old",
+            handoff_code="handoff-secret",
+        )
+
+        self.assertEqual(
+            launch_url,
+            "http://127.0.0.1:5173/#branespace_handoff=handoff-secret",
+        )
+        self.assertNotIn("local-secret", launch_url)
 
 
 def app_for_command(command: object):
