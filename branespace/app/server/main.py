@@ -46,7 +46,9 @@ from branespace.app.services.plugin_runtime import (
 from branespace.app.services.shell_authority_handoff import (
     DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS,
     InMemoryShellAuthorityHandoffCommand,
+    ShellAuthorityHandoffValidationError,
     generate_shell_authority_handoff_code,
+    require_url_safe_handoff_code,
 )
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
@@ -219,6 +221,10 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
     ):
         raise ShellAuthorityHandoffCodeError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR)
     try:
+        validated_handoff_code = require_url_safe_handoff_code("handoff_code", handoff_code)
+    except ShellAuthorityHandoffValidationError:
+        raise ShellAuthorityHandoffCodeError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR) from None
+    try:
         parts = urlsplit(shell_url)
         hostname = parts.hostname
         _port = parts.port
@@ -231,7 +237,7 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
     if not parts.netloc or not hostname:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     base_without_fragment = shell_url.partition("#")[0]
-    return f"{base_without_fragment}#branespace_handoff={handoff_code}"
+    return f"{base_without_fragment}#branespace_handoff={validated_handoff_code}"
 
 
 def _contains_c0_or_del_control_character(value: str) -> bool:

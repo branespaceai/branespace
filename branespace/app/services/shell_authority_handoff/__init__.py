@@ -13,6 +13,7 @@ from .dtos import (
     HANDOFF_REDEEMED_STATE,
     ShellAuthorityHandoffResult,
     ShellAuthorityHandoffValidationError,
+    require_url_safe_handoff_code,
 )
 
 __all__ = [
@@ -26,4 +27,5 @@ __all__ = [
     "ShellAuthorityHandoffResult",
     "ShellAuthorityHandoffValidationError",
     "generate_shell_authority_handoff_code",
+    "require_url_safe_handoff_code",
 ]

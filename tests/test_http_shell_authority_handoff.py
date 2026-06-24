@@ -376,6 +376,12 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             ("escape", "handoff\x1bsecret"),
             ("delete", "handoff\x7fsecret"),
             ("backslash", "handoff\\secret"),
+            ("fragment", "handoff#secret"),
+            ("query", "handoff&next=1"),
+            ("slash", "handoff/secret"),
+            ("plus", "handoff+secret"),
+            ("padding", "handoff="),
+            ("percent", "handoff%secret"),
         )
 
         for label, handoff_code in cases:
