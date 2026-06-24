@@ -77,6 +77,8 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             import tempfile
             from pathlib import Path
 
+            from fastapi.testclient import TestClient
+
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = ensure_home(Path(tmpdir) / ".branespace")
                 initialize_database(app_home)
@@ -87,9 +89,12 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
 
                 verifier = app.state.services.local_http_command_authority_verifier
                 decision = verifier.verify(authorization_header="Bearer local-secret")
+                status_response = TestClient(app).get("/api/v1/status")
 
         self.assertTrue(decision.allowed)
         self.assertEqual(decision.authority_scope, f"app_home:{app_home}")
+        self.assertEqual(status_response.status_code, 200)
+        self.assertNotIn("local-secret", status_response.text)
         route_methods = {
             method for route in app.routes for method in getattr(route, "methods", set())
         }

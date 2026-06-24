@@ -869,6 +869,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(missing_modules, [])
         self.assertEqual(unexpected_modules, [])
 
+    def test_http_command_authority_service_owns_verifier_implementation(self) -> None:
+        service_package = PACKAGE_ROOT / "app" / "services" / "http_command_authority"
+        service_source = (service_package / "service.py").read_text(encoding="utf-8")
+        commands_source = (service_package / "commands.py").read_text(encoding="utf-8")
+
+        service_owned_markers = (
+            "import hmac",
+            "import secrets",
+            "class LocalHttpCommandAuthorityVerifier:",
+            "def bearer_token_from_authorization_header(",
+            "def generate_local_http_command_authority_token(",
+        )
+
+        for marker in service_owned_markers:
+            with self.subTest(marker=marker):
+                self.assertIn(marker, service_source)
+                self.assertNotIn(marker, commands_source)
+
     def test_app_service_dtos_are_transport_and_adapter_neutral(self) -> None:
         forbidden_prefixes = (
             "branespace",
