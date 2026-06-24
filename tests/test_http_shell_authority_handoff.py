@@ -390,6 +390,31 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("handoff-secret", message)
                 self.assertNotIn("local-secret", message)
 
+    def test_shell_launch_url_rejects_control_characters_and_backslashes(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        cases = (
+            ("nul", "http://127.0.0.1:5173/\x00"),
+            ("escape", "http://127.0.0.1:5173/\x1b[31m"),
+            ("delete", "http://127.0.0.1:5173/\x7f"),
+            ("backslash", "http://example.com\\@evil.com/path"),
+        )
+
+        for label, shell_url in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError) as context:
+                    shell_authority_handoff_launch_url(
+                        shell_url=shell_url,
+                        handoff_code="handoff-secret",
+                    )
+                message = str(context.exception)
+                self.assertIn("shell_url", message)
+                self.assertNotIn("127.0.0.1", message)
+                self.assertNotIn("example.com", message)
+                self.assertNotIn("evil.com", message)
+                self.assertNotIn("handoff-secret", message)
+                self.assertNotIn("local-secret", message)
+
 
 def app_for_command(command: object):
     status = KernelStatus(

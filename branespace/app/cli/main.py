@@ -19,6 +19,7 @@ from branespace.app.server.main import (
     DEFAULT_SERVER_PORT,
     SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR,
     ServerDependencyError,
+    ShellAuthorityHandoffLaunchUrlError,
     run_server,
 )
 from branespace.app.services.capability_admissions import (
@@ -550,7 +551,7 @@ def run_serve(args: argparse.Namespace) -> int:
     except ServerDependencyError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except ValueError:
+    except ShellAuthorityHandoffLaunchUrlError:
         print(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR, file=sys.stderr)
         return 1
 

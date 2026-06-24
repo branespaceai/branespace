@@ -356,6 +356,51 @@ class BranespaceCliTests(unittest.TestCase):
                     self.assertNotIn("local-secret", stdout + stderr)
                     self.assertFalse(app_home.exists())
 
+    def test_serve_command_rejects_unsafe_shell_url_characters_without_leaks(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            cases = (
+                ("nul", "http://127.0.0.1:5173/\x00"),
+                ("escape", "http://127.0.0.1:5173/\x1b[31m"),
+                ("delete", "http://127.0.0.1:5173/\x7f"),
+                ("backslash", "http://example.com\\@evil.com/path"),
+            )
+
+            for label, shell_url in cases:
+                with self.subTest(label=label):
+                    with (
+                        patch("branespace.app.server.main.create_server_app") as create_app,
+                        patch("uvicorn.run") as uvicorn_run,
+                    ):
+                        create_app.return_value = object()
+                        uvicorn_run.return_value = None
+
+                        code, stdout, stderr = self.run_cli(
+                            [
+                                "serve",
+                                "--home",
+                                str(app_home),
+                                "--shell-url",
+                                shell_url,
+                            ]
+                        )
+
+                    self.assertEqual(code, 1)
+                    self.assertIn("Starting Branespace HTTP server", stdout)
+                    self.assertIn("shell_url", stderr)
+                    self.assertNotIn("Traceback", stderr)
+                    self.assertNotIn("127.0.0.1", stderr)
+                    self.assertNotIn("example.com", stderr)
+                    self.assertNotIn("evil.com", stderr)
+                    self.assertNotIn("branespace_handoff", stdout + stderr)
+                    self.assertNotIn("handoff-secret", stdout + stderr)
+                    self.assertNotIn("local-secret", stdout + stderr)
+                    create_app.assert_not_called()
+                    uvicorn_run.assert_not_called()
+                    self.assertFalse(app_home.exists())
+
     def test_plugins_list_reports_source_and_durable_lifecycle_states(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

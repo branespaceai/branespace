@@ -62,6 +62,14 @@ class ServerDependencyError(RuntimeError):
     pass
 
 
+class ShellAuthorityHandoffLaunchUrlError(ValueError):
+    pass
+
+
+class ShellAuthorityHandoffCodeError(ValueError):
+    pass
+
+
 def create_server_app(
     *,
     app_home: Path,
@@ -197,27 +205,35 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
         or not shell_url
         or shell_url != shell_url.strip()
         or any(character.isspace() for character in shell_url)
+        or _contains_c0_or_del_control_character(shell_url)
+        or "\\" in shell_url
     ):
-        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+        raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if (
         not isinstance(handoff_code, str)
         or not handoff_code
         or handoff_code != handoff_code.strip()
         or any(character.isspace() for character in handoff_code)
     ):
-        raise ValueError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR)
+        raise ShellAuthorityHandoffCodeError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR)
     try:
         parts = urlsplit(shell_url)
         hostname = parts.hostname
         _port = parts.port
     except ValueError:
-        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR) from None
+        raise ShellAuthorityHandoffLaunchUrlError(
+            SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR
+        ) from None
     if parts.scheme.lower() not in {"http", "https"}:
-        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+        raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if not parts.netloc or not hostname:
-        raise ValueError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
+        raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     base_without_fragment = urlunsplit((parts.scheme, parts.netloc, parts.path, parts.query, ""))
     return f"{base_without_fragment}#branespace_handoff={handoff_code}"
+
+
+def _contains_c0_or_del_control_character(value: str) -> bool:
+    return any(ord(character) < 0x20 or ord(character) == 0x7F for character in value)
 
 
 def runtime_loaded_plugin_ids(
