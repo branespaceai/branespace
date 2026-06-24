@@ -887,6 +887,69 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 self.assertIn(marker, service_source)
                 self.assertNotIn(marker, commands_source)
 
+    def test_command_idempotency_does_not_add_background_worker_or_scheduler(
+        self,
+    ) -> None:
+        command_idempotency_paths = tuple(
+            sorted(
+                path
+                for path in python_source_files()
+                if "command_idempotency" in path.relative_to(PACKAGE_ROOT).parts
+            )
+        )
+        forbidden_import_roots = (
+            "asyncio",
+            "threading",
+            "multiprocessing",
+            "sched",
+        )
+        forbidden_symbols = (
+            "BackgroundTasks",
+            "create_task",
+            "ensure_future",
+            "while True",
+            "APScheduler",
+            "schedule",
+            "daemon",
+        )
+        offenders = []
+
+        self.assertTrue(command_idempotency_paths)
+
+        for path in command_idempotency_paths:
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_import_roots):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_command_idempotency_registry_does_not_persist_payloads_responses_or_tokens(
+        self,
+    ) -> None:
+        registry_paths = (
+            PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations" / "0004_command_idempotency.sql",
+            PACKAGE_ROOT / "data_layer" / "sqlite" / "command_idempotency" / "store.py",
+        )
+        forbidden_symbols = (
+            "payload_json",
+            "response_json",
+            "response_data",
+            "authority_token",
+            "raw_token",
+            "secret",
+            "handler_name",
+            "module_name",
+            "traceback",
+            "locals",
+        )
+        offenders = []
+
+        for path in registry_paths:
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_app_service_dtos_are_transport_and_adapter_neutral(self) -> None:
         forbidden_prefixes = (
             "branespace",
