@@ -658,17 +658,18 @@ def install_enable_activate_plugin(
 
 
 def grant_and_revoke_permission_gate(app_home: Path) -> None:
+    grant_permission(
+        home=app_home,
+        caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+        capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+        risk_class="high",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
     with closing(connect_database(database_path(app_home))) as connection:
         service = PermissionGrantService(
             grants=SQLitePermissionGrantStore(connection),
             events=SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),
-        )
-        service.grant(
-            caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
-            capability_name=PERMISSION_GATE_CAPABILITY_NAME,
-            risk_class=RiskClass.HIGH,
-            actor_id="grant-user",
         )
         service.revoke(
             caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,

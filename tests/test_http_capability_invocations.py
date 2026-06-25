@@ -33,6 +33,7 @@ from tests.test_capability_admission_inspection import (
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_PLUGIN_ID,
+    grant_and_revoke_permission_gate,
     initialized_home,
     install_enable_activate_plugin,
 )
@@ -162,6 +163,44 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertIsNone(body["request_envelope"])
             self.assertIsNone(body["response_envelope"])
             self.assertNotIn("deny-secret-456", response.text)
+            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
+            self.assertEqual(event_types(app_home), before_event_types)
+
+    def test_post_permission_gate_after_revoke_denies_without_idempotency_or_trace(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            grant_and_revoke_permission_gate(app_home)
+            before_event_types = event_types(app_home)
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json=permission_gate_request_body(
+                    payload={"client_secret": "revoked-secret-456"},
+                ),
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["result_state"], "admission_denied")
+            self.assertEqual(
+                body["result_reason"],
+                "risk class high requires an explicit grant.",
+            )
+            self.assertIsNone(body["idempotency_state"])
+            self.assertIsNone(body["request_envelope"])
+            self.assertIsNone(body["response_envelope"])
+            self.assertNotIn("revoked-secret-456", response.text)
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
             self.assertEqual(event_types(app_home), before_event_types)

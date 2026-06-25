@@ -29,6 +29,7 @@ from tests.test_capability_admission_inspection import (
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_PLUGIN_ID,
+    grant_and_revoke_permission_gate,
     initialized_home,
     install_enable_activate_plugin,
 )
@@ -111,6 +112,37 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
             self.assertIsNone(result.idempotency_state)
             self.assertIsNone(result.trace_state)
             self.assertNotIn("deny-secret-123", repr(result))
+            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
+            self.assertEqual(event_types(app_home), before_event_types)
+
+    def test_permission_gate_after_revoke_denies_without_idempotency_or_trace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            grant_and_revoke_permission_gate(app_home)
+            before_event_types = event_types(app_home)
+
+            result = invoke_capability_from_local_http(
+                home=app_home,
+                authority_scope=f"app_home:{app_home}",
+                idempotency_key="request-1",
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                provider_id=PERMISSION_GATE_PROVIDER_ID,
+                payload={"client_secret": "revoked-secret-123"},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                clock=fixed_clock,
+            )
+
+            self.assertEqual(result.result_state, "admission_denied")
+            self.assertEqual(result.result_reason, "risk class high requires an explicit grant.")
+            self.assertIsNone(result.idempotency_state)
+            self.assertIsNone(result.trace_state)
+            self.assertIsNone(result.request_envelope)
+            self.assertEqual(result.requested_provider_id, PERMISSION_GATE_PROVIDER_ID)
+            self.assertNotIn("revoked-secret-123", repr(result))
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
             self.assertEqual(event_types(app_home), before_event_types)

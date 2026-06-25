@@ -1675,6 +1675,81 @@ class BranespaceCliTests(unittest.TestCase):
             _, event_types = lifecycle_records_and_event_types(app_home)
             self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
 
+    def test_capability_invocations_invoke_permission_gate_denies_after_revoke_with_trace(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+
+            grant_code, grant_stdout, grant_stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
+            self.assertEqual(grant_stderr, "")
+
+            revoke_code, revoke_stdout, revoke_stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "local-user",
+                ]
+            )
+            self.assertEqual(revoke_code, 0, revoke_stdout + revoke_stderr)
+            self.assertEqual(revoke_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--provider-id",
+                    PERMISSION_GATE_PROVIDER_ID,
+                    "--payload-json",
+                    "{}",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: admission_denied", stdout)
+            self.assertIn("selected_risk_class: high", stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            _, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(event_types.count("kernel.permission.revoked"), 1)
+            self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
+
     def test_capability_invocations_invoke_rejects_invalid_json_before_home_creation(
         self,
     ) -> None:
