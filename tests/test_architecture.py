@@ -1453,6 +1453,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "database_path",
             "initialize_database",
             "append_event",
+            "PermissionGrantStore",
+            "EventStore",
+            "EventLedger",
+            "CommandIdempotencyStore",
+            "CapabilityProviderInvocation",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
             "CommandAdmission",
             "CommandPolicy",
             "invoke_capability_provider",
@@ -1553,9 +1560,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertTrue(handoff_paths)
         for path in handoff_paths:
-            for imported_name in imported_module_names(path):
-                if imports_forbidden_prefix(imported_name, forbidden_import_roots):
-                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
             offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
