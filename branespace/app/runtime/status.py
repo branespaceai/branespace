@@ -123,7 +123,7 @@ class LocalNodeStatusProbe:
             db.tables,
             lifecycle_error,
         )
-        permission_grant_count, permission_grant_error = permission_grant_count_result(
+        grant_counts, permission_grant_error = permission_grant_count(
             db_path,
             db.exists,
             db.reachable,
@@ -160,7 +160,7 @@ class LocalNodeStatusProbe:
                 db.exists,
                 db.reachable,
                 db.tables,
-                permission_grant_count,
+                grant_counts,
                 permission_grant_error,
             ),
             activation_preflight_check(
@@ -375,25 +375,27 @@ def enabled_plugins_check(
     )
 
 
-def permission_grant_count_result(
+def permission_grant_count(
     db_path: Path,
     exists: bool,
     reachable: bool,
     tables: frozenset[str],
-) -> tuple[int, str | None]:
+) -> tuple[tuple[int, int], str | None]:
     if not exists or not reachable or PERMISSION_GRANTS_TABLE not in tables:
-        return 0, None
+        return (0, 0), None
     try:
-        return len(read_permission_grants(db_path)), None
+        grants = read_permission_grants(db_path)
+        active = sum(1 for grant in grants if grant.status.value == "active")
+        return (active, len(grants)), None
     except PermissionGrantReadError as exc:
-        return 0, str(exc)
+        return (0, 0), str(exc)
 
 
 def permission_grants_check(
     exists: bool,
     reachable: bool,
     tables: frozenset[str],
-    grant_count: int,
+    grant_counts: tuple[int, int],
     grant_error: str | None,
 ) -> StatusCheck:
     if not exists or not reachable:
@@ -414,10 +416,17 @@ def permission_grants_check(
             state=StatusState.FAIL,
             detail=f"registry invalid: {grant_error}",
         )
+    active_count, total_count = grant_counts
+    if active_count == total_count:
+        return StatusCheck(
+            name="permission grants",
+            state=StatusState.PASS,
+            detail=f"{active_count} active {grant_word(active_count)}",
+        )
     return StatusCheck(
         name="permission grants",
         state=StatusState.PASS,
-        detail=f"{grant_count} {grant_word(grant_count)}",
+        detail=f"{active_count} active of {total_count} total grants",
     )
 
 

@@ -964,7 +964,7 @@ def print_permission_grant(grant: PermissionGrantResult) -> None:
     print(f"  granted_by: {grant.granted_by or 'unknown'}")
     print(f"  granted_at: {grant.granted_at}")
     print(f"  status: {grant.status}")
-    print(f"  revoked_by: {grant.revoked_by or 'unknown'}")
+    print(f"  revoked_by: {grant.revoked_by or 'none'}")
     print(f"  revoked_at: {grant.revoked_at or 'none'}")
 
 

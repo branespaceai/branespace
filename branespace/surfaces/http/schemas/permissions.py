@@ -14,6 +14,9 @@ class PermissionGrantResponse(BaseModel):
     risk_class: str
     granted_by: str | None
     granted_at: str
+    status: str
+    revoked_by: str | None
+    revoked_at: str | None
 
     @classmethod
     def from_projection(
@@ -26,6 +29,9 @@ class PermissionGrantResponse(BaseModel):
             risk_class=grant.risk_class,
             granted_by=grant.granted_by,
             granted_at=grant.granted_at,
+            status=grant.status,
+            revoked_by=grant.revoked_by,
+            revoked_at=grant.revoked_at,
         )
 
 

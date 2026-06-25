@@ -124,7 +124,7 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertIn("installed plugins: pass (0 installed)", stdout)
             self.assertIn("enabled plugins: pass (0 enabled)", stdout)
-            self.assertIn("permission grants: pass (0 grants)", stdout)
+            self.assertIn("permission grants: pass (0 active grants)", stdout)
             self.assertIn("activation preflight: pass (0 eligible, 0 blocked)", stdout)
             self.assertIn("activated plugins: pass (0 activated)", stdout)
             self.assertIn("runtime-loaded plugins: pass (0 runtime loaded)", stdout)
@@ -687,8 +687,57 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn(f"  risk_class: {expected.risk_class.value}", stdout)
             self.assertIn("  granted_by: system", stdout)
             self.assertIn(f"  granted_at: {expected.granted_at}", stdout)
+            self.assertIn("  status: active", stdout)
+            self.assertIn("  revoked_by: none", stdout)
+            self.assertIn("  revoked_at: none", stdout)
             self.assertNotIn("filesystem.write", stdout)
             self.assertNotIn("core.agent", stdout)
+
+    def test_permission_grants_list_reports_revoked_lifecycle_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "local-user",
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                ["permission-grants", "list", "--home", str(app_home)]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission grants: 1 returned (limit 50)", stdout)
+            self.assertIn("  status: revoked", stdout)
+            self.assertIn("  revoked_by: local-user", stdout)
+            self.assertRegex(stdout, r"  revoked_at: 20\d\d-")
 
     def test_permission_grants_list_reports_missing_database_without_creating_home(
         self,

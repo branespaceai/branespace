@@ -131,7 +131,7 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 body["checks"],
             )
             self.assertIn(
-                {"name": "permission grants", "state": "pass", "detail": "0 grants"},
+                {"name": "permission grants", "state": "pass", "detail": "0 active grants"},
                 body["checks"],
             )
             self.assertIn(

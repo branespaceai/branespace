@@ -11,6 +11,9 @@ class PermissionGrantProjection:
     risk_class: str
     granted_by: str | None
     granted_at: str
+    status: str
+    revoked_by: str | None
+    revoked_at: str | None
 
 
 @dataclass(frozen=True)

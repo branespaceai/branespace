@@ -50,6 +50,9 @@ def permission_grant_list_projection_from_result(
                 risk_class=grant.risk_class,
                 granted_by=grant.granted_by,
                 granted_at=grant.granted_at,
+                status=grant.status,
+                revoked_by=grant.revoked_by,
+                revoked_at=grant.revoked_at,
             )
             for grant in result.grants
         ),

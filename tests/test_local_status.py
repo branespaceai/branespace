@@ -282,7 +282,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertTrue(status.healthy)
         self.assertEqual(permission_grants.state, StatusState.PASS)
-        self.assertEqual(permission_grants.detail, "2 grants")
+        self.assertEqual(permission_grants.detail, "2 active grants")
         self.assertEqual(activation_preflight.detail, "0 eligible, 0 blocked")
         self.assertEqual(active_providers.detail, "0 active providers")
         self.assertLess(
@@ -293,6 +293,29 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
             check_names.index("permission grants"),
             check_names.index("activation preflight"),
         )
+
+    def test_permission_grant_status_counts_revoked_rows_separately(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            revoke_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+
+            status = local_kernel_status(app_home=app_home)
+
+        permission_grants = check_named(status.checks, "permission grants")
+        self.assertEqual(permission_grants.state.value, "pass")
+        self.assertEqual(permission_grants.detail, "0 active of 1 total grants")
 
     def test_activation_preflight_passes_when_no_plugins_are_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -577,6 +600,26 @@ def grant_permission(
             events=SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),
         ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
+
+
+def revoke_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).revoke(
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             risk_class=risk_class,

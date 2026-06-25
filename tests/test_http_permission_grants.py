@@ -109,6 +109,36 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 422)
 
+    def test_permission_grants_endpoint_returns_revoked_lifecycle_fields(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            revoke_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants",
+                params={"caller_plugin_id": "core.chat"},
+            )
+
+            self.assertEqual(response.status_code, 200)
+            grant = response.json()["grants"][0]
+            self.assertEqual(grant["status"], "revoked")
+            self.assertEqual(grant["revoked_by"], "system")
+            self.assertIsNotNone(grant["revoked_at"])
+
 
 def grant_permission(
     app_home: Path,
@@ -130,6 +160,26 @@ def grant_permission(
         )
 
 
+def revoke_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).revoke(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
+
+
 def grant_response(grant: PermissionGrantRecord) -> dict[str, object]:
     return {
         "caller_plugin_id": grant.caller_plugin_id,
@@ -137,6 +187,9 @@ def grant_response(grant: PermissionGrantRecord) -> dict[str, object]:
         "risk_class": grant.risk_class.value,
         "granted_by": grant.granted_by,
         "granted_at": grant.granted_at,
+        "status": grant.status.value,
+        "revoked_by": grant.revoked_by,
+        "revoked_at": grant.revoked_at,
     }
 
 
