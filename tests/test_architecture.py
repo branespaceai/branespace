@@ -1632,6 +1632,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
         self.assertIn('credentials: "omit"', source)
+        self.assertIn('cache: "no-store"', source)
         self.assertIn("history.replaceState", source)
         self.assertIn("branespace_handoff", source)
         self.assertIn("/^[A-Za-z0-9_-]+$/", shell_authority_source)
