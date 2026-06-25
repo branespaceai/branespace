@@ -85,6 +85,25 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
 
 
 class ImportReferenceTests(unittest.TestCase):
+    def test_forbidden_import_prefix_can_allow_narrow_package(self) -> None:
+        forbidden_roots = ("branespace.app.services",)
+        allowed_roots = ("branespace.app.services.shell_authority_handoff",)
+
+        self.assertFalse(
+            imports_forbidden_prefix_unless_allowed(
+                "branespace.app.services.shell_authority_handoff.commands",
+                forbidden_roots,
+                allowed_roots,
+            )
+        )
+        self.assertTrue(
+            imports_forbidden_prefix_unless_allowed(
+                "branespace.app.services.plugins",
+                forbidden_roots,
+                allowed_roots,
+            )
+        )
+
     def test_import_references_include_import_from_member_names_and_lines(self) -> None:
         source = "\n".join(
             (
@@ -1486,22 +1505,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.data_layer",
             "branespace.surfaces",
             "branespace.app.server",
-            "branespace.app.services.objects",
-            "branespace.app.services.branes",
-            "branespace.app.services.relations",
-            "branespace.app.services.settings",
-            "branespace.app.services.secrets",
-            "branespace.app.services.transactions",
-            "branespace.app.services.command_idempotency",
-            "branespace.app.services.plugin_runtime",
-            "branespace.app.services.capability_invocations",
-            "branespace.app.services.capability_invocation_envelopes",
-            "branespace.app.services.capability_invocation_preflights",
-            "branespace.app.services.capability_invocation_traces",
-            "branespace.app.services.local_http_capability_invocations",
-            "branespace.app.services.permissions",
-            "branespace.app.services.runtime",
-            "branespace.app.services.events",
+            "branespace.app.services",
             "branespace.kernel.domain.capability_invocations",
             "branespace.kernel.domain.commands",
             "branespace.kernel.domain.permissions",
@@ -1529,6 +1533,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "pathlib",
             "os",
         )
+        allowed_import_roots = ("branespace.app.services.shell_authority_handoff",)
         forbidden_symbols = (
             "database_path",
             "connect_database",
@@ -1536,11 +1541,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "SQLite",
             "append_event",
             "EventAppender",
+            "PluginLifecycleStore",
             "PermissionGrantService",
             "CommandIdempotency",
             "CommandIdempotencyStore",
             "Idempotency",
             "LocalHttpCapabilityInvocation",
+            "CapabilityRoutePolicy",
+            "CapabilityRouteRequest",
+            "CapabilityAdmissionInspectionResult",
             "CapabilityInvocationRequestEnvelope",
             "CapabilityInvocationResponseEnvelope",
             "RuntimeJobService",
@@ -1556,6 +1565,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "EventStore",
             "EventLedger",
             "invoke_capability_provider",
+            "install_plugin",
+            "enable_plugin",
+            "disable_plugin",
+            "load_plugin_runtime_providers",
             "load_and_mount_plugin_runtime",
             "record_plugin_runtime_observation",
             "localStorage",
@@ -1577,7 +1590,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertTrue(handoff_paths)
         for path in handoff_paths:
             for reference in import_references(path):
-                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                if imports_forbidden_prefix_unless_allowed(
+                    reference.module_name,
+                    forbidden_import_roots,
+                    allowed_import_roots,
+                ):
                     offenders.append(
                         f"{path.relative_to(PACKAGE_ROOT)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
@@ -2050,6 +2067,17 @@ def imports_forbidden_prefix(imported_name: str, forbidden_prefixes: tuple[str, 
         imported_name == prefix or imported_name.startswith(f"{prefix}.")
         for prefix in forbidden_prefixes
     )
+
+
+def imports_forbidden_prefix_unless_allowed(
+    imported_name: str,
+    forbidden_prefixes: tuple[str, ...],
+    allowed_prefixes: tuple[str, ...],
+) -> bool:
+    return imports_forbidden_prefix(
+        imported_name,
+        forbidden_prefixes,
+    ) and not imports_forbidden_prefix(imported_name, allowed_prefixes)
 
 
 if __name__ == "__main__":
