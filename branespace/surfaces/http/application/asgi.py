@@ -11,6 +11,9 @@ from branespace.surfaces.http.routes.activated_plugin_contracts import (
 )
 from branespace.surfaces.http.routes.branes import router as branes_router
 from branespace.surfaces.http.routes.capabilities import router as capabilities_router
+from branespace.surfaces.http.routes.capability_invocation_local_http_preflights import (
+    router as capability_invocation_local_http_preflights_router,
+)
 from branespace.surfaces.http.routes.capability_invocation_preflights import (
     router as capability_invocation_preflights_router,
 )
@@ -49,6 +52,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(branes_router)
     app.include_router(capabilities_router)
     app.include_router(capability_invocations_router)
+    app.include_router(capability_invocation_local_http_preflights_router)
     app.include_router(capability_invocation_preflights_router)
     app.include_router(capability_invocation_traces_router)
     app.include_router(events_router)

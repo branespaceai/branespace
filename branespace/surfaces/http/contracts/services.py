@@ -74,6 +74,9 @@ class HttpServices:
     capability_catalog_reader: CapabilityCatalogReader | None = None
     capability_invocation_command: CapabilityInvocationCommand | None = None
     capability_invocation_preflight_reader: CapabilityInvocationPreflightReader | None = None
+    local_http_capability_invocation_preflight_reader: (
+        CapabilityInvocationPreflightReader | None
+    ) = None
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
     event_ledger_reader: EventLedgerReader | None = None
     object_store_reader: ObjectStoreReader | None = None

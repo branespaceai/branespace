@@ -78,9 +78,10 @@ python -m branespace plugins activate ai.branespace.system.caller_probe \
   --plugin-source-root plugins
 ```
 
-Then open the trusted launch URL, click `Invoke` in the capability probe panel,
-and inspect the result. The shell does not install, enable, activate, or grant
-plugins over HTTP.
+Then open the trusted launch URL and inspect the capability probe panel. The
+shell first checks authenticated local HTTP readiness for the fixed probe. When
+readiness reports `ready`, click `Invoke` and inspect the result. The shell does
+not install, enable, activate, or grant plugins over HTTP.
 
 The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to
 `BRANESPACE_API_TARGET` during development. This variable is read by

@@ -24,6 +24,23 @@ export interface CapabilityInvocationResponse {
   traceEventSequence: number | null;
 }
 
+export interface CapabilityInvocationPreflightResponse {
+  commandName: string;
+  commandOrigin: string;
+  commandAllowed: boolean;
+  commandReason: string;
+  callerPluginId: string;
+  capabilityName: string;
+  requestedProviderId: string | null;
+  preflightState: string;
+  preflightReason: string;
+  selectedProviderId: string | null;
+  selectedProviderPluginId: string | null;
+  selectedCapabilityName: string | null;
+  selectedRiskClass: string | null;
+  handlerReady: boolean | null;
+}
+
 export function parseCapabilityInvocationResponse(
   payload: unknown,
 ): CapabilityInvocationResponse {
@@ -54,6 +71,43 @@ export function parseCapabilityInvocationResponse(
       record.trace_event_sequence,
       "trace_event_sequence",
     ),
+  };
+}
+
+export function parseCapabilityInvocationPreflightResponse(
+  payload: unknown,
+): CapabilityInvocationPreflightResponse {
+  const record = requireRecord(payload, "capability invocation preflight response");
+  return {
+    commandName: requireString(record.command_name, "command_name"),
+    commandOrigin: requireString(record.command_origin, "command_origin"),
+    commandAllowed: requireBoolean(record.command_allowed, "command_allowed"),
+    commandReason: requireString(record.command_reason, "command_reason"),
+    callerPluginId: requireString(record.caller_plugin_id, "caller_plugin_id"),
+    capabilityName: requireString(record.capability_name, "capability_name"),
+    requestedProviderId: requireNullableString(
+      record.requested_provider_id,
+      "requested_provider_id",
+    ),
+    preflightState: requireString(record.preflight_state, "preflight_state"),
+    preflightReason: requireString(record.preflight_reason, "preflight_reason"),
+    selectedProviderId: requireNullableString(
+      record.selected_provider_id,
+      "selected_provider_id",
+    ),
+    selectedProviderPluginId: requireNullableString(
+      record.selected_provider_plugin_id,
+      "selected_provider_plugin_id",
+    ),
+    selectedCapabilityName: requireNullableString(
+      record.selected_capability_name,
+      "selected_capability_name",
+    ),
+    selectedRiskClass: requireNullableString(
+      record.selected_risk_class,
+      "selected_risk_class",
+    ),
+    handlerReady: requireNullableBoolean(record.handler_ready, "handler_ready"),
   };
 }
 
@@ -110,11 +164,25 @@ function requireString(value: unknown, fieldName: string): string {
   return value;
 }
 
+function requireBoolean(value: unknown, fieldName: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new Error(`${fieldName} must be a boolean.`);
+  }
+  return value;
+}
+
 function requireNullableString(value: unknown, fieldName: string): string | null {
   if (value === null || value === undefined) {
     return null;
   }
   return requireString(value, fieldName);
+}
+
+function requireNullableBoolean(value: unknown, fieldName: string): boolean | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return requireBoolean(value, fieldName);
 }
 
 function requireNullableNumber(value: unknown, fieldName: string): number | null {

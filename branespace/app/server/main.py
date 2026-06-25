@@ -12,6 +12,7 @@ from branespace.app.server.branes import AppBraneRegistryReader
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
 from branespace.app.server.capability_invocation_preflights import (
     AppCapabilityInvocationPreflightReader,
+    AppLocalHttpCapabilityInvocationPreflightReader,
 )
 from branespace.app.server.capability_invocation_traces import (
     AppCapabilityInvocationTraceReader,
@@ -144,6 +145,12 @@ def create_server_app(
         capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+        ),
+        local_http_capability_invocation_preflight_reader=(
+            AppLocalHttpCapabilityInvocationPreflightReader(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+            )
         ),
         capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
             app_home=app_home,

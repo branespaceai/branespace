@@ -1,6 +1,8 @@
-import { postJson } from "./apiClient";
+import { fetchJson, postJson } from "./apiClient";
 import {
+  type CapabilityInvocationPreflightResponse,
   type CapabilityInvocationResponse,
+  parseCapabilityInvocationPreflightResponse,
   parseCapabilityInvocationResponse,
 } from "../contracts/capabilityInvocation";
 
@@ -37,6 +39,31 @@ export async function invokeSystemProviderProbe(options: {
     },
   });
   return parseCapabilityInvocationResponse(payload);
+}
+
+export async function preflightSystemProviderProbe(options: {
+  authorityToken: string;
+  apiBase?: string;
+}): Promise<CapabilityInvocationPreflightResponse> {
+  const authorityToken = requireUnpaddedHeaderValue(
+    options.authorityToken,
+    "authority token",
+  );
+  const query = new URLSearchParams({
+    caller_plugin_id: SYSTEM_CALLER_PROBE_PLUGIN_ID,
+    capability_name: SYSTEM_PROVIDER_PROBE_CAPABILITY,
+    provider_id: SYSTEM_PROVIDER_PROBE_PROVIDER_ID,
+  });
+  const payload = await fetchJson<unknown>(
+    `/api/v1/capability-invocations/local-http-preflight?${query.toString()}`,
+    {
+      apiBase: options.apiBase,
+      headers: {
+        Authorization: `Bearer ${authorityToken}`,
+      },
+    },
+  );
+  return parseCapabilityInvocationPreflightResponse(payload);
 }
 
 function requireUnpaddedHeaderValue(value: string, fieldName: string): string {

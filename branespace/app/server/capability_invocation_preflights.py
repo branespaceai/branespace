@@ -8,7 +8,7 @@ from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightProviderResult,
     inspect_capability_invocation_preflight,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.contracts.capability_invocation_preflights import (
     CapabilityInvocationPreflightProjection,
     CapabilityInvocationPreflightProviderProjection,
@@ -38,6 +38,35 @@ class AppCapabilityInvocationPreflightReader:
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                provider_id=provider_id,
+                plugin_source_roots=self._plugin_source_roots,
+            )
+        )
+
+
+class AppLocalHttpCapabilityInvocationPreflightReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def inspect_preflight(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        provider_id: str | None = None,
+    ) -> CapabilityInvocationPreflightProjection:
+        return capability_invocation_preflight_projection_from_result(
+            inspect_capability_invocation_preflight(
+                home=self._app_home,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 provider_id=provider_id,
                 plugin_source_roots=self._plugin_source_roots,
             )

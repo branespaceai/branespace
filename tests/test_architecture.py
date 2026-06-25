@@ -1550,6 +1550,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         route_paths = (
             PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_traces.py",
             PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocation_preflights.py",
+            PACKAGE_ROOT
+            / "surfaces"
+            / "http"
+            / "routes"
+            / "capability_invocation_local_http_preflights.py",
         )
         forbidden_import_roots = (
             "branespace.kernel.ports.events",
@@ -1571,6 +1576,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "invoke_capability_provider_with_trace",
             "prepare_capability_invocation_envelope",
             "record_plugin_runtime_observation",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "Idempotency-Key",
         )
         offenders = []
 
@@ -1584,6 +1593,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             offenders.extend(text_symbol_references(route_path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
+
+    def test_local_http_preflight_route_verifies_authority_before_query_values(
+        self,
+    ) -> None:
+        route_path = (
+            PACKAGE_ROOT
+            / "surfaces"
+            / "http"
+            / "routes"
+            / "capability_invocation_local_http_preflights.py"
+        )
+        source = route_path.read_text(encoding="utf-8")
+        verify_index = source.index("verifier.verify")
+        query_index = source.index("require_query_string")
+
+        self.assertLess(verify_index, query_index)
+        self.assertNotIn("Query(", source)
+        self.assertNotIn("Idempotency-Key", source)
+        self.assertNotIn("await request.json", source)
 
     def test_capability_invocation_public_outputs_do_not_expose_handler_callables(
         self,
@@ -1900,6 +1928,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             client_source,
             "invokeSystemProviderProbe",
         )
+        preflight_option_names = shell_web_function_option_names(
+            client_source,
+            "preflightSystemProviderProbe",
+        )
         generic_command_option_names = frozenset(
             {
                 "request",
@@ -1921,7 +1953,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             option_names,
             frozenset({"authorityToken", "idempotencyKey", "apiBase"}),
         )
+        self.assertEqual(
+            preflight_option_names,
+            frozenset({"authorityToken", "apiBase"}),
+        )
         self.assertEqual(option_names & generic_command_option_names, frozenset())
+        self.assertEqual(
+            preflight_option_names & generic_command_option_names,
+            frozenset(),
+        )
         self.assertRegex(client_source, r"\bpayload\s*:\s*\{\s*\}")
 
         forbidden_ui_symbols = (

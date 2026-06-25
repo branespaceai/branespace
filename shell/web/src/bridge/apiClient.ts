@@ -15,6 +15,7 @@ export class ApiClientError extends Error {
 export interface JsonRequestOptions {
   apiBase?: string;
   signal?: AbortSignal;
+  headers?: Record<string, string>;
 }
 
 export interface JsonPostRequestOptions extends JsonRequestOptions {
@@ -31,8 +32,11 @@ export async function fetchJson<T>(
 
   try {
     response = await fetch(url, {
+      credentials: "omit",
+      cache: "no-store",
       headers: {
         Accept: "application/json",
+        ...options.headers,
       },
       signal: options.signal,
     });

@@ -1,8 +1,14 @@
-import { Show, createMemo, createSignal } from "solid-js";
+import { Show, createEffect, createMemo, createSignal } from "solid-js";
 
 import { ApiClientError } from "../bridge/apiClient";
-import { invokeSystemProviderProbe } from "../bridge/capabilityInvocationClient";
-import type { CapabilityInvocationResponse } from "../contracts/capabilityInvocation";
+import {
+  invokeSystemProviderProbe,
+  preflightSystemProviderProbe,
+} from "../bridge/capabilityInvocationClient";
+import type {
+  CapabilityInvocationPreflightResponse,
+  CapabilityInvocationResponse,
+} from "../contracts/capabilityInvocation";
 import {
   type ShellAuthorityBootstrapState,
   getCommandAuthorityToken,
@@ -20,12 +26,44 @@ export function CapabilityInvocationDogfood(
   const [probeState, setProbeState] = createSignal<ProbeState>("idle");
   const [result, setResult] = createSignal<CapabilityInvocationResponse>();
   const [error, setError] = createSignal<string>();
+  const [preflight, setPreflight] =
+    createSignal<CapabilityInvocationPreflightResponse>();
+  const [preflightError, setPreflightError] = createSignal<string>();
+  const [preflightLoading, setPreflightLoading] = createSignal(false);
   const authorityAvailable = createMemo(
     () =>
       props.authorityState === "redeemed" &&
       getCommandAuthorityToken() !== undefined,
   );
   const running = createMemo(() => probeState() === "running");
+  const preflightReady = createMemo(
+    () => preflight()?.preflightState === "ready",
+  );
+
+  createEffect(() => {
+    const authorityToken = getCommandAuthorityToken();
+    if (!authorityAvailable() || authorityToken === undefined) {
+      setPreflight(undefined);
+      setPreflightError(undefined);
+      setPreflightLoading(false);
+      return;
+    }
+
+    setPreflight(undefined);
+    setPreflightError(undefined);
+    setPreflightLoading(true);
+    void preflightSystemProviderProbe({ authorityToken })
+      .then((response) => {
+        setPreflight(response);
+      })
+      .catch((caught) => {
+        setPreflight(undefined);
+        setPreflightError(invocationErrorMessage(caught));
+      })
+      .finally(() => {
+        setPreflightLoading(false);
+      });
+  });
 
   async function invokeProbe() {
     const authorityToken = getCommandAuthorityToken();
@@ -78,7 +116,12 @@ export function CapabilityInvocationDogfood(
         <button
           class="shell-button"
           type="button"
-          disabled={!authorityAvailable() || running()}
+          disabled={
+            !authorityAvailable() ||
+            !preflightReady() ||
+            preflightLoading() ||
+            running()
+          }
           onClick={() => {
             void invokeProbe();
           }}
@@ -86,6 +129,39 @@ export function CapabilityInvocationDogfood(
           Invoke
         </button>
       </div>
+
+      <Show when={preflightLoading()}>
+        <div class="status-message" aria-live="polite">
+          Checking probe readiness.
+        </div>
+      </Show>
+
+      <Show when={!preflightLoading() && preflightError()}>
+        {(message) => (
+          <div
+            class="status-message status-message--error"
+            aria-live="polite"
+            role="alert"
+          >
+            {message()}
+          </div>
+        )}
+      </Show>
+
+      <Show when={!preflightLoading() && !preflightError() && preflight()}>
+        {(snapshot) => (
+          <dl class="dogfood-result" aria-live="polite">
+            <div class="dogfood-result__row">
+              <dt>Readiness</dt>
+              <dd>{snapshot().preflightState}</dd>
+            </div>
+            <div class="dogfood-result__row">
+              <dt>Readiness reason</dt>
+              <dd>{snapshot().preflightReason}</dd>
+            </div>
+          </dl>
+        )}
+      </Show>
 
       <Show when={error()}>
         {(message) => (
