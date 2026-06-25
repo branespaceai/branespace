@@ -1443,6 +1443,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_prefixes = (
             "branespace.app",
             "branespace.data_layer",
+            "branespace.kernel.ports",
             "branespace.kernel.services",
             "branespace.app.services.plugin_runtime",
             "plugins",
@@ -1517,6 +1518,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "shelve",
             "dbm",
             "pickle",
+            "tempfile",
             "pathlib",
             "os",
         )
