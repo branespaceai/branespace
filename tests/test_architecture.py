@@ -26,7 +26,7 @@ def shell_web_source_map() -> dict[str, str]:
     return {
         str(path.relative_to(SHELL_WEB_SRC_ROOT)): path.read_text(encoding="utf-8")
         for path in sorted(SHELL_WEB_SRC_ROOT.rglob("*"))
-        if path.suffix in {".ts", ".tsx"}
+        if path.suffix in {".ts", ".tsx", ".js", ".jsx", ".css", ".scss"}
     }
 
 
@@ -1594,6 +1594,41 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_http_routes_do_not_expose_permission_grant_lifecycle_mutation(
+        self,
+    ) -> None:
+        route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
+        forbidden_symbols = (
+            "grant_permission",
+            "revoke_permission",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "kernel.permission_grants.grant",
+            "kernel.permission_grants.revoke",
+            "kernel.permission.granted",
+            "kernel.permission.revoked",
+        )
+        offenders = []
+
+        for route_path in route_paths:
+            offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_permission_decision_queries_filter_active_permission_grants(
+        self,
+    ) -> None:
+        query_paths = (
+            PACKAGE_ROOT / "app" / "services" / "capability_admissions" / "queries.py",
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "decision_queries.py",
+        )
+
+        for query_path in query_paths:
+            with self.subTest(path=query_path.relative_to(PACKAGE_ROOT)):
+                source = query_path.read_text(encoding="utf-8")
+                self.assertIn("PermissionGrantStatus.ACTIVE", source)
+                self.assertIn("status=PermissionGrantStatus.ACTIVE", source)
+
     def test_local_http_preflight_route_verifies_authority_before_query_values(
         self,
     ) -> None:
@@ -1999,7 +2034,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "system.permission_gate_probe.observe",
             "permission-grants",
             "grant_permission",
+            "revoke_permission",
             "grantPermission",
+            "revokePermission",
+            "kernel.permission_grants.grant",
+            "kernel.permission_grants.revoke",
+            "kernel.permission.revoked",
             "permissionGrant",
             "permissionGrants",
             "PermissionGrant",
@@ -2007,6 +2047,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         forbidden_text_symbols = (
             "grant permission",
+            "revoke permission",
             "permission grant",
             "permission grants",
         )

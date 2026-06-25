@@ -102,9 +102,7 @@ def grant_permission(
             already_granted = (
                 existing is not None and existing.status is PermissionGrantStatus.ACTIVE
             )
-            reactivated = (
-                existing is not None and existing.status is PermissionGrantStatus.REVOKED
-            )
+            reactivated = existing is not None and existing.status is PermissionGrantStatus.REVOKED
             record = PermissionGrantService(
                 grants=grant_store,
                 events=SQLiteEventStore(connection),

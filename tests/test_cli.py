@@ -980,10 +980,13 @@ class BranespaceCliTests(unittest.TestCase):
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(len(grants), 1)
             self.assertEqual(grants[0].status.value, "revoked")
-            self.assertEqual(event_types, (
-                "kernel.permission.granted",
-                "kernel.permission.revoked",
-            ))
+            self.assertEqual(
+                event_types,
+                (
+                    "kernel.permission.granted",
+                    "kernel.permission.revoked",
+                ),
+            )
 
     def test_permission_grants_revoke_is_idempotent_for_missing_tuple(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1056,11 +1059,14 @@ class BranespaceCliTests(unittest.TestCase):
             grants, event_types = permission_grants_and_event_types(app_home)
             self.assertEqual(len(grants), 1)
             self.assertEqual(grants[0].status.value, "active")
-            self.assertEqual(event_types, (
-                "kernel.permission.granted",
-                "kernel.permission.revoked",
-                "kernel.permission.granted",
-            ))
+            self.assertEqual(
+                event_types,
+                (
+                    "kernel.permission.granted",
+                    "kernel.permission.revoked",
+                    "kernel.permission.granted",
+                ),
+            )
 
     def test_permission_decisions_inspect_reports_allowed_probe_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

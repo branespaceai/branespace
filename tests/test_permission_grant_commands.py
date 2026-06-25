@@ -199,10 +199,13 @@ class PermissionGrantCommandTests(unittest.TestCase):
             self.assertEqual(first.revoked_by, "revoke-user")
             self.assertTrue(second.grant_found)
             self.assertTrue(second.already_revoked)
-            self.assertEqual(event_types(app_home), (
-                "kernel.permission.granted",
-                "kernel.permission.revoked",
-            ))
+            self.assertEqual(
+                event_types(app_home),
+                (
+                    "kernel.permission.granted",
+                    "kernel.permission.revoked",
+                ),
+            )
 
     def test_revoke_missing_grant_is_idempotent_noop(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
