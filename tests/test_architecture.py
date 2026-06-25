@@ -226,6 +226,56 @@ class ImportReferenceTests(unittest.TestCase):
             ),
         )
 
+    def test_shell_handoff_route_guard_resolves_relative_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package_root = Path(directory) / "branespace"
+            route_path = package_root / "surfaces" / "http" / "routes" / "shell.py"
+            route_path.parent.mkdir(parents=True)
+            route_path.write_text(
+                "from ....kernel.ports import events\n",
+                encoding="utf-8",
+            )
+
+            offenders = shell_authority_handoff_route_offenders(
+                route_path,
+                package_root=package_root,
+            )
+
+        self.assertEqual(
+            offenders,
+            [
+                "shell.py imports branespace.kernel.ports on line 1",
+                "shell.py imports branespace.kernel.ports.events on line 1",
+            ],
+        )
+
+    def test_shell_handoff_service_guard_catches_relative_kernel_domain_imports(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package_root = Path(directory) / "branespace"
+            service_path = (
+                package_root / "app" / "services" / "shell_authority_handoff" / "commands.py"
+            )
+            service_path.parent.mkdir(parents=True)
+            service_path.write_text(
+                "from ....kernel.domain import branes\n",
+                encoding="utf-8",
+            )
+
+            offenders = shell_authority_handoff_service_offenders(
+                (service_path,),
+                package_root=package_root,
+            )
+
+        self.assertEqual(
+            offenders,
+            [
+                "commands.py imports branespace.kernel.domain on line 1",
+                "commands.py imports branespace.kernel.domain.branes on line 1",
+            ],
+        )
+
     def test_broad_data_layer_import_references_include_package_member_import(
         self,
     ) -> None:
@@ -1548,47 +1598,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_shell_authority_handoff_http_route_remains_thin(self) -> None:
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "shell_authority_handoff.py"
-        forbidden_prefixes = (
-            "branespace.app",
-            "branespace.data_layer",
-            "branespace.kernel.ports",
-            "branespace.kernel.services",
-            "branespace.app.services.plugin_runtime",
-            "plugins",
-        )
-        forbidden_symbols = (
-            "SQLite",
-            "connect_database",
-            "database_path",
-            "initialize_database",
-            "append_event",
-            "PermissionGrantStore",
-            "EventStore",
-            "EventLedger",
-            "CommandIdempotencyStore",
-            "CapabilityProviderInvocation",
-            "CapabilityInvocationRequestEnvelope",
-            "CapabilityInvocationResponseEnvelope",
-            "CommandAdmission",
-            "CommandPolicy",
-            "invoke_capability_provider",
-            "load_and_mount_plugin_runtime",
-            "record_plugin_runtime_observation",
-        )
-        offenders = []
-        for reference in import_references(route_path):
-            if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
-                offenders.append(
-                    f"{route_path.relative_to(PACKAGE_ROOT)} imports "
-                    f"{reference.module_name} on line {reference.lineno}"
-                )
-        offenders.extend(text_symbol_references(route_path, forbidden_symbols))
-        offenders.extend(
-            disallowed_services_attribute_references(
-                route_path,
-                allowed_attributes={"shell_authority_handoff_command"},
-            )
-        )
+        offenders = shell_authority_handoff_route_offenders(route_path)
 
         self.assertEqual(offenders, [])
 
@@ -1596,106 +1606,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         handoff_paths = tuple(
             sorted((PACKAGE_ROOT / "app" / "services" / "shell_authority_handoff").rglob("*.py"))
         )
-        forbidden_import_roots = (
-            "branespace.data_layer",
-            "branespace.surfaces",
-            "branespace.app.server",
-            "branespace.app.services",
-            "branespace.kernel.domain.capability_invocations",
-            "branespace.kernel.domain.commands",
-            "branespace.kernel.domain.permissions",
-            "branespace.kernel.ports",
-            "branespace.kernel.ports.command_idempotency",
-            "branespace.kernel.ports.runtime",
-            "branespace.kernel.services.permissions",
-            "branespace.kernel.services.commands",
-            "branespace.kernel.services.plugins",
-            "branespace.kernel.services.settings",
-            "branespace.kernel.services.capabilities",
-            "branespace.kernel.services.runtime",
-            "branespace.kernel.services.events",
-            "branespace.kernel.ports.events",
-            "branespace.kernel.ports.permissions",
-            "branespace.kernel.ports.settings",
-            "branespace.kernel.ports.plugins",
-            "branespace.kernel.ports.capabilities",
-            "sqlite3",
-            "plugins",
-            "shelve",
-            "dbm",
-            "pickle",
-            "tempfile",
-            "pathlib",
-            "os",
-        )
-        allowed_import_roots = ("branespace.app.services.shell_authority_handoff",)
-        forbidden_symbols = (
-            "database_path",
-            "connect_database",
-            "initialize_database",
-            "SQLite",
-            "append_event",
-            "EventAppender",
-            "PluginLifecycleStore",
-            "PermissionGrantService",
-            "CommandIdempotency",
-            "CommandIdempotencyStore",
-            "Idempotency",
-            "LocalHttpCapabilityInvocation",
-            "CapabilityRoutePolicy",
-            "CapabilityRouteRequest",
-            "CapabilityAdmissionInspectionResult",
-            "CapabilityInvocationRequestEnvelope",
-            "CapabilityInvocationResponseEnvelope",
-            "RuntimeJobService",
-            "RuntimeRunService",
-            "RuntimeMoveService",
-            "ObjectStore",
-            "SecretVault",
-            "BraneStore",
-            "RelationStore",
-            "TransactionManager",
-            "UnitOfWork",
-            "SettingStore",
-            "EventStore",
-            "EventLedger",
-            "invoke_capability_provider",
-            "install_plugin",
-            "enable_plugin",
-            "disable_plugin",
-            "load_plugin_runtime_providers",
-            "load_and_mount_plugin_runtime",
-            "record_plugin_runtime_observation",
-            "localStorage",
-            "sessionStorage",
-            "indexedDB",
-            "document.cookie",
-            "open(",
-            ".write_text(",
-            ".write_bytes(",
-            ".touch(",
-            "NamedTemporaryFile",
-            "TemporaryDirectory",
-            "shelve.",
-            "dbm.",
-            "pickle.",
-        )
-        offenders = []
 
         self.assertTrue(handoff_paths)
-        for path in handoff_paths:
-            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
-                if imports_forbidden_prefix_unless_allowed(
-                    reference.module_name,
-                    forbidden_import_roots,
-                    allowed_import_roots,
-                ):
-                    offenders.append(
-                        f"{path.relative_to(PACKAGE_ROOT)} imports "
-                        f"{reference.module_name} on line {reference.lineno}"
-                    )
-            offenders.extend(text_symbol_references(path, forbidden_symbols))
-
+        offenders = shell_authority_handoff_service_offenders(handoff_paths)
         self.assertEqual(offenders, [])
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
@@ -1872,6 +1785,147 @@ def attribute_root_name(node: ast.Attribute) -> str | None:
     if isinstance(value, ast.Name):
         return value.id
     return None
+
+
+def shell_authority_handoff_route_offenders(
+    route_path: Path,
+    *,
+    package_root: Path = PACKAGE_ROOT,
+) -> list[str]:
+    forbidden_prefixes = (
+        "branespace.app",
+        "branespace.data_layer",
+        "branespace.kernel.ports",
+        "branespace.kernel.services",
+        "branespace.app.services.plugin_runtime",
+        "plugins",
+    )
+    forbidden_symbols = (
+        "SQLite",
+        "connect_database",
+        "database_path",
+        "initialize_database",
+        "append_event",
+        "PermissionGrantStore",
+        "EventStore",
+        "EventLedger",
+        "CommandIdempotencyStore",
+        "CapabilityProviderInvocation",
+        "CapabilityInvocationRequestEnvelope",
+        "CapabilityInvocationResponseEnvelope",
+        "CommandAdmission",
+        "CommandPolicy",
+        "invoke_capability_provider",
+        "load_and_mount_plugin_runtime",
+        "record_plugin_runtime_observation",
+    )
+    offenders = []
+    for reference in import_references_with_package_context(route_path, package_root):
+        if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+            offenders.append(
+                f"{display_path(route_path)} imports "
+                f"{reference.module_name} on line {reference.lineno}"
+            )
+    offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+    offenders.extend(
+        disallowed_services_attribute_references(
+            route_path,
+            allowed_attributes={"shell_authority_handoff_command"},
+        )
+    )
+    return offenders
+
+
+def shell_authority_handoff_service_offenders(
+    handoff_paths: tuple[Path, ...],
+    *,
+    package_root: Path = PACKAGE_ROOT,
+) -> list[str]:
+    forbidden_import_roots = (
+        "branespace.data_layer",
+        "branespace.surfaces",
+        "branespace.app.server",
+        "branespace.app.services",
+        "branespace.kernel.domain",
+        "branespace.kernel.ports",
+        "branespace.kernel.services",
+        "sqlite3",
+        "plugins",
+        "shelve",
+        "dbm",
+        "pickle",
+        "tempfile",
+        "pathlib",
+        "os",
+    )
+    allowed_import_roots = ("branespace.app.services.shell_authority_handoff",)
+    forbidden_symbols = (
+        "database_path",
+        "connect_database",
+        "initialize_database",
+        "SQLite",
+        "append_event",
+        "EventAppender",
+        "PluginLifecycleStore",
+        "PermissionGrantService",
+        "CommandIdempotency",
+        "CommandIdempotencyStore",
+        "Idempotency",
+        "LocalHttpCapabilityInvocation",
+        "CapabilityRoutePolicy",
+        "CapabilityRouteRequest",
+        "CapabilityAdmissionInspectionResult",
+        "CapabilityInvocationRequestEnvelope",
+        "CapabilityInvocationResponseEnvelope",
+        "RuntimeJobService",
+        "RuntimeRunService",
+        "RuntimeMoveService",
+        "ObjectStore",
+        "SecretVault",
+        "BraneStore",
+        "RelationStore",
+        "TransactionManager",
+        "UnitOfWork",
+        "SettingStore",
+        "EventStore",
+        "EventLedger",
+        "invoke_capability_provider",
+        "install_plugin",
+        "enable_plugin",
+        "disable_plugin",
+        "load_plugin_runtime_providers",
+        "load_and_mount_plugin_runtime",
+        "record_plugin_runtime_observation",
+        "localStorage",
+        "sessionStorage",
+        "indexedDB",
+        "document.cookie",
+        "open(",
+        ".write_text(",
+        ".write_bytes(",
+        ".touch(",
+        "NamedTemporaryFile",
+        "TemporaryDirectory",
+        "shelve.",
+        "dbm.",
+        "pickle.",
+    )
+    offenders = []
+
+    for path in handoff_paths:
+        for reference in import_references_with_package_context(path, package_root):
+            if imports_forbidden_prefix_unless_allowed(
+                reference.module_name,
+                forbidden_import_roots,
+                allowed_import_roots,
+            ):
+                offenders.append(
+                    f"{display_path(path)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+    return offenders
 
 
 def trace_storage_and_mutation_import_offenders(
