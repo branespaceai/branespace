@@ -682,11 +682,15 @@ def test_capability_invocations_invoke_reports_permission_gate_denied_before_gra
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         self.assertIn("Capability invocation: admission_denied", stdout)
+        self.assertIn(
+            "selected_provider_id: ai.branespace.system.permission_gate_probe.default",
+            stdout,
+        )
         self.assertIn("selected_risk_class: high", stdout)
         self.assertIn("risk class high requires an explicit grant.", stdout)
-        self.assertIn("trace_state: none", stdout)
+        self.assertIn("trace_state: recorded", stdout)
         _, event_types = lifecycle_records_and_event_types(app_home)
-        self.assertNotIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
+        self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
 ```
 
 - [ ] **Step 4: Add grant and success CLI invocation test**

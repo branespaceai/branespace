@@ -1,0 +1,25 @@
+{
+  "id": "ai.branespace.system.permission_gate_probe",
+  "name": "System Permission Gate Probe",
+  "version": "0.1.0",
+  "type": "system",
+  "entrypoints": {
+    "python": "permission_gate_probe:register"
+  },
+  "capabilities": {
+    "provides": [
+      {
+        "name": "system.permission_gate_probe.observe",
+        "risk_class": "high"
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

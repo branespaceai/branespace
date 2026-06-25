@@ -46,6 +46,10 @@ from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecy
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
+PERMISSION_GATE_PROVIDER_ID = "ai.branespace.system.permission_gate_probe.default"
+PERMISSION_GATE_CALLER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe_caller"
+PERMISSION_GATE_CAPABILITY_NAME = "system.permission_gate_probe.observe"
 
 
 class BranespaceCliTests(unittest.TestCase):
@@ -777,6 +781,47 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(len(grants), 1)
             self.assertEqual(event_types, ("kernel.permission.granted",))
 
+    def test_permission_grants_grant_permission_gate_tuple_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+            command = [
+                "permission-grants",
+                "grant",
+                "--home",
+                str(app_home),
+                "--caller-plugin-id",
+                PERMISSION_GATE_CALLER_PLUGIN_ID,
+                "--capability-name",
+                PERMISSION_GATE_CAPABILITY_NAME,
+                "--risk-class",
+                "high",
+            ]
+
+            first_code, first_stdout, first_stderr = self.run_cli(command)
+            second_code, second_stdout, second_stderr = self.run_cli(command)
+
+            self.assertEqual(first_code, 0)
+            self.assertEqual(first_stderr, "")
+            self.assertIn("Granted permission", first_stdout)
+            self.assertIn(f"capability: {PERMISSION_GATE_CAPABILITY_NAME}", first_stdout)
+            self.assertIn("risk_class: high", first_stdout)
+            self.assertIn("already_granted: no", first_stdout)
+            self.assertEqual(second_code, 0)
+            self.assertEqual(second_stderr, "")
+            self.assertIn("Permission already granted", second_stdout)
+            self.assertIn("already_granted: yes", second_stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].caller_plugin_id, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            self.assertEqual(grants[0].capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
+            self.assertEqual(event_types.count("kernel.permission.granted"), 1)
+
     def test_permission_grants_grant_rejects_invalid_risk_class(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -1342,6 +1387,107 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertRegex(stdout, r"(?m)^trace_event_sequence: [1-9][0-9]*$")
             _, event_types = lifecycle_records_and_event_types(app_home)
             self.assertEqual(event_types[-1], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
+
+    def test_capability_invocations_invoke_permission_gate_denies_before_grant_with_trace(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--provider-id",
+                    PERMISSION_GATE_PROVIDER_ID,
+                    "--payload-json",
+                    "{}",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: admission_denied", stdout)
+            self.assertIn(f"selected_provider_id: {PERMISSION_GATE_PROVIDER_ID}", stdout)
+            self.assertIn("selected_risk_class: high", stdout)
+            self.assertIn("risk class high requires an explicit grant.", stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            _, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
+
+    def test_capability_invocations_invoke_permission_gate_succeeds_after_cli_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+
+            grant_code, grant_stdout, grant_stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
+            self.assertEqual(grant_stderr, "")
+            self.assertIn("Granted permission", grant_stdout)
+            self.assertIn("already_granted: no", grant_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--provider-id",
+                    PERMISSION_GATE_PROVIDER_ID,
+                    "--payload-json",
+                    "{}",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: succeeded", stdout)
+            self.assertIn("selected_risk_class: high", stdout)
+            self.assertIn(f"selected_provider_id: {PERMISSION_GATE_PROVIDER_ID}", stdout)
+            self.assertIn("response_data_json:", stdout)
+            self.assertIn('"permission_gate":"granted"', stdout)
+            self.assertIn('"probe":"system.permission_gate_probe"', stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            _, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
 
     def test_capability_invocations_invoke_rejects_invalid_json_before_home_creation(
         self,
@@ -2711,6 +2857,22 @@ class BranespaceCliTests(unittest.TestCase):
         )
         self.assertEqual(activate_code, 0, activate_stdout + activate_stderr)
         self.assertEqual(activate_stderr, "")
+
+    def install_enable_activate_permission_gate_plugins(
+        self,
+        app_home: Path,
+        plugin_source_root: Path,
+    ) -> None:
+        self.install_enable_activate(
+            app_home,
+            PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+            plugin_source_root,
+        )
+        self.install_enable_activate(
+            app_home,
+            PERMISSION_GATE_CALLER_PLUGIN_ID,
+            plugin_source_root,
+        )
 
     def run_cli(self, args: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()

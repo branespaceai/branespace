@@ -1991,6 +1991,36 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
+        sources = shell_web_source_map()
+        forbidden_exact_symbols = (
+            "ai.branespace.system.permission_gate_probe",
+            "ai.branespace.system.permission_gate_probe_caller",
+            "system.permission_gate_probe.observe",
+            "permission-grants",
+            "grant_permission",
+            "grantPermission",
+            "permissionGrant",
+            "permissionGrants",
+            "PermissionGrant",
+            "PermissionGrants",
+        )
+        forbidden_text_symbols = (
+            "grant permission",
+            "permission grant",
+            "permission grants",
+        )
+
+        offenders = []
+        for symbol in forbidden_exact_symbols:
+            for relative_path in shell_web_files_containing(sources, symbol):
+                offenders.append(f"{relative_path} references {symbol}")
+        for symbol in forbidden_text_symbols:
+            for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
+                offenders.append(f"{relative_path} references {symbol}")
+
+        self.assertEqual(offenders, [])
+
     def test_capability_invocation_http_route_remains_thin(self) -> None:
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"
         forbidden_prefixes = (

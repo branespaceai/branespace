@@ -1127,18 +1127,44 @@ def print_capability_provider_invocation_result(
     print(f"caller_plugin_id: {result.caller_plugin_id}")
     print(f"capability: {result.capability_name}")
     print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
-    request = result.request_envelope
-    print(f"selected_provider_id: {getattr(request, 'selected_provider_id', None) or 'none'}")
-    print(
-        "selected_provider_plugin_id: "
-        f"{getattr(request, 'selected_provider_plugin_id', None) or 'none'}"
-    )
-    print(f"selected_capability: {getattr(request, 'selected_capability_name', None) or 'none'}")
-    print(f"selected_risk_class: {getattr(request, 'selected_risk_class', None) or 'none'}")
+    selected = capability_invocation_selected_metadata(result)
+    print(f"selected_provider_id: {selected['selected_provider_id'] or 'none'}")
+    print(f"selected_provider_plugin_id: {selected['selected_provider_plugin_id'] or 'none'}")
+    print(f"selected_capability: {selected['selected_capability_name'] or 'none'}")
+    print(f"selected_risk_class: {selected['selected_risk_class'] or 'none'}")
     print(f"provider_error_type: {result.provider_error_type or 'none'}")
     print(f"provider_error_reason: {result.provider_error_reason or 'none'}")
     print(f"response_error: {result.response_error or 'none'}")
     print(f"response_data_json: {response_data_json(result)}")
+
+
+def capability_invocation_selected_metadata(
+    result: CapabilityProviderInvocationResult,
+) -> dict[str, str | None]:
+    request = result.request_envelope
+    if request is not None:
+        return {
+            "selected_provider_id": getattr(request, "selected_provider_id", None),
+            "selected_provider_plugin_id": getattr(
+                request,
+                "selected_provider_plugin_id",
+                None,
+            ),
+            "selected_capability_name": getattr(request, "selected_capability_name", None),
+            "selected_risk_class": getattr(request, "selected_risk_class", None),
+        }
+
+    preflight = getattr(result.preparation, "preflight", None)
+    return {
+        "selected_provider_id": getattr(preflight, "selected_provider_id", None),
+        "selected_provider_plugin_id": getattr(
+            preflight,
+            "selected_provider_plugin_id",
+            None,
+        ),
+        "selected_capability_name": getattr(preflight, "selected_capability_name", None),
+        "selected_risk_class": getattr(preflight, "selected_risk_class", None),
+    }
 
 
 def response_data_json(result: CapabilityProviderInvocationResult) -> str:

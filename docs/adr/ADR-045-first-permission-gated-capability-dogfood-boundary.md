@@ -4,7 +4,7 @@ Date: 2026-06-25
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -185,8 +185,11 @@ reason: risk class high requires an explicit grant.
 ```
 
 Before the grant exists, CLI and local HTTP invocation must not call the
-provider handler. Local HTTP invocation must reject before idempotency
-reservation, provider invocation, trace append, or event append.
+provider handler. Trusted CLI invocation still uses the existing ADR-035
+metadata-only trace path for denied local invocation attempts when the event
+ledger exists, preserving local auditability. Local HTTP invocation must reject
+before idempotency reservation, provider invocation, trace append, or event
+append.
 
 The grant is created only through the existing CLI command:
 
@@ -280,8 +283,8 @@ Implementation must prove the smallest complete chain:
    provider handler for the permission gate probe.
 5. Admission/preflight deny before the grant and report `selected_risk_class:
    high`.
-6. CLI invocation before grant reports `admission_denied` and does not record a
-   capability invocation trace.
+6. CLI invocation before grant reports `admission_denied` and records the
+   existing ADR-035 metadata-only denied trace with `selected_risk_class: high`.
 7. Local HTTP invocation before grant reports `admission_denied`, does not
    reserve idempotency, and does not record a trace.
 8. CLI permission grant creates exactly one durable grant and one grant event.

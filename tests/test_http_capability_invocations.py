@@ -10,6 +10,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.main import create_server_app
+from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -19,12 +20,17 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.command_idempotency import MAX_IDEMPOTENCY_KEY_LENGTH
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.services import HttpServices
 from tests.test_capability_admission_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
+    PERMISSION_GATE_CALLER_PLUGIN_ID,
+    PERMISSION_GATE_CAPABILITY_NAME,
+    PERMISSION_GATE_PROVIDER_ID,
+    PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_PLUGIN_ID,
     initialized_home,
@@ -122,6 +128,92 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(body["result_state"], "completed")
             self.assertEqual(body["response_envelope"]["data"]["probe"], "system.provider_probe")
             self.assertNotIn("payload-secret-456", response.text)
+
+    def test_post_permission_gate_before_grant_denies_without_idempotency_or_trace(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            before_event_types = event_types(app_home)
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json=permission_gate_request_body(
+                    payload={"client_secret": "deny-secret-456"},
+                ),
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["result_state"], "admission_denied")
+            self.assertEqual(
+                body["result_reason"],
+                "risk class high requires an explicit grant.",
+            )
+            self.assertIsNone(body["idempotency_state"])
+            self.assertIsNone(body["request_envelope"])
+            self.assertIsNone(body["response_envelope"])
+            self.assertNotIn("deny-secret-456", response.text)
+            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
+            self.assertEqual(event_types(app_home), before_event_types)
+
+    def test_post_permission_gate_after_cli_grant_completes_and_traces(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json=permission_gate_request_body(payload={}),
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["command_origin"], "local.http")
+            self.assertEqual(body["result_state"], "completed")
+            self.assertEqual(
+                body["response_envelope"]["data"]["probe"],
+                "system.permission_gate_probe",
+            )
+            self.assertEqual(
+                body["response_envelope"]["data"]["permission_gate"],
+                "granted",
+            )
+            self.assertEqual(body["request_envelope"]["selected_risk_class"], "high")
+
+            rows = command_idempotency_rows(app_home)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["state"], "completed")
+
+            trace_events = capability_invocation_trace_events(app_home)
+            self.assertEqual(len(trace_events), 1)
+            self.assertEqual(trace_events[0].payload["command_origin"], "local.http")
+            self.assertEqual(trace_events[0].payload["selected_risk_class"], "high")
 
     def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -390,6 +482,15 @@ def valid_request_body(*, payload: dict[str, object]) -> dict[str, object]:
     }
 
 
+def permission_gate_request_body(*, payload: dict[str, object]) -> dict[str, object]:
+    return {
+        "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
+        "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
+        "provider_id": PERMISSION_GATE_PROVIDER_ID,
+        "payload": payload,
+    }
+
+
 def create_server_app_with_local_secret(**kwargs: Any) -> Any:
     with patch(
         "branespace.app.server.main.generate_local_http_command_authority_token",
@@ -419,6 +520,13 @@ def capability_invocation_trace_events(app_home: Path):
         return SQLiteEventStore(connection).list_events_by_type(
             event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,)
         )
+
+
+def event_types(app_home: Path) -> tuple[str, ...]:
+    if not database_path(app_home).is_file():
+        return ()
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())
 
 
 if __name__ == "__main__":

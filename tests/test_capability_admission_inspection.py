@@ -33,6 +33,10 @@ PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
 PROVIDER_ID = "ai.branespace.system.provider_probe.default"
 CALLER_PLUGIN_ID = "ai.branespace.system.caller_probe"
 CAPABILITY_NAME = "system.provider_probe.observe"
+PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
+PERMISSION_GATE_PROVIDER_ID = "ai.branespace.system.permission_gate_probe.default"
+PERMISSION_GATE_CALLER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe_caller"
+PERMISSION_GATE_CAPABILITY_NAME = "system.permission_gate_probe.observe"
 
 HIGH_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.high_provider"
 HIGH_CALLER_PLUGIN_ID = "ai.branespace.fixture.high_caller"
@@ -153,6 +157,69 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 tuple(provider.provider_id for provider in result.providers),
                 (PROVIDER_ID,),
             )
+
+    def test_repo_local_permission_gate_probe_denies_before_grant_then_admits_after_cli_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+
+            denied = inspect_capability_admission(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                provider_id=PERMISSION_GATE_PROVIDER_ID,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertTrue(denied.admission_available)
+            self.assertEqual(denied.admission_state, "denied")
+            self.assertEqual(denied.admission_reason, HIGH_RISK_REASON)
+            self.assertEqual(denied.route_state, "selected")
+            self.assertEqual(denied.route_reason, "explicit provider matched capability.")
+            self.assertEqual(denied.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
+            self.assertEqual(
+                denied.selected_provider_plugin_id,
+                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+            )
+            self.assertEqual(denied.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(denied.selected_risk_class, "high")
+            self.assertFalse(denied.permission_allowed)
+            self.assertEqual(denied.permission_reason, HIGH_RISK_REASON)
+            self.assertTrue(denied.caller_active)
+            self.assertTrue(denied.caller_declares_capability)
+
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            admitted = inspect_capability_admission(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                provider_id=PERMISSION_GATE_PROVIDER_ID,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertTrue(admitted.admission_available)
+            self.assertEqual(admitted.admission_state, "admitted")
+            self.assertEqual(admitted.admission_reason, GRANT_MATCHED_REASON)
+            self.assertEqual(admitted.route_state, "selected")
+            self.assertEqual(admitted.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
+            self.assertEqual(
+                admitted.selected_provider_plugin_id,
+                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+            )
+            self.assertEqual(admitted.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(admitted.selected_risk_class, "high")
+            self.assertTrue(admitted.permission_allowed)
+            self.assertEqual(admitted.permission_reason, GRANT_MATCHED_REASON)
 
     def test_multiple_providers_without_explicit_provider_are_not_routed_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

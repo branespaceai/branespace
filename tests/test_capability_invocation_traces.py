@@ -39,6 +39,10 @@ from branespace.kernel.domain.capability_invocation_traces import (
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.events import Event
 from tests.test_capability_admission_inspection import (
+    PERMISSION_GATE_CALLER_PLUGIN_ID,
+    PERMISSION_GATE_CAPABILITY_NAME,
+    PERMISSION_GATE_PROVIDER_ID,
+    PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     event_types,
     initialized_home,
@@ -601,6 +605,43 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
                     self.assertFalse(app_home.exists())
                 else:
                     self.assertFalse(database_path(app_home).exists())
+
+    def test_admission_denied_invocation_records_selected_metadata_trace(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            before_event_types = event_types(app_home)
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                provider_id=PERMISSION_GATE_PROVIDER_ID,
+                payload={},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            trace_event = read_events(app_home)[-1]
+            self.assertEqual(result.invocation_result.invocation_state, "admission_denied")
+            self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
+            self.assertEqual(result.trace_reason, TRACE_RECORDED_REASON)
+            self.assertEqual(len(event_types(app_home)), len(before_event_types) + 1)
+            self.assertEqual(trace_event.payload["invocation_state"], "admission_denied")
+            self.assertEqual(
+                trace_event.payload["selected_provider_id"],
+                PERMISSION_GATE_PROVIDER_ID,
+            )
+            self.assertEqual(
+                trace_event.payload["selected_provider_plugin_id"],
+                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+            )
+            self.assertEqual(
+                trace_event.payload["selected_capability_name"],
+                PERMISSION_GATE_CAPABILITY_NAME,
+            )
+            self.assertEqual(trace_event.payload["selected_risk_class"], "high")
 
     def test_uninitialized_database_file_is_not_trace_eligible(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

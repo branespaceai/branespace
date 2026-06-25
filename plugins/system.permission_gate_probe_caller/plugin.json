@@ -1,0 +1,22 @@
+{
+  "id": "ai.branespace.system.permission_gate_probe_caller",
+  "name": "System Permission Gate Probe Caller",
+  "version": "0.1.0",
+  "type": "system",
+  "entrypoints": {
+    "python": "permission_gate_probe_caller:register"
+  },
+  "capabilities": {
+    "provides": [],
+    "requires": [
+      "system.permission_gate_probe.observe"
+    ]
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

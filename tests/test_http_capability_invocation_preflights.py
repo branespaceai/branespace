@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient  # noqa: F401
 from branespace.app.server.capability_invocation_preflights import (
     AppCapabilityInvocationPreflightReader,
 )
+from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -19,12 +20,17 @@ from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.test_capability_admission_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
+    GRANT_MATCHED_REASON,
     HIGH_CALLER_PLUGIN_ID,
     HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
     HIGH_PROVIDER_PLUGIN_ID,
     HIGH_RISK_REASON,
     LOW_RISK_REASON,
+    PERMISSION_GATE_CALLER_PLUGIN_ID,
+    PERMISSION_GATE_CAPABILITY_NAME,
+    PERMISSION_GATE_PROVIDER_ID,
+    PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
@@ -334,6 +340,79 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         self.assertEqual(body["selected_provider_id"], HIGH_PROVIDER_ID)
         self.assertFalse(body["permission_allowed"])
         self.assertFalse(body["handler_ready"])
+
+    def test_preflight_endpoint_reports_permission_gate_denied_before_grant_then_ready_after_grant(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            client = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+            )
+            params = {
+                "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
+                "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
+                "provider_id": PERMISSION_GATE_PROVIDER_ID,
+            }
+
+            denied_response = client.get(
+                "/api/v1/capability-invocations/preflight",
+                params=params,
+            )
+
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            ready_response = client.get(
+                "/api/v1/capability-invocations/preflight",
+                params=params,
+            )
+
+        self.assertEqual(denied_response.status_code, 200)
+        denied = denied_response.json()
+        self.assertEqual(denied["preflight_state"], "admission_denied")
+        self.assertEqual(denied["preflight_reason"], HIGH_RISK_REASON)
+        self.assertEqual(denied["admission_state"], "denied")
+        self.assertEqual(denied["admission_reason"], HIGH_RISK_REASON)
+        self.assertEqual(denied["selected_provider_id"], PERMISSION_GATE_PROVIDER_ID)
+        self.assertEqual(
+            denied["selected_provider_plugin_id"],
+            PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+        )
+        self.assertEqual(denied["selected_capability_name"], PERMISSION_GATE_CAPABILITY_NAME)
+        self.assertEqual(denied["selected_risk_class"], "high")
+        self.assertFalse(denied["permission_allowed"])
+        self.assertEqual(denied["permission_reason"], HIGH_RISK_REASON)
+        self.assertFalse(denied["handler_ready"])
+
+        self.assertEqual(ready_response.status_code, 200)
+        ready = ready_response.json()
+        self.assertEqual(ready["preflight_state"], "ready")
+        self.assertEqual(ready["preflight_reason"], GRANT_MATCHED_REASON)
+        self.assertEqual(ready["admission_state"], "admitted")
+        self.assertEqual(ready["admission_reason"], GRANT_MATCHED_REASON)
+        self.assertEqual(ready["selected_provider_id"], PERMISSION_GATE_PROVIDER_ID)
+        self.assertEqual(
+            ready["selected_provider_plugin_id"],
+            PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+        )
+        self.assertEqual(ready["selected_capability_name"], PERMISSION_GATE_CAPABILITY_NAME)
+        self.assertEqual(ready["selected_risk_class"], "high")
+        self.assertTrue(ready["permission_allowed"])
+        self.assertEqual(ready["permission_reason"], GRANT_MATCHED_REASON)
+        self.assertTrue(ready["handler_ready"])
 
     def test_preflight_endpoint_ignores_unsupported_query_parameters(self) -> None:
         from branespace.app.server.main import create_server_app
