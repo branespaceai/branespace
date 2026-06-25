@@ -91,7 +91,7 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004"],
+                expected_migration_versions(),
             )
 
     def test_relation_schema_supports_weighted_versioned_generic_targets(self) -> None:
@@ -128,10 +128,10 @@ class DatabaseInitializationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 migrations = applied_migrations(connection)
 
-            self.assertEqual(len(migrations), 4)
+            self.assertEqual(len(migrations), len(expected_migration_versions()))
             self.assertEqual(
                 [migration.version for migration in migrations],
-                ["0001", "0002", "0003", "0004"],
+                expected_migration_versions(),
             )
 
     def test_command_idempotency_schema_rejects_invalid_direct_writes(self) -> None:
@@ -1039,6 +1039,10 @@ def seed_event(connection) -> str:
         ("event-1", "kernel.test", "test", "{}"),
     )
     return "event-1"
+
+
+def expected_migration_versions() -> list[str]:
+    return [migration.version for migration in load_migrations()]
 
 
 if __name__ == "__main__":

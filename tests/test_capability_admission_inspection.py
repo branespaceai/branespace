@@ -22,9 +22,11 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capability_routing import CapabilityRouteValidationError
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.permissions import PermissionValidationError
+from branespace.kernel.domain.permissions import PermissionValidationError, RiskClass
+from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
@@ -220,6 +222,38 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertEqual(admitted.selected_risk_class, "high")
             self.assertTrue(admitted.permission_allowed)
             self.assertEqual(admitted.permission_reason, GRANT_MATCHED_REASON)
+
+    def test_repo_local_permission_gate_probe_denies_after_revoked_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            grant_and_revoke_permission_gate(app_home)
+
+            result = inspect_capability_admission(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                provider_id=PERMISSION_GATE_PROVIDER_ID,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertTrue(result.admission_available)
+            self.assertEqual(result.admission_state, "denied")
+            self.assertEqual(result.admission_reason, HIGH_RISK_REASON)
+            self.assertEqual(result.route_state, "selected")
+            self.assertEqual(result.route_reason, "explicit provider matched capability.")
+            self.assertEqual(result.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
+            self.assertEqual(
+                result.selected_provider_plugin_id,
+                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+            )
+            self.assertEqual(result.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(result.selected_risk_class, "high")
+            self.assertFalse(result.permission_allowed)
+            self.assertEqual(result.permission_reason, HIGH_RISK_REASON)
+            self.assertTrue(result.caller_active)
+            self.assertTrue(result.caller_declares_capability)
 
     def test_multiple_providers_without_explicit_provider_are_not_routed_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -621,6 +655,27 @@ def install_enable_activate_plugin(
         plugin_source_roots=(plugin_source_root,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+def grant_and_revoke_permission_gate(app_home: Path) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        service = PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        service.grant(
+            caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+            capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            actor_id="grant-user",
+        )
+        service.revoke(
+            caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+            capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            actor_id="revoke-user",
+        )
 
 
 def write_many_provider_fixtures(source_root: Path, total_provider_count: int) -> tuple[str, ...]:

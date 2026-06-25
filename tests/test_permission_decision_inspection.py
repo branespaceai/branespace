@@ -24,8 +24,10 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.permissions import PermissionValidationError, RiskClass
+from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
@@ -34,6 +36,10 @@ PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
 PROVIDER_ID = "ai.branespace.system.provider_probe.default"
 CALLER_PLUGIN_ID = "ai.branespace.system.caller_probe"
 CAPABILITY_NAME = "system.provider_probe.observe"
+PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
+PERMISSION_GATE_PROVIDER_ID = "ai.branespace.system.permission_gate_probe.default"
+PERMISSION_GATE_CALLER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe_caller"
+PERMISSION_GATE_CAPABILITY_NAME = "system.permission_gate_probe.observe"
 
 HIGH_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.high_provider"
 HIGH_CALLER_PLUGIN_ID = "ai.branespace.fixture.high_caller"
@@ -255,6 +261,31 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertTrue(allowed.allowed)
             self.assertEqual(allowed.reason, GRANT_MATCHED_REASON)
 
+    def test_permission_gate_probe_denies_after_revoked_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            grant_and_revoke_permission_gate(app_home)
+
+            result = inspect_permission_decision(
+                home=app_home,
+                caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+                capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            self.assertTrue(result.decision_available)
+            self.assertFalse(result.allowed)
+            self.assertEqual(result.reason, HIGH_RISK_REASON)
+            self.assertEqual(result.provider_status, "unambiguous")
+            self.assertEqual(result.provider_count, 1)
+            self.assertEqual(result.provider_id, PERMISSION_GATE_PROVIDER_ID)
+            self.assertEqual(result.provider_plugin_id, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            self.assertEqual(result.risk_class, "high")
+            self.assertTrue(result.caller_active)
+            self.assertTrue(result.caller_declares_capability)
+
     def test_inspection_reads_committed_grants_from_live_wal_without_new_sidecars(
         self,
     ) -> None:
@@ -467,6 +498,27 @@ def install_enable_activate_plugin(
         plugin_source_roots=(plugin_source_root,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+def grant_and_revoke_permission_gate(app_home: Path) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        service = PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        service.grant(
+            caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+            capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            actor_id="grant-user",
+        )
+        service.revoke(
+            caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
+            capability_name=PERMISSION_GATE_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            actor_id="revoke-user",
+        )
 
 
 def write_provider_fixture(source_root: Path, plugin_id: str, provider_id: str) -> Path:

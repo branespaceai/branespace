@@ -22,6 +22,7 @@ from branespace.data_layer.sqlite.database.manager import (
     MIGRATION_TABLE,
     connect_database,
     database_path,
+    load_migrations,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
@@ -50,6 +51,11 @@ PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe
 PERMISSION_GATE_PROVIDER_ID = "ai.branespace.system.permission_gate_probe.default"
 PERMISSION_GATE_CALLER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe_caller"
 PERMISSION_GATE_CAPABILITY_NAME = "system.permission_gate_probe.observe"
+
+
+def expected_migration_status_line() -> str:
+    migrations = load_migrations()
+    return f"migrations: pass ({len(migrations)} applied, latest {migrations[-1].version})"
 
 
 class BranespaceCliTests(unittest.TestCase):
@@ -108,7 +114,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Kernel status: healthy", stdout)
             self.assertIn("database: pass", stdout)
-            self.assertIn("migrations: pass (4 applied, latest 0004)", stdout)
+            self.assertIn(expected_migration_status_line(), stdout)
             self.assertIn("event ledger: pass", stdout)
             self.assertIn("brane registry: pass", stdout)
             self.assertIn("runtime tables: pass", stdout)
@@ -207,7 +213,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertTrue((app_home / "data" / DEFAULT_DB_FILENAME).is_file())
             self.assertIn("Branespace development home ready", stdout)
             self.assertIn("Kernel status: healthy", stdout)
-            self.assertIn("migrations: pass (4 applied, latest 0004)", stdout)
+            self.assertIn(expected_migration_status_line(), stdout)
             self.assertIn("branespace serve --home", stdout)
 
     def test_serve_command_wires_loopback_server_without_initializing_home(self) -> None:
