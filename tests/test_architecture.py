@@ -1415,9 +1415,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_http_surface_allows_only_capability_invocation_mutating_route(self) -> None:
+    def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_counts = {
             ("routes/capability_invocations.py", "@router.post"): 1,
+            ("routes/shell_authority_handoff.py", "@router.post"): 1,
         }
         observed_allowed_counts = {}
         offenders = []
@@ -1436,6 +1437,71 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
         self.assertEqual(observed_allowed_counts, allowed_counts)
+
+    def test_shell_authority_handoff_http_route_remains_thin(self) -> None:
+        route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "shell_authority_handoff.py"
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.data_layer",
+            "branespace.kernel.services",
+            "branespace.app.services.plugin_runtime",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "SQLite",
+            "connect_database",
+            "database_path",
+            "initialize_database",
+            "append_event",
+            "CommandAdmission",
+            "CommandPolicy",
+            "invoke_capability_provider",
+            "load_and_mount_plugin_runtime",
+            "record_plugin_runtime_observation",
+        )
+        offenders = []
+        for reference in import_references(route_path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                offenders.append(
+                    f"{route_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_shell_authority_handoff_service_is_memory_only(self) -> None:
+        handoff_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "shell_authority_handoff").rglob("*.py"))
+        )
+        forbidden_import_roots = (
+            "branespace.data_layer",
+            "branespace.surfaces",
+            "branespace.app.server",
+            "sqlite3",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "database_path",
+            "connect_database",
+            "initialize_database",
+            "SQLite",
+            "append_event",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+        )
+        offenders = []
+
+        self.assertTrue(handoff_paths)
+        for path in handoff_paths:
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_import_roots):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"

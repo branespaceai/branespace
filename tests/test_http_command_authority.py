@@ -106,11 +106,16 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(invocation_entries[0][1], {"POST"})
 
         mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
-        for path, methods in route_entries:
-            if path == invocation_path:
-                self.assertEqual(methods & mutating_methods, {"POST"})
-            else:
-                self.assertEqual(methods & mutating_methods, set())
+        expected_mutating_routes = {
+            "/api/v1/capability-invocations": {"POST"},
+            "/api/v1/shell/authority-handoff": {"POST"},
+        }
+        observed_mutating_routes = {
+            path: methods & mutating_methods
+            for path, methods in route_entries
+            if methods & mutating_methods
+        }
+        self.assertEqual(observed_mutating_routes, expected_mutating_routes)
 
 
 if __name__ == "__main__":
