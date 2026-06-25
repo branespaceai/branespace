@@ -57,7 +57,7 @@ SERVER_EXTRA_INSTALL_HINT = 'Install with: python -m pip install -e ".[server]"'
 SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR = (
     "shell_url must be an http or https URL with a network location."
 )
-SHELL_AUTHORITY_HANDOFF_CODE_ERROR = "handoff_code must not be empty or contain whitespace."
+SHELL_AUTHORITY_HANDOFF_CODE_ERROR = "handoff_code must be a non-empty URL-safe unpadded string."
 SHELL_AUTHORITY_HANDOFF_LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 
 

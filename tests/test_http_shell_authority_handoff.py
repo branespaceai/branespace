@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import io
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.main import create_server_app
+from branespace.app.server.main import create_server_app, run_server
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -292,6 +295,50 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("handoff-secret", response.text)
             self.assertNotIn("local-secret", response.text)
 
+    def test_run_server_prints_trusted_shell_launch_url_and_wires_same_code(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            sentinel_app = object()
+            stdout = io.StringIO()
+
+            with (
+                patch(
+                    "branespace.app.server.main.generate_shell_authority_handoff_code",
+                    return_value="generated-code",
+                ),
+                patch(
+                    "branespace.app.server.main.create_server_app",
+                    return_value=sentinel_app,
+                ) as create_app,
+                patch("uvicorn.run") as uvicorn_run,
+                redirect_stdout(stdout),
+            ):
+                code = run_server(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                    shell_launch_url="http://127.0.0.1:5173/#old",
+                )
+
+            output = stdout.getvalue()
+            self.assertEqual(code, 0)
+            self.assertIn(
+                "Trusted Web Shell launch URL: "
+                "http://127.0.0.1:5173/#branespace_handoff=generated-code",
+                output,
+            )
+            self.assertNotIn("authority_token", output)
+            self.assertNotIn("local-secret", output)
+            create_app.assert_called_once_with(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+                local_shell_authority_handoff_code="generated-code",
+            )
+            uvicorn_run.assert_called_once_with(sentinel_app, host="127.0.0.1", port=8765)
+
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
         self,
     ) -> None:
@@ -460,6 +507,10 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                         handoff_code=handoff_code,
                     )
                 message = str(context.exception)
+                self.assertEqual(
+                    message,
+                    "handoff_code must be a non-empty URL-safe unpadded string.",
+                )
                 self.assertIn("handoff_code", message)
                 self.assertNotIn("handoff", message.removeprefix("handoff_code"))
                 self.assertNotIn("127.0.0.1", message)
