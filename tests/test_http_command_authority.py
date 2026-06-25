@@ -70,7 +70,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(token, token.strip())
         self.assertGreaterEqual(len(token), 32)
 
-    def test_server_composes_authority_verifier_with_single_invocation_command_route(
+    def test_server_composes_authority_verifier_with_explicit_mutating_routes(
         self,
     ) -> None:
         with self.subTest("server authority verifier"):
@@ -104,11 +104,17 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         ]
         self.assertEqual(len(invocation_entries), 1)
         self.assertEqual(invocation_entries[0][1], {"POST"})
+        handoff_path = "/api/v1/shell/authority-handoff"
+        handoff_entries = [
+            (path, methods) for path, methods in route_entries if path == handoff_path
+        ]
+        self.assertEqual(len(handoff_entries), 1)
+        self.assertEqual(handoff_entries[0][1], {"POST"})
 
         mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
         expected_mutating_routes = {
             "/api/v1/capability-invocations": {"POST"},
-            "/api/v1/shell/authority-handoff": {"POST"},
+            handoff_path: {"POST"},
         }
         observed_mutating_routes = {
             path: methods & mutating_methods
