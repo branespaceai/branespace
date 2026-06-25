@@ -15,6 +15,55 @@ from branespace.kernel.domain.permissions import (
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 
+class PermissionGrantRecordDomainTests(unittest.TestCase):
+    def test_active_grant_record_rejects_revoke_metadata(self) -> None:
+        for revoke_metadata in (
+            {"revoked_by": "revoke-user"},
+            {"revoked_at": "2026-06-16T00:00:01.000Z"},
+        ):
+            with (
+                self.subTest(revoke_metadata=revoke_metadata),
+                self.assertRaises(PermissionValidationError),
+            ):
+                PermissionGrantRecord(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                    granted_by="grant-user",
+                    granted_at="2026-06-16T00:00:00.000Z",
+                    status=PermissionGrantStatus.ACTIVE,
+                    **revoke_metadata,
+                )
+
+    def test_revoked_grant_record_requires_revoked_at(self) -> None:
+        with self.assertRaises(PermissionValidationError):
+            PermissionGrantRecord(
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+                granted_by="grant-user",
+                granted_at="2026-06-16T00:00:00.000Z",
+                status=PermissionGrantStatus.REVOKED,
+                revoked_by="revoke-user",
+                revoked_at=None,
+            )
+
+    def test_revoked_grant_record_to_grant_fails(self) -> None:
+        record = PermissionGrantRecord(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            granted_by="grant-user",
+            granted_at="2026-06-16T00:00:00.000Z",
+            status=PermissionGrantStatus.REVOKED,
+            revoked_by="revoke-user",
+            revoked_at="2026-06-16T00:00:01.000Z",
+        )
+
+        with self.assertRaises(PermissionValidationError):
+            record.to_grant()
+
+
 class PermissionGrantServiceTests(unittest.TestCase):
     def test_grant_persists_and_appends_event_once(self) -> None:
         store = FakePermissionGrantStore()
