@@ -158,6 +158,74 @@ class ImportReferenceTests(unittest.TestCase):
             references,
         )
 
+    def test_import_references_with_package_context_resolves_relative_imports(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package_root = Path(directory) / "branespace"
+            source_path = (
+                package_root / "app" / "services" / "shell_authority_handoff" / "commands.py"
+            )
+            source_path.parent.mkdir(parents=True)
+            source_path.write_text(
+                "\n".join(
+                    (
+                        "from .dtos import ShellAuthorityHandoffResult",
+                        "from ..events import queries",
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            references = import_references_with_package_context(source_path, package_root)
+
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services.shell_authority_handoff.dtos",
+                lineno=1,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name=(
+                    "branespace.app.services.shell_authority_handoff.dtos."
+                    "ShellAuthorityHandoffResult"
+                ),
+                lineno=1,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services.events",
+                lineno=2,
+            ),
+            references,
+        )
+        self.assertIn(
+            ImportReference(
+                module_name="branespace.app.services.events.queries",
+                lineno=2,
+            ),
+            references,
+        )
+        self.assertEqual(
+            tuple(
+                reference.module_name
+                for reference in references
+                if imports_forbidden_prefix_unless_allowed(
+                    reference.module_name,
+                    ("branespace.app.services",),
+                    ("branespace.app.services.shell_authority_handoff",),
+                )
+            ),
+            (
+                "branespace.app.services.events",
+                "branespace.app.services.events.queries",
+            ),
+        )
+
     def test_broad_data_layer_import_references_include_package_member_import(
         self,
     ) -> None:
@@ -219,6 +287,27 @@ class TextSymbolReferenceTests(unittest.TestCase):
                 "architecture_helper_fixture.py references handler on line 5",
                 "architecture_helper_fixture.py references handler on line 6",
             ),
+        )
+
+
+class ServicesAttributeReferenceTests(unittest.TestCase):
+    def test_flags_services_attributes_outside_allowlist(self) -> None:
+        source = "\n".join(
+            (
+                "def route(services):",
+                "    command = services.shell_authority_handoff_command",
+                "    reader = services.event_ledger_reader",
+            )
+        )
+
+        offenders = disallowed_services_attribute_references(
+            write_temporary_source(source),
+            allowed_attributes={"shell_authority_handoff_command"},
+        )
+
+        self.assertEqual(
+            offenders,
+            ("architecture_helper_fixture.py accesses services.event_ledger_reader on line 3",),
         )
 
 
@@ -1494,6 +1583,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     f"{reference.module_name} on line {reference.lineno}"
                 )
         offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+        offenders.extend(
+            disallowed_services_attribute_references(
+                route_path,
+                allowed_attributes={"shell_authority_handoff_command"},
+            )
+        )
 
         self.assertEqual(offenders, [])
 
@@ -1589,7 +1684,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertTrue(handoff_paths)
         for path in handoff_paths:
-            for reference in import_references(path):
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
                 if imports_forbidden_prefix_unless_allowed(
                     reference.module_name,
                     forbidden_import_roots,
@@ -1917,6 +2012,28 @@ def exact_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tup
     )
 
 
+def disallowed_services_attribute_references(
+    path: Path,
+    *,
+    allowed_attributes: set[str],
+) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    offender_references: set[tuple[int, str]] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "services"
+            and node.attr not in allowed_attributes
+        ):
+            offender_references.add((node.lineno, node.attr))
+
+    return tuple(
+        f"{display_path(path)} accesses services.{attribute} on line {lineno}"
+        for lineno, attribute in sorted(offender_references)
+    )
+
+
 def function_text_symbol_references(
     path: Path,
     *,
@@ -1987,6 +2104,65 @@ def import_references(path: Path) -> tuple[ImportReference, ...]:
                 if alias.name != "*"
             )
     return tuple(references)
+
+
+def import_references_with_package_context(
+    path: Path,
+    package_root: Path,
+) -> tuple[ImportReference, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    references = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            references.extend(
+                ImportReference(module_name=alias.name, lineno=node.lineno) for alias in node.names
+            )
+            continue
+        if not isinstance(node, ast.ImportFrom):
+            continue
+
+        module_name = import_from_module_name_with_package_context(
+            node,
+            path=path,
+            package_root=package_root,
+        )
+        if module_name is None:
+            continue
+        references.append(ImportReference(module_name=module_name, lineno=node.lineno))
+        references.extend(
+            ImportReference(
+                module_name=f"{module_name}.{alias.name}",
+                lineno=node.lineno,
+            )
+            for alias in node.names
+            if alias.name != "*"
+        )
+    return tuple(references)
+
+
+def import_from_module_name_with_package_context(
+    node: ast.ImportFrom,
+    *,
+    path: Path,
+    package_root: Path,
+) -> str | None:
+    if node.level == 0:
+        return node.module
+
+    current_package_parts = current_package_name_parts(path, package_root=package_root)
+    keep_count = len(current_package_parts) - (node.level - 1)
+    if keep_count <= 0:
+        return None
+
+    module_parts = list(current_package_parts[:keep_count])
+    if node.module is not None:
+        module_parts.extend(node.module.split("."))
+    return ".".join(module_parts)
+
+
+def current_package_name_parts(path: Path, *, package_root: Path) -> tuple[str, ...]:
+    relative_path = path.relative_to(package_root)
+    return (package_root.name, *relative_path.parent.parts)
 
 
 def data_layer_import_member_references(path: Path) -> tuple[ImportReference, ...]:
