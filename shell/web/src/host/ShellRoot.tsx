@@ -3,14 +3,20 @@ import { For, Show, createSignal, onMount } from "solid-js";
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
 import type { KernelStatus } from "../contracts/status";
+import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
-import { bootstrapShellAuthorityFromLocation } from "./shellAuthority";
+import {
+  type ShellAuthorityBootstrapState,
+  bootstrapShellAuthorityFromLocation,
+} from "./shellAuthority";
 import { SurfaceHost } from "./SurfaceHost";
 
 export function ShellRoot() {
   const [status, setStatus] = createSignal<KernelStatus>();
   const [error, setError] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
+  const [authorityState, setAuthorityState] =
+    createSignal<ShellAuthorityBootstrapState>("absent");
 
   async function refreshStatus() {
     setLoading(true);
@@ -27,7 +33,9 @@ export function ShellRoot() {
   }
 
   onMount(() => {
-    void bootstrapShellAuthorityFromLocation();
+    void bootstrapShellAuthorityFromLocation().then((result) => {
+      setAuthorityState(result.state);
+    });
     void refreshStatus();
   });
 
@@ -107,6 +115,7 @@ export function ShellRoot() {
             )}
           </Show>
         </section>
+        <CapabilityInvocationDogfood authorityState={authorityState()} />
         <SurfaceHost />
         <OverlayHost />
       </main>

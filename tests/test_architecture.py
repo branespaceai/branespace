@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import ast
+import re
 import tempfile
 import unittest
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
+SHELL_WEB_SRC_ROOT = PROJECT_ROOT / "shell" / "web" / "src"
 
 
 def find_function_definition(
@@ -18,6 +20,77 @@ def find_function_definition(
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == name:
             return node
     return None
+
+
+def shell_web_source_map() -> dict[str, str]:
+    return {
+        str(path.relative_to(SHELL_WEB_SRC_ROOT)): path.read_text(encoding="utf-8")
+        for path in sorted(SHELL_WEB_SRC_ROOT.rglob("*"))
+        if path.suffix in {".ts", ".tsx"}
+    }
+
+
+def shell_web_required_source(sources: Mapping[str, str], relative_path: str) -> str:
+    try:
+        return sources[relative_path]
+    except KeyError:
+        raise FileNotFoundError(SHELL_WEB_SRC_ROOT / relative_path) from None
+
+
+def shell_web_files_containing(sources: Mapping[str, str], symbol: str) -> tuple[str, ...]:
+    return tuple(
+        relative_path for relative_path, source in sorted(sources.items()) if symbol in source
+    )
+
+
+def shell_web_files_containing_case_insensitive(
+    sources: Mapping[str, str], symbol: str
+) -> tuple[str, ...]:
+    normalized_symbol = symbol.casefold()
+    return tuple(
+        relative_path
+        for relative_path, source in sorted(sources.items())
+        if normalized_symbol in source.casefold()
+    )
+
+
+def shell_web_files_containing_header_key(
+    sources: Mapping[str, str],
+    header_name: str,
+) -> tuple[str, ...]:
+    header_pattern = re.compile(
+        rf"(?:"
+        rf"[\"']{re.escape(header_name)}[\"']"
+        rf"|\b{re.escape(header_name)}\s*:"
+        rf"|headers\.(?:set|append)\(\s*[\"']{re.escape(header_name)}[\"']"
+        rf"|new\s+Headers\s*\([^)]*[\"']{re.escape(header_name)}[\"']"
+        rf")",
+        flags=re.IGNORECASE,
+    )
+    return tuple(
+        relative_path
+        for relative_path, source in sorted(sources.items())
+        if header_pattern.search(source)
+    )
+
+
+def shell_web_function_option_names(source: str, function_name: str) -> frozenset[str]:
+    match = re.search(
+        rf"\bfunction\s+{re.escape(function_name)}\s*\(\s*options\s*:\s*\{{"
+        r"(?P<options>.*?)\}\s*\)",
+        source,
+        flags=re.DOTALL,
+    )
+    if match is None:
+        raise AssertionError(f"{function_name} must expose a typed options object")
+
+    return frozenset(
+        option_match.group("name")
+        for option_match in re.finditer(
+            r"\b(?P<name>[A-Za-z][A-Za-z0-9_]*)\??\s*:",
+            match.group("options"),
+        )
+    )
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
@@ -1698,6 +1771,185 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             valid_handoff_source.index("clearHandoffFragment(window.location, window.history);"),
             valid_handoff_source.index("await redeemShellAuthorityHandoff(handoffCode)"),
         )
+
+    def test_web_shell_capability_invocation_authorization_is_narrow(self) -> None:
+        sources = shell_web_source_map()
+        authorization_files = shell_web_files_containing_header_key(
+            sources,
+            "Authorization",
+        )
+        idempotency_files = shell_web_files_containing_header_key(
+            sources,
+            "Idempotency-Key",
+        )
+        invocation_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/capability-invocations",
+        )
+
+        self.assertEqual(invocation_route_files, ("bridge/capabilityInvocationClient.ts",))
+        self.assertEqual(authorization_files, ("bridge/capabilityInvocationClient.ts",))
+        self.assertEqual(idempotency_files, ("bridge/capabilityInvocationClient.ts",))
+        capability_client_source = shell_web_required_source(
+            sources,
+            "bridge/capabilityInvocationClient.ts",
+        )
+        capability_contract_source = shell_web_required_source(
+            sources,
+            "contracts/capabilityInvocation.ts",
+        )
+        response_interface_match = re.search(
+            r"export interface CapabilityInvocationResponse \{(?P<body>.*?)\n\}",
+            capability_contract_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(response_interface_match)
+        assert response_interface_match is not None
+        response_field_names = frozenset(
+            re.findall(
+                r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\??\s*:",
+                response_interface_match.group("body"),
+                flags=re.MULTILINE,
+            )
+        )
+
+        self.assertIn('"/api/v1/capability-invocations"', capability_client_source)
+        self.assertEqual(
+            response_field_names,
+            frozenset(
+                {
+                    "commandName",
+                    "commandOrigin",
+                    "callerPluginId",
+                    "capabilityName",
+                    "requestedProviderId",
+                    "resultState",
+                    "resultReason",
+                    "selectedProviderId",
+                    "selectedProviderPluginId",
+                    "selectedCapabilityName",
+                    "selectedRiskClass",
+                    "responseProbe",
+                    "traceState",
+                    "traceReason",
+                    "traceEventId",
+                    "traceEventSequence",
+                }
+            ),
+        )
+
+    def test_web_shell_capability_invocation_dogfood_is_memory_only(self) -> None:
+        sources = shell_web_source_map()
+        dogfood_source = shell_web_required_source(
+            sources,
+            "host/CapabilityInvocationDogfood.tsx",
+        )
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/capabilityInvocationClient.ts",
+        )
+        combined_source = dogfood_source + client_source
+
+        forbidden_symbols = (
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in combined_source]
+
+        self.assertEqual(offenders, [])
+        self.assertIn("getCommandAuthorityToken", dogfood_source)
+        self.assertIn("crypto.randomUUID", dogfood_source)
+        self.assertIn("crypto.getRandomValues", dogfood_source)
+        self.assertIn("invokeSystemProviderProbe", dogfood_source)
+
+    def test_web_shell_capability_invocation_is_fixed_probe_only(self) -> None:
+        sources = shell_web_source_map()
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/capabilityInvocationClient.ts",
+        )
+        dogfood_source = shell_web_required_source(
+            sources,
+            "host/CapabilityInvocationDogfood.tsx",
+        )
+        combined_source = client_source + dogfood_source
+        allowed_dogfood_files = (
+            "bridge/capabilityInvocationClient.ts",
+            "host/CapabilityInvocationDogfood.tsx",
+        )
+        fixed_probe_symbols = (
+            "ai.branespace.system.caller_probe",
+            "system.provider_probe.observe",
+            "ai.branespace.system.provider_probe.default",
+        )
+        for symbol in fixed_probe_symbols:
+            symbol_files = shell_web_files_containing(sources, symbol)
+            symbol_offenders = tuple(
+                relative_path
+                for relative_path in symbol_files
+                if relative_path not in allowed_dogfood_files
+            )
+            self.assertEqual(symbol_offenders, ())
+            self.assertIn("bridge/capabilityInvocationClient.ts", symbol_files)
+
+        option_names = shell_web_function_option_names(
+            client_source,
+            "invokeSystemProviderProbe",
+        )
+        generic_command_option_names = frozenset(
+            {
+                "request",
+                "body",
+                "payload",
+                "provider",
+                "providerId",
+                "provider_id",
+                "capability",
+                "capabilityName",
+                "capability_name",
+                "caller",
+                "callerPluginId",
+                "caller_plugin_id",
+            }
+        )
+
+        self.assertEqual(
+            option_names,
+            frozenset({"authorityToken", "idempotencyKey", "apiBase"}),
+        )
+        self.assertEqual(option_names & generic_command_option_names, frozenset())
+        self.assertRegex(client_source, r"\bpayload\s*:\s*\{\s*\}")
+
+        forbidden_ui_symbols = (
+            "<form",
+            "<input",
+            "<textarea",
+            "<select",
+            "contenteditable",
+            "contentEditable",
+            "settings form",
+            "payload editor",
+            "command history",
+            "install plugin",
+            "plugin install",
+            "enable plugin",
+            "activate plugin",
+            "deactivate plugin",
+            "grant permission",
+            "permission grant",
+            "provider dropdown",
+            "json.parse",
+        )
+        combined_source_lower = combined_source.lower()
+        offenders = [
+            symbol for symbol in forbidden_ui_symbols if symbol.lower() in combined_source_lower
+        ]
+
+        self.assertEqual(offenders, [])
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"

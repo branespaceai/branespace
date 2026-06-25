@@ -5,10 +5,11 @@ This is the browser Web Shell source for branespace.ai.
 The Web Shell is a human-facing operating shell over the local branespace node.
 It is not the kernel, not the Python package, and not durable truth.
 
-This first scaffold is read-only. It calls `GET /api/v1/status` and renders the
-local node status. It does not implement chat, model calls, memory UI, Three.js,
-plugin frontend packages, WebSocket/SSE, backend mutations, or shell asset
-packaging.
+This first scaffold is mostly read-only. It calls `GET /api/v1/status`, renders
+the local node status, and includes one fixed capability probe dogfood control
+for `POST /api/v1/capability-invocations`. It does not implement chat, model
+calls, memory UI, Three.js, plugin frontend packages, WebSocket/SSE, generic
+backend mutations, or shell asset packaging.
 
 ## Development
 
@@ -53,6 +54,33 @@ python -m branespace serve \
 Open the printed `Trusted Web Shell launch URL`. It contains a short-lived
 one-time handoff code in the URL fragment. It never contains the command
 authority token.
+
+To test the capability probe control, prepare the first-party probe plugins
+through the CLI before starting or restarting the Python server:
+
+```sh
+python -m branespace plugins install ai.branespace.system.provider_probe \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins
+python -m branespace plugins enable ai.branespace.system.provider_probe \
+  --home "$HOME/.branespace-dev"
+python -m branespace plugins activate ai.branespace.system.provider_probe \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins
+
+python -m branespace plugins install ai.branespace.system.caller_probe \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins
+python -m branespace plugins enable ai.branespace.system.caller_probe \
+  --home "$HOME/.branespace-dev"
+python -m branespace plugins activate ai.branespace.system.caller_probe \
+  --home "$HOME/.branespace-dev" \
+  --plugin-source-root plugins
+```
+
+Then open the trusted launch URL, click `Invoke` in the capability probe panel,
+and inspect the result. The shell does not install, enable, activate, or grant
+plugins over HTTP.
 
 The browser calls same-origin `/api/v1/status`; Vite proxies `/api` to
 `BRANESPACE_API_TARGET` during development. This variable is read by

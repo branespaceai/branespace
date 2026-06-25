@@ -192,6 +192,70 @@
   background: var(--shell-fail-bg);
 }
 
+.dogfood-panel {
+  margin-top: 18px;
+  border: 1px solid var(--shell-border);
+  border-radius: 8px;
+  background: var(--shell-panel);
+  box-shadow: var(--shell-shadow);
+}
+
+.dogfood-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.dogfood-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.dogfood-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  color: var(--shell-muted);
+  font-size: 0.88rem;
+}
+
+.dogfood-result {
+  display: grid;
+  margin: 0;
+}
+
+.dogfood-result__row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.35fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 42px;
+  padding: 9px 20px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.dogfood-result__row:last-child {
+  border-bottom: 0;
+}
+
+.dogfood-result dt {
+  color: var(--shell-muted);
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.dogfood-result dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 .surface-host,
 .overlay-host {
   display: contents;
@@ -199,13 +263,18 @@
 
 @media (max-width: 720px) {
   .shell-header,
-  .status-panel__header {
+  .status-panel__header,
+  .dogfood-panel__header {
     align-items: flex-start;
     flex-direction: column;
   }
 
   .status-row {
     grid-template-columns: 12px minmax(0, 1fr);
+  }
+
+  .dogfood-result__row {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .status-check-detail {

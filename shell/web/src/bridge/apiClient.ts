@@ -19,6 +19,7 @@ export interface JsonRequestOptions {
 
 export interface JsonPostRequestOptions extends JsonRequestOptions {
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 export async function fetchJson<T>(
@@ -73,6 +74,7 @@ export async function postJson<T>(
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",
+        ...options.headers,
       },
       body: JSON.stringify(options.body),
       signal: options.signal,
