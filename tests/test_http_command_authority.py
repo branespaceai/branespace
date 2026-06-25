@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 from branespace.app.server.main import create_server_app
 from branespace.app.services.http_command_authority import (
@@ -82,10 +83,11 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = ensure_home(Path(tmpdir) / ".branespace")
                 initialize_database(app_home)
-                app = create_server_app(
-                    app_home=app_home,
-                    local_http_command_authority_token_factory=lambda: "local-secret",
-                )
+                with patch(
+                    "branespace.app.server.main.generate_local_http_command_authority_token",
+                    return_value="local-secret",
+                ):
+                    app = create_server_app(app_home=app_home)
 
                 verifier = app.state.services.local_http_command_authority_verifier
                 decision = verifier.verify(authorization_header="Bearer local-secret")

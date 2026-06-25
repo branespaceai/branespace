@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -221,10 +222,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             response = TestClient(
-                create_server_app(
-                    app_home=app_home,
-                    local_http_command_authority_token_factory=lambda: "local-secret",
-                )
+                create_server_app_with_patched_generators(app_home=app_home)
             ).post(
                 "/api/v1/shell/authority-handoff",
                 json={"handoff_code": "handoff-secret"},
@@ -240,10 +238,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             client = TestClient(
-                create_server_app(
+                create_server_app_with_patched_generators(
                     app_home=app_home,
-                    local_http_command_authority_token_factory=lambda: "local-secret",
-                    local_shell_authority_handoff_code_factory=lambda: "handoff-secret",
+                    enable_local_shell_authority_handoff=True,
                 )
             )
 
@@ -275,10 +272,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_patched_generators(
                     app_home=app_home,
-                    local_http_command_authority_token_factory=lambda: "local-secret",
-                    local_shell_authority_handoff_code_factory=lambda: "handoff-secret",
+                    enable_local_shell_authority_handoff=True,
                 )
             ).post(
                 "/api/v1/shell/authority-handoff",
@@ -296,10 +292,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             client = TestClient(
-                create_server_app(
+                create_server_app_with_patched_generators(
                     app_home=app_home,
-                    local_http_command_authority_token_factory=lambda: "local-secret",
-                    local_shell_authority_handoff_code_factory=lambda: "handoff-secret",
+                    enable_local_shell_authority_handoff=True,
                 )
             )
 
@@ -309,7 +304,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertNotIn("handoff-secret", response.text)
             self.assertNotIn("local-secret", response.text)
 
-    def test_create_server_app_calls_secret_factories_after_runtime_load(self) -> None:
+    def test_create_server_app_generates_secrets_after_runtime_load(self) -> None:
         events: list[str] = []
         runtime_load_stack_strings: list[str] = []
 
@@ -328,25 +323,34 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             runtime_load_stack_strings.extend(stack_string_values())
             return StubMountedRuntime()
 
-        def authority_token_factory() -> str:
-            events.append("authority_token_factory")
+        def generate_authority_token() -> str:
+            events.append("generate_authority_token")
             return "local-secret"
 
-        def handoff_code_factory() -> str:
-            events.append("handoff_code_factory")
+        def generate_handoff_code() -> str:
+            events.append("generate_handoff_code")
             return "handoff-secret"
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            with patch(
-                "branespace.app.server.main.load_and_mount_plugin_runtime",
-                side_effect=fake_load_and_mount_plugin_runtime,
+            with (
+                patch(
+                    "branespace.app.server.main.load_and_mount_plugin_runtime",
+                    side_effect=fake_load_and_mount_plugin_runtime,
+                ),
+                patch(
+                    "branespace.app.server.main.generate_local_http_command_authority_token",
+                    side_effect=generate_authority_token,
+                ),
+                patch(
+                    "branespace.app.server.main.generate_shell_authority_handoff_code",
+                    side_effect=generate_handoff_code,
+                ),
             ):
                 app = create_server_app(
                     app_home=app_home,
-                    local_http_command_authority_token_factory=authority_token_factory,
-                    local_shell_authority_handoff_code_factory=handoff_code_factory,
+                    enable_local_shell_authority_handoff=True,
                 )
 
             response = TestClient(app).post(
@@ -356,7 +360,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         self.assertEqual(
             events,
-            ["runtime_load", "authority_token_factory", "handoff_code_factory"],
+            ["runtime_load", "generate_authority_token", "generate_handoff_code"],
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["authority_token"], "local-secret")
@@ -370,28 +374,33 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = root / ".branespace"
             plugin_source_root = root / "plugin-sources"
-            sentinel_app = object()
+            sentinel_app = SimpleNamespace(
+                state=SimpleNamespace(
+                    shell_authority_handoff_launch_url=(
+                        "http://127.0.0.1:5173/#branespace_handoff=generated-code"
+                    )
+                )
+            )
             stdout = io.StringIO()
             events: list[str] = []
 
             def fake_create_server_app(**kwargs: object) -> object:
                 events.append("create_server_app")
-                handoff_code_factory = kwargs["local_shell_authority_handoff_code_factory"]
-                self.assertTrue(callable(handoff_code_factory))
-                self.assertEqual(handoff_code_factory(), "generated-code")
-                events.append("handoff_code_factory_returned")
                 return sentinel_app
 
+            def fake_uvicorn_run(app: object, *, host: str, port: int) -> None:
+                events.append("uvicorn_run")
+                self.assertIs(app, sentinel_app)
+                self.assertEqual(host, "127.0.0.1")
+                self.assertEqual(port, 8765)
+                self.assertFalse(hasattr(sentinel_app.state, "shell_authority_handoff_launch_url"))
+
             with (
-                patch(
-                    "branespace.app.server.main.generate_shell_authority_handoff_code",
-                    side_effect=lambda: events.append("generate_code") or "generated-code",
-                ),
                 patch(
                     "branespace.app.server.main.create_server_app",
                     side_effect=fake_create_server_app,
                 ) as create_app,
-                patch("uvicorn.run") as uvicorn_run,
+                patch("uvicorn.run", side_effect=fake_uvicorn_run) as uvicorn_run,
                 redirect_stdout(stdout),
             ):
                 code = run_server(
@@ -413,8 +422,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 events,
                 [
                     "create_server_app",
-                    "generate_code",
-                    "handoff_code_factory_returned",
+                    "uvicorn_run",
                 ],
             )
             create_app.assert_called_once()
@@ -423,11 +431,18 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 create_app.call_args.kwargs["plugin_source_roots"],
                 (plugin_source_root,),
             )
-            self.assertIn(
+            self.assertEqual(
+                create_app.call_args.kwargs["local_shell_authority_handoff_shell_url"],
+                "http://127.0.0.1:5173/#old",
+            )
+            self.assertNotIn(
                 "local_shell_authority_handoff_code_factory",
                 create_app.call_args.kwargs,
             )
-            self.assertNotIn("local_shell_authority_handoff_code", create_app.call_args.kwargs)
+            self.assertNotIn(
+                "local_shell_authority_handoff_code",
+                create_app.call_args.kwargs,
+            )
             uvicorn_run.assert_called_once_with(sentinel_app, host="127.0.0.1", port=8765)
 
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
@@ -728,6 +743,20 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("evil.com", message)
                 self.assertNotIn("handoff-secret", message)
                 self.assertNotIn("local-secret", message)
+
+
+def create_server_app_with_patched_generators(**kwargs: object):
+    with (
+        patch(
+            "branespace.app.server.main.generate_local_http_command_authority_token",
+            return_value="local-secret",
+        ),
+        patch(
+            "branespace.app.server.main.generate_shell_authority_handoff_code",
+            return_value="handoff-secret",
+        ),
+    ):
+        return create_server_app(**kwargs)
 
 
 def app_for_command(command: object):

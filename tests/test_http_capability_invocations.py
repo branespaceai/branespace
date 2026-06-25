@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -52,10 +54,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post("/api/v1/capability-invocations", data="not-json")
 
@@ -73,10 +74,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -106,10 +106,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -143,10 +142,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             )
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 ),
                 raise_server_exceptions=False,
             ).post(
@@ -172,10 +170,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             client = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             )
             request_body = valid_request_body(payload={"client": "http"})
@@ -205,10 +202,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             client = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             )
 
@@ -234,10 +230,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -274,10 +269,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 body[field_name] = value
 
                 response = TestClient(
-                    create_server_app(
+                    create_server_app_with_local_secret(
                         app_home=app_home,
                         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                        local_http_command_authority_token_factory=lambda: "local-secret",
                     ),
                     raise_server_exceptions=False,
                 ).post(
@@ -297,10 +291,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 ),
                 raise_server_exceptions=False,
             ).post(
@@ -327,10 +320,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             }
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 ),
                 raise_server_exceptions=False,
             ).post(
@@ -354,10 +346,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
 
             response = TestClient(
-                create_server_app(
+                create_server_app_with_local_secret(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
-                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -397,6 +388,14 @@ def valid_request_body(*, payload: dict[str, object]) -> dict[str, object]:
         "capability_name": CAPABILITY_NAME,
         "payload": payload,
     }
+
+
+def create_server_app_with_local_secret(**kwargs: Any) -> Any:
+    with patch(
+        "branespace.app.server.main.generate_local_http_command_authority_token",
+        return_value="local-secret",
+    ):
+        return create_server_app(**kwargs)
 
 
 def command_idempotency_rows(app_home: Path) -> tuple[dict[str, object], ...]:

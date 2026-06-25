@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
@@ -77,12 +77,17 @@ def create_server_app(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[str | Path] = (),
-    local_http_command_authority_token_factory: Callable[[], str] | None = None,
-    local_shell_authority_handoff_code_factory: Callable[[], str] | None = None,
+    enable_local_shell_authority_handoff: bool = False,
+    local_shell_authority_handoff_shell_url: str | None = None,
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
 ) -> Any:
     require_server_dependency("fastapi")
     source_roots = tuple(plugin_source_roots)
+    if local_shell_authority_handoff_shell_url is not None:
+        _require_valid_shell_authority_handoff_shell_url(local_shell_authority_handoff_shell_url)
+    should_create_shell_authority_handoff = (
+        enable_local_shell_authority_handoff or local_shell_authority_handoff_shell_url is not None
+    )
     mounted_runtime = load_and_mount_plugin_runtime(
         home=app_home,
         plugin_source_roots=source_roots,
@@ -94,19 +99,15 @@ def create_server_app(
     from branespace.surfaces.http.contracts.services import HttpServices
 
     runtime_reader = AppRuntimeReader(app_home=app_home)
-    authority_token_factory = (
-        generate_local_http_command_authority_token
-        if local_http_command_authority_token_factory is None
-        else local_http_command_authority_token_factory
-    )
-    authority_token = authority_token_factory()
+    authority_token = _generate_http_command_authority_secret()
     local_http_command_authority_verifier = LocalHttpCommandAuthorityVerifier(
         expected_token=authority_token,
         authority_scope=f"app_home:{app_home}",
     )
     shell_authority_handoff_command = None
-    if local_shell_authority_handoff_code_factory is not None:
-        handoff_code = local_shell_authority_handoff_code_factory()
+    shell_authority_handoff_url = None
+    if should_create_shell_authority_handoff:
+        handoff_code = _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
         shell_authority_handoff_command = AppShellAuthorityHandoffCommand(
             command=InMemoryShellAuthorityHandoffCommand(
                 authority_token=authority_token,
@@ -114,6 +115,11 @@ def create_server_app(
                 ttl_seconds=local_shell_authority_handoff_ttl_seconds,
             )
         )
+        if local_shell_authority_handoff_shell_url is not None:
+            shell_authority_handoff_url = shell_authority_handoff_launch_url(
+                shell_url=local_shell_authority_handoff_shell_url,
+                handoff_code=handoff_code,
+            )
     services = HttpServices(
         status_service=local_status_service(
             app_home,
@@ -171,6 +177,8 @@ def create_server_app(
     )
     app = create_asgi_app(services=services)
     app.state.plugin_runtime = mounted_runtime
+    if shell_authority_handoff_url is not None:
+        app.state.shell_authority_handoff_launch_url = shell_authority_handoff_url
     return app
 
 
@@ -182,21 +190,8 @@ def run_server(
     plugin_source_roots: Iterable[str | Path] = (),
     shell_launch_url: str | None = None,
 ) -> int:
-    launch_url = None
-    handoff_code_factory = None
     if shell_launch_url is not None:
         _require_valid_shell_authority_handoff_shell_url(shell_launch_url)
-
-        def local_shell_authority_handoff_code_factory() -> str:
-            nonlocal launch_url
-            handoff_code = generate_shell_authority_handoff_code()
-            launch_url = shell_authority_handoff_launch_url(
-                shell_url=shell_launch_url,
-                handoff_code=handoff_code,
-            )
-            return handoff_code
-
-        handoff_code_factory = local_shell_authority_handoff_code_factory
 
     require_server_dependency("uvicorn")
 
@@ -205,16 +200,32 @@ def run_server(
     app = create_server_app(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
-        local_shell_authority_handoff_code_factory=handoff_code_factory,
+        local_shell_authority_handoff_shell_url=shell_launch_url,
     )
+    launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
     if launch_url is not None:
         print(f"Trusted Web Shell launch URL: {launch_url}")
+        delattr(app.state, "shell_authority_handoff_launch_url")
     uvicorn.run(app, host=host, port=port)
     return 0
 
 
+def _generate_http_command_authority_secret() -> str:
+    return generate_local_http_command_authority_token()
+
+
+def _generate_shell_handoff_secret() -> str:
+    return generate_shell_authority_handoff_code()
+
+
 def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> str:
     _require_valid_shell_authority_handoff_shell_url(shell_url)
+    validated_handoff_code = _require_valid_shell_authority_handoff_code(handoff_code)
+    base_without_fragment = shell_url.partition("#")[0]
+    return f"{base_without_fragment}#branespace_handoff={validated_handoff_code}"
+
+
+def _require_valid_shell_authority_handoff_code(handoff_code: str) -> str:
     if (
         not isinstance(handoff_code, str)
         or not handoff_code
@@ -228,8 +239,7 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
         validated_handoff_code = require_url_safe_handoff_code("handoff_code", handoff_code)
     except ShellAuthorityHandoffValidationError:
         raise ShellAuthorityHandoffCodeError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR) from None
-    base_without_fragment = shell_url.partition("#")[0]
-    return f"{base_without_fragment}#branespace_handoff={validated_handoff_code}"
+    return validated_handoff_code
 
 
 def _require_valid_shell_authority_handoff_shell_url(shell_url: str) -> None:
