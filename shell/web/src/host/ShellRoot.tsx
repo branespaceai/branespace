@@ -4,6 +4,7 @@ import { ApiClientError } from "../bridge/apiClient";
 import { fetchKernelStatus } from "../bridge/statusClient";
 import type { KernelStatus } from "../contracts/status";
 import { OverlayHost } from "./OverlayHost";
+import { bootstrapShellAuthorityFromLocation } from "./shellAuthority";
 import { SurfaceHost } from "./SurfaceHost";
 
 export function ShellRoot() {
@@ -26,6 +27,7 @@ export function ShellRoot() {
   }
 
   onMount(() => {
+    void bootstrapShellAuthorityFromLocation();
     void refreshStatus();
   });
 

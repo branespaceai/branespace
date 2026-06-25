@@ -17,6 +17,10 @@ export interface JsonRequestOptions {
   signal?: AbortSignal;
 }
 
+export interface JsonPostRequestOptions extends JsonRequestOptions {
+  body: unknown;
+}
+
 export async function fetchJson<T>(
   path: string,
   options: JsonRequestOptions = {},
@@ -29,6 +33,46 @@ export async function fetchJson<T>(
       headers: {
         Accept: "application/json",
       },
+      signal: options.signal,
+    });
+  } catch {
+    throw new ApiClientError("Unable to reach the local branespace node.", "network");
+  }
+
+  if (!response.ok) {
+    throw new ApiClientError(
+      `The local branespace node returned HTTP ${response.status}.`,
+      "http",
+      response.status,
+    );
+  }
+
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiClientError(
+      "The local branespace node returned invalid JSON.",
+      "invalid_json",
+      response.status,
+    );
+  }
+}
+
+export async function postJson<T>(
+  path: string,
+  options: JsonPostRequestOptions,
+): Promise<T> {
+  const url = requestUrl(path, options.apiBase);
+  let response: Response;
+
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(options.body),
       signal: options.signal,
     });
   } catch {
