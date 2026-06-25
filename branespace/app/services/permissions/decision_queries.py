@@ -15,7 +15,11 @@ from branespace.data_layer.sqlite.permissions.store import (
     PermissionGrantReadError,
     read_permission_grants,
 )
-from branespace.kernel.domain.permissions import PermissionRequest, require_non_empty
+from branespace.kernel.domain.permissions import (
+    PermissionGrantStatus,
+    PermissionRequest,
+    require_non_empty,
+)
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.permissions.broker import PermissionBroker
 
@@ -128,7 +132,13 @@ def inspect_permission_decision(
         )
 
     try:
-        grants = tuple(record.to_grant() for record in read_permission_grants(db_path))
+        grants = tuple(
+            record.to_grant()
+            for record in read_permission_grants(
+                db_path,
+                status=PermissionGrantStatus.ACTIVE,
+            )
+        )
     except PermissionGrantReadError as exc:
         return unavailable_result(
             app_home=app_home,

@@ -22,7 +22,7 @@ from branespace.kernel.domain.capability_routing import (
     CapabilityRouteRequest,
     CapabilityRouteState,
 )
-from branespace.kernel.domain.permissions import PermissionRequest
+from branespace.kernel.domain.permissions import PermissionGrantStatus, PermissionRequest
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
@@ -158,7 +158,13 @@ def inspect_capability_admission(
         )
 
     try:
-        grants = tuple(record.to_grant() for record in read_permission_grants(db_path))
+        grants = tuple(
+            record.to_grant()
+            for record in read_permission_grants(
+                db_path,
+                status=PermissionGrantStatus.ACTIVE,
+            )
+        )
     except PermissionGrantReadError as exc:
         return unavailable_result(
             app_home=app_home,

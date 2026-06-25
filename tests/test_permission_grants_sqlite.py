@@ -18,7 +18,11 @@ from branespace.data_layer.sqlite.permissions.store import (
     read_permission_grants,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.permissions import PermissionRequest, RiskClass
+from branespace.kernel.domain.permissions import (
+    PermissionGrantStatus,
+    PermissionRequest,
+    RiskClass,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -55,6 +59,7 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
                     actor_id="user",
                 )
                 records = store.list_grants()
+                active_records = store.list_active_grants()
                 events = SQLiteEventStore(connection).list_events()
 
         broker = PermissionBroker(
@@ -75,7 +80,7 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
                     ),
                 ),
             ),
-            grants=[record.to_grant() for record in records],
+            grants=[record.to_grant() for record in active_records],
         )
 
         decision = broker.decide(
@@ -90,6 +95,121 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
         self.assertEqual([event.event_type for event in events], ["kernel.permission.granted"])
         self.assertTrue(decision.allowed)
         self.assertEqual(decision.reason, "explicit grant matched.")
+
+    def test_revoke_marks_grant_revoked_and_excludes_it_from_effective_grants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePermissionGrantStore(connection)
+                service = PermissionGrantService(
+                    grants=store,
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+
+                service.grant(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                    actor_id="grant-user",
+                )
+                revoked = service.revoke(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                    actor_id="revoke-user",
+                )
+                retained_records = store.list_grants()
+                effective_records = store.list_active_grants()
+                events = SQLiteEventStore(connection).list_events()
+
+        self.assertTrue(revoked.grant_found)
+        self.assertFalse(revoked.already_revoked)
+        self.assertEqual(len(retained_records), 1)
+        self.assertIs(retained_records[0].status, PermissionGrantStatus.REVOKED)
+        self.assertEqual(retained_records[0].revoked_by, "revoke-user")
+        self.assertIsNotNone(retained_records[0].revoked_at)
+        self.assertEqual(effective_records, ())
+        self.assertEqual(
+            [event.event_type for event in events],
+            ["kernel.permission.granted", "kernel.permission.revoked"],
+        )
+
+    def test_regrant_revoked_row_reactivates_without_creating_duplicate_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLitePermissionGrantStore(connection)
+                service = PermissionGrantService(
+                    grants=store,
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+
+                first = service.grant(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                    actor_id="grant-user",
+                )
+                service.revoke(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                    actor_id="revoke-user",
+                )
+                second = service.grant(
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class=RiskClass.HIGH,
+                    actor_id="grant-user-2",
+                )
+                retained_records = store.list_grants()
+                effective_records = store.list_active_grants()
+                events = SQLiteEventStore(connection).list_events()
+
+        self.assertNotEqual(second.granted_at, first.granted_at)
+        self.assertEqual(len(retained_records), 1)
+        self.assertEqual(effective_records, retained_records)
+        self.assertIs(retained_records[0].status, PermissionGrantStatus.ACTIVE)
+        self.assertEqual(retained_records[0].granted_by, "grant-user-2")
+        self.assertIsNone(retained_records[0].revoked_by)
+        self.assertIsNone(retained_records[0].revoked_at)
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                "kernel.permission.granted",
+                "kernel.permission.revoked",
+                "kernel.permission.granted",
+            ],
+        )
+
+    def test_permission_grant_schema_rejects_invalid_status_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with (
+                closing(connect_database(database_path(app_home))) as connection,
+                self.assertRaises(sqlite3.IntegrityError),
+            ):
+                connection.execute(
+                    """
+                    INSERT INTO permission_grants (
+                        caller_plugin_id,
+                        capability_name,
+                        risk_class,
+                        granted_by,
+                        status
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    ("core.chat", "filesystem.write", "high", "user", "unknown"),
+                )
 
     def test_permission_grant_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

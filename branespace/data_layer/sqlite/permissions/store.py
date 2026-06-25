@@ -7,6 +7,7 @@ from branespace.data_layer.sqlite.database.manager import connect_readonly_datab
 from branespace.kernel.domain.permissions import (
     PermissionGrant,
     PermissionGrantRecord,
+    PermissionGrantStatus,
     PermissionValidationError,
     RiskClass,
     require_non_empty,
@@ -44,9 +45,24 @@ class SQLitePermissionGrantStore:
                 caller_plugin_id,
                 capability_name,
                 risk_class,
-                granted_by
+                granted_by,
+                status,
+                revoked_by,
+                revoked_at
             )
-            VALUES (?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, 'active', NULL, NULL)
+            ON CONFLICT(caller_plugin_id, capability_name, risk_class)
+            DO UPDATE SET
+                granted_by = excluded.granted_by,
+                granted_at = CASE
+                    WHEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now') = permission_grants.granted_at
+                    THEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+0.001 seconds')
+                    ELSE strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                END,
+                status = 'active',
+                revoked_by = NULL,
+                revoked_at = NULL
+            WHERE permission_grants.status = 'revoked'
             """,
             (
                 grant.caller_plugin_id,
@@ -63,6 +79,52 @@ class SQLitePermissionGrantStore:
         if record is None:
             raise PermissionValidationError(
                 f"permission grant was not persisted: {grant.caller_plugin_id} "
+                f"{grant.capability_name} {grant.risk_class.value}."
+            )
+        return record
+
+    def revoke(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        revoked_by: str | None,
+    ) -> PermissionGrantRecord:
+        grant = PermissionGrant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+        )
+        if revoked_by is not None:
+            require_non_empty("revoked_by", revoked_by)
+        self._connection.execute(
+            """
+            UPDATE permission_grants
+            SET
+                status = 'revoked',
+                revoked_by = ?,
+                revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+            WHERE caller_plugin_id = ?
+                AND capability_name = ?
+                AND risk_class = ?
+                AND status = 'active'
+            """,
+            (
+                revoked_by,
+                grant.caller_plugin_id,
+                grant.capability_name,
+                grant.risk_class.value,
+            ),
+        )
+        record = self.get(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+        )
+        if record is None:
+            raise PermissionValidationError(
+                f"permission grant was not revoked: {grant.caller_plugin_id} "
                 f"{grant.capability_name} {grant.risk_class.value}."
             )
         return record
@@ -86,7 +148,10 @@ class SQLitePermissionGrantStore:
                 capability_name,
                 risk_class,
                 granted_by,
-                granted_at
+                granted_at,
+                status,
+                revoked_by,
+                revoked_at
             FROM permission_grants
             WHERE caller_plugin_id = ?
                 AND capability_name = ?
@@ -104,8 +169,30 @@ class SQLitePermissionGrantStore:
                 capability_name,
                 risk_class,
                 granted_by,
-                granted_at
+                granted_at,
+                status,
+                revoked_by,
+                revoked_at
             FROM permission_grants
+            ORDER BY caller_plugin_id, capability_name, risk_class
+            """
+        ).fetchall()
+        return tuple(record_from_row(row) for row in rows)
+
+    def list_active_grants(self) -> tuple[PermissionGrantRecord, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT
+                caller_plugin_id,
+                capability_name,
+                risk_class,
+                granted_by,
+                granted_at,
+                status,
+                revoked_by,
+                revoked_at
+            FROM permission_grants
+            WHERE status = 'active'
             ORDER BY caller_plugin_id, capability_name, risk_class
             """
         ).fetchall()
@@ -117,6 +204,7 @@ def read_permission_grants(
     *,
     caller_plugin_id: str | None = None,
     capability_name: str | None = None,
+    status: PermissionGrantStatus | None = None,
     limit: int | None = None,
 ) -> tuple[PermissionGrantRecord, ...]:
     try:
@@ -128,6 +216,7 @@ def read_permission_grants(
             "capability_name",
             capability_name,
         )
+        normalized_status = validate_optional_status(status)
         normalized_limit = validate_optional_limit(limit)
         connection = connect_readonly_database(database_path)
         try:
@@ -135,6 +224,7 @@ def read_permission_grants(
                 connection,
                 caller_plugin_id=normalized_caller_plugin_id,
                 capability_name=normalized_capability_name,
+                status=normalized_status,
                 limit=normalized_limit,
             )
         finally:
@@ -148,6 +238,7 @@ def query_permission_grants(
     *,
     caller_plugin_id: str | None,
     capability_name: str | None,
+    status: PermissionGrantStatus | None,
     limit: int | None,
 ) -> tuple[PermissionGrantRecord, ...]:
     clauses: list[str] = []
@@ -158,6 +249,9 @@ def query_permission_grants(
     if capability_name is not None:
         clauses.append("capability_name = ?")
         parameters.append(capability_name)
+    if status is not None:
+        clauses.append("status = ?")
+        parameters.append(status.value)
 
     statement = """
         SELECT
@@ -165,7 +259,10 @@ def query_permission_grants(
             capability_name,
             risk_class,
             granted_by,
-            granted_at
+            granted_at,
+            status,
+            revoked_by,
+            revoked_at
         FROM permission_grants
     """
     if clauses:
@@ -186,6 +283,9 @@ def record_from_row(row: sqlite3.Row) -> PermissionGrantRecord:
         risk_class=RiskClass(row["risk_class"]),
         granted_by=row["granted_by"],
         granted_at=row["granted_at"],
+        status=PermissionGrantStatus(row["status"]),
+        revoked_by=row["revoked_by"],
+        revoked_at=row["revoked_at"],
     )
 
 
@@ -203,4 +303,14 @@ def validate_optional_limit(value: int | None) -> int | None:
         raise PermissionValidationError("limit must be an integer.")
     if value < 1:
         raise PermissionValidationError("limit must be positive.")
+    return value
+
+
+def validate_optional_status(
+    value: PermissionGrantStatus | None,
+) -> PermissionGrantStatus | None:
+    if value is None:
+        return None
+    if not isinstance(value, PermissionGrantStatus):
+        raise PermissionValidationError("permission grant status must be supported.")
     return value
