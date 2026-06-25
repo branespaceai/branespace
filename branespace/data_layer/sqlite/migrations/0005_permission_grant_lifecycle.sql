@@ -25,3 +25,29 @@ ADD COLUMN revoked_at TEXT CHECK (
 
 CREATE INDEX permission_grants_status_idx
 ON permission_grants (status, capability_name, risk_class);
+
+CREATE TRIGGER permission_grants_lifecycle_insert_check
+BEFORE INSERT ON permission_grants
+WHEN (
+    NEW.status = 'active'
+    AND (NEW.revoked_by IS NOT NULL OR NEW.revoked_at IS NOT NULL)
+) OR (
+    NEW.status = 'revoked'
+    AND NEW.revoked_at IS NULL
+)
+BEGIN
+    SELECT RAISE(ABORT, 'invalid permission grant lifecycle state');
+END;
+
+CREATE TRIGGER permission_grants_lifecycle_update_check
+BEFORE UPDATE ON permission_grants
+WHEN (
+    NEW.status = 'active'
+    AND (NEW.revoked_by IS NOT NULL OR NEW.revoked_at IS NOT NULL)
+) OR (
+    NEW.status = 'revoked'
+    AND NEW.revoked_at IS NULL
+)
+BEGIN
+    SELECT RAISE(ABORT, 'invalid permission grant lifecycle state');
+END;

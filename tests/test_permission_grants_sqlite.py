@@ -254,6 +254,125 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
                             values,
                         )
 
+    def test_permission_grant_schema_rejects_invalid_lifecycle_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                invalid_writes = (
+                    (
+                        "active row must not have revoke metadata",
+                        """
+                        INSERT INTO permission_grants (
+                            caller_plugin_id,
+                            capability_name,
+                            risk_class,
+                            granted_by,
+                            status,
+                            revoked_by,
+                            revoked_at
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            "core.chat",
+                            "filesystem.write",
+                            "high",
+                            "user",
+                            "active",
+                            "revoke-user",
+                            "2026-06-25T00:00:00.000Z",
+                        ),
+                    ),
+                    (
+                        "revoked row must have revoked_at",
+                        """
+                        INSERT INTO permission_grants (
+                            caller_plugin_id,
+                            capability_name,
+                            risk_class,
+                            granted_by,
+                            status
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        (
+                            "core.agent",
+                            "filesystem.write",
+                            "high",
+                            "user",
+                            "revoked",
+                        ),
+                    ),
+                )
+
+                for description, statement, values in invalid_writes:
+                    with (
+                        self.subTest(description=description),
+                        self.assertRaises(sqlite3.IntegrityError),
+                    ):
+                        connection.execute(statement, values)
+
+                connection.execute(
+                    """
+                    INSERT INTO permission_grants (
+                        caller_plugin_id,
+                        capability_name,
+                        risk_class,
+                        granted_by
+                    )
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    ("core.active", "filesystem.write", "high", "user"),
+                )
+                with self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute(
+                        """
+                        UPDATE permission_grants
+                        SET
+                            revoked_by = ?,
+                            revoked_at = ?
+                        WHERE caller_plugin_id = ?
+                        """,
+                        (
+                            "revoke-user",
+                            "2026-06-25T00:00:00.000Z",
+                            "core.active",
+                        ),
+                    )
+
+                connection.execute(
+                    """
+                    INSERT INTO permission_grants (
+                        caller_plugin_id,
+                        capability_name,
+                        risk_class,
+                        granted_by,
+                        status,
+                        revoked_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "core.revoked",
+                        "filesystem.write",
+                        "high",
+                        "user",
+                        "revoked",
+                        "2026-06-25T00:00:00.000Z",
+                    ),
+                )
+                with self.assertRaises(sqlite3.IntegrityError):
+                    connection.execute(
+                        """
+                        UPDATE permission_grants
+                        SET revoked_at = NULL
+                        WHERE caller_plugin_id = ?
+                        """,
+                        ("core.revoked",),
+                    )
+
     def test_read_permission_grants_applies_filters_and_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -297,6 +416,40 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
             ["core.agent", "core.chat"],
         )
 
+    def test_read_permission_grants_filters_by_lifecycle_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.active",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            )
+            grant_and_revoke_permission(
+                app_home,
+                caller_plugin_id="core.revoked",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+
+            active_records = read_permission_grants(
+                database_path(app_home),
+                status=PermissionGrantStatus.ACTIVE,
+            )
+            revoked_records = read_permission_grants(
+                database_path(app_home),
+                status=PermissionGrantStatus.REVOKED,
+            )
+
+        self.assertEqual([record.caller_plugin_id for record in active_records], ["core.active"])
+        self.assertEqual(
+            [record.caller_plugin_id for record in revoked_records],
+            ["core.revoked"],
+        )
+        self.assertIs(revoked_records[0].status, PermissionGrantStatus.REVOKED)
+
 
 def grant_permission(
     app_home: Path,
@@ -311,6 +464,33 @@ def grant_permission(
             events=SQLiteEventStore(connection),
             transactions=SQLiteUnitOfWork(connection),
         ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
+
+
+def grant_and_revoke_permission(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        service = PermissionGrantService(
+            grants=SQLitePermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        service.grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            actor_id="system",
+        )
+        service.revoke(
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             risk_class=risk_class,
