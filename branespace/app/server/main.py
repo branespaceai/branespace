@@ -235,6 +235,8 @@ def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> 
         raise ShellAuthorityHandoffLaunchUrlError(
             SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR
         ) from None
+    if parts.username is not None or parts.password is not None:
+        raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if parts.scheme.lower() not in {"http", "https"}:
         raise ShellAuthorityHandoffLaunchUrlError(SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR)
     if not parts.netloc or not hostname:

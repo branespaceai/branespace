@@ -422,6 +422,30 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn("handoff-secret", message)
                 self.assertNotIn("local-secret", message)
 
+    def test_shell_launch_url_rejects_userinfo_without_leaks(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        cases = (
+            ("http://user@127.0.0.1:5173/", ("user", "127.0.0.1")),
+            ("http://user:pass@localhost:5173/", ("user", "pass", "localhost")),
+            ("http://user@[::1]:5173/", ("user", "::1")),
+        )
+
+        for shell_url, leaked_values in cases:
+            with self.subTest(shell_url=shell_url):
+                with self.assertRaises(ValueError) as context:
+                    shell_authority_handoff_launch_url(
+                        shell_url=shell_url,
+                        handoff_code="handoff-secret",
+                    )
+                message = str(context.exception)
+                self.assertIn("shell_url", message)
+                self.assertNotIn(shell_url, message)
+                for leaked_value in leaked_values:
+                    self.assertNotIn(leaked_value, message)
+                self.assertNotIn("handoff-secret", message)
+                self.assertNotIn("local-secret", message)
+
     def test_shell_launch_url_rejects_empty_shell_url_or_handoff_code(self) -> None:
         from branespace.app.server.main import shell_authority_handoff_launch_url
 
