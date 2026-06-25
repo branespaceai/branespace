@@ -27,7 +27,8 @@ function parseShellAuthorityHandoffResponse(
     typeof payload.authority_token !== "string" ||
     payload.authority_token.length === 0 ||
     payload.authority_token !== payload.authority_token.trim() ||
-    /\s/.test(payload.authority_token)
+    /\s/.test(payload.authority_token) ||
+    !/^[A-Za-z0-9_-]+$/.test(payload.authority_token)
   ) {
     throw new Error("Shell authority handoff token must be an unpadded string.");
   }
