@@ -295,6 +295,10 @@ class BranespaceCliTests(unittest.TestCase):
                 "://missing",
                 "file:///tmp/index.html",
                 "javascript:alert(1)",
+                "http://127.0.0.1/",
+                "https://localhost/",
+                "http://[::1]/",
+                "http://127.0.0.1:0/",
             ):
                 with self.subTest(shell_url=shell_url):
                     code, stdout, stderr = self.run_cli(

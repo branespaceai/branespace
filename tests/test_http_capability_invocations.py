@@ -55,7 +55,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post("/api/v1/capability-invocations", data="not-json")
 
@@ -76,7 +76,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -109,7 +109,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -146,7 +146,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 ),
                 raise_server_exceptions=False,
             ).post(
@@ -175,7 +175,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             )
             request_body = valid_request_body(payload={"client": "http"})
@@ -208,7 +208,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             )
 
@@ -237,7 +237,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",
@@ -277,7 +277,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                     create_server_app(
                         app_home=app_home,
                         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                        local_http_command_authority_token="local-secret",
+                        local_http_command_authority_token_factory=lambda: "local-secret",
                     ),
                     raise_server_exceptions=False,
                 ).post(
@@ -300,7 +300,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 ),
                 raise_server_exceptions=False,
             ).post(
@@ -330,7 +330,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 ),
                 raise_server_exceptions=False,
             ).post(
@@ -357,7 +357,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(plugin_source_root,),
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/capability-invocations",

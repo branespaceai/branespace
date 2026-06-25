@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import io
 import tempfile
 import unittest
@@ -28,6 +29,19 @@ class StubShellAuthorityHandoffCommand:
     def redeem(self, *, handoff_code: str) -> ShellAuthorityHandoffProjection:
         self.received_codes.append(handoff_code)
         return self.projection
+
+
+class StubRuntimeInspection:
+    plugin_results: tuple[object, ...] = ()
+
+
+class StubMountedRuntime:
+    def __init__(self) -> None:
+        self.runtime_inspection = StubRuntimeInspection()
+        self.started = False
+
+    def start(self) -> None:
+        self.started = True
 
 
 class HttpShellAuthorityHandoffTests(unittest.TestCase):
@@ -209,7 +223,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             response = TestClient(
                 create_server_app(
                     app_home=app_home,
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
             ).post(
                 "/api/v1/shell/authority-handoff",
@@ -228,8 +242,8 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             client = TestClient(
                 create_server_app(
                     app_home=app_home,
-                    local_http_command_authority_token="local-secret",
-                    local_shell_authority_handoff_code="handoff-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
+                    local_shell_authority_handoff_code_factory=lambda: "handoff-secret",
                 )
             )
 
@@ -263,8 +277,8 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             response = TestClient(
                 create_server_app(
                     app_home=app_home,
-                    local_http_command_authority_token="local-secret",
-                    local_shell_authority_handoff_code="handoff-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
+                    local_shell_authority_handoff_code_factory=lambda: "handoff-secret",
                 )
             ).post(
                 "/api/v1/shell/authority-handoff",
@@ -284,8 +298,8 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             client = TestClient(
                 create_server_app(
                     app_home=app_home,
-                    local_http_command_authority_token="local-secret",
-                    local_shell_authority_handoff_code="handoff-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
+                    local_shell_authority_handoff_code_factory=lambda: "handoff-secret",
                 )
             )
 
@@ -294,6 +308,60 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn("handoff-secret", response.text)
             self.assertNotIn("local-secret", response.text)
+
+    def test_create_server_app_calls_secret_factories_after_runtime_load(self) -> None:
+        events: list[str] = []
+        runtime_load_stack_strings: list[str] = []
+
+        def stack_string_values() -> tuple[str, ...]:
+            values: list[str] = []
+            frame = inspect.currentframe()
+            while frame is not None:
+                for value in frame.f_locals.values():
+                    if isinstance(value, str):
+                        values.append(value)
+                frame = frame.f_back
+            return tuple(values)
+
+        def fake_load_and_mount_plugin_runtime(**_kwargs: object) -> StubMountedRuntime:
+            events.append("runtime_load")
+            runtime_load_stack_strings.extend(stack_string_values())
+            return StubMountedRuntime()
+
+        def authority_token_factory() -> str:
+            events.append("authority_token_factory")
+            return "local-secret"
+
+        def handoff_code_factory() -> str:
+            events.append("handoff_code_factory")
+            return "handoff-secret"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with patch(
+                "branespace.app.server.main.load_and_mount_plugin_runtime",
+                side_effect=fake_load_and_mount_plugin_runtime,
+            ):
+                app = create_server_app(
+                    app_home=app_home,
+                    local_http_command_authority_token_factory=authority_token_factory,
+                    local_shell_authority_handoff_code_factory=handoff_code_factory,
+                )
+
+            response = TestClient(app).post(
+                "/api/v1/shell/authority-handoff",
+                json={"handoff_code": "handoff-secret"},
+            )
+
+        self.assertEqual(
+            events,
+            ["runtime_load", "authority_token_factory", "handoff_code_factory"],
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["authority_token"], "local-secret")
+        self.assertNotIn("local-secret", runtime_load_stack_strings)
+        self.assertNotIn("handoff-secret", runtime_load_stack_strings)
 
     def test_run_server_prints_trusted_shell_launch_url_and_wires_same_code(
         self,
@@ -304,15 +372,24 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             plugin_source_root = root / "plugin-sources"
             sentinel_app = object()
             stdout = io.StringIO()
+            events: list[str] = []
+
+            def fake_create_server_app(**kwargs: object) -> object:
+                events.append("create_server_app")
+                handoff_code_factory = kwargs["local_shell_authority_handoff_code_factory"]
+                self.assertTrue(callable(handoff_code_factory))
+                self.assertEqual(handoff_code_factory(), "generated-code")
+                events.append("handoff_code_factory_returned")
+                return sentinel_app
 
             with (
                 patch(
                     "branespace.app.server.main.generate_shell_authority_handoff_code",
-                    return_value="generated-code",
+                    side_effect=lambda: events.append("generate_code") or "generated-code",
                 ),
                 patch(
                     "branespace.app.server.main.create_server_app",
-                    return_value=sentinel_app,
+                    side_effect=fake_create_server_app,
                 ) as create_app,
                 patch("uvicorn.run") as uvicorn_run,
                 redirect_stdout(stdout),
@@ -332,11 +409,25 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             )
             self.assertNotIn("authority_token", output)
             self.assertNotIn("local-secret", output)
-            create_app.assert_called_once_with(
-                app_home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-                local_shell_authority_handoff_code="generated-code",
+            self.assertEqual(
+                events,
+                [
+                    "create_server_app",
+                    "generate_code",
+                    "handoff_code_factory_returned",
+                ],
             )
+            create_app.assert_called_once()
+            self.assertEqual(create_app.call_args.kwargs["app_home"], app_home)
+            self.assertEqual(
+                create_app.call_args.kwargs["plugin_source_roots"],
+                (plugin_source_root,),
+            )
+            self.assertIn(
+                "local_shell_authority_handoff_code_factory",
+                create_app.call_args.kwargs,
+            )
+            self.assertNotIn("local_shell_authority_handoff_code", create_app.call_args.kwargs)
             uvicorn_run.assert_called_once_with(sentinel_app, host="127.0.0.1", port=8765)
 
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
@@ -585,6 +676,30 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 self.assertNotIn(shell_url, message)
                 self.assertNotIn("localhost", message)
                 self.assertNotIn("127.0.0.1", message)
+                self.assertNotIn("::1", message)
+                self.assertNotIn("handoff-secret", message)
+                self.assertNotIn("local-secret", message)
+
+    def test_shell_launch_url_rejects_missing_or_zero_loopback_ports(self) -> None:
+        from branespace.app.server.main import shell_authority_handoff_launch_url
+
+        for shell_url in (
+            "http://127.0.0.1/",
+            "https://localhost/",
+            "http://[::1]/",
+            "http://127.0.0.1:0/",
+        ):
+            with self.subTest(shell_url=shell_url):
+                with self.assertRaises(ValueError) as context:
+                    shell_authority_handoff_launch_url(
+                        shell_url=shell_url,
+                        handoff_code="handoff-secret",
+                    )
+                message = str(context.exception)
+                self.assertIn("shell_url", message)
+                self.assertNotIn(shell_url, message)
+                self.assertNotIn("127.0.0.1", message)
+                self.assertNotIn("localhost", message)
                 self.assertNotIn("::1", message)
                 self.assertNotIn("handoff-secret", message)
                 self.assertNotIn("local-secret", message)

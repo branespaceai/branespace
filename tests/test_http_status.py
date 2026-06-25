@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import sys
 import tempfile
 import unittest
@@ -87,6 +88,26 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         self.assertEqual(first_response.status_code, 200)
         self.assertEqual(second_response.status_code, 200)
         self.assertEqual(startup.count, 1)
+
+    def test_asgi_lifespan_startup_does_not_receive_http_services_bundle(self) -> None:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        startup = StackProbeStartupService()
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(status),
+                lifespan_startup_service=startup,
+                shell_authority_handoff_command=object(),
+            )
+        )
+
+        with TestClient(app) as client:
+            response = client.get("/api/v1/status")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsInstance(app.state.services, HttpServices)
+        self.assertEqual(startup.http_services_locals, [])
 
     def test_server_status_endpoint_is_healthy_after_init(self) -> None:
         from branespace.app.server.main import create_server_app
@@ -349,6 +370,19 @@ class CountingStartupService:
 
     def start(self) -> None:
         self.count += 1
+
+
+class StackProbeStartupService:
+    def __init__(self) -> None:
+        self.http_services_locals: list[str] = []
+
+    def start(self) -> None:
+        frame = inspect.currentframe()
+        while frame is not None:
+            for name, value in frame.f_locals.items():
+                if isinstance(value, HttpServices):
+                    self.http_services_locals.append(f"{frame.f_code.co_name}:{name}")
+            frame = frame.f_back
 
 
 def write_manifest(

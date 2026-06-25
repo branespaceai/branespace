@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from branespace.surfaces.http.contracts.services import HttpServices
+from branespace.surfaces.http.contracts.services import HttpServices, LifespanStartupService
 from branespace.surfaces.http.routes.activated_plugin_contracts import (
     router as activated_plugin_contracts_router,
 )
@@ -38,10 +38,11 @@ from branespace.surfaces.http.routes.status import router as status_router
 
 
 def create_asgi_app(*, services: HttpServices) -> FastAPI:
+    lifespan_startup_service = services.lifespan_startup_service
     app = FastAPI(
         title="branespace local node",
         version="0.0.0",
-        lifespan=lambda _app: branespace_lifespan(services),
+        lifespan=lambda _app: branespace_lifespan(lifespan_startup_service),
     )
     app.state.services = services
     app.include_router(activated_plugin_contracts_router)
@@ -65,7 +66,9 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 
 
 @asynccontextmanager
-async def branespace_lifespan(services: HttpServices) -> AsyncIterator[None]:
-    if services.lifespan_startup_service is not None:
-        services.lifespan_startup_service.start()
+async def branespace_lifespan(
+    lifespan_startup_service: LifespanStartupService | None,
+) -> AsyncIterator[None]:
+    if lifespan_startup_service is not None:
+        lifespan_startup_service.start()
     yield

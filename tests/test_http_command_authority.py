@@ -84,7 +84,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
                 initialize_database(app_home)
                 app = create_server_app(
                     app_home=app_home,
-                    local_http_command_authority_token="local-secret",
+                    local_http_command_authority_token_factory=lambda: "local-secret",
                 )
 
                 verifier = app.state.services.local_http_command_authority_verifier

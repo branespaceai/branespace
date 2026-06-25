@@ -11,6 +11,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 
 
+def find_function_definition(
+    tree: ast.AST, name: str
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name == name:
+            return node
+    return None
+
+
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
     def test_detects_importlib_import_module_alias_calls(self) -> None:
         source = "\n".join(
@@ -359,6 +368,40 @@ class ServicesAttributeReferenceTests(unittest.TestCase):
             offenders,
             ("architecture_helper_fixture.py accesses services.event_ledger_reader on line 3",),
         )
+
+
+class StartupSecretIsolationArchitectureTests(unittest.TestCase):
+    def test_create_server_app_accepts_secret_factories_not_secret_values(self) -> None:
+        tree = ast.parse((PACKAGE_ROOT / "app" / "server" / "main.py").read_text())
+        function = find_function_definition(tree, "create_server_app")
+        self.assertIsNotNone(function)
+        parameter_names = {
+            argument.arg
+            for argument in (
+                function.args.posonlyargs + function.args.args + function.args.kwonlyargs
+            )
+        }
+
+        self.assertNotIn("local_http_command_authority_token", parameter_names)
+        self.assertNotIn("local_shell_authority_handoff_code", parameter_names)
+        self.assertIn("local_http_command_authority_token_factory", parameter_names)
+        self.assertIn("local_shell_authority_handoff_code_factory", parameter_names)
+
+    def test_asgi_lifespan_accepts_startup_service_not_http_services(self) -> None:
+        tree = ast.parse(
+            (PACKAGE_ROOT / "surfaces" / "http" / "application" / "asgi.py").read_text()
+        )
+        function = find_function_definition(tree, "branespace_lifespan")
+        self.assertIsNotNone(function)
+        parameter_names = {
+            argument.arg
+            for argument in (
+                function.args.posonlyargs + function.args.args + function.args.kwonlyargs
+            )
+        }
+
+        self.assertNotIn("services", parameter_names)
+        self.assertIn("lifespan_startup_service", parameter_names)
 
 
 class TraceArchitectureGuardTests(unittest.TestCase):
