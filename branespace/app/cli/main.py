@@ -54,8 +54,12 @@ from branespace.app.services.permissions import (
 from branespace.app.services.permissions.commands import (
     PermissionGrantCommandError,
     grant_permission,
+    revoke_permission,
 )
-from branespace.app.services.permissions.dtos import PermissionGrantCommandResult
+from branespace.app.services.permissions.dtos import (
+    PermissionGrantCommandResult,
+    PermissionRevokeCommandResult,
+)
 from branespace.app.services.plugins import (
     PluginActivationCommandError,
     PluginActivationCommandResult,
@@ -265,6 +269,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local actor id recording who granted permission.",
     )
     permission_grants_grant_parser.set_defaults(func=run_permission_grants_grant)
+
+    permission_grants_revoke_parser = permission_grant_subcommands.add_parser(
+        "revoke",
+        help="Revoke a durable local permission grant.",
+    )
+    add_home_argument(permission_grants_revoke_parser)
+    permission_grants_revoke_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id whose grant should be revoked.",
+    )
+    permission_grants_revoke_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability name to revoke.",
+    )
+    permission_grants_revoke_parser.add_argument(
+        "--risk-class",
+        required=True,
+        help="Provider-declared capability risk class.",
+    )
+    permission_grants_revoke_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who revoked permission.",
+    )
+    permission_grants_revoke_parser.set_defaults(func=run_permission_grants_revoke)
 
     permission_decisions_parser = subcommands.add_parser(
         "permission-decisions",
@@ -739,6 +770,28 @@ def run_permission_grants_grant(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_permission_grants_revoke(args: argparse.Namespace) -> int:
+    try:
+        result = revoke_permission(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+            risk_class=args.risk_class,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except PermissionGrantCommandError as exc:
+        message = str(exc)
+        app_home = resolve_home(args.home)
+        if not app_home.exists():
+            message = f"{message} app_home does not exist: {app_home}"
+        print(message, file=sys.stderr)
+        return 1
+
+    print_permission_revoke_command_result(result)
+    return 0
+
+
 def run_permission_decisions_inspect(args: argparse.Namespace) -> int:
     try:
         result = inspect_permission_decision(
@@ -869,7 +922,9 @@ def print_permission_grant_list_result(result: PermissionGrantListResult) -> Non
 
 
 def print_permission_grant_command_result(result: PermissionGrantCommandResult) -> None:
-    if result.already_granted:
+    if result.reactivated:
+        print(f"Reactivated permission: {result.caller_plugin_id}")
+    elif result.already_granted:
         print(f"Permission already granted: {result.caller_plugin_id}")
     else:
         print(f"Granted permission: {result.caller_plugin_id}")
@@ -877,8 +932,29 @@ def print_permission_grant_command_result(result: PermissionGrantCommandResult) 
     print(f"risk_class: {result.risk_class}")
     print(f"granted_by: {result.granted_by or 'unknown'}")
     print(f"granted_at: {result.granted_at}")
+    print(f"status: {result.status}")
+    print(f"revoked_by: {result.revoked_by or 'unknown'}")
+    print(f"revoked_at: {result.revoked_at or 'none'}")
     already_granted = "yes" if result.already_granted else "no"
     print(f"already_granted: {already_granted}")
+    reactivated = "yes" if result.reactivated else "no"
+    print(f"reactivated: {reactivated}")
+
+
+def print_permission_revoke_command_result(result: PermissionRevokeCommandResult) -> None:
+    if result.already_revoked:
+        print(f"Permission already revoked: {result.caller_plugin_id}")
+    else:
+        print(f"Revoked permission: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"risk_class: {result.risk_class}")
+    print(f"status: {result.status}")
+    print(f"revoked_by: {result.revoked_by or 'unknown'}")
+    print(f"revoked_at: {result.revoked_at or 'none'}")
+    grant_found = "yes" if result.grant_found else "no"
+    print(f"grant_found: {grant_found}")
+    already_revoked = "yes" if result.already_revoked else "no"
+    print(f"already_revoked: {already_revoked}")
 
 
 def print_permission_grant(grant: PermissionGrantResult) -> None:
@@ -887,6 +963,9 @@ def print_permission_grant(grant: PermissionGrantResult) -> None:
     print(f"  risk_class: {grant.risk_class}")
     print(f"  granted_by: {grant.granted_by or 'unknown'}")
     print(f"  granted_at: {grant.granted_at}")
+    print(f"  status: {grant.status}")
+    print(f"  revoked_by: {grant.revoked_by or 'unknown'}")
+    print(f"  revoked_at: {grant.revoked_at or 'none'}")
 
 
 def print_permission_decision_inspection_result(

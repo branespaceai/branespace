@@ -9,8 +9,10 @@ from pathlib import Path
 
 from branespace.app.services.permissions.commands import (
     PERMISSION_GRANTS_GRANT_COMMAND,
+    PERMISSION_GRANTS_REVOKE_COMMAND,
     PermissionGrantCommandError,
     grant_permission,
+    revoke_permission,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -30,6 +32,12 @@ class PermissionGrantCommandTests(unittest.TestCase):
         self.assertEqual(
             PERMISSION_GRANTS_GRANT_COMMAND,
             "kernel.permission_grants.grant",
+        )
+
+    def test_permission_revoke_command_constant_is_defined_in_command_module(self) -> None:
+        self.assertEqual(
+            PERMISSION_GRANTS_REVOKE_COMMAND,
+            "kernel.permission_grants.revoke",
         )
 
     def test_read_only_permission_package_does_not_import_command_module(self) -> None:
@@ -60,6 +68,24 @@ class PermissionGrantCommandTests(unittest.TestCase):
                 "command kernel.permission_grants.grant is not allowed from origin local.http",
             ):
                 grant_permission(
+                    home=app_home,
+                    caller_plugin_id="core.chat",
+                    capability_name="filesystem.write",
+                    risk_class="high",
+                    command_origin=HTTP_ORIGIN,
+                )
+
+            self.assertFalse(app_home.exists())
+
+    def test_revoke_denies_http_origin_before_creating_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with self.assertRaisesRegex(
+                PermissionGrantCommandError,
+                "command kernel.permission_grants.revoke is not allowed from origin local.http",
+            ):
+                revoke_permission(
                     home=app_home,
                     caller_plugin_id="core.chat",
                     capability_name="filesystem.write",
@@ -137,6 +163,66 @@ class PermissionGrantCommandTests(unittest.TestCase):
             self.assertEqual(first.risk_class, "high")
             self.assertEqual(first.granted_by, "local-user")
             self.assertEqual(first.granted_at, second.granted_at)
+
+    def test_revoke_active_grant_marks_revoked_and_appends_event_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            grant_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="grant-user",
+            )
+
+            first = revoke_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="revoke-user",
+            )
+            second = revoke_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="revoke-user",
+            )
+
+            self.assertTrue(first.grant_found)
+            self.assertFalse(first.already_revoked)
+            self.assertEqual(first.status, "revoked")
+            self.assertEqual(first.revoked_by, "revoke-user")
+            self.assertTrue(second.grant_found)
+            self.assertTrue(second.already_revoked)
+            self.assertEqual(event_types(app_home), (
+                "kernel.permission.granted",
+                "kernel.permission.revoked",
+            ))
+
+    def test_revoke_missing_grant_is_idempotent_noop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+
+            result = revoke_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            self.assertFalse(result.grant_found)
+            self.assertTrue(result.already_revoked)
+            self.assertEqual(result.status, "revoked")
+            self.assertIsNone(result.revoked_by)
+            self.assertIsNone(result.revoked_at)
+            self.assertEqual(grant_keys(app_home), ())
+            self.assertEqual(event_types(app_home), ())
 
     def test_invalid_risk_class_writes_no_grants_or_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

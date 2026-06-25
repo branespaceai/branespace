@@ -11,7 +11,23 @@ class PermissionGrantCommandResult:
     risk_class: str
     granted_by: str | None
     granted_at: str
+    status: str
+    revoked_by: str | None
+    revoked_at: str | None
     already_granted: bool
+    reactivated: bool
+
+
+@dataclass(frozen=True)
+class PermissionRevokeCommandResult:
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    status: str
+    revoked_by: str | None
+    revoked_at: str | None
+    grant_found: bool
+    already_revoked: bool
 
 
 @dataclass(frozen=True)
@@ -21,6 +37,9 @@ class PermissionGrantResult:
     risk_class: str
     granted_by: str | None
     granted_at: str
+    status: str
+    revoked_by: str | None
+    revoked_at: str | None
 
 
 @dataclass(frozen=True)

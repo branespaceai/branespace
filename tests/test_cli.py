@@ -882,6 +882,137 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("app_home does not exist", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_permission_grants_revoke_marks_grant_revoked(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            grant_code, grant_stdout, grant_stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
+
+            revoke_code, revoke_stdout, revoke_stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "local-user",
+                ]
+            )
+
+            self.assertEqual(revoke_code, 0)
+            self.assertEqual(revoke_stderr, "")
+            self.assertIn("Revoked permission: core.chat", revoke_stdout)
+            self.assertIn("capability: filesystem.write", revoke_stdout)
+            self.assertIn("risk_class: high", revoke_stdout)
+            self.assertIn("status: revoked", revoke_stdout)
+            self.assertIn("revoked_by: local-user", revoke_stdout)
+            self.assertIn("grant_found: yes", revoke_stdout)
+            self.assertIn("already_revoked: no", revoke_stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].status.value, "revoked")
+            self.assertEqual(event_types, (
+                "kernel.permission.granted",
+                "kernel.permission.revoked",
+            ))
+
+    def test_permission_grants_revoke_is_idempotent_for_missing_tuple(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission already revoked: core.chat", stdout)
+            self.assertIn("grant_found: no", stdout)
+            self.assertIn("already_revoked: yes", stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(grants, ())
+            self.assertEqual(event_types, ())
+
+    def test_permission_grants_grant_reactivates_revoked_tuple(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            grant_command = [
+                "permission-grants",
+                "grant",
+                "--home",
+                str(app_home),
+                "--caller-plugin-id",
+                "core.chat",
+                "--capability-name",
+                "filesystem.write",
+                "--risk-class",
+                "high",
+            ]
+            self.run_cli(grant_command)
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(grant_command)
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Reactivated permission: core.chat", stdout)
+            self.assertIn("status: active", stdout)
+            self.assertIn("reactivated: yes", stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].status.value, "active")
+            self.assertEqual(event_types, (
+                "kernel.permission.granted",
+                "kernel.permission.revoked",
+                "kernel.permission.granted",
+            ))
+
     def test_permission_decisions_inspect_reports_allowed_probe_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

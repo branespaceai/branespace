@@ -104,4 +104,7 @@ def permission_grant_result(grant: PermissionGrantRecord) -> PermissionGrantResu
         risk_class=grant.risk_class.value,
         granted_by=grant.granted_by,
         granted_at=grant.granted_at,
+        status=grant.status.value,
+        revoked_by=grant.revoked_by,
+        revoked_at=grant.revoked_at,
     )
