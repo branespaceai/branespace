@@ -1,6 +1,7 @@
 import { redeemShellAuthorityHandoff } from "../bridge/shellAuthorityClient";
 
 const HANDOFF_FRAGMENT_KEY = "branespace_handoff";
+const HANDOFF_CODE_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 let commandAuthorityToken: string | undefined;
 
@@ -25,14 +26,14 @@ export async function bootstrapShellAuthorityFromLocation(): Promise<ShellAuthor
     return { state: "absent" };
   }
 
+  clearHandoffFragment(window.location, window.history);
+
   try {
     const response = await redeemShellAuthorityHandoff(handoffCode);
     commandAuthorityToken = response.authorityToken;
     return { state: "redeemed" };
   } catch {
     return { state: "failed" };
-  } finally {
-    clearHandoffFragment(window.location, window.history);
   }
 }
 
@@ -43,11 +44,12 @@ export function hasHandoffFragment(location: Location): boolean {
 
 export function readHandoffCodeFromLocation(location: Location): string | undefined {
   const params = handoffFragmentParams(location);
+  const rawValue = rawHandoffFragmentValue(location);
   const value = params?.get(HANDOFF_FRAGMENT_KEY);
-  if (value === undefined || value === null) {
+  if (rawValue === undefined || value === undefined || value === null) {
     return undefined;
   }
-  if (value.length === 0 || value !== value.trim() || /\s/.test(value)) {
+  if (!HANDOFF_CODE_PATTERN.test(rawValue) || value !== rawValue) {
     return undefined;
   }
   return value;
@@ -63,10 +65,27 @@ function handoffFragmentParams(location: Location): URLSearchParams | undefined 
   if (hash.length === 0) {
     return undefined;
   }
-
   try {
     return new URLSearchParams(hash);
   } catch {
     return undefined;
   }
+}
+
+function rawHandoffFragmentValue(location: Location): string | undefined {
+  const hash = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
+  if (hash.length === 0) {
+    return undefined;
+  }
+
+  for (const part of hash.split("&")) {
+    const separatorIndex = part.indexOf("=");
+    const key = separatorIndex === -1 ? part : part.slice(0, separatorIndex);
+    const value = separatorIndex === -1 ? "" : part.slice(separatorIndex + 1);
+    if (key === HANDOFF_FRAGMENT_KEY) {
+      return value;
+    }
+  }
+
+  return undefined;
 }

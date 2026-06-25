@@ -68,6 +68,7 @@ export async function postJson<T>(
   try {
     response = await fetch(url, {
       method: "POST",
+      credentials: "omit",
       headers: {
         Accept: "application/json",
         "Content-Type": "application/json",

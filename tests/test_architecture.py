@@ -1614,8 +1614,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_web_shell_authority_handoff_is_memory_only(self) -> None:
         shell_authority_path = PROJECT_ROOT / "shell" / "web" / "src" / "host" / "shellAuthority.ts"
         bridge_path = PROJECT_ROOT / "shell" / "web" / "src" / "bridge" / "shellAuthorityClient.ts"
-        source = shell_authority_path.read_text(encoding="utf-8") + bridge_path.read_text(
-            encoding="utf-8"
+        api_client_path = PROJECT_ROOT / "shell" / "web" / "src" / "bridge" / "apiClient.ts"
+        shell_authority_source = shell_authority_path.read_text(encoding="utf-8")
+        source = (
+            shell_authority_source
+            + bridge_path.read_text(encoding="utf-8")
+            + api_client_path.read_text(encoding="utf-8")
         )
         forbidden_symbols = (
             "localStorage",
@@ -1628,8 +1632,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = [symbol for symbol in forbidden_symbols if symbol in source]
 
         self.assertEqual(offenders, [])
+        self.assertIn('credentials: "omit"', source)
         self.assertIn("history.replaceState", source)
         self.assertIn("branespace_handoff", source)
+        self.assertIn("/^[A-Za-z0-9_-]+$/", shell_authority_source)
+        valid_handoff_source = shell_authority_source.split(
+            'return { state: "absent" };',
+            maxsplit=1,
+        )[1]
+        self.assertLess(
+            valid_handoff_source.index("clearHandoffFragment(window.location, window.history);"),
+            valid_handoff_source.index("await redeemShellAuthorityHandoff(handoffCode)"),
+        )
 
     def test_capability_invocation_http_route_remains_thin(self) -> None:
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "capability_invocations.py"
