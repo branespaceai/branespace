@@ -8,6 +8,7 @@ from typing import Any
 from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.permissions import (
     PermissionGrantRecord,
+    PermissionGrantStatus,
     PermissionValidationError,
     RiskClass,
 )
@@ -75,10 +76,133 @@ class PermissionGrantServiceTests(unittest.TestCase):
         self.assertEqual(events.appended, [])
         self.assertEqual(store.records, {})
 
+    def test_revoke_active_grant_appends_revoked_event_once(self) -> None:
+        store = FakePermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = PermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="grant-user",
+        )
+        first = service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="revoke-user",
+        )
+        second = service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="revoke-user",
+        )
+
+        self.assertTrue(first.grant_found)
+        self.assertFalse(first.already_revoked)
+        self.assertIsNotNone(first.record)
+        self.assertIs(first.record.status, PermissionGrantStatus.REVOKED)
+        self.assertEqual(first.record.revoked_by, "revoke-user")
+        self.assertEqual(first.record.revoked_at, "2026-06-16T00:00:01.000Z")
+        self.assertTrue(second.grant_found)
+        self.assertTrue(second.already_revoked)
+        self.assertEqual(
+            [event["event_type"] for event in events.appended],
+            ["kernel.permission.granted", "kernel.permission.revoked"],
+        )
+        self.assertEqual(
+            events.appended[-1]["payload"],
+            {
+                "caller_plugin_id": "core.chat",
+                "capability_name": "filesystem.write",
+                "risk_class": "high",
+            },
+        )
+
+    def test_revoke_missing_grant_is_idempotent_noop(self) -> None:
+        store = FakePermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = PermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        result = service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="revoke-user",
+        )
+
+        self.assertFalse(result.grant_found)
+        self.assertTrue(result.already_revoked)
+        self.assertIsNone(result.record)
+        self.assertEqual(events.appended, [])
+        self.assertEqual(store.records, {})
+
+    def test_grant_reactivates_revoked_grant_and_appends_new_grant_event(self) -> None:
+        store = FakePermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = PermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        original = service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="grant-user",
+        )
+        service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="revoke-user",
+        )
+        reactivated = service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="filesystem.write",
+            risk_class=RiskClass.HIGH,
+            actor_id="grant-user-2",
+        )
+
+        self.assertEqual(original.granted_at, "2026-06-16T00:00:00.000Z")
+        self.assertIs(reactivated.status, PermissionGrantStatus.ACTIVE)
+        self.assertEqual(reactivated.granted_by, "grant-user-2")
+        self.assertEqual(reactivated.granted_at, "2026-06-16T00:00:02.000Z")
+        self.assertIsNone(reactivated.revoked_by)
+        self.assertIsNone(reactivated.revoked_at)
+        self.assertEqual(
+            [event["event_type"] for event in events.appended],
+            [
+                "kernel.permission.granted",
+                "kernel.permission.revoked",
+                "kernel.permission.granted",
+            ],
+        )
+
 
 class FakePermissionGrantStore:
     def __init__(self) -> None:
         self.records: dict[tuple[str, str, RiskClass], PermissionGrantRecord] = {}
+        self.clock = (
+            "2026-06-16T00:00:00.000Z",
+            "2026-06-16T00:00:01.000Z",
+            "2026-06-16T00:00:02.000Z",
+        )
+        self.clock_index = 0
 
     def grant(
         self,
@@ -93,9 +217,35 @@ class FakePermissionGrantStore:
             capability_name=capability_name,
             risk_class=risk_class,
             granted_by=granted_by,
-            granted_at="2026-06-16T00:00:00.000Z",
+            granted_at=self.next_timestamp(),
+            status=PermissionGrantStatus.ACTIVE,
+            revoked_by=None,
+            revoked_at=None,
         )
         self.records[(caller_plugin_id, capability_name, risk_class)] = record
+        return record
+
+    def revoke(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        revoked_by: str | None,
+    ) -> PermissionGrantRecord:
+        key = (caller_plugin_id, capability_name, risk_class)
+        existing = self.records[key]
+        record = PermissionGrantRecord(
+            caller_plugin_id=existing.caller_plugin_id,
+            capability_name=existing.capability_name,
+            risk_class=existing.risk_class,
+            granted_by=existing.granted_by,
+            granted_at=existing.granted_at,
+            status=PermissionGrantStatus.REVOKED,
+            revoked_by=revoked_by,
+            revoked_at=self.next_timestamp(),
+        )
+        self.records[key] = record
         return record
 
     def get(
@@ -109,6 +259,16 @@ class FakePermissionGrantStore:
 
     def list_grants(self) -> tuple[PermissionGrantRecord, ...]:
         return tuple(self.records[key] for key in sorted(self.records))
+
+    def list_active_grants(self) -> tuple[PermissionGrantRecord, ...]:
+        return tuple(
+            record for record in self.list_grants() if record.status is PermissionGrantStatus.ACTIVE
+        )
+
+    def next_timestamp(self) -> str:
+        value = self.clock[self.clock_index]
+        self.clock_index += 1
+        return value
 
 
 class FakeEventAppender:
