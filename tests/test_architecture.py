@@ -2562,6 +2562,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "Selected capability",
             "Selected risk",
             "Handler ready",
+            "snapshot().preflightState",
+            "snapshot().preflightReason",
             "snapshot().commandOrigin",
             "formatBoolean(snapshot().commandAllowed)",
             "snapshot().commandReason",
@@ -2609,8 +2611,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "Approve",
             "Prompt",
         )
+        dogfood_source_lower = dogfood_source.lower()
         offenders = [
-            symbol for symbol in forbidden_display_symbols if symbol in dogfood_source
+            symbol
+            for symbol in forbidden_display_symbols
+            if symbol.lower() in dogfood_source_lower
         ]
 
         self.assertEqual(offenders, [])
