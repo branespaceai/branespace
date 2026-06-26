@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Any
+
+from branespace.kernel.domain.json_values import freeze_json_like
 
 
 class RiskClass(StrEnum):
@@ -27,6 +31,20 @@ PERMISSION_REVOKED_EVENT_TYPE = "kernel.permission.revoked"
 class PermissionGrantStatus(StrEnum):
     ACTIVE = "active"
     REVOKED = "revoked"
+
+
+class PermissionGrantAuditAction(StrEnum):
+    GRANTED = "granted"
+    REVOKED = "revoked"
+
+
+PERMISSION_GRANT_AUDIT_PAYLOAD_FIELDS = frozenset(
+    {
+        "caller_plugin_id",
+        "capability_name",
+        "risk_class",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -105,6 +123,43 @@ class PermissionDecision:
         if not isinstance(self.allowed, bool):
             raise PermissionValidationError("allowed must be a bool.")
         require_non_empty("reason", self.reason)
+
+
+def permission_grant_audit_action_for_event_type(
+    event_type: str,
+) -> PermissionGrantAuditAction:
+    if event_type == PERMISSION_GRANTED_EVENT_TYPE:
+        return PermissionGrantAuditAction.GRANTED
+    if event_type == PERMISSION_REVOKED_EVENT_TYPE:
+        return PermissionGrantAuditAction.REVOKED
+    raise PermissionValidationError("event type is not a permission grant audit event.")
+
+
+def parse_permission_grant_audit_payload(payload: Mapping[str, Any]) -> Mapping[str, str]:
+    if frozenset(payload) != PERMISSION_GRANT_AUDIT_PAYLOAD_FIELDS:
+        raise PermissionValidationError(
+            "permission grant audit payload fields do not match schema."
+        )
+    risk_class = validate_risk_class(payload["risk_class"])
+    parsed = {
+        "caller_plugin_id": _audit_required_text(
+            "caller_plugin_id",
+            payload["caller_plugin_id"],
+        ),
+        "capability_name": _audit_required_text(
+            "capability_name",
+            payload["capability_name"],
+        ),
+        "risk_class": risk_class.value,
+    }
+    return freeze_json_like(parsed)
+
+
+def _audit_required_text(field_name: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise PermissionValidationError(f"{field_name} must be a string.")
+    require_non_empty(field_name, value)
+    return value
 
 
 def require_non_empty(field_name: str, value: str) -> None:
