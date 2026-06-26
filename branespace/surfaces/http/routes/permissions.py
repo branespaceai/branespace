@@ -6,7 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
-from branespace.surfaces.http.schemas.permissions import PermissionGrantListResponse
+from branespace.surfaces.http.schemas.permissions import (
+    PermissionGrantAuditListResponse,
+    PermissionGrantListResponse,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["permissions"])
 
@@ -29,5 +32,29 @@ def get_permission_grants(
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             limit=limit,
+        )
+    )
+
+
+@router.get("/permission-grants/audit", response_model=PermissionGrantAuditListResponse)
+def get_permission_grant_audit(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    after_sequence: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    caller_plugin_id: Annotated[str | None, Query(min_length=1)] = None,
+    capability_name: Annotated[str | None, Query(min_length=1)] = None,
+) -> PermissionGrantAuditListResponse:
+    reader = services.permission_grant_audit_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission grant audit service was not configured.",
+        )
+    return PermissionGrantAuditListResponse.from_projection(
+        reader.list_audit_entries(
+            after_sequence=after_sequence,
+            limit=limit,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
         )
     )
