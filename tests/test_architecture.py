@@ -1921,6 +1921,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "source_root",
         )
         shell_sources = shell_web_source_map()
+        allowed_shell_audit_contract_files = frozenset(
+            {
+                "contracts/permissionGrantAudit.ts",
+            }
+        )
         audit_surface_symbols = (
             "permission-grants/audit",
             "permission grant audit",
@@ -1952,6 +1957,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 shell_sources,
                 symbol,
             ):
+                if relative_path in allowed_shell_audit_contract_files:
+                    continue
                 self.fail(f"{relative_path} references {symbol}")
 
     def test_permission_decision_queries_filter_active_permission_grants(
@@ -2367,6 +2374,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
         sources = shell_web_source_map()
+        permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
         forbidden_exact_symbols = (
             "ai.branespace.system.permission_gate_probe",
             "ai.branespace.system.permission_gate_probe_caller",
@@ -2394,10 +2402,122 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = []
         for symbol in forbidden_exact_symbols:
             for relative_path in shell_web_files_containing(sources, symbol):
+                if (
+                    relative_path == permission_audit_contract_path
+                    and symbol == "PermissionGrant"
+                ):
+                    continue
                 offenders.append(f"{relative_path} references {symbol}")
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
+                if (
+                    relative_path == permission_audit_contract_path
+                    and symbol == "permission grant"
+                ):
+                    continue
                 offenders.append(f"{relative_path} references {symbol}")
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_audit_contract_is_bounded(self) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/permissionGrantAudit.ts",
+        )
+        response_interface_match = re.search(
+            r"export interface PermissionGrantAuditResponse \{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+        entry_interface_match = re.search(
+            r"export interface PermissionGrantAuditEntry \{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+        invalid_entry_interface_match = re.search(
+            r"export interface InvalidPermissionGrantAuditEntry \{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+
+        self.assertIsNotNone(response_interface_match)
+        self.assertIsNotNone(entry_interface_match)
+        self.assertIsNotNone(invalid_entry_interface_match)
+        assert response_interface_match is not None
+        assert entry_interface_match is not None
+        assert invalid_entry_interface_match is not None
+
+        def field_names(body: str) -> frozenset[str]:
+            return frozenset(
+                re.findall(
+                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\??\s*:",
+                    body,
+                    flags=re.MULTILINE,
+                )
+            )
+
+        self.assertEqual(
+            field_names(response_interface_match.group("body")),
+            frozenset(
+                {
+                    "appHome",
+                    "databaseError",
+                    "afterSequence",
+                    "limit",
+                    "callerPluginId",
+                    "capabilityName",
+                    "returnedCount",
+                    "invalidEntryCount",
+                    "entries",
+                    "invalidEntries",
+                }
+            ),
+        )
+        self.assertEqual(
+            field_names(entry_interface_match.group("body")),
+            frozenset(
+                {
+                    "sequence",
+                    "eventId",
+                    "actorId",
+                    "source",
+                    "createdAt",
+                    "action",
+                    "callerPluginId",
+                    "capabilityName",
+                    "riskClass",
+                }
+            ),
+        )
+        self.assertEqual(
+            field_names(invalid_entry_interface_match.group("body")),
+            frozenset(
+                {
+                    "sequence",
+                    "eventId",
+                    "createdAt",
+                    "eventType",
+                    "error",
+                }
+            ),
+        )
+        self.assertIn("parsePermissionGrantAuditResponse", contract_source)
+        forbidden_symbols = (
+            "raw_payload",
+            "payload_json",
+            "headers",
+            "Authorization",
+            "Idempotency-Key",
+            "request_envelope",
+            "response_envelope",
+            "handler",
+            "module",
+            "source_root",
+            "plugin_source_root",
+            "Traceback",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in contract_source]
 
         self.assertEqual(offenders, [])
 
