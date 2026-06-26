@@ -995,7 +995,7 @@ def print_permission_grant_audit_list_result(
             print(f"    source: {entry.source}")
             print(f"    action: {entry.action}")
             print(f"    caller_plugin_id: {entry.caller_plugin_id}")
-            print(f"    capability: {entry.capability_name}")
+            print(f"    capability_name: {entry.capability_name}")
             print(f"    risk_class: {entry.risk_class}")
     else:
         print("entries: none")

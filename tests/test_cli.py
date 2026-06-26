@@ -847,7 +847,7 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("actor_id: revoke-user", stdout)
         self.assertIn("actor_id: grant-user-2", stdout)
         self.assertIn("caller_plugin_id: core.chat", stdout)
-        self.assertIn("capability: filesystem.write", stdout)
+        self.assertIn("capability_name: filesystem.write", stdout)
         self.assertIn("risk_class: high", stdout)
         self.assertIn("invalid_entries: none", stdout)
 
@@ -896,6 +896,8 @@ class BranespaceCliTests(unittest.TestCase):
                     "core.mail",
                     "--capability-name",
                     "network.send",
+                    "--limit",
+                    "1",
                 ]
             )
 
@@ -903,8 +905,8 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertIn("caller_plugin_id: core.mail", stdout)
         self.assertIn("capability_name: network.send", stdout)
-        self.assertIn("Permission grant audit entries: 1 returned (limit 50)", stdout)
-        self.assertIn("capability: network.send", stdout)
+        self.assertIn("Permission grant audit entries: 1 returned (limit 1)", stdout)
+        self.assertIn("capability_name: network.send", stdout)
         self.assertNotIn("filesystem.write", stdout)
 
     def test_permission_grants_audit_missing_database_exits_zero_without_creating_database(

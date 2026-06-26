@@ -193,6 +193,37 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         self.assertEqual(result.entries[0].caller_plugin_id, "core.mail")
         self.assertEqual(result.entries[0].capability_name, "network.send")
 
+    def test_audit_query_applies_limit_after_valid_entry_filters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            grant_permission(
+                home=app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            grant_permission(
+                home=app_home,
+                caller_plugin_id="core.mail",
+                capability_name="network.send",
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = list_permission_grant_audit_entries(
+                home=app_home,
+                caller_plugin_id="core.mail",
+                capability_name="network.send",
+                limit=1,
+            )
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.invalid_entry_count, 0)
+        self.assertEqual(len(result.entries), 1)
+        self.assertEqual(result.entries[0].caller_plugin_id, "core.mail")
+        self.assertEqual(result.entries[0].capability_name, "network.send")
+
     def test_audit_query_keeps_invalid_diagnostics_when_filters_exclude_valid_entries(
         self,
     ) -> None:

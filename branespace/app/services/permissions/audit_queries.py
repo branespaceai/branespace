@@ -68,45 +68,53 @@ def list_permission_grant_audit_entries(
             invalid_entries=(),
         )
 
-    try:
-        event_results = read_event_results_by_types_after(
-            db_path,
-            event_types=PERMISSION_GRANT_AUDIT_EVENT_TYPES,
-            after_sequence=normalized_after_sequence,
-            limit=normalized_limit,
-        )
-    except EventReadError as exc:
-        return PermissionGrantAuditListResult(
-            app_home=app_home,
-            database_error=str(exc),
-            after_sequence=normalized_after_sequence,
-            limit=normalized_limit,
-            caller_plugin_id=normalized_caller_plugin_id,
-            capability_name=normalized_capability_name,
-            returned_count=0,
-            invalid_entry_count=0,
-            entries=(),
-            invalid_entries=(),
-        )
-
     entries: list[PermissionGrantAuditEntry] = []
     invalid_entries: list[InvalidPermissionGrantAuditEntry] = []
+    read_after_sequence = normalized_after_sequence
 
-    for result in event_results:
-        if result.event is None:
-            invalid_entries.append(_invalid_entry_from_read_result(result))
-            continue
+    while len(entries) + len(invalid_entries) < normalized_limit:
         try:
-            entry = _entry_from_event(result.event)
-        except PermissionValidationError as exc:
-            invalid_entries.append(_invalid_entry_from_event(result.event, str(exc)))
-            continue
-        if _entry_matches_filters(
-            entry,
-            caller_plugin_id=normalized_caller_plugin_id,
-            capability_name=normalized_capability_name,
-        ):
-            entries.append(entry)
+            event_results = read_event_results_by_types_after(
+                db_path,
+                event_types=PERMISSION_GRANT_AUDIT_EVENT_TYPES,
+                after_sequence=read_after_sequence,
+                limit=normalized_limit,
+            )
+        except EventReadError as exc:
+            return PermissionGrantAuditListResult(
+                app_home=app_home,
+                database_error=str(exc),
+                after_sequence=normalized_after_sequence,
+                limit=normalized_limit,
+                caller_plugin_id=normalized_caller_plugin_id,
+                capability_name=normalized_capability_name,
+                returned_count=0,
+                invalid_entry_count=0,
+                entries=(),
+                invalid_entries=(),
+            )
+
+        if not event_results:
+            break
+
+        for result in event_results:
+            read_after_sequence = result.sequence
+            if result.event is None:
+                invalid_entries.append(_invalid_entry_from_read_result(result))
+            else:
+                try:
+                    entry = _entry_from_event(result.event)
+                except PermissionValidationError as exc:
+                    invalid_entries.append(_invalid_entry_from_event(result.event, str(exc)))
+                else:
+                    if _entry_matches_filters(
+                        entry,
+                        caller_plugin_id=normalized_caller_plugin_id,
+                        capability_name=normalized_capability_name,
+                    ):
+                        entries.append(entry)
+            if len(entries) + len(invalid_entries) >= normalized_limit:
+                break
 
     return PermissionGrantAuditListResult(
         app_home=app_home,
