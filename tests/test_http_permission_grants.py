@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.permissions import AppPermissionGrantAuditReader
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -16,7 +17,12 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClass
+from branespace.kernel.domain.permissions import (
+    PERMISSION_EVENT_SOURCE,
+    PERMISSION_GRANTED_EVENT_TYPE,
+    PermissionGrantRecord,
+    RiskClass,
+)
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 
@@ -138,6 +144,63 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
             self.assertEqual(grant["status"], "revoked")
             self.assertEqual(grant["revoked_by"], "system")
             self.assertIsNotNone(grant["revoked_at"])
+
+    def test_app_server_permission_grant_audit_reader_projects_query_result(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            grant = grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            revoke_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+
+            result = AppPermissionGrantAuditReader(app_home=app_home).list_audit_entries(
+                after_sequence=0,
+                limit=50,
+                caller_plugin_id=None,
+                capability_name=None,
+            )
+            expected_grant_event_id = grant_event_id(app_home, grant)
+
+        self.assertEqual(result.app_home, str(app_home))
+        self.assertEqual(result.database_error, None)
+        self.assertEqual(result.after_sequence, 0)
+        self.assertEqual(result.limit, 50)
+        self.assertEqual(result.caller_plugin_id, None)
+        self.assertEqual(result.capability_name, None)
+        self.assertEqual(result.returned_count, 2)
+        self.assertEqual(result.invalid_entry_count, 0)
+        self.assertEqual(result.invalid_entries, ())
+        self.assertEqual(len(result.entries), 2)
+        self.assertEqual([entry.action for entry in result.entries], ["granted", "revoked"])
+        self.assertEqual(result.entries[0].actor_id, "system")
+        self.assertEqual(result.entries[0].source, PERMISSION_EVENT_SOURCE)
+        self.assertEqual(result.entries[0].caller_plugin_id, "core.chat")
+        self.assertEqual(result.entries[0].capability_name, "filesystem.write")
+        self.assertEqual(result.entries[0].risk_class, "high")
+        self.assertEqual(result.entries[0].event_id, expected_grant_event_id)
+
+
+def grant_event_id(app_home: Path, grant: PermissionGrantRecord) -> str:
+    with closing(connect_database(database_path(app_home))) as connection:
+        events = SQLiteEventStore(connection).list_events()
+    for event in events:
+        if (
+            event.event_type == PERMISSION_GRANTED_EVENT_TYPE
+            and event.payload["caller_plugin_id"] == grant.caller_plugin_id
+            and event.payload["capability_name"] == grant.capability_name
+            and event.payload["risk_class"] == grant.risk_class.value
+        ):
+            return event.id
+    raise AssertionError("permission grant event was not found")
 
 
 def grant_permission(
