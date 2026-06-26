@@ -2544,9 +2544,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
             return frozenset(
                 identifier
-                for identifier in re.findall(
-                    r"\b[A-Za-z_][A-Za-z0-9_]*\b", source_without_strings
-                )
+                for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", source_without_strings)
                 if "PermissionDecision" in identifier or "permissionDecision" in identifier
             )
 
@@ -2608,11 +2606,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         "ai.branespace.system.permission_gate_probe_caller",
                         "",
                     )
-                    if (
-                        symbol not in source_without_allowed_caller
-                        and shell_web_files_containing(sources, symbol)
-                        == (permission_decision_client_path,)
-                    ):
+                    if symbol not in source_without_allowed_caller and shell_web_files_containing(
+                        sources, symbol
+                    ) == (permission_decision_client_path,):
                         continue
                 if (
                     relative_path == permission_decision_client_path
@@ -2713,9 +2709,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             identifiers = permission_decision_identifiers(source)
             if not identifiers:
                 continue
-            if identifiers == allowed_permission_decision_identifiers_by_path.get(
-                relative_path
-            ):
+            if identifiers == allowed_permission_decision_identifiers_by_path.get(relative_path):
                 continue
             offenders.append(
                 f"{relative_path} references unexpected PermissionDecision identifiers "
@@ -2770,9 +2764,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         decision_phrase_allowed_files = {
             "Permission decision": frozenset(decision_allowed_files),
-            "permission decision response": frozenset(
-                {"contracts/permissionDecision.ts"}
-            ),
+            "permission decision response": frozenset({"contracts/permissionDecision.ts"}),
         }
         route_offenders = tuple(
             relative_path
