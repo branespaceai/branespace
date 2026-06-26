@@ -13,6 +13,14 @@ from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.test_capability_invocation_preflight import (
+    RAISING_HANDLER_CALLER_PLUGIN_ID,
+    RAISING_HANDLER_CAPABILITY_NAME,
+    RAISING_HANDLER_PROVIDER_ID,
+    RAISING_HANDLER_PROVIDER_PLUGIN_ID,
+    write_raising_handler_caller_fixture,
+    write_raising_handler_provider_fixture,
+)
 from tests.test_permission_decision_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
@@ -291,6 +299,54 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             self.assertNotIn('"permission_gate":"granted"', body_repr)
             self.assertNotIn("'permission_gate': 'granted'", body_repr)
 
+    def test_permission_decision_endpoint_does_not_invoke_allowed_provider_handler(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_raising_handler_provider_fixture(plugin_source_root)
+            write_raising_handler_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                RAISING_HANDLER_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                RAISING_HANDLER_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            response = TestClient(
+                create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).get(
+                "/api/v1/permission-decisions/inspect",
+                params={
+                    "caller_plugin_id": RAISING_HANDLER_CALLER_PLUGIN_ID,
+                    "capability_name": RAISING_HANDLER_CAPABILITY_NAME,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["decision_available"])
+        self.assertTrue(body["allowed"])
+        self.assertEqual(body["reason"], LOW_RISK_REASON)
+        self.assertEqual(body["provider_status"], "unambiguous")
+        self.assertEqual(body["provider_count"], 1)
+        self.assertEqual(body["provider_id"], RAISING_HANDLER_PROVIDER_ID)
+        self.assertEqual(body["provider_plugin_id"], RAISING_HANDLER_PROVIDER_PLUGIN_ID)
+        self.assertEqual(body["risk_class"], "low")
+        self.assertTrue(body["caller_active"])
+        self.assertTrue(body["caller_declares_capability"])
+
     def test_permission_decision_endpoint_does_not_trigger_runtime_observations(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -324,17 +380,25 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             before_event_ids = event_ids(app_home)
-
-            response = TestClient(
+            client = TestClient(
                 create_server_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )
-            ).get(
+            )
+            required_params = {
+                "caller_plugin_id": CALLER_PLUGIN_ID,
+                "capability_name": CAPABILITY_NAME,
+            }
+
+            baseline_response = client.get(
+                "/api/v1/permission-decisions/inspect",
+                params=required_params,
+            )
+            spoofed_response = client.get(
                 "/api/v1/permission-decisions/inspect",
                 params={
-                    "caller_plugin_id": CALLER_PLUGIN_ID,
-                    "capability_name": CAPABILITY_NAME,
+                    **required_params,
                     "provider_id": "ai.branespace.ignored.provider",
                     "plugin_source_root": "ignored-plugin-source-root",
                     "plugin_source_roots": "ignored-plugin-source-roots",
@@ -342,11 +406,16 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
                     "source_roots": "ignored-source-roots",
                 },
             )
-            body = response.json()
+            baseline_body = baseline_response.json()
+            body = spoofed_response.json()
             body_repr = repr(body)
 
-            self.assertEqual(response.status_code, 200)
+            self.assertEqual(baseline_response.status_code, 200)
+            self.assertEqual(spoofed_response.status_code, 200)
+            self.assertEqual(body, baseline_body)
             self.assertTrue(body["allowed"])
+            self.assertEqual(body["source_error_count"], 0)
+            self.assertEqual(body["source_conflict_count"], 0)
             self.assertEqual(body["provider_id"], PROVIDER_ID)
             self.assertNotIn("ai.branespace.ignored.provider", body_repr)
             self.assertNotIn("ignored-plugin-source-root", body_repr)
