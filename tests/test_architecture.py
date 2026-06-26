@@ -1874,7 +1874,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_permission_grant_audit_http_route_is_read_only_and_no_web_shell_surface(
+    def test_permission_grant_audit_http_route_is_read_only(
         self,
     ) -> None:
         http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
@@ -1920,29 +1920,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "source_roots",
             "source_root",
         )
-        shell_sources = shell_web_source_map()
-        allowed_shell_audit_contract_files = frozenset(
-            {
-                "contracts/permissionGrantAudit.ts",
-            }
-        )
-        allowed_shell_audit_panel_files = allowed_shell_audit_contract_files | frozenset(
-            {
-                "host/PermissionGrantAuditPanel.tsx",
-                "host/ShellRoot.tsx",
-            }
-        )
-        audit_surface_symbol_allowed_files = {
-            "permission-grants/audit": frozenset(
-                {
-                    "bridge/permissionGrantAuditClient.ts",
-                }
-            ),
-            "permission audit": allowed_shell_audit_panel_files,
-            "permission grant audit": allowed_shell_audit_contract_files,
-            "grant audit": allowed_shell_audit_contract_files,
-            "revoke audit": allowed_shell_audit_contract_files,
-        }
 
         self.assertEqual(audit_route_files, ("permissions.py",))
         self.assertEqual(permission_audit_route_method_count(permission_route_source, "get"), 1)
@@ -1963,14 +1940,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             (),
         )
-        for symbol, allowed_files in audit_surface_symbol_allowed_files.items():
-            for relative_path in shell_web_files_containing_case_insensitive(
-                shell_sources,
-                symbol,
-            ):
-                if relative_path in allowed_files:
-                    continue
-                self.fail(f"{relative_path} references {symbol}")
 
     def test_permission_decision_queries_filter_active_permission_grants(
         self,
@@ -2559,6 +2528,99 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
                     continue
                 offenders.append(f"{relative_path} references {symbol}")
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_audit_display_allows_only_read_surface(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        audit_allowed_files = (
+            "bridge/permissionGrantAuditClient.ts",
+            "contracts/permissionGrantAudit.ts",
+            "host/PermissionGrantAuditPanel.tsx",
+            "host/ShellRoot.tsx",
+            "styles/layout.css",
+        )
+        audit_guarded_files = (
+            "bridge/permissionGrantAuditClient.ts",
+            "contracts/permissionGrantAudit.ts",
+            "host/PermissionGrantAuditPanel.tsx",
+            "styles/layout.css",
+        )
+        audit_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/permission-grants/audit",
+        )
+        audit_phrase_files = shell_web_files_containing_case_insensitive(
+            sources,
+            "Permission audit",
+        )
+        route_offenders = tuple(
+            relative_path
+            for relative_path in audit_route_files
+            if relative_path != "bridge/permissionGrantAuditClient.ts"
+        )
+        phrase_offenders = tuple(
+            relative_path
+            for relative_path in audit_phrase_files
+            if relative_path not in audit_allowed_files
+        )
+
+        self.assertEqual(audit_route_files, ("bridge/permissionGrantAuditClient.ts",))
+        self.assertEqual(route_offenders, ())
+        self.assertEqual(phrase_offenders, ())
+        self.assertIn(
+            'import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";',
+            shell_web_required_source(sources, "host/ShellRoot.tsx"),
+        )
+        self.assertIn(
+            "<PermissionGrantAuditPanel />",
+            shell_web_required_source(sources, "host/ShellRoot.tsx"),
+        )
+
+        audit_sources = "".join(
+            sources[relative_path]
+            for relative_path in audit_guarded_files
+            if relative_path in sources
+        )
+        forbidden_symbols = (
+            "@router.post",
+            "@router.put",
+            "@router.patch",
+            "@router.delete",
+            "postJson",
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "bootstrapShellAuthorityFromLocation",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve permission",
+            "Prompt approval",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in audit_sources]
 
         self.assertEqual(offenders, [])
 
