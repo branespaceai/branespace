@@ -3138,6 +3138,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "source_root",
             "source_roots",
             "provider_id",
+            '"permission_gate_probe"',
+            "'permission_gate_probe'",
+            "`permission_gate_probe`",
             "body:",
             "method:",
             "localStorage",
@@ -3562,6 +3565,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertNotIn("value === null || value === undefined", contract_source)
         self.assertNotIn("value == null", contract_source)
+        self.assertNotIn("value === undefined", contract_source)
+        self.assertNotIn('typeof value === "undefined"', contract_source)
+        self.assertNotIn("typeof value === 'undefined'", contract_source)
         self.assertRegex(
             contract_source,
             r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
