@@ -1957,6 +1957,44 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_python_runtime_does_not_implement_permission_prompt_or_recovery_boundary(
+        self,
+    ) -> None:
+        source_roots = (
+            PACKAGE_ROOT / "kernel",
+            PACKAGE_ROOT / "data_layer",
+            PACKAGE_ROOT / "app" / "services",
+            PACKAGE_ROOT / "app" / "server",
+        )
+        forbidden_symbols = (
+            "permission_prompt",
+            "permission_prompts",
+            "permissionPrompt",
+            "permissionPrompts",
+            "PermissionPrompt",
+            "PermissionPrompts",
+            "PermissionRecovery",
+            "promptPermission",
+            "recoverPermission",
+            "approvePermission",
+            "promptable",
+            "promptability",
+            "append_prompt",
+            "prompt_event",
+            "permission.prompt",
+            "permission.recovery",
+            "kernel.permission_prompt",
+            "kernel.permission.prompt",
+            "kernel.permission.recovery",
+        )
+        offenders = []
+
+        for source_root in source_roots:
+            for path in sorted(source_root.rglob("*.py")):
+                offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_permission_grant_audit_query_is_read_only_and_transport_neutral(
         self,
     ) -> None:
@@ -2925,7 +2963,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         sources = shell_web_source_map()
-        forbidden_symbols = (
+        forbidden_exact_symbols = (
             "PermissionPrompt",
             "PermissionPrompts",
             "PermissionRecovery",
@@ -2937,23 +2975,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "approvePermission",
             "promptable",
             "promptability",
-            "Prompt permission",
-            "Permission prompt",
-            "Recover permission",
-            "Approve permission",
-            "Approval prompt",
             "/api/v1/permission-prompt",
             "/api/v1/permission-prompts",
             "/api/v1/permission-recovery",
         )
-        offenders = tuple(
+        forbidden_text_symbols = (
+            "prompt permission",
+            "permission prompt",
+            "recover permission",
+            "approve permission",
+            "approval prompt",
+        )
+        exact_offenders = tuple(
             f"{relative_path} references {symbol}"
             for relative_path, source in sorted(sources.items())
-            for symbol in forbidden_symbols
+            for symbol in forbidden_exact_symbols
             if symbol in source
         )
+        text_offenders = tuple(
+            f"{relative_path} references {symbol}"
+            for symbol in forbidden_text_symbols
+            for relative_path in shell_web_files_containing_case_insensitive(
+                sources,
+                symbol,
+            )
+        )
 
-        self.assertEqual(offenders, ())
+        self.assertEqual(exact_offenders + text_offenders, ())
 
     def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,
