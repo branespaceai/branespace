@@ -1656,7 +1656,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_permission_grant_audit_does_not_add_http_or_web_shell_surface(
+    def test_permission_grant_audit_http_route_is_read_only_and_no_web_shell_surface(
         self,
     ) -> None:
         http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
@@ -1675,10 +1675,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_permission_route_symbols = (
             "grant_permission(",
             "revoke_permission(",
+            "append_event",
             "PermissionGrantService",
             "SQLitePermissionGrantStore",
             "load_and_mount_plugin_runtime",
             "load_plugin_runtime",
+            "load_plugin_runtime_providers",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "prepare_capability_invocation_envelope",
             "record_plugin_runtime_observation",
             "runtime_inspection",
             "reserve_command_idempotency",
