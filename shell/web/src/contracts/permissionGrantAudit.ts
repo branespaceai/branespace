@@ -119,7 +119,7 @@ function requireNullableString(
   value: unknown,
   fieldName: string,
 ): string | null {
-  if (value === null || value === undefined) {
+  if (value === null) {
     return null;
   }
   return requireString(value, fieldName);

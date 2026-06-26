@@ -2400,13 +2400,29 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         offenders = []
+        allowed_permission_grant_audit_identifiers = (
+            "InvalidPermissionGrantAuditEntry",
+            "PermissionGrantAuditResponse",
+            "PermissionGrantAuditEntry",
+            "parsePermissionGrantAuditResponse",
+            "parsePermissionGrantAuditEntry",
+        )
+        allowed_permission_grant_audit_diagnostics = (
+            "permission grant audit response",
+            "permission grant audit entry",
+            "invalid permission grant audit entry",
+        )
         for symbol in forbidden_exact_symbols:
             for relative_path in shell_web_files_containing(sources, symbol):
                 if (
                     relative_path == permission_audit_contract_path
                     and symbol == "PermissionGrant"
                 ):
-                    continue
+                    contract_source = sources[relative_path]
+                    for identifier in allowed_permission_grant_audit_identifiers:
+                        contract_source = contract_source.replace(identifier, "")
+                    if "PermissionGrant" not in contract_source:
+                        continue
                 offenders.append(f"{relative_path} references {symbol}")
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
@@ -2414,7 +2430,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     relative_path == permission_audit_contract_path
                     and symbol == "permission grant"
                 ):
-                    continue
+                    contract_source = sources[relative_path].casefold()
+                    for diagnostic in allowed_permission_grant_audit_diagnostics:
+                        contract_source = contract_source.replace(diagnostic, "")
+                    if "permission grant" not in contract_source:
+                        continue
                 offenders.append(f"{relative_path} references {symbol}")
 
         self.assertEqual(offenders, [])
@@ -2502,7 +2522,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 }
             ),
         )
-        self.assertIn("parsePermissionGrantAuditResponse", contract_source)
+        self.assertIn("export function parsePermissionGrantAuditResponse(", contract_source)
+        for response_field_name in (
+            "app_home",
+            "database_error",
+            "caller_plugin_id",
+            "capability_name",
+            "invalid_entries",
+        ):
+            self.assertIn(response_field_name, contract_source)
+        self.assertNotIn("value === null || value === undefined", contract_source)
+        self.assertRegex(
+            contract_source,
+            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
+        )
         forbidden_symbols = (
             "raw_payload",
             "payload_json",
