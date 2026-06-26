@@ -288,6 +288,7 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             self.assertEqual(command_idempotency_rows(app_home), before_idempotency_rows)
             body_repr = repr(body)
             self.assertNotIn('"permission_gate": "granted"', body_repr)
+            self.assertNotIn('"permission_gate":"granted"', body_repr)
             self.assertNotIn("'permission_gate': 'granted'", body_repr)
 
     def test_permission_decision_endpoint_does_not_trigger_runtime_observations(self) -> None:
