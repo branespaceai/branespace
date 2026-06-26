@@ -1646,7 +1646,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
 
-        for reference in import_references(audit_path):
+        for reference in import_references_with_package_context(audit_path, PACKAGE_ROOT):
             if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
                 offenders.append(
                     f"{audit_path.relative_to(PACKAGE_ROOT)} imports "
@@ -1663,16 +1663,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             path.read_text(encoding="utf-8")
             for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
         )
+        normalized_http_route_sources = http_route_sources.casefold()
         shell_sources = shell_web_source_map()
-
-        self.assertNotIn("permission-grants/audit", http_route_sources)
-        self.assertNotIn("permission grant audit", http_route_sources.lower())
-        for symbol in (
+        audit_surface_symbols = (
             "permission-grants/audit",
             "permission grant audit",
             "grant audit",
             "revoke audit",
-        ):
+        )
+
+        for symbol in audit_surface_symbols:
+            self.assertNotIn(symbol.casefold(), normalized_http_route_sources)
             for relative_path in shell_web_files_containing_case_insensitive(
                 shell_sources,
                 symbol,
