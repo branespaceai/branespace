@@ -2496,6 +2496,125 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_web_shell_capability_preflight_diagnostics_display_is_read_only(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        dogfood_source = shell_web_required_source(
+            sources,
+            "host/CapabilityInvocationDogfood.tsx",
+        )
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/capabilityInvocationClient.ts",
+        )
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/capabilityInvocation.ts",
+        )
+
+        preflight_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/capability-invocations/local-http-preflight",
+        )
+
+        self.assertEqual(
+            preflight_route_files,
+            ("bridge/capabilityInvocationClient.ts",),
+        )
+        self.assertEqual(
+            shell_web_function_option_names(
+                client_source,
+                "preflightSystemProviderProbe",
+            ),
+            frozenset({"authorityToken", "apiBase"}),
+        )
+        self.assertIn("preflightSystemProviderProbe", dogfood_source)
+        self.assertIn("CapabilityInvocationPreflightResponse", contract_source)
+        self.assertIn("preflightState: string", contract_source)
+        self.assertIn("preflightReason: string", contract_source)
+        self.assertIn("commandOrigin: string", contract_source)
+        self.assertIn("commandAllowed: boolean", contract_source)
+        self.assertIn("commandReason: string", contract_source)
+        self.assertIn("callerPluginId: string", contract_source)
+        self.assertIn("capabilityName: string", contract_source)
+        self.assertIn("requestedProviderId: string | null", contract_source)
+        self.assertIn("selectedProviderId: string | null", contract_source)
+        self.assertIn(
+            "selectedProviderPluginId: string | null",
+            contract_source,
+        )
+        self.assertIn("selectedCapabilityName: string | null", contract_source)
+        self.assertIn("selectedRiskClass: string | null", contract_source)
+        self.assertIn("handlerReady: boolean | null", contract_source)
+
+        expected_display_snippets = (
+            "Readiness",
+            "Readiness reason",
+            "Command origin",
+            "Command allowed",
+            "Command reason",
+            "Caller",
+            "Capability",
+            "Requested provider",
+            "Selected provider",
+            "Selected provider plugin",
+            "Selected capability",
+            "Selected risk",
+            "Handler ready",
+            "snapshot().commandOrigin",
+            "formatBoolean(snapshot().commandAllowed)",
+            "snapshot().commandReason",
+            "snapshot().callerPluginId",
+            "snapshot().capabilityName",
+            "formatNullable(snapshot().requestedProviderId)",
+            "formatNullable(snapshot().selectedProviderId)",
+            "formatNullable(snapshot().selectedProviderPluginId)",
+            "formatNullable(snapshot().selectedCapabilityName)",
+            "formatNullable(snapshot().selectedRiskClass)",
+            "formatNullableBoolean(snapshot().handlerReady)",
+        )
+        for snippet in expected_display_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, dogfood_source)
+
+        forbidden_display_symbols = (
+            "<form",
+            "<input",
+            "<textarea",
+            "<select",
+            "contenteditable",
+            "contentEditable",
+            "Provider selector",
+            "provider selector",
+            "provider dropdown",
+            "payload editor",
+            "JSON editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve",
+            "Prompt",
+        )
+        offenders = [
+            symbol for symbol in forbidden_display_symbols if symbol in dogfood_source
+        ]
+
+        self.assertEqual(offenders, [])
+
     def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
         sources = shell_web_source_map()
         permission_audit_client_path = "bridge/permissionGrantAuditClient.ts"
