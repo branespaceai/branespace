@@ -358,6 +358,7 @@ class EventRepositoryTests(unittest.TestCase):
                     after_sequence=0,
                     limit=1,
                 )
+            self.assertFalse(db_path.exists())
 
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
