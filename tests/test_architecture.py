@@ -2419,10 +2419,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     == (permission_audit_client_path,)
                 ):
                     continue
-                if (
-                    relative_path == permission_audit_client_path
-                    and symbol in {"permissionGrant", "PermissionGrant"}
-                ):
+                if relative_path == permission_audit_client_path and symbol in {
+                    "permissionGrant",
+                    "PermissionGrant",
+                }:
                     permission_grant_identifiers = frozenset(
                         identifier
                         for identifier in re.findall(
@@ -2440,10 +2440,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{sorted(permission_grant_identifiers)}"
                     )
                     continue
-                if (
-                    relative_path == permission_audit_contract_path
-                    and symbol == "PermissionGrant"
-                ):
+                if relative_path == permission_audit_contract_path and symbol == "PermissionGrant":
                     permission_grant_identifiers = frozenset(
                         identifier
                         for identifier in re.findall(
@@ -2458,10 +2455,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{sorted(permission_grant_identifiers)}"
                     )
                     continue
-                if (
-                    relative_path == permission_audit_panel_path
-                    and symbol in {"permissionGrant", "PermissionGrant"}
-                ):
+                if relative_path == permission_audit_panel_path and symbol in {
+                    "permissionGrant",
+                    "PermissionGrant",
+                }:
                     permission_grant_identifiers = frozenset(
                         identifier
                         for identifier in re.findall(
@@ -2492,9 +2489,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         )
                         if "PermissionGrant" in identifier
                     )
-                    if permission_grant_identifiers == frozenset(
-                        {"PermissionGrantAuditPanel"}
-                    ):
+                    if permission_grant_identifiers == frozenset({"PermissionGrantAuditPanel"}):
                         continue
                     offenders.append(
                         f"{relative_path} references unexpected PermissionGrant identifiers "
@@ -2504,10 +2499,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 offenders.append(f"{relative_path} references {symbol}")
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
-                if (
-                    relative_path == permission_audit_contract_path
-                    and symbol == "permission grant"
-                ):
+                if relative_path == permission_audit_contract_path and symbol == "permission grant":
                     permission_grant_diagnostics = frozenset(
                         match.casefold()
                         for groups in re.findall(
@@ -2673,11 +2665,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace_handoff",
         )
         self.assertEqual(
-            [
-                symbol
-                for symbol in shell_root_forbidden_symbols
-                if symbol in shell_root_source
-            ],
+            [symbol for symbol in shell_root_forbidden_symbols if symbol in shell_root_source],
             [],
         )
 
