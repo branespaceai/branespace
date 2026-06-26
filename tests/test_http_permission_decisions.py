@@ -338,13 +338,13 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             )
             body = response.json()
 
-        self.assertEqual(response.status_code, 200)
-        self.assertTrue(body["allowed"])
-        self.assertEqual(body["provider_id"], PROVIDER_ID)
-        self.assertNotIn("ai.branespace.ignored.provider", repr(body))
-        self.assertNotIn("plugin_source_root", repr(body))
-        self.assertNotIn("requested_provider_id", body)
-        self.assertEqual(event_ids(app_home), before_event_ids)
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(body["allowed"])
+            self.assertEqual(body["provider_id"], PROVIDER_ID)
+            self.assertNotIn("ai.branespace.ignored.provider", repr(body))
+            self.assertNotIn("plugin_source_root", repr(body))
+            self.assertNotIn("requested_provider_id", body)
+            self.assertEqual(event_ids(app_home), before_event_ids)
 
 
 def event_ids(app_home: Path) -> tuple[str, ...]:
