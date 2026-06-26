@@ -1900,12 +1900,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_permission_prompt_recovery_boundary_has_accepted_adr(self) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-053-permission-prompt-recovery-boundary.md"
-        )
+        adr_path = PROJECT_ROOT / "docs" / "adr" / "ADR-053-permission-prompt-recovery-boundary.md"
 
         self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
         source = adr_path.read_text(encoding="utf-8")
