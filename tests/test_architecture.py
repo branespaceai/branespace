@@ -1926,12 +1926,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "contracts/permissionGrantAudit.ts",
             }
         )
-        audit_surface_symbols = (
-            "permission-grants/audit",
-            "permission grant audit",
-            "grant audit",
-            "revoke audit",
-        )
+        audit_surface_symbol_allowed_files = {
+            "permission-grants/audit": frozenset(
+                {
+                    "bridge/permissionGrantAuditClient.ts",
+                }
+            ),
+            "permission grant audit": allowed_shell_audit_contract_files,
+            "grant audit": allowed_shell_audit_contract_files,
+            "revoke audit": allowed_shell_audit_contract_files,
+        }
 
         self.assertEqual(audit_route_files, ("permissions.py",))
         self.assertEqual(permission_audit_route_method_count(permission_route_source, "get"), 1)
@@ -1952,12 +1956,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             (),
         )
-        for symbol in audit_surface_symbols:
+        for symbol, allowed_files in audit_surface_symbol_allowed_files.items():
             for relative_path in shell_web_files_containing_case_insensitive(
                 shell_sources,
                 symbol,
             ):
-                if relative_path in allowed_shell_audit_contract_files:
+                if relative_path in allowed_files:
                     continue
                 self.fail(f"{relative_path} references {symbol}")
 
@@ -2374,6 +2378,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_web_shell_does_not_expose_permission_gate_probe_controls(self) -> None:
         sources = shell_web_source_map()
+        permission_audit_client_path = "bridge/permissionGrantAuditClient.ts"
         permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
         forbidden_exact_symbols = (
             "ai.branespace.system.permission_gate_probe",
@@ -2410,6 +2415,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "parsePermissionGrantAuditResponse",
             }
         )
+        allowed_permission_grant_audit_client_identifiers = frozenset(
+            {
+                "PermissionGrantAuditResponse",
+                "fetchPermissionGrantAudit",
+                "parsePermissionGrantAuditResponse",
+            }
+        )
         allowed_permission_grant_audit_diagnostics = frozenset(
             {
                 "invalid permission grant audit entry",
@@ -2419,6 +2431,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         for symbol in forbidden_exact_symbols:
             for relative_path in shell_web_files_containing(sources, symbol):
+                if (
+                    relative_path == permission_audit_client_path
+                    and symbol == "permission-grants"
+                    and shell_web_files_containing(
+                        sources,
+                        "/api/v1/permission-grants/audit",
+                    )
+                    == (permission_audit_client_path,)
+                ):
+                    continue
+                if (
+                    relative_path == permission_audit_client_path
+                    and symbol in {"permissionGrant", "PermissionGrant"}
+                ):
+                    permission_grant_identifiers = frozenset(
+                        identifier
+                        for identifier in re.findall(
+                            r"\b[A-Za-z_][A-Za-z0-9_]*\b", sources[relative_path]
+                        )
+                        if "PermissionGrant" in identifier
+                    )
+                    if (
+                        permission_grant_identifiers
+                        == allowed_permission_grant_audit_client_identifiers
+                    ):
+                        continue
+                    offenders.append(
+                        f"{relative_path} references unexpected PermissionGrant identifiers "
+                        f"{sorted(permission_grant_identifiers)}"
+                    )
+                    continue
                 if (
                     relative_path == permission_audit_contract_path
                     and symbol == "PermissionGrant"
@@ -2464,6 +2507,47 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
                     continue
                 offenders.append(f"{relative_path} references {symbol}")
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_audit_client_is_read_only(self) -> None:
+        sources = shell_web_source_map()
+        audit_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/permission-grants/audit",
+        )
+
+        self.assertEqual(audit_route_files, ("bridge/permissionGrantAuditClient.ts",))
+
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/permissionGrantAuditClient.ts",
+        )
+        self.assertIn("fetchJson", client_source)
+        self.assertIn("parsePermissionGrantAuditResponse", client_source)
+        self.assertIn('new URLSearchParams({ limit: "50" })', client_source)
+        self.assertNotIn("postJson", client_source)
+        forbidden_symbols = (
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "generateCapabilityInvocationIdempotencyKey",
+            "branespace_handoff",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "caller_plugin_id",
+            "capability_name",
+            "after_sequence",
+            "body:",
+            "method:",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in client_source]
 
         self.assertEqual(offenders, [])
 
