@@ -63,6 +63,31 @@ class PermissionGrantAuditListProjection:
     invalid_entries: tuple[InvalidPermissionGrantAuditEntryProjection, ...]
 
 
+@dataclass(frozen=True)
+class PermissionDecisionProjection:
+    app_home: str
+    database_error: str | None
+    runtime_lifecycle_error: str | None
+    runtime_activation_error: str | None
+    runtime_failed_import_count: int
+    runtime_failed_entrypoint_count: int
+    runtime_failed_provider_validation_count: int
+    source_error_count: int
+    source_conflict_count: int
+    caller_plugin_id: str
+    capability_name: str
+    decision_available: bool
+    allowed: bool | None
+    reason: str | None
+    provider_status: str
+    provider_count: int
+    provider_id: str | None
+    provider_plugin_id: str | None
+    risk_class: str | None
+    caller_active: bool
+    caller_declares_capability: bool
+
+
 class PermissionGrantReader(Protocol):
     def list_permission_grants(
         self,
@@ -82,3 +107,12 @@ class PermissionGrantAuditReader(Protocol):
         caller_plugin_id: str | None,
         capability_name: str | None,
     ) -> PermissionGrantAuditListProjection: ...
+
+
+class PermissionDecisionReader(Protocol):
+    def inspect_decision(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+    ) -> PermissionDecisionProjection: ...

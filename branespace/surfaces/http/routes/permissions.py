@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.schemas.permissions import (
+    PermissionDecisionResponse,
     PermissionGrantAuditListResponse,
     PermissionGrantListResponse,
 )
@@ -66,6 +67,35 @@ def get_permission_grant_audit(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return PermissionGrantAuditListResponse.from_projection(projection)
+
+
+@router.get(
+    "/permission-decisions/inspect",
+    response_model=PermissionDecisionResponse,
+)
+def get_permission_decision(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    caller_plugin_id: Annotated[str, Query(min_length=1)],
+    capability_name: Annotated[str, Query(min_length=1)],
+) -> PermissionDecisionResponse:
+    reader = services.permission_decision_reader
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission decision service was not configured.",
+        )
+    return PermissionDecisionResponse.from_projection(
+        reader.inspect_decision(
+            caller_plugin_id=require_unpadded_query_string(
+                "caller_plugin_id",
+                caller_plugin_id,
+            ),
+            capability_name=require_unpadded_query_string(
+                "capability_name",
+                capability_name,
+            ),
+        )
+    )
 
 
 def require_unpadded_query_string(field_name: str, value: str) -> str:

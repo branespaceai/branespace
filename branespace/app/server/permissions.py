@@ -4,14 +4,17 @@ from pathlib import Path
 
 from branespace.app.services.permissions import (
     InvalidPermissionGrantAuditEntry,
+    PermissionDecisionInspectionResult,
     PermissionGrantAuditEntry,
     PermissionGrantAuditListResult,
     PermissionGrantListResult,
+    inspect_permission_decision,
     list_permission_grant_audit_entries,
     list_permission_grants,
 )
 from branespace.surfaces.http.contracts.permissions import (
     InvalidPermissionGrantAuditEntryProjection,
+    PermissionDecisionProjection,
     PermissionGrantAuditEntryProjection,
     PermissionGrantAuditListProjection,
     PermissionGrantListProjection,
@@ -63,6 +66,32 @@ class AppPermissionGrantAuditReader:
         )
 
 
+class AppPermissionDecisionReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: tuple[str | Path, ...],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def inspect_decision(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+    ) -> PermissionDecisionProjection:
+        return permission_decision_projection_from_result(
+            inspect_permission_decision(
+                home=self._app_home,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
+                plugin_source_roots=self._plugin_source_roots,
+            )
+        )
+
+
 def permission_grant_list_projection_from_result(
     result: PermissionGrantListResult,
 ) -> PermissionGrantListProjection:
@@ -108,6 +137,34 @@ def permission_grant_audit_list_projection_from_result(
             invalid_permission_grant_audit_entry_projection_from_entry(invalid_entry)
             for invalid_entry in result.invalid_entries
         ),
+    )
+
+
+def permission_decision_projection_from_result(
+    result: PermissionDecisionInspectionResult,
+) -> PermissionDecisionProjection:
+    return PermissionDecisionProjection(
+        app_home=str(result.app_home),
+        database_error=result.database_error,
+        runtime_lifecycle_error=result.runtime_lifecycle_error,
+        runtime_activation_error=result.runtime_activation_error,
+        runtime_failed_import_count=result.runtime_failed_import_count,
+        runtime_failed_entrypoint_count=result.runtime_failed_entrypoint_count,
+        runtime_failed_provider_validation_count=(result.runtime_failed_provider_validation_count),
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        caller_plugin_id=result.caller_plugin_id,
+        capability_name=result.capability_name,
+        decision_available=result.decision_available,
+        allowed=result.allowed,
+        reason=result.reason,
+        provider_status=result.provider_status,
+        provider_count=result.provider_count,
+        provider_id=result.provider_id,
+        provider_plugin_id=result.provider_plugin_id,
+        risk_class=result.risk_class,
+        caller_active=result.caller_active,
+        caller_declares_capability=result.caller_declares_capability,
     )
 
 
