@@ -2501,6 +2501,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         permission_audit_client_path = "bridge/permissionGrantAuditClient.ts"
         permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
         permission_audit_panel_path = "host/PermissionGrantAuditPanel.tsx"
+        permission_decision_client_path = "bridge/permissionDecisionClient.ts"
         shell_root_path = "host/ShellRoot.tsx"
         forbidden_exact_symbols = (
             "ai.branespace.system.permission_gate_probe",
@@ -2524,6 +2525,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "revoke permission",
             "permission grant",
             "permission grants",
+        )
+        allowed_permission_decision_probe_symbols = frozenset(
+            {
+                "ai.branespace.system.permission_gate_probe_caller",
+                "system.permission_gate_probe.observe",
+            }
         )
 
         offenders = []
@@ -2553,6 +2560,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         for symbol in forbidden_exact_symbols:
             for relative_path in shell_web_files_containing(sources, symbol):
+                if (
+                    relative_path == permission_decision_client_path
+                    and symbol in allowed_permission_decision_probe_symbols
+                    and shell_web_files_containing(sources, symbol)
+                    == (permission_decision_client_path,)
+                ):
+                    continue
                 if (
                     relative_path == permission_audit_client_path
                     and symbol == "permission-grants"
@@ -2667,28 +2681,153 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_web_shell_does_not_reference_permission_decision_http_surface_yet(
+    def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,
     ) -> None:
         sources = shell_web_source_map()
-        forbidden_symbols = (
+        decision_allowed_files = (
+            "bridge/permissionDecisionClient.ts",
+            "contracts/permissionDecision.ts",
+            "host/PermissionDecisionPanel.tsx",
+            "host/ShellRoot.tsx",
+            "styles/layout.css",
+        )
+        decision_guarded_files = (
+            "bridge/permissionDecisionClient.ts",
+            "contracts/permissionDecision.ts",
+            "host/PermissionDecisionPanel.tsx",
+            "styles/layout.css",
+        )
+        decision_route_files = shell_web_files_containing(
+            sources,
             "/api/v1/permission-decisions/inspect",
-            "permission-decisions",
-            "PermissionDecision",
-            "permissionDecision",
-            "fetchPermissionDecision",
+        )
+        decision_phrase_allowed_files = {
+            "Permission decision": frozenset(decision_allowed_files),
+            "permission decision response": frozenset(
+                {"contracts/permissionDecision.ts"}
+            ),
+        }
+        route_offenders = tuple(
+            relative_path
+            for relative_path in decision_route_files
+            if relative_path != "bridge/permissionDecisionClient.ts"
+        )
+        phrase_offenders = tuple(
+            f"{relative_path} references {phrase}"
+            for phrase, allowed_files in decision_phrase_allowed_files.items()
+            for relative_path in shell_web_files_containing_case_insensitive(
+                sources,
+                phrase,
+            )
+            if relative_path not in allowed_files
+        )
+
+        self.assertEqual(decision_route_files, ("bridge/permissionDecisionClient.ts",))
+        self.assertEqual(route_offenders, ())
+        self.assertEqual(phrase_offenders, ())
+
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        self.assertIn(
+            'import { PermissionDecisionPanel } from "./PermissionDecisionPanel";',
+            shell_root_source,
+        )
+        self.assertIn("<PermissionDecisionPanel />", shell_root_source)
+        decision_identifiers = frozenset(
+            identifier
+            for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", shell_root_source)
+            if "PermissionDecision" in identifier
+        )
+        self.assertEqual(
+            decision_identifiers,
+            frozenset({"PermissionDecisionPanel"}),
+        )
+
+        decision_sources = "".join(
+            sources[relative_path]
+            for relative_path in decision_guarded_files
+            if relative_path in sources
+        )
+        forbidden_symbols = (
+            "@router.post",
+            "@router.put",
+            "@router.patch",
+            "@router.delete",
+            "postJson",
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "bootstrapShellAuthorityFromLocation",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
             "Grant permission",
             "Revoke permission",
             "Approve permission",
             "Prompt approval",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "provider_id=",
+            "provider_id:",
+            "requested_provider_id",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
         )
-        offenders = tuple(
-            f"{relative_path} references {symbol}"
-            for symbol in forbidden_symbols
-            for relative_path in shell_web_files_containing(sources, symbol)
-        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in decision_sources]
 
-        self.assertEqual(offenders, ())
+        self.assertEqual(offenders, [])
+
+        shell_root_forbidden_symbols = (
+            "/api/v1/permission-decisions/inspect",
+            "fetchPermissionDecision",
+            "postJson",
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve permission",
+            "Prompt approval",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        self.assertEqual(
+            [symbol for symbol in shell_root_forbidden_symbols if symbol in shell_root_source],
+            [],
+        )
 
     def test_web_shell_permission_audit_display_allows_only_read_surface(
         self,
@@ -2885,6 +3024,60 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_web_shell_permission_decision_client_is_read_only(self) -> None:
+        sources = shell_web_source_map()
+        decision_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/permission-decisions/inspect",
+        )
+
+        self.assertEqual(decision_route_files, ("bridge/permissionDecisionClient.ts",))
+
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/permissionDecisionClient.ts",
+        )
+        self.assertEqual(
+            shell_web_function_option_names(client_source, "fetchPermissionDecision"),
+            frozenset({"apiBase", "signal"}),
+        )
+        self.assertIn("fetchJson<unknown>(", client_source)
+        self.assertIn(
+            "`/api/v1/permission-decisions/inspect?${query.toString()}`",
+            client_source,
+        )
+        self.assertIn("parsePermissionDecisionResponse", client_source)
+        self.assertIn(
+            "caller_plugin_id: PERMISSION_GATE_CALLER_PLUGIN_ID",
+            client_source,
+        )
+        self.assertIn(
+            "capability_name: PERMISSION_GATE_CAPABILITY_NAME",
+            client_source,
+        )
+        self.assertNotIn("postJson", client_source)
+        forbidden_symbols = (
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "generateCapabilityInvocationIdempotencyKey",
+            "branespace_handoff",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "provider_id",
+            "body:",
+            "method:",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in client_source]
+
+        self.assertEqual(offenders, [])
+
     def test_web_shell_permission_audit_panel_is_read_only(self) -> None:
         sources = shell_web_source_map()
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
@@ -2939,6 +3132,63 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace_handoff",
         )
         offenders = [symbol for symbol in forbidden_symbols if symbol in audit_sources]
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_decision_panel_is_read_only(self) -> None:
+        sources = shell_web_source_map()
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        panel_source = shell_web_required_source(
+            sources,
+            "host/PermissionDecisionPanel.tsx",
+        )
+        style_source = shell_web_required_source(sources, "styles/layout.css")
+        decision_sources = (
+            shell_web_required_source(sources, "bridge/permissionDecisionClient.ts")
+            + shell_web_required_source(sources, "contracts/permissionDecision.ts")
+            + panel_source
+        )
+
+        self.assertIn("PermissionDecisionPanel", shell_root_source)
+        self.assertIn("fetchPermissionDecision", panel_source)
+        self.assertIn("Permission decision", panel_source)
+        self.assertIn("Refresh", panel_source)
+        self.assertIn("permission-decision-panel", style_source)
+        self.assertIn("permission-decision-result", style_source)
+
+        forbidden_symbols = (
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "bootstrapShellAuthorityFromLocation",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "postJson",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve",
+            "Prompt",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in decision_sources]
 
         self.assertEqual(offenders, [])
 
@@ -3090,6 +3340,149 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         )
         self.assertNotIn("value === null || value === undefined", contract_source)
+        self.assertRegex(
+            contract_source,
+            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
+        )
+        forbidden_symbols = (
+            "raw_payload",
+            "payload_json",
+            "headers",
+            "Authorization",
+            "Idempotency-Key",
+            "request_envelope",
+            "response_envelope",
+            "handler",
+            "module",
+            "source_root",
+            "plugin_source_root",
+            "Traceback",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in contract_source]
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_decision_contract_is_bounded(self) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/permissionDecision.ts",
+        )
+        response_interface_match = re.search(
+            r"export interface PermissionDecisionResponse \{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+
+        self.assertIsNotNone(response_interface_match)
+        assert response_interface_match is not None
+
+        def fields(body: str) -> dict[str, str]:
+            return {
+                match.group("name"): match.group("type").strip()
+                for match in re.finditer(
+                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
+                    body,
+                    flags=re.MULTILINE,
+                )
+            }
+
+        def function_source(function_name: str, next_function_name: str) -> str:
+            export_marker = f"export function {function_name}("
+            function_marker = f"function {function_name}("
+            if export_marker in contract_source:
+                start = contract_source.index(export_marker)
+            else:
+                start = contract_source.index(function_marker)
+            end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
+            return contract_source[start:end]
+
+        def assert_snippets(source: str, snippets: Mapping[str, str]) -> None:
+            for field_name, snippet in snippets.items():
+                with self.subTest(field_name=field_name):
+                    self.assertIn(snippet, source)
+
+        self.assertEqual(
+            fields(response_interface_match.group("body")),
+            {
+                "appHome": "string",
+                "databaseError": "string | null",
+                "runtimeLifecycleError": "string | null",
+                "runtimeActivationError": "string | null",
+                "runtimeFailedImportCount": "number",
+                "runtimeFailedEntrypointCount": "number",
+                "runtimeFailedProviderValidationCount": "number",
+                "sourceErrorCount": "number",
+                "sourceConflictCount": "number",
+                "callerPluginId": "string",
+                "capabilityName": "string",
+                "decisionAvailable": "boolean",
+                "allowed": "boolean | null",
+                "reason": "string | null",
+                "providerStatus": "string",
+                "providerCount": "number",
+                "providerId": "string | null",
+                "providerPluginId": "string | null",
+                "riskClass": "string | null",
+                "callerActive": "boolean",
+                "callerDeclaresCapability": "boolean",
+            },
+        )
+        self.assertIn("export function parsePermissionDecisionResponse(", contract_source)
+        response_parser_source = function_source(
+            "parsePermissionDecisionResponse",
+            "requireRecord",
+        )
+        assert_snippets(
+            response_parser_source,
+            {
+                "appHome": "appHome: requireString(record.app_home,",
+                "databaseError": "databaseError: requireNullableString(record.database_error,",
+                "runtimeLifecycleError": (
+                    "runtimeLifecycleError: requireNullableString(\n"
+                    "      record.runtime_lifecycle_error,"
+                ),
+                "runtimeActivationError": (
+                    "runtimeActivationError: requireNullableString(\n"
+                    "      record.runtime_activation_error,"
+                ),
+                "runtimeFailedImportCount": (
+                    "runtimeFailedImportCount: requireNumber(\n"
+                    "      record.runtime_failed_import_count,"
+                ),
+                "runtimeFailedEntrypointCount": (
+                    "runtimeFailedEntrypointCount: requireNumber(\n"
+                    "      record.runtime_failed_entrypoint_count,"
+                ),
+                "runtimeFailedProviderValidationCount": (
+                    "runtimeFailedProviderValidationCount: requireNumber(\n"
+                    "      record.runtime_failed_provider_validation_count,"
+                ),
+                "sourceErrorCount": "sourceErrorCount: requireNumber(record.source_error_count,",
+                "sourceConflictCount": (
+                    "sourceConflictCount: requireNumber(record.source_conflict_count,"
+                ),
+                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
+                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
+                "decisionAvailable": (
+                    "decisionAvailable: requireBoolean(record.decision_available,"
+                ),
+                "allowed": "allowed: requireNullableBoolean(record.allowed,",
+                "reason": "reason: requireNullableString(record.reason,",
+                "providerStatus": "providerStatus: requireString(record.provider_status,",
+                "providerCount": "providerCount: requireNumber(record.provider_count,",
+                "providerId": "providerId: requireNullableString(record.provider_id,",
+                "providerPluginId": (
+                    "providerPluginId: requireNullableString(record.provider_plugin_id,"
+                ),
+                "riskClass": "riskClass: requireNullableString(record.risk_class,",
+                "callerActive": "callerActive: requireBoolean(record.caller_active,",
+                "callerDeclaresCapability": (
+                    "callerDeclaresCapability: requireBoolean(\n"
+                    "      record.caller_declares_capability,"
+                ),
+            },
+        )
         self.assertRegex(
             contract_source,
             r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
