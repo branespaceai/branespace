@@ -50,8 +50,8 @@ def get_permission_grant_audit(
             status_code=503,
             detail="Permission grant audit service was not configured.",
         )
-    return PermissionGrantAuditListResponse.from_projection(
-        reader.list_audit_entries(
+    try:
+        projection = reader.list_audit_entries(
             after_sequence=after_sequence,
             limit=limit,
             caller_plugin_id=require_optional_unpadded_query_string(
@@ -63,7 +63,9 @@ def get_permission_grant_audit(
                 capability_name,
             ),
         )
-    )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return PermissionGrantAuditListResponse.from_projection(projection)
 
 
 def require_unpadded_query_string(field_name: str, value: str) -> str:

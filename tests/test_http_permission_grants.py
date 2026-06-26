@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -327,6 +328,27 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
                         422,
                     )
 
+    def test_permission_grant_audit_endpoint_translates_reader_validation_errors(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            app = create_server_app(app_home=app_home)
+            app.state.services = replace(
+                app.state.services,
+                permission_grant_audit_reader=FailingPermissionGrantAuditReader(),
+            )
+
+            response = TestClient(app, raise_server_exceptions=False).get(
+                "/api/v1/permission-grants/audit"
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json(), {"detail": "invalid audit query"})
+
     def test_permission_grant_audit_endpoint_reports_invalid_payload_without_raw_payload(
         self,
     ) -> None:
@@ -561,6 +583,11 @@ def grant_response(grant: PermissionGrantRecord) -> dict[str, object]:
         "revoked_by": grant.revoked_by,
         "revoked_at": grant.revoked_at,
     }
+
+
+class FailingPermissionGrantAuditReader:
+    def list_audit_entries(self, **kwargs: object) -> object:
+        raise ValueError("invalid audit query")
 
 
 if __name__ == "__main__":
