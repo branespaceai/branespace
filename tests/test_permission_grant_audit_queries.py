@@ -193,6 +193,48 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         self.assertEqual(result.entries[0].caller_plugin_id, "core.mail")
         self.assertEqual(result.entries[0].capability_name, "network.send")
 
+    def test_audit_query_keeps_invalid_diagnostics_when_filters_exclude_valid_entries(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                event_store = SQLiteEventStore(connection)
+                event_store.append(
+                    event_type=PERMISSION_GRANTED_EVENT_TYPE,
+                    actor_id="grant-user",
+                    source=PERMISSION_EVENT_SOURCE,
+                    payload={
+                        "caller_plugin_id": "core.chat",
+                        "capability_name": "filesystem.write",
+                        "risk_class": "high",
+                    },
+                )
+                event_store.append(
+                    event_type=PERMISSION_REVOKED_EVENT_TYPE,
+                    actor_id="revoke-user",
+                    source=PERMISSION_EVENT_SOURCE,
+                    payload={
+                        "caller_plugin_id": "core.chat",
+                        "capability_name": "filesystem.write",
+                        "risk_class": "high",
+                        "note": "never-print-this",
+                    },
+                )
+
+            result = list_permission_grant_audit_entries(
+                home=app_home,
+                caller_plugin_id="core.mail",
+                capability_name="network.send",
+            )
+
+        self.assertEqual(result.entries, ())
+        self.assertEqual(result.invalid_entry_count, 1)
+        self.assertEqual(len(result.invalid_entries), 1)
+        self.assertEqual(result.returned_count, 1)
+        self.assertNotIn("never-print-this", repr(result))
+        self.assertNotIn("note", repr(result))
+
     def test_audit_query_applies_after_sequence_and_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
