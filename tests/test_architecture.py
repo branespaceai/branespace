@@ -11,6 +11,8 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 SHELL_WEB_SRC_ROOT = PROJECT_ROOT / "shell" / "web" / "src"
+PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
+MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
 
 
 def find_function_definition(
@@ -91,6 +93,96 @@ def shell_web_function_option_names(source: str, function_name: str) -> frozense
             match.group("options"),
         )
     )
+
+
+def permission_audit_route_method_count(source: str, method: str) -> int:
+    route_literal = rf"[\"']{re.escape(PERMISSION_GRANT_AUDIT_ROUTE)}[\"']"
+    route_pattern = re.compile(
+        rf"@router\.{re.escape(method)}\s*\(\s*"
+        rf"(?:{route_literal}|path\s*=\s*{route_literal})",
+        flags=re.IGNORECASE,
+    )
+    return len(route_pattern.findall(source))
+
+
+def permission_audit_mutation_route_registration_count(source: str) -> int:
+    route_literal = rf"[\"']{re.escape(PERMISSION_GRANT_AUDIT_ROUTE)}[\"']"
+    route_reference = re.compile(route_literal, flags=re.IGNORECASE)
+    mutating_method_reference = re.compile(
+        r"[\"'](?:post|put|patch|delete)[\"']",
+        flags=re.IGNORECASE,
+    )
+    registration_pattern = re.compile(
+        r"(?:@router\.api_route|router\.add_api_route)\s*\((?P<body>.*?)\)",
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    return sum(
+        1
+        for match in registration_pattern.finditer(source)
+        if route_reference.search(match.group("body"))
+        and mutating_method_reference.search(match.group("body"))
+    )
+
+
+class FastApiRouteGuardPatternTests(unittest.TestCase):
+    def test_permission_audit_get_route_count_accepts_positional_and_path_keyword(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.get("/permission-grants/audit")',
+                "def positional() -> None:",
+                "    pass",
+                "@router.get(",
+                '    path="/permission-grants/audit",',
+                ")",
+                "def keyword() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(permission_audit_route_method_count(source, "get"), 2)
+
+    def test_permission_audit_mutation_routes_include_path_keyword_forms(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.post("/permission-grants/audit")',
+                "def post_positional() -> None:",
+                "    pass",
+                "@router.delete(",
+                '    path="/permission-grants/audit",',
+                ")",
+                "def delete_keyword() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            permission_audit_route_method_count(source, "post")
+            + permission_audit_route_method_count(source, "delete"),
+            2,
+        )
+
+    def test_permission_audit_mutation_routes_include_api_route_registrations(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.api_route("/permission-grants/audit", methods=["POST"])',
+                "def api_route() -> None:",
+                "    pass",
+                "router.add_api_route(",
+                '    path="/permission-grants/audit",',
+                "    endpoint=delete_keyword,",
+                '    methods=["DELETE"],',
+                ")",
+            )
+        )
+
+        self.assertEqual(permission_audit_mutation_route_registration_count(source), 2)
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
@@ -1671,7 +1763,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in route_sources.items()
             if "/permission-grants/audit" in source
         )
-        forbidden_audit_methods = ("post", "put", "patch", "delete")
+        forbidden_audit_methods = MUTATING_HTTP_METHODS
         forbidden_permission_route_symbols = (
             "grant_permission(",
             "revoke_permission(",
@@ -1711,17 +1803,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         self.assertEqual(audit_route_files, ("permissions.py",))
-        audit_get_route = re.compile(
-            r"@router\.get\s*\(\s*[\"']/permission-grants/audit[\"']",
-            flags=re.IGNORECASE,
-        )
-        self.assertEqual(len(audit_get_route.findall(permission_route_source)), 1)
+        self.assertEqual(permission_audit_route_method_count(permission_route_source, "get"), 1)
         for method in forbidden_audit_methods:
-            audit_mutation_route = re.compile(
-                rf"@router\.{method}\s*\(\s*[\"']/permission-grants/audit[\"']",
-                flags=re.IGNORECASE,
+            self.assertEqual(
+                permission_audit_route_method_count(permission_route_source, method),
+                0,
             )
-            self.assertIsNone(audit_mutation_route.search(permission_route_source))
+        self.assertEqual(
+            permission_audit_mutation_route_registration_count(permission_route_source),
+            0,
+        )
 
         self.assertEqual(
             text_symbol_references(
