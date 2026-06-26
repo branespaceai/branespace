@@ -2560,6 +2560,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "capabilityName": "capability_name",
             "returnedCount": "returned_count",
             "invalidEntryCount": "invalid_entry_count",
+            "entries": "entries",
+            "invalidEntries": "invalid_entries",
             "eventId": "event_id",
             "actorId": "actor_id",
             "createdAt": "created_at",
@@ -2569,7 +2571,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for browser_field, response_field in expected_mappings.items():
             self.assertRegex(
                 contract_source,
-                rf"\b{browser_field}:\s+require(?:Nullable)?(?:String|Number)"
+                rf"\b{browser_field}:\s+(?:require(?:Nullable)?(?:String|Number)|requireArray)"
                 rf"\(\s*record\.{response_field}\b",
             )
         self.assertNotIn("value === null || value === undefined", contract_source)
