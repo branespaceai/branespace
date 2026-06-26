@@ -347,6 +347,22 @@ class EventRepositoryTests(unittest.TestCase):
         self.assertEqual([result.event for result in results], [second])
         self.assertNotEqual(results[0].event, third)
 
+    def test_read_event_results_by_types_after_empty_filter_does_not_open_database(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "missing.sqlite3"
+
+            results = read_event_results_by_types_after(
+                db_path,
+                event_types=(),
+                after_sequence=0,
+                limit=1,
+            )
+
+            self.assertEqual(results, ())
+            self.assertFalse(db_path.exists())
+
     def test_read_event_results_by_types_after_rejects_empty_event_type(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "missing.sqlite3"
