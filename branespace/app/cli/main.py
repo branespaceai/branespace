@@ -46,9 +46,11 @@ from branespace.app.services.capability_routes import (
 )
 from branespace.app.services.permissions import (
     PermissionDecisionInspectionResult,
+    PermissionGrantAuditListResult,
     PermissionGrantListResult,
     PermissionGrantResult,
     inspect_permission_decision,
+    list_permission_grant_audit_entries,
     list_permission_grants,
 )
 from branespace.app.services.permissions.commands import (
@@ -242,6 +244,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Maximum grants to return. Defaults to 50.",
     )
     permission_grants_list_parser.set_defaults(func=run_permission_grants_list)
+
+    permission_grants_audit_parser = permission_grant_subcommands.add_parser(
+        "audit",
+        help="Inspect durable local permission grant lifecycle events.",
+    )
+    add_home_argument(permission_grants_audit_parser)
+    permission_grants_audit_parser.add_argument(
+        "--after-sequence",
+        type=int,
+        default=0,
+        help="Return permission grant audit events after this ledger sequence.",
+    )
+    permission_grants_audit_parser.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum audit event rows to inspect. Defaults to 50.",
+    )
+    permission_grants_audit_parser.add_argument(
+        "--caller-plugin-id",
+        default=None,
+        help="Filter valid audit entries by caller plugin id.",
+    )
+    permission_grants_audit_parser.add_argument(
+        "--capability-name",
+        default=None,
+        help="Filter valid audit entries by capability name.",
+    )
+    permission_grants_audit_parser.set_defaults(func=run_permission_grants_audit)
 
     permission_grants_grant_parser = permission_grant_subcommands.add_parser(
         "grant",
@@ -748,6 +779,23 @@ def run_permission_grants_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_permission_grants_audit(args: argparse.Namespace) -> int:
+    try:
+        result = list_permission_grant_audit_entries(
+            home=args.home,
+            after_sequence=args.after_sequence,
+            limit=args.limit,
+            caller_plugin_id=args.caller_plugin_id,
+            capability_name=args.capability_name,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_permission_grant_audit_list_result(result)
+    return 0
+
+
 def run_permission_grants_grant(args: argparse.Namespace) -> int:
     try:
         result = grant_permission(
@@ -919,6 +967,52 @@ def print_permission_grant_list_result(result: PermissionGrantListResult) -> Non
     print("Grants:")
     for grant in result.grants:
         print_permission_grant(grant)
+
+
+def print_permission_grant_audit_list_result(
+    result: PermissionGrantAuditListResult,
+) -> None:
+    print(f"Branespace home: {result.app_home}")
+    print("Filters:")
+    print(f"  caller_plugin_id: {result.caller_plugin_id or 'all'}")
+    print(f"  capability_name: {result.capability_name or 'all'}")
+    print(f"after_sequence: {result.after_sequence}")
+    print(f"database_error: {result.database_error or 'none'}")
+
+    print(
+        "Permission grant audit entries: "
+        f"{len(result.entries)} returned (limit {result.limit})"
+    )
+    print(f"returned_count: {result.returned_count}")
+    print(f"invalid_entry_count: {result.invalid_entry_count}")
+    if result.database_error is not None:
+        return
+
+    if result.entries:
+        print("entries:")
+        for entry in result.entries:
+            print(f"  - sequence: {entry.sequence}")
+            print(f"    event_id: {entry.event_id}")
+            print(f"    created_at: {entry.created_at}")
+            print(f"    actor_id: {entry.actor_id or 'none'}")
+            print(f"    source: {entry.source}")
+            print(f"    action: {entry.action}")
+            print(f"    caller_plugin_id: {entry.caller_plugin_id}")
+            print(f"    capability: {entry.capability_name}")
+            print(f"    risk_class: {entry.risk_class}")
+    else:
+        print("entries: none")
+
+    if result.invalid_entries:
+        print("invalid_entries:")
+        for entry in result.invalid_entries:
+            print(f"  - sequence: {entry.sequence}")
+            print(f"    event_id: {entry.event_id}")
+            print(f"    created_at: {entry.created_at}")
+            print(f"    event_type: {entry.event_type}")
+            print(f"    error: {entry.error}")
+    else:
+        print("invalid_entries: none")
 
 
 def print_permission_grant_command_result(result: PermissionGrantCommandResult) -> None:

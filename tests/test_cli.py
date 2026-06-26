@@ -42,7 +42,12 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
 )
-from branespace.kernel.domain.permissions import PermissionGrantRecord, RiskClass
+from branespace.kernel.domain.permissions import (
+    PERMISSION_EVENT_SOURCE,
+    PERMISSION_GRANTED_EVENT_TYPE,
+    PermissionGrantRecord,
+    RiskClass,
+)
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
@@ -764,6 +769,243 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("Permission grant registry: unavailable (database missing)", stdout)
             self.assertNotIn("Grants:", stdout)
             self.assertFalse(app_home.exists())
+
+    def test_permission_grants_audit_lists_grant_revoke_and_regrant_history(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "grant-user",
+                ]
+            )
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "revoke-user",
+                ]
+            )
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                    "--actor-id",
+                    "grant-user-2",
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "audit",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("Permission grant audit entries: 3 returned (limit 50)", stdout)
+        self.assertIn("database_error: none", stdout)
+        self.assertIn("invalid_entry_count: 0", stdout)
+        self.assertIn("action: granted", stdout)
+        self.assertIn("action: revoked", stdout)
+        self.assertIn("actor_id: grant-user", stdout)
+        self.assertIn("actor_id: revoke-user", stdout)
+        self.assertIn("actor_id: grant-user-2", stdout)
+        self.assertIn("caller_plugin_id: core.chat", stdout)
+        self.assertIn("capability: filesystem.write", stdout)
+        self.assertIn("risk_class: high", stdout)
+        self.assertIn("invalid_entries: none", stdout)
+
+    def test_permission_grants_audit_filters_and_paginates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.chat",
+                    "--capability-name",
+                    "filesystem.write",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.mail",
+                    "--capability-name",
+                    "network.send",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "audit",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "core.mail",
+                    "--capability-name",
+                    "network.send",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("caller_plugin_id: core.mail", stdout)
+        self.assertIn("capability_name: network.send", stdout)
+        self.assertIn("Permission grant audit entries: 1 returned (limit 50)", stdout)
+        self.assertIn("capability: network.send", stdout)
+        self.assertNotIn("filesystem.write", stdout)
+
+    def test_permission_grants_audit_missing_database_exits_zero_without_creating_database(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "audit",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission grant audit entries: 0 returned", stdout)
+            self.assertIn("database_error: database does not exist.", stdout)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_permission_grants_audit_rejects_invalid_limit_and_plugin_source_root(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "audit",
+                    "--home",
+                    str(app_home),
+                    "--limit",
+                    "0",
+                ]
+            )
+            self.assertEqual(code, 1, stdout + stderr)
+            self.assertEqual(stdout, "")
+            self.assertIn("limit must be between 1 and 100", stderr)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "audit",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                ]
+            )
+            self.assertEqual(code, 2, stdout + stderr)
+            self.assertEqual(stdout, "")
+            self.assertIn("unrecognized arguments: --plugin-source-root", stderr)
+
+    def test_permission_grants_audit_prints_invalid_entries_without_raw_payload(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type=PERMISSION_GRANTED_EVENT_TYPE,
+                    actor_id="grant-user",
+                    source=PERMISSION_EVENT_SOURCE,
+                    payload={
+                        "caller_plugin_id": "core.chat",
+                        "capability_name": "filesystem.write",
+                        "risk_class": "high",
+                        "note": "never-print-this",
+                    },
+                )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "audit",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("Permission grant audit entries: 0 returned", stdout)
+        self.assertIn("invalid_entry_count: 1", stdout)
+        self.assertIn("invalid_entries:", stdout)
+        self.assertIn("event_type: kernel.permission.granted", stdout)
+        self.assertIn("permission grant audit payload fields do not match schema", stdout)
+        self.assertNotIn("never-print-this", stdout)
+        self.assertNotIn("note", stdout)
+        self.assertNotIn("Traceback", stdout)
+        self.assertNotIn("Traceback", stderr)
 
     def test_permission_grants_grant_persists_grant_and_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
