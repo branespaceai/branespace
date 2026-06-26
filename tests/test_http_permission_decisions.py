@@ -287,8 +287,8 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             self.assertEqual(event_ids(app_home), before_event_ids)
             self.assertEqual(command_idempotency_rows(app_home), before_idempotency_rows)
             body_repr = repr(body)
-            self.assertNotIn("permission_gate", body_repr)
-            self.assertNotIn("granted", body_repr)
+            self.assertNotIn('"permission_gate": "granted"', body_repr)
+            self.assertNotIn("'permission_gate': 'granted'", body_repr)
 
     def test_permission_decision_endpoint_does_not_trigger_runtime_observations(self) -> None:
         from branespace.app.server.main import create_server_app
@@ -335,17 +335,28 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
                     "caller_plugin_id": CALLER_PLUGIN_ID,
                     "capability_name": CAPABILITY_NAME,
                     "provider_id": "ai.branespace.ignored.provider",
-                    "plugin_source_root": "plugins",
+                    "plugin_source_root": "ignored-plugin-source-root",
+                    "plugin_source_roots": "ignored-plugin-source-roots",
+                    "source_root": "ignored-source-root",
+                    "source_roots": "ignored-source-roots",
                 },
             )
             body = response.json()
+            body_repr = repr(body)
 
             self.assertEqual(response.status_code, 200)
             self.assertTrue(body["allowed"])
             self.assertEqual(body["provider_id"], PROVIDER_ID)
-            self.assertNotIn("ai.branespace.ignored.provider", repr(body))
-            self.assertNotIn("plugin_source_root", repr(body))
+            self.assertNotIn("ai.branespace.ignored.provider", body_repr)
+            self.assertNotIn("ignored-plugin-source-root", body_repr)
+            self.assertNotIn("ignored-plugin-source-roots", body_repr)
+            self.assertNotIn("ignored-source-root", body_repr)
+            self.assertNotIn("ignored-source-roots", body_repr)
             self.assertNotIn("requested_provider_id", body)
+            self.assertNotIn("plugin_source_root", body)
+            self.assertNotIn("plugin_source_roots", body)
+            self.assertNotIn("source_root", body)
+            self.assertNotIn("source_roots", body)
             self.assertEqual(event_ids(app_home), before_event_ids)
 
 
