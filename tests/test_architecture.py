@@ -1939,7 +1939,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 }
             ),
             "permission audit": allowed_shell_audit_panel_files,
-            "permission grant audit": allowed_shell_audit_panel_files,
+            "permission grant audit": allowed_shell_audit_contract_files,
             "grant audit": allowed_shell_audit_contract_files,
             "revoke audit": allowed_shell_audit_contract_files,
         }
