@@ -12,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 SHELL_WEB_SRC_ROOT = PROJECT_ROOT / "shell" / "web" / "src"
 PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
+PERMISSION_DECISION_ROUTE = "/permission-decisions/inspect"
 MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
 
 
@@ -96,31 +97,54 @@ def shell_web_function_option_names(source: str, function_name: str) -> frozense
 
 
 def permission_audit_route_method_count(source: str, method: str) -> int:
-    expected_method = method.casefold()
-    return sum(
-        1 for methods in permission_audit_route_method_sets(source) if expected_method in methods
+    return route_method_count(
+        source,
+        route_path=PERMISSION_GRANT_AUDIT_ROUTE,
+        method=method,
     )
 
 
 def permission_audit_mutation_route_registration_count(source: str) -> int:
-    mutating_methods = frozenset(MUTATING_HTTP_METHODS)
-    return sum(
-        1 for methods in permission_audit_route_method_sets(source) if methods & mutating_methods
+    return mutation_route_registration_count(
+        source,
+        route_path=PERMISSION_GRANT_AUDIT_ROUTE,
     )
 
 
 def permission_audit_route_method_sets(source: str) -> tuple[frozenset[str], ...]:
+    return route_method_sets(source, route_path=PERMISSION_GRANT_AUDIT_ROUTE)
+
+
+def route_method_count(source: str, *, route_path: str, method: str) -> int:
+    expected_method = method.casefold()
+    return sum(
+        1
+        for methods in route_method_sets(source, route_path=route_path)
+        if expected_method in methods
+    )
+
+
+def mutation_route_registration_count(source: str, *, route_path: str) -> int:
+    mutating_methods = frozenset(MUTATING_HTTP_METHODS)
+    return sum(
+        1
+        for methods in route_method_sets(source, route_path=route_path)
+        if methods & mutating_methods
+    )
+
+
+def route_method_sets(source: str, *, route_path: str) -> tuple[frozenset[str], ...]:
     tree = ast.parse(source)
     return tuple(
         methods
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        if permission_audit_route_path(node) == PERMISSION_GRANT_AUDIT_ROUTE
+        if route_call_path(node) == route_path
         if (methods := router_call_methods(node))
     )
 
 
-def permission_audit_route_path(node: ast.Call) -> str | None:
+def route_call_path(node: ast.Call) -> str | None:
     if node.args:
         positional_path = literal_string(node.args[0])
         if positional_path is not None:
@@ -309,6 +333,45 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
 
         self.assertEqual(permission_audit_route_method_count(source, "get"), 1)
         self.assertEqual(permission_audit_mutation_route_registration_count(source), 0)
+
+    def test_generic_route_method_count_accepts_distinct_routes(self) -> None:
+        source = "\n".join(
+            (
+                '@router.get("/permission-grants/audit")',
+                "def audit() -> None:",
+                "    pass",
+                '@router.get("/permission-decisions/inspect")',
+                "def decision() -> None:",
+                "    pass",
+                '@router.post("/permission-decisions/inspect")',
+                "def decision_post() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            route_method_count(
+                source,
+                route_path=PERMISSION_GRANT_AUDIT_ROUTE,
+                method="get",
+            ),
+            1,
+        )
+        self.assertEqual(
+            route_method_count(
+                source,
+                route_path=PERMISSION_DECISION_ROUTE,
+                method="get",
+            ),
+            1,
+        )
+        self.assertEqual(
+            mutation_route_registration_count(
+                source,
+                route_path=PERMISSION_DECISION_ROUTE,
+            ),
+            1,
+        )
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
@@ -1941,6 +2004,87 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (),
         )
 
+    def test_permission_decision_http_route_is_read_only(
+        self,
+    ) -> None:
+        http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
+        permission_route_path = http_routes_root / "permissions.py"
+        route_sources = {
+            str(path.relative_to(http_routes_root)): path.read_text(encoding="utf-8")
+            for path in sorted(http_routes_root.rglob("*.py"))
+        }
+        permission_route_source = route_sources["permissions.py"]
+        decision_route_files = tuple(
+            relative_path
+            for relative_path, source in route_sources.items()
+            if "/permission-decisions/inspect" in source
+        )
+        forbidden_permission_route_symbols = (
+            "grant_permission(",
+            "revoke_permission(",
+            "append_event",
+            "CommandIdempotencyScope",
+            "idempotency_key",
+            "PermissionGrantService",
+            "SQLitePermissionGrantStore",
+            "SQLiteCommandIdempotencyRegistry",
+            "load_and_mount_plugin_runtime",
+            "load_plugin_runtime",
+            "load_plugin_runtime_providers",
+            "capability_invocation_envelopes",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "prepare_capability_invocation_envelope",
+            "request_envelope",
+            "response_envelope",
+            "record_plugin_runtime_observation",
+            "runtime_inspection",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "Idempotency-Key",
+            "plugin_source_roots",
+            "plugin_source_root",
+            "source_roots",
+            "source_root",
+            "provider_id",
+        )
+
+        self.assertEqual(decision_route_files, ("permissions.py",))
+        self.assertEqual(
+            route_method_count(
+                permission_route_source,
+                route_path=PERMISSION_DECISION_ROUTE,
+                method="get",
+            ),
+            1,
+        )
+        for method in MUTATING_HTTP_METHODS:
+            self.assertEqual(
+                route_method_count(
+                    permission_route_source,
+                    route_path=PERMISSION_DECISION_ROUTE,
+                    method=method,
+                ),
+                0,
+            )
+        self.assertEqual(
+            mutation_route_registration_count(
+                permission_route_source,
+                route_path=PERMISSION_DECISION_ROUTE,
+            ),
+            0,
+        )
+        self.assertEqual(
+            text_symbol_references(
+                permission_route_path,
+                forbidden_permission_route_symbols,
+            ),
+            (),
+        )
+
     def test_permission_decision_queries_filter_active_permission_grants(
         self,
     ) -> None:
@@ -2522,6 +2666,29 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 offenders.append(f"{relative_path} references {symbol}")
 
         self.assertEqual(offenders, [])
+
+    def test_web_shell_does_not_reference_permission_decision_http_surface_yet(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        forbidden_symbols = (
+            "/api/v1/permission-decisions/inspect",
+            "permission-decisions",
+            "PermissionDecision",
+            "permissionDecision",
+            "fetchPermissionDecision",
+            "Grant permission",
+            "Revoke permission",
+            "Approve permission",
+            "Prompt approval",
+        )
+        offenders = tuple(
+            f"{relative_path} references {symbol}"
+            for symbol in forbidden_symbols
+            for relative_path in shell_web_files_containing(sources, symbol)
+        )
+
+        self.assertEqual(offenders, ())
 
     def test_web_shell_permission_audit_display_allows_only_read_surface(
         self,
