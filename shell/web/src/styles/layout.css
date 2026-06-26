@@ -260,6 +260,14 @@
   overflow: hidden;
 }
 
+.permission-decision-panel {
+  overflow: hidden;
+}
+
+.permission-decision-result {
+  background: var(--shell-panel);
+}
+
 .permission-audit-list {
   display: grid;
 }

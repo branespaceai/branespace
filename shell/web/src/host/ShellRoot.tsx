@@ -5,6 +5,7 @@ import { fetchKernelStatus } from "../bridge/statusClient";
 import type { KernelStatus } from "../contracts/status";
 import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
+import { PermissionDecisionPanel } from "./PermissionDecisionPanel";
 import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";
 import {
   type ShellAuthorityBootstrapState,
@@ -117,6 +118,7 @@ export function ShellRoot() {
           </Show>
         </section>
         <CapabilityInvocationDogfood authorityState={authorityState()} />
+        <PermissionDecisionPanel />
         <PermissionGrantAuditPanel />
         <SurfaceHost />
         <OverlayHost />
