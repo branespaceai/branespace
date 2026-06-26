@@ -1128,7 +1128,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
             Path("app/services/http_command_authority"): {"service.py"},
-            Path("app/services/permissions"): {"decision_queries.py"},
+            Path("app/services/permissions"): {
+                "audit_queries.py",
+                "decision_queries.py",
+            },
             Path("app/services/plugin_runtime"): {"lifecycle.py", "mount.py"},
         }
         for service_package in sorted(
@@ -1614,6 +1617,67 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             offenders.extend(text_symbol_references(route_path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
+
+    def test_permission_grant_audit_query_is_read_only_and_transport_neutral(
+        self,
+    ) -> None:
+        audit_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "audit_queries.py"
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.cli",
+            "branespace.surfaces",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.capability_invocations",
+            "branespace.data_layer.sqlite.permissions",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.data_layer.sqlite.command_idempotency",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "grant_permission",
+            "revoke_permission",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "load_plugin_runtime_providers",
+            "invoke_capability_provider",
+            "reserve_command_idempotency",
+            "append_event",
+        )
+        offenders = []
+
+        for reference in import_references(audit_path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                offenders.append(
+                    f"{audit_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(audit_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_permission_grant_audit_does_not_add_http_or_web_shell_surface(
+        self,
+    ) -> None:
+        http_route_sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
+        )
+        shell_sources = shell_web_source_map()
+
+        self.assertNotIn("permission-grants/audit", http_route_sources)
+        self.assertNotIn("permission grant audit", http_route_sources.lower())
+        for symbol in (
+            "permission-grants/audit",
+            "permission grant audit",
+            "grant audit",
+            "revoke audit",
+        ):
+            for relative_path in shell_web_files_containing_case_insensitive(
+                shell_sources,
+                symbol,
+            ):
+                self.fail(f"{relative_path} references {symbol}")
 
     def test_permission_decision_queries_filter_active_permission_grants(
         self,

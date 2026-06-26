@@ -979,10 +979,7 @@ def print_permission_grant_audit_list_result(
     print(f"after_sequence: {result.after_sequence}")
     print(f"database_error: {result.database_error or 'none'}")
 
-    print(
-        "Permission grant audit entries: "
-        f"{len(result.entries)} returned (limit {result.limit})"
-    )
+    print(f"Permission grant audit entries: {len(result.entries)} returned (limit {result.limit})")
     print(f"returned_count: {result.returned_count}")
     print(f"invalid_entry_count: {result.invalid_entry_count}")
     if result.database_error is not None:
