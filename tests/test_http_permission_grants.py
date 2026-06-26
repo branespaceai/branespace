@@ -313,7 +313,9 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
                 {"limit": 0},
                 {"limit": 101},
                 {"caller_plugin_id": ""},
+                {"caller_plugin_id": " core.chat"},
                 {"capability_name": ""},
+                {"capability_name": "filesystem.write "},
             )
             for params in invalid_params:
                 with self.subTest(params=params):

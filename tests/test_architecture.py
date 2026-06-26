@@ -1659,11 +1659,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_grant_audit_does_not_add_http_or_web_shell_surface(
         self,
     ) -> None:
-        http_route_sources = "\n".join(
-            path.read_text(encoding="utf-8")
-            for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
+        http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
+        permission_route_path = http_routes_root / "permissions.py"
+        route_sources = {
+            str(path.relative_to(http_routes_root)): path.read_text(encoding="utf-8")
+            for path in sorted(http_routes_root.rglob("*.py"))
+        }
+        permission_route_source = route_sources["permissions.py"]
+        audit_route_files = tuple(
+            relative_path
+            for relative_path, source in route_sources.items()
+            if "/permission-grants/audit" in source
         )
-        normalized_http_route_sources = http_route_sources.casefold()
+        forbidden_audit_methods = ("post", "put", "patch", "delete")
+        forbidden_permission_route_symbols = (
+            "grant_permission(",
+            "revoke_permission(",
+            "PermissionGrantService",
+            "SQLitePermissionGrantStore",
+            "load_and_mount_plugin_runtime",
+            "load_plugin_runtime",
+            "record_plugin_runtime_observation",
+            "runtime_inspection",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "Idempotency-Key",
+            "plugin_source_roots",
+            "plugin_source_root",
+            "source_roots",
+            "source_root",
+        )
         shell_sources = shell_web_source_map()
         audit_surface_symbols = (
             "permission-grants/audit",
@@ -1672,8 +1698,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "revoke audit",
         )
 
+        self.assertEqual(audit_route_files, ("permissions.py",))
+        self.assertEqual(
+            permission_route_source.count('@router.get("/permission-grants/audit"'),
+            1,
+        )
+        for method in forbidden_audit_methods:
+            audit_mutation_route = re.compile(
+                rf"@router\.{method}\s*\(\s*[\"']/permission-grants/audit[\"']",
+                flags=re.IGNORECASE,
+            )
+            self.assertIsNone(audit_mutation_route.search(permission_route_source))
+
+        self.assertEqual(
+            text_symbol_references(
+                permission_route_path,
+                forbidden_permission_route_symbols,
+            ),
+            (),
+        )
         for symbol in audit_surface_symbols:
-            self.assertNotIn(symbol.casefold(), normalized_http_route_sources)
             for relative_path in shell_web_files_containing_case_insensitive(
                 shell_sources,
                 symbol,

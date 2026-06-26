@@ -54,7 +54,31 @@ def get_permission_grant_audit(
         reader.list_audit_entries(
             after_sequence=after_sequence,
             limit=limit,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
+            caller_plugin_id=require_optional_unpadded_query_string(
+                "caller_plugin_id",
+                caller_plugin_id,
+            ),
+            capability_name=require_optional_unpadded_query_string(
+                "capability_name",
+                capability_name,
+            ),
         )
     )
+
+
+def require_unpadded_query_string(field_name: str, value: str) -> str:
+    if not value or value != value.strip():
+        raise HTTPException(
+            status_code=422,
+            detail=f"{field_name} must not be empty or padded.",
+        )
+    return value
+
+
+def require_optional_unpadded_query_string(
+    field_name: str,
+    value: str | None,
+) -> str | None:
+    if value is None:
+        return None
+    return require_unpadded_query_string(field_name, value)
