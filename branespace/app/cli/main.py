@@ -260,7 +260,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=int,
         default=50,
-        help="Maximum audit event rows to inspect. Defaults to 50.",
+        help="Maximum audit entries to return. Defaults to 50.",
     )
     permission_grants_audit_parser.add_argument(
         "--caller-plugin-id",
