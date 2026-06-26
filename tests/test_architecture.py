@@ -2496,84 +2496,124 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert entry_interface_match is not None
         assert invalid_entry_interface_match is not None
 
-        def field_names(body: str) -> frozenset[str]:
-            return frozenset(
-                re.findall(
-                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\??\s*:",
+        def fields(body: str) -> dict[str, str]:
+            return {
+                match.group("name"): match.group("type").strip()
+                for match in re.finditer(
+                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
                     body,
                     flags=re.MULTILINE,
                 )
-            )
+            }
+
+        def function_source(function_name: str, next_function_name: str) -> str:
+            export_marker = f"export function {function_name}("
+            function_marker = f"function {function_name}("
+            if export_marker in contract_source:
+                start = contract_source.index(export_marker)
+            else:
+                start = contract_source.index(function_marker)
+            end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
+            return contract_source[start:end]
+
+        def assert_snippets(source: str, snippets: Mapping[str, str]) -> None:
+            for field_name, snippet in snippets.items():
+                with self.subTest(field_name=field_name):
+                    self.assertIn(snippet, source)
 
         self.assertEqual(
-            field_names(response_interface_match.group("body")),
-            frozenset(
-                {
-                    "appHome",
-                    "databaseError",
-                    "afterSequence",
-                    "limit",
-                    "callerPluginId",
-                    "capabilityName",
-                    "returnedCount",
-                    "invalidEntryCount",
-                    "entries",
-                    "invalidEntries",
-                }
-            ),
+            fields(response_interface_match.group("body")),
+            {
+                "appHome": "string",
+                "databaseError": "string | null",
+                "afterSequence": "number",
+                "limit": "number",
+                "callerPluginId": "string | null",
+                "capabilityName": "string | null",
+                "returnedCount": "number",
+                "invalidEntryCount": "number",
+                "entries": "PermissionGrantAuditEntry[]",
+                "invalidEntries": "InvalidPermissionGrantAuditEntry[]",
+            },
         )
         self.assertEqual(
-            field_names(entry_interface_match.group("body")),
-            frozenset(
-                {
-                    "sequence",
-                    "eventId",
-                    "actorId",
-                    "source",
-                    "createdAt",
-                    "action",
-                    "callerPluginId",
-                    "capabilityName",
-                    "riskClass",
-                }
-            ),
+            fields(entry_interface_match.group("body")),
+            {
+                "sequence": "number",
+                "eventId": "string",
+                "actorId": "string | null",
+                "source": "string",
+                "createdAt": "string",
+                "action": "string",
+                "callerPluginId": "string",
+                "capabilityName": "string",
+                "riskClass": "string",
+            },
         )
         self.assertEqual(
-            field_names(invalid_entry_interface_match.group("body")),
-            frozenset(
-                {
-                    "sequence",
-                    "eventId",
-                    "createdAt",
-                    "eventType",
-                    "error",
-                }
-            ),
+            fields(invalid_entry_interface_match.group("body")),
+            {
+                "sequence": "number",
+                "eventId": "string",
+                "createdAt": "string",
+                "eventType": "string",
+                "error": "string",
+            },
         )
         self.assertIn("export function parsePermissionGrantAuditResponse(", contract_source)
-        expected_mappings = {
-            "appHome": "app_home",
-            "databaseError": "database_error",
-            "afterSequence": "after_sequence",
-            "limit": "limit",
-            "callerPluginId": "caller_plugin_id",
-            "capabilityName": "capability_name",
-            "returnedCount": "returned_count",
-            "invalidEntryCount": "invalid_entry_count",
-            "entries": "entries",
-            "invalidEntries": "invalid_entries",
-            "eventId": "event_id",
-            "actorId": "actor_id",
-            "createdAt": "created_at",
-            "eventType": "event_type",
-            "riskClass": "risk_class",
-        }
-        for browser_field, response_field in expected_mappings.items():
-            self.assertRegex(
-                contract_source,
-                rf"\b{browser_field}:\s+(?:require(?:Nullable)?(?:String|Number)|requireArray)"
-                rf"\(\s*record\.{response_field}\b",
-            )
+        response_parser_source = function_source(
+            "parsePermissionGrantAuditResponse",
+            "parsePermissionGrantAuditEntry",
+        )
+        entry_parser_source = function_source(
+            "parsePermissionGrantAuditEntry",
+            "parseInvalidPermissionGrantAuditEntry",
+        )
+        invalid_entry_parser_source = function_source(
+            "parseInvalidPermissionGrantAuditEntry",
+            "requireRecord",
+        )
+        assert_snippets(
+            response_parser_source,
+            {
+                "appHome": "appHome: requireString(record.app_home,",
+                "databaseError": "databaseError: requireNullableString(record.database_error,",
+                "afterSequence": "afterSequence: requireNumber(record.after_sequence,",
+                "limit": "limit: requireNumber(record.limit,",
+                "callerPluginId": "callerPluginId: requireNullableString(\n      record.caller_plugin_id,",
+                "capabilityName": "capabilityName: requireNullableString(\n      record.capability_name,",
+                "returnedCount": "returnedCount: requireNumber(record.returned_count,",
+                "invalidEntryCount": (
+                    "invalidEntryCount: requireNumber(\n      record.invalid_entry_count,"
+                ),
+                "entries": "entries: requireArray(record.entries,",
+                "invalidEntries": "invalidEntries: requireArray(record.invalid_entries,",
+            },
+        )
+        assert_snippets(
+            entry_parser_source,
+            {
+                "sequence": "sequence: requireNumber(record.sequence,",
+                "eventId": "eventId: requireString(record.event_id,",
+                "actorId": "actorId: requireNullableString(record.actor_id,",
+                "source": "source: requireString(record.source,",
+                "createdAt": "createdAt: requireString(record.created_at,",
+                "action": "action: requireString(record.action,",
+                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
+                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
+                "riskClass": "riskClass: requireString(record.risk_class,",
+            },
+        )
+        assert_snippets(
+            invalid_entry_parser_source,
+            {
+                "sequence": "sequence: requireNumber(record.sequence,",
+                "eventId": "eventId: requireString(record.event_id,",
+                "createdAt": "createdAt: requireString(record.created_at,",
+                "eventType": "eventType: requireString(record.event_type,",
+                "error": "error: requireString(record.error,",
+            },
+        )
         self.assertNotIn("value === null || value === undefined", contract_source)
         self.assertRegex(
             contract_source,
