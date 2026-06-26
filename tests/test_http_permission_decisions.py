@@ -286,7 +286,9 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             self.assertEqual(event_types(app_home), before_event_types)
             self.assertEqual(event_ids(app_home), before_event_ids)
             self.assertEqual(command_idempotency_rows(app_home), before_idempotency_rows)
-            self.assertNotIn('"permission_gate": "granted"', repr(body))
+            body_repr = repr(body)
+            self.assertNotIn("permission_gate", body_repr)
+            self.assertNotIn("granted", body_repr)
 
     def test_permission_decision_endpoint_does_not_trigger_runtime_observations(self) -> None:
         from branespace.app.server.main import create_server_app
