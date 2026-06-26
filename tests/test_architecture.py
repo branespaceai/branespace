@@ -2552,19 +2552,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "/api/v1/permission-grants/audit",
         )
-        audit_phrase_files = shell_web_files_containing_case_insensitive(
-            sources,
-            "Permission audit",
-        )
+        audit_phrase_allowed_files = {
+            "Permission audit": frozenset(audit_allowed_files),
+            "permission grant audit": frozenset({"contracts/permissionGrantAudit.ts"}),
+            "grant audit": frozenset({"contracts/permissionGrantAudit.ts"}),
+            "revoke audit": frozenset({"contracts/permissionGrantAudit.ts"}),
+        }
         route_offenders = tuple(
             relative_path
             for relative_path in audit_route_files
             if relative_path != "bridge/permissionGrantAuditClient.ts"
         )
         phrase_offenders = tuple(
-            relative_path
-            for relative_path in audit_phrase_files
-            if relative_path not in audit_allowed_files
+            f"{relative_path} references {phrase}"
+            for phrase, allowed_files in audit_phrase_allowed_files.items()
+            for relative_path in shell_web_files_containing_case_insensitive(
+                sources,
+                phrase,
+            )
+            if relative_path not in allowed_files
         )
 
         self.assertEqual(audit_route_files, ("bridge/permissionGrantAuditClient.ts",))
