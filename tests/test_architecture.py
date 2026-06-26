@@ -143,15 +143,15 @@ def router_call_methods(node: ast.Call) -> frozenset[str]:
     if method in {"get", *MUTATING_HTTP_METHODS}:
         return frozenset((method,))
     if method in {"api_route", "add_api_route"}:
-        return literal_methods(node)
+        return api_route_methods(node)
     return frozenset()
 
 
-def literal_methods(node: ast.Call) -> frozenset[str]:
+def api_route_methods(node: ast.Call) -> frozenset[str]:
     for keyword in node.keywords:
         if keyword.arg == "methods":
             return literal_method_values(keyword.value)
-    return frozenset()
+    return frozenset(("get",))
 
 
 def literal_method_values(node: ast.AST) -> frozenset[str]:
@@ -280,6 +280,35 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         )
 
         self.assertEqual(permission_audit_route_method_count(source, "get"), 1)
+
+    def test_permission_audit_get_route_count_includes_api_route_default_get(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.api_route("/permission-grants/audit")',
+                "def default_get_api_route() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(permission_audit_route_method_count(source, "get"), 1)
+        self.assertEqual(permission_audit_mutation_route_registration_count(source), 0)
+
+    def test_permission_audit_get_route_count_includes_add_api_route_default_get(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "router.add_api_route(",
+                '    path="/permission-grants/audit",',
+                "    endpoint=default_get_route,",
+                ")",
+            )
+        )
+
+        self.assertEqual(permission_audit_route_method_count(source, "get"), 1)
+        self.assertEqual(permission_audit_mutation_route_registration_count(source), 0)
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
