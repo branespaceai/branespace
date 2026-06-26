@@ -2613,9 +2613,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         dogfood_source_lower = dogfood_source.lower()
         offenders = [
-            symbol
-            for symbol in forbidden_display_symbols
-            if symbol.lower() in dogfood_source_lower
+            symbol for symbol in forbidden_display_symbols if symbol.lower() in dogfood_source_lower
         ]
 
         self.assertEqual(offenders, [])
