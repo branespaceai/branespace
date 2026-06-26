@@ -256,6 +256,63 @@
   overflow-wrap: anywhere;
 }
 
+.permission-audit-panel {
+  overflow: hidden;
+}
+
+.permission-audit-list {
+  display: grid;
+}
+
+.permission-audit-entry {
+  display: grid;
+  gap: 8px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--shell-border);
+}
+
+.permission-audit-entry:last-child {
+  border-bottom: 0;
+}
+
+.permission-audit-entry--invalid {
+  background: var(--shell-warn-bg);
+}
+
+.permission-audit-entry__header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.permission-audit-entry__details {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.permission-audit-entry__details div {
+  min-width: 0;
+}
+
+.permission-audit-entry__details dt {
+  color: var(--shell-muted);
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.permission-audit-entry__details dd {
+  min-width: 0;
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 0.86rem;
+}
+
 .surface-host,
 .overlay-host {
   display: contents;
@@ -274,6 +331,10 @@
   }
 
   .dogfood-result__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .permission-audit-entry__details {
     grid-template-columns: minmax(0, 1fr);
   }
 

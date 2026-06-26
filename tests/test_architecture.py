@@ -1926,13 +1926,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "contracts/permissionGrantAudit.ts",
             }
         )
+        allowed_shell_audit_panel_files = allowed_shell_audit_contract_files | frozenset(
+            {
+                "host/PermissionGrantAuditPanel.tsx",
+                "host/ShellRoot.tsx",
+            }
+        )
         audit_surface_symbol_allowed_files = {
             "permission-grants/audit": frozenset(
                 {
                     "bridge/permissionGrantAuditClient.ts",
                 }
             ),
-            "permission grant audit": allowed_shell_audit_contract_files,
+            "permission audit": allowed_shell_audit_panel_files,
+            "permission grant audit": allowed_shell_audit_panel_files,
             "grant audit": allowed_shell_audit_contract_files,
             "revoke audit": allowed_shell_audit_contract_files,
         }
@@ -2380,6 +2387,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         permission_audit_client_path = "bridge/permissionGrantAuditClient.ts"
         permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
+        permission_audit_panel_path = "host/PermissionGrantAuditPanel.tsx"
+        shell_root_path = "host/ShellRoot.tsx"
         forbidden_exact_symbols = (
             "ai.branespace.system.permission_gate_probe",
             "ai.branespace.system.permission_gate_probe_caller",
@@ -2480,6 +2489,49 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{sorted(permission_grant_identifiers)}"
                     )
                     continue
+                if (
+                    relative_path == permission_audit_panel_path
+                    and symbol in {"permissionGrant", "PermissionGrant"}
+                ):
+                    permission_grant_identifiers = frozenset(
+                        identifier
+                        for identifier in re.findall(
+                            r"\b[A-Za-z_][A-Za-z0-9_]*\b", sources[relative_path]
+                        )
+                        if "PermissionGrant" in identifier
+                    )
+                    if permission_grant_identifiers == frozenset(
+                        {
+                            "InvalidPermissionGrantAuditEntry",
+                            "PermissionGrantAuditEntry",
+                            "PermissionGrantAuditPanel",
+                            "PermissionGrantAuditResponse",
+                            "fetchPermissionGrantAudit",
+                        }
+                    ):
+                        continue
+                    offenders.append(
+                        f"{relative_path} references unexpected PermissionGrant identifiers "
+                        f"{sorted(permission_grant_identifiers)}"
+                    )
+                    continue
+                if relative_path == shell_root_path and symbol == "PermissionGrant":
+                    permission_grant_identifiers = frozenset(
+                        identifier
+                        for identifier in re.findall(
+                            r"\b[A-Za-z_][A-Za-z0-9_]*\b", sources[relative_path]
+                        )
+                        if "PermissionGrant" in identifier
+                    )
+                    if permission_grant_identifiers == frozenset(
+                        {"PermissionGrantAuditPanel"}
+                    ):
+                        continue
+                    offenders.append(
+                        f"{relative_path} references unexpected PermissionGrant identifiers "
+                        f"{sorted(permission_grant_identifiers)}"
+                    )
+                    continue
                 offenders.append(f"{relative_path} references {symbol}")
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
@@ -2523,7 +2575,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sources,
             "bridge/permissionGrantAuditClient.ts",
         )
-        self.assertIn("fetchJson", client_source)
+        self.assertEqual(
+            shell_web_function_option_names(client_source, "fetchPermissionGrantAudit"),
+            frozenset({"apiBase", "signal"}),
+        )
+        self.assertIn("fetchJson<unknown>(", client_source)
+        self.assertIn(
+            "`/api/v1/permission-grants/audit?${query.toString()}`",
+            client_source,
+        )
         self.assertIn("parsePermissionGrantAuditResponse", client_source)
         self.assertIn('new URLSearchParams({ limit: "50" })', client_source)
         self.assertNotIn("postJson", client_source)
@@ -2548,6 +2608,63 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "document.cookie",
         )
         offenders = [symbol for symbol in forbidden_symbols if symbol in client_source]
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_audit_panel_is_read_only(self) -> None:
+        sources = shell_web_source_map()
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        panel_source = shell_web_required_source(
+            sources,
+            "host/PermissionGrantAuditPanel.tsx",
+        )
+        style_source = shell_web_required_source(sources, "styles/layout.css")
+        audit_sources = (
+            shell_web_required_source(sources, "bridge/permissionGrantAuditClient.ts")
+            + shell_web_required_source(sources, "contracts/permissionGrantAudit.ts")
+            + panel_source
+        )
+
+        self.assertIn("PermissionGrantAuditPanel", shell_root_source)
+        self.assertIn("fetchPermissionGrantAudit", panel_source)
+        self.assertIn("Permission audit", panel_source)
+        self.assertIn("Refresh", panel_source)
+        self.assertIn("permission-audit-panel", style_source)
+        self.assertIn("permission-audit-entry", style_source)
+
+        forbidden_symbols = (
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "bootstrapShellAuthorityFromLocation",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "postJson",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve",
+            "Prompt",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in audit_sources]
 
         self.assertEqual(offenders, [])
 
