@@ -54,6 +54,42 @@ class PermissionGrantListResult:
 
 
 @dataclass(frozen=True)
+class PermissionGrantAuditEntry:
+    sequence: int
+    event_id: str
+    actor_id: str | None
+    source: str
+    created_at: str
+    action: str
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+
+
+@dataclass(frozen=True)
+class InvalidPermissionGrantAuditEntry:
+    sequence: int
+    event_id: str
+    created_at: str
+    event_type: str
+    error: str
+
+
+@dataclass(frozen=True)
+class PermissionGrantAuditListResult:
+    app_home: Path
+    database_error: str | None
+    after_sequence: int
+    limit: int
+    caller_plugin_id: str | None
+    capability_name: str | None
+    returned_count: int
+    invalid_entry_count: int
+    entries: tuple[PermissionGrantAuditEntry, ...]
+    invalid_entries: tuple[InvalidPermissionGrantAuditEntry, ...]
+
+
+@dataclass(frozen=True)
 class PermissionDecisionInspectionResult:
     app_home: Path
     database_error: str | None
