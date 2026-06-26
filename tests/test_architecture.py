@@ -96,33 +96,83 @@ def shell_web_function_option_names(source: str, function_name: str) -> frozense
 
 
 def permission_audit_route_method_count(source: str, method: str) -> int:
-    route_literal = rf"[\"']{re.escape(PERMISSION_GRANT_AUDIT_ROUTE)}[\"']"
-    route_pattern = re.compile(
-        rf"@router\.{re.escape(method)}\s*\(\s*"
-        rf"(?:{route_literal}|path\s*=\s*{route_literal})",
-        flags=re.IGNORECASE,
+    expected_method = method.casefold()
+    return sum(
+        1 for methods in permission_audit_route_method_sets(source) if expected_method in methods
     )
-    return len(route_pattern.findall(source))
 
 
 def permission_audit_mutation_route_registration_count(source: str) -> int:
-    route_literal = rf"[\"']{re.escape(PERMISSION_GRANT_AUDIT_ROUTE)}[\"']"
-    route_reference = re.compile(route_literal, flags=re.IGNORECASE)
-    mutating_method_reference = re.compile(
-        r"[\"'](?:post|put|patch|delete)[\"']",
-        flags=re.IGNORECASE,
-    )
-    registration_pattern = re.compile(
-        r"(?:@router\.api_route|router\.add_api_route)\s*\((?P<body>.*?)\)",
-        flags=re.IGNORECASE | re.DOTALL,
+    mutating_methods = frozenset(MUTATING_HTTP_METHODS)
+    return sum(
+        1 for methods in permission_audit_route_method_sets(source) if methods & mutating_methods
     )
 
-    return sum(
-        1
-        for match in registration_pattern.finditer(source)
-        if route_reference.search(match.group("body"))
-        and mutating_method_reference.search(match.group("body"))
+
+def permission_audit_route_method_sets(source: str) -> tuple[frozenset[str], ...]:
+    tree = ast.parse(source)
+    return tuple(
+        methods
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        if permission_audit_route_path(node) == PERMISSION_GRANT_AUDIT_ROUTE
+        if (methods := router_call_methods(node))
     )
+
+
+def permission_audit_route_path(node: ast.Call) -> str | None:
+    if node.args:
+        positional_path = literal_string(node.args[0])
+        if positional_path is not None:
+            return positional_path
+
+    for keyword in node.keywords:
+        if keyword.arg == "path":
+            return literal_string(keyword.value)
+
+    return None
+
+
+def router_call_methods(node: ast.Call) -> frozenset[str]:
+    if not isinstance(node.func, ast.Attribute):
+        return frozenset()
+    if not isinstance(node.func.value, ast.Name) or node.func.value.id != "router":
+        return frozenset()
+
+    method = node.func.attr.casefold()
+    if method in {"get", *MUTATING_HTTP_METHODS}:
+        return frozenset((method,))
+    if method in {"api_route", "add_api_route"}:
+        return literal_methods(node)
+    return frozenset()
+
+
+def literal_methods(node: ast.Call) -> frozenset[str]:
+    for keyword in node.keywords:
+        if keyword.arg == "methods":
+            return literal_method_values(keyword.value)
+    return frozenset()
+
+
+def literal_method_values(node: ast.AST) -> frozenset[str]:
+    method = literal_string(node)
+    if method is not None:
+        return frozenset((method.casefold(),))
+
+    if not isinstance(node, ast.List | ast.Tuple | ast.Set):
+        return frozenset()
+
+    return frozenset(
+        method.casefold()
+        for element in node.elts
+        if (method := literal_string(element)) is not None
+    )
+
+
+def literal_string(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
 
 
 class FastApiRouteGuardPatternTests(unittest.TestCase):
@@ -166,6 +216,22 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
             2,
         )
 
+    def test_permission_audit_mutation_routes_include_path_keyword_after_other_keywords(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "@router.post(",
+                "    response_model=object,",
+                '    path="/permission-grants/audit",',
+                ")",
+                "def post_keyword_after_other_keyword() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(permission_audit_route_method_count(source, "post"), 1)
+
     def test_permission_audit_mutation_routes_include_api_route_registrations(
         self,
     ) -> None:
@@ -183,6 +249,37 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         )
 
         self.assertEqual(permission_audit_mutation_route_registration_count(source), 2)
+
+    def test_permission_audit_mutation_routes_include_nested_calls_before_methods(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "router.add_api_route(",
+                '    path="/permission-grants/audit",',
+                "    endpoint=factory(),",
+                '    methods=["DELETE"],',
+                ")",
+            )
+        )
+
+        self.assertEqual(permission_audit_mutation_route_registration_count(source), 1)
+
+    def test_permission_audit_get_route_count_includes_read_only_api_route(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "@router.api_route(",
+                '    path="/permission-grants/audit",',
+                '    methods=["GET"],',
+                ")",
+                "def read_only_api_route() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(permission_audit_route_method_count(source, "get"), 1)
 
 
 class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
