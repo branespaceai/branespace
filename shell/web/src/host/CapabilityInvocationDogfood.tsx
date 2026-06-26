@@ -151,14 +151,55 @@ export function CapabilityInvocationDogfood(
       <Show when={!preflightLoading() && !preflightError() && preflight()}>
         {(snapshot) => (
           <dl class="dogfood-result" aria-live="polite">
-            <div class="dogfood-result__row">
-              <dt>Readiness</dt>
-              <dd>{snapshot().preflightState}</dd>
-            </div>
-            <div class="dogfood-result__row">
-              <dt>Readiness reason</dt>
-              <dd>{snapshot().preflightReason}</dd>
-            </div>
+            <DogfoodResultRow
+              label="Readiness"
+              value={snapshot().preflightState}
+            />
+            <DogfoodResultRow
+              label="Readiness reason"
+              value={snapshot().preflightReason}
+            />
+            <DogfoodResultRow
+              label="Command origin"
+              value={snapshot().commandOrigin}
+            />
+            <DogfoodResultRow
+              label="Command allowed"
+              value={formatBoolean(snapshot().commandAllowed)}
+            />
+            <DogfoodResultRow
+              label="Command reason"
+              value={snapshot().commandReason}
+            />
+            <DogfoodResultRow label="Caller" value={snapshot().callerPluginId} />
+            <DogfoodResultRow
+              label="Capability"
+              value={snapshot().capabilityName}
+            />
+            <DogfoodResultRow
+              label="Requested provider"
+              value={formatNullable(snapshot().requestedProviderId)}
+            />
+            <DogfoodResultRow
+              label="Selected provider"
+              value={formatNullable(snapshot().selectedProviderId)}
+            />
+            <DogfoodResultRow
+              label="Selected provider plugin"
+              value={formatNullable(snapshot().selectedProviderPluginId)}
+            />
+            <DogfoodResultRow
+              label="Selected capability"
+              value={formatNullable(snapshot().selectedCapabilityName)}
+            />
+            <DogfoodResultRow
+              label="Selected risk"
+              value={formatNullable(snapshot().selectedRiskClass)}
+            />
+            <DogfoodResultRow
+              label="Handler ready"
+              value={formatNullableBoolean(snapshot().handlerReady)}
+            />
           </dl>
         )}
       </Show>
@@ -178,14 +219,8 @@ export function CapabilityInvocationDogfood(
       <Show when={!error() && result()}>
         {(snapshot) => (
           <dl class="dogfood-result" aria-live="polite">
-            <div class="dogfood-result__row">
-              <dt>State</dt>
-              <dd>{snapshot().resultState}</dd>
-            </div>
-            <div class="dogfood-result__row">
-              <dt>Reason</dt>
-              <dd>{snapshot().resultReason}</dd>
-            </div>
+            <DogfoodResultRow label="State" value={snapshot().resultState} />
+            <DogfoodResultRow label="Reason" value={snapshot().resultReason} />
             <Show when={snapshot().selectedProviderId}>
               {(providerId) => (
                 <div class="dogfood-result__row">
@@ -224,6 +259,30 @@ export function generateCapabilityInvocationIdempotencyKey(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
     "",
   );
+}
+
+function DogfoodResultRow(props: { label: string; value: string }) {
+  return (
+    <div class="dogfood-result__row">
+      <dt>{props.label}</dt>
+      <dd>{props.value}</dd>
+    </div>
+  );
+}
+
+function formatNullable(value: string | null): string {
+  return value ?? "none";
+}
+
+function formatBoolean(value: boolean): string {
+  return value ? "yes" : "no";
+}
+
+function formatNullableBoolean(value: boolean | null): string {
+  if (value === null) {
+    return "unknown";
+  }
+  return formatBoolean(value);
 }
 
 function probeStateLabel(state: ProbeState): string {
