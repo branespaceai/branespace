@@ -2562,6 +2562,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path in shell_web_files_containing(sources, symbol):
                 if (
                     relative_path == permission_decision_client_path
+                    and symbol == "ai.branespace.system.permission_gate_probe"
+                ):
+                    source_without_allowed_caller = sources[relative_path].replace(
+                        "ai.branespace.system.permission_gate_probe_caller",
+                        "",
+                    )
+                    if (
+                        symbol not in source_without_allowed_caller
+                        and shell_web_files_containing(sources, symbol)
+                        == (permission_decision_client_path,)
+                    ):
+                        continue
+                if (
+                    relative_path == permission_decision_client_path
                     and symbol in allowed_permission_decision_probe_symbols
                     and shell_web_files_containing(sources, symbol)
                     == (permission_decision_client_path,)
