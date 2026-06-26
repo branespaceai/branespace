@@ -1109,6 +1109,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     EventReadResult(
                         sequence=event.sequence,
                         event_id=event.id,
+                        event_type=event.event_type,
                         created_at=event.created_at,
                         event=event,
                         error=None,

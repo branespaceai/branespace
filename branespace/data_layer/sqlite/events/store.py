@@ -89,6 +89,7 @@ class EventReadError(RuntimeError):
 class EventReadResult:
     sequence: int
     event_id: str
+    event_type: str
     created_at: str
     event: Event | None
     error: str | None
@@ -141,6 +142,40 @@ def read_event_results_by_type_after(
                 LIMIT ?
                 """,
                 (normalized_event_type, after_sequence, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    return tuple(_event_read_result_from_row(row) for row in rows)
+
+
+def read_event_results_by_types_after(
+    path: Path,
+    *,
+    event_types: tuple[str, ...],
+    after_sequence: int,
+    limit: int,
+) -> tuple[EventReadResult, ...]:
+    if not event_types:
+        return ()
+    normalized_event_types = tuple(
+        require_non_empty("event_type", event_type) for event_type in event_types
+    )
+    placeholders = ", ".join("?" for _ in normalized_event_types)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE event_type IN ({placeholders})
+                  AND sequence > ?
+                ORDER BY sequence
+                LIMIT ?
+                """,
+                (*normalized_event_types, after_sequence, limit),
             ).fetchall()
         finally:
             connection.close()
@@ -243,6 +278,7 @@ def _event_read_result_from_row(row: sqlite3.Row) -> EventReadResult:
         return EventReadResult(
             sequence=row["sequence"],
             event_id=row["id"],
+            event_type=row["event_type"],
             created_at=row["created_at"],
             event=None,
             error=_bounded_event_read_error(str(exc)),
@@ -250,6 +286,7 @@ def _event_read_result_from_row(row: sqlite3.Row) -> EventReadResult:
     return EventReadResult(
         sequence=event.sequence,
         event_id=event.id,
+        event_type=event.event_type,
         created_at=event.created_at,
         event=event,
         error=None,

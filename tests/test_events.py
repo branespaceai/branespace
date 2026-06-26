@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.events.store import (
     EventReadError,
     SQLiteEventStore,
     read_event_results_by_type_after,
+    read_event_results_by_types_after,
     read_events_by_type,
     read_events_by_type_after,
 )
@@ -225,6 +226,138 @@ class EventRepositoryTests(unittest.TestCase):
         self.assertNotIn("never-print-this", repr(results))
         self.assertNotIn("token", repr(results))
         self.assertNotIn(raw_payload_json, repr(results))
+
+    def test_read_event_results_by_types_after_reads_multiple_types_in_sequence_order(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+            invalid_event_id = "invalid-permission-event"
+            raw_payload_json = '{"token":"never-print-this"}'
+            with closing(connect_database(db_path)) as connection:
+                store = SQLiteEventStore(connection)
+                store.append(
+                    event_type="kernel.permission.granted",
+                    actor_id="grant-user",
+                    source="kernel.permissions",
+                    payload={
+                        "caller_plugin_id": "core.chat",
+                        "capability_name": "filesystem.write",
+                        "risk_class": "high",
+                    },
+                )
+                ignored = store.append(
+                    event_type="kernel.unrelated",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 1},
+                )
+                revoked = store.append(
+                    event_type="kernel.permission.revoked",
+                    actor_id="revoke-user",
+                    source="kernel.permissions",
+                    payload={
+                        "caller_plugin_id": "core.chat",
+                        "capability_name": "filesystem.write",
+                        "risk_class": "high",
+                    },
+                )
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        invalid_event_id,
+                        "kernel.permission.granted",
+                        None,
+                        "kernel.permissions",
+                        raw_payload_json,
+                    ),
+                )
+                invalid_row = connection.execute(
+                    """
+                    SELECT sequence, created_at
+                    FROM events
+                    WHERE id = ?
+                    """,
+                    (invalid_event_id,),
+                ).fetchone()
+
+            results = read_event_results_by_types_after(
+                db_path,
+                event_types=(
+                    "kernel.permission.granted",
+                    "kernel.permission.revoked",
+                ),
+                after_sequence=0,
+                limit=10,
+            )
+
+        self.assertEqual(len(results), 3)
+        self.assertEqual(results[0].event.event_type, "kernel.permission.granted")
+        self.assertEqual(results[1].event, revoked)
+        self.assertGreater(results[1].sequence, ignored.sequence)
+        self.assertIsNone(results[2].event)
+        self.assertEqual(results[2].event_id, invalid_event_id)
+        self.assertEqual(results[2].event_type, "kernel.permission.granted")
+        self.assertEqual(results[2].sequence, invalid_row["sequence"])
+        self.assertIn("payload must not contain raw secret values", results[2].error or "")
+        self.assertNotIn("never-print-this", repr(results))
+        self.assertNotIn("token", repr(results))
+        self.assertNotIn(raw_payload_json, repr(results))
+
+    def test_read_event_results_by_types_after_applies_after_sequence_and_limit(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+            with closing(connect_database(db_path)) as connection:
+                store = SQLiteEventStore(connection)
+                first = store.append(
+                    event_type="target.a",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 1},
+                )
+                second = store.append(
+                    event_type="target.b",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 2},
+                )
+                third = store.append(
+                    event_type="target.a",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 3},
+                )
+
+            results = read_event_results_by_types_after(
+                db_path,
+                event_types=("target.a", "target.b"),
+                after_sequence=first.sequence,
+                limit=1,
+            )
+
+        self.assertEqual([result.event for result in results], [second])
+        self.assertNotEqual(results[0].event, third)
+
+    def test_read_event_results_by_types_after_rejects_empty_event_type(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "missing.sqlite3"
+
+            with self.assertRaises(EventValidationError):
+                read_event_results_by_types_after(
+                    db_path,
+                    event_types=("target", ""),
+                    after_sequence=0,
+                    limit=1,
+                )
 
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
