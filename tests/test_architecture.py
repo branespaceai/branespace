@@ -1676,14 +1676,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "grant_permission(",
             "revoke_permission(",
             "append_event",
+            "CommandIdempotencyScope",
+            "idempotency_key",
             "PermissionGrantService",
             "SQLitePermissionGrantStore",
             "load_and_mount_plugin_runtime",
             "load_plugin_runtime",
             "load_plugin_runtime_providers",
+            "capability_invocation_envelopes",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
             "invoke_capability_provider",
             "invoke_capability_provider_with_trace",
             "prepare_capability_invocation_envelope",
+            "request_envelope",
+            "response_envelope",
             "record_plugin_runtime_observation",
             "runtime_inspection",
             "reserve_command_idempotency",
@@ -1704,10 +1711,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         self.assertEqual(audit_route_files, ("permissions.py",))
-        self.assertEqual(
-            permission_route_source.count('@router.get("/permission-grants/audit"'),
-            1,
+        audit_get_route = re.compile(
+            r"@router\.get\s*\(\s*[\"']/permission-grants/audit[\"']",
+            flags=re.IGNORECASE,
         )
+        self.assertEqual(len(audit_get_route.findall(permission_route_source)), 1)
         for method in forbidden_audit_methods:
             audit_mutation_route = re.compile(
                 rf"@router\.{method}\s*\(\s*[\"']/permission-grants/audit[\"']",
