@@ -327,6 +327,124 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
                         422,
                     )
 
+    def test_permission_grant_audit_endpoint_reports_invalid_payload_without_raw_payload(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            event = append_invalid_permission_grant_audit_event(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants/audit"
+            )
+            body = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["returned_count"], 1)
+        self.assertEqual(body["invalid_entry_count"], 1)
+        self.assertEqual(body["entries"], [])
+        self.assertEqual(
+            body["invalid_entries"],
+            [
+                {
+                    "sequence": event.sequence,
+                    "event_id": event.id,
+                    "created_at": event.created_at,
+                    "event_type": PERMISSION_GRANTED_EVENT_TYPE,
+                    "error": "permission grant audit payload fields do not match schema.",
+                }
+            ],
+        )
+        self.assertNotIn("never-print-this", repr(body))
+        self.assertNotIn("note", repr(body))
+
+    def test_permission_grant_audit_endpoint_reports_malformed_row_without_raw_payload(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            sequence, event_id, created_at = insert_malformed_permission_grant_audit_row(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants/audit"
+            )
+            body = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["returned_count"], 1)
+        self.assertEqual(body["invalid_entry_count"], 1)
+        self.assertEqual(body["entries"], [])
+        invalid_entry = body["invalid_entries"][0]
+        self.assertEqual(
+            set(invalid_entry),
+            {"sequence", "event_id", "created_at", "event_type", "error"},
+        )
+        self.assertEqual(invalid_entry["sequence"], sequence)
+        self.assertEqual(invalid_entry["event_id"], event_id)
+        self.assertEqual(invalid_entry["created_at"], created_at)
+        self.assertEqual(invalid_entry["event_type"], PERMISSION_GRANTED_EVENT_TYPE)
+        self.assertIn(
+            "payload must not contain raw secret values",
+            invalid_entry["error"],
+        )
+        self.assertNotIn("never-print-this", repr(body))
+        self.assertNotIn("token", repr(body))
+        self.assertNotIn("Traceback", repr(body))
+
+    def test_permission_grant_audit_endpoint_does_not_append_events(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            before_event_ids = event_ids(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants/audit"
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(event_ids(app_home), before_event_ids)
+
+    def test_permission_grant_audit_endpoint_ignores_plugin_source_root_query_parameter(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            before_event_ids = event_ids(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/permission-grants/audit",
+                params={"plugin_source_root": "plugins"},
+            )
+            body = response.json()
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(body["returned_count"], 1)
+            self.assertNotIn("plugin_source_root", repr(body))
+            self.assertEqual(event_ids(app_home), before_event_ids)
+
 
 def grant_event_id(app_home: Path, grant: PermissionGrantRecord) -> str:
     with closing(connect_database(database_path(app_home))) as connection:
@@ -340,6 +458,56 @@ def grant_event_id(app_home: Path, grant: PermissionGrantRecord) -> str:
         ):
             return event.id
     raise AssertionError("permission grant event was not found")
+
+
+def append_invalid_permission_grant_audit_event(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=PERMISSION_GRANTED_EVENT_TYPE,
+            actor_id="system",
+            source=PERMISSION_EVENT_SOURCE,
+            payload={
+                "caller_plugin_id": "core.chat",
+                "capability_name": "filesystem.write",
+                "risk_class": "high",
+                "note": "never-print-this",
+            },
+        )
+
+
+def insert_malformed_permission_grant_audit_row(app_home: Path) -> tuple[int, str, str]:
+    event_id = "malformed-permission-grant-audit-row"
+    raw_payload_json = '{"token":"never-print-this"}'
+    with closing(connect_database(database_path(app_home))) as connection:
+        connection.execute(
+            """
+            INSERT INTO events (id, event_type, actor_id, source, payload_json)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                PERMISSION_GRANTED_EVENT_TYPE,
+                "system",
+                PERMISSION_EVENT_SOURCE,
+                raw_payload_json,
+            ),
+        )
+        row = connection.execute(
+            """
+            SELECT sequence, id, created_at
+            FROM events
+            WHERE id = ?
+            """,
+            (event_id,),
+        ).fetchone()
+    if row is None:
+        raise AssertionError("malformed permission audit row was not inserted")
+    return row["sequence"], row["id"], row["created_at"]
+
+
+def event_ids(app_home: Path) -> tuple[str, ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(event.id for event in SQLiteEventStore(connection).list_events())
 
 
 def grant_permission(
