@@ -50,6 +50,22 @@ def fixed_clock() -> datetime:
     return NOW
 
 
+def assert_no_permission_prompt_events(
+    test_case: unittest.TestCase,
+    event_type_values: tuple[str, ...],
+) -> None:
+    prompt_events = tuple(
+        event_type
+        for event_type in event_type_values
+        if (
+            "permission_prompt" in event_type
+            or "permission.prompt" in event_type
+            or "permission.recovery" in event_type
+        )
+    )
+    test_case.assertEqual(prompt_events, ())
+
+
 class LocalHttpCapabilityInvocationTests(unittest.TestCase):
     def test_ready_first_attempt_invokes_once_traces_and_completes_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -114,7 +130,9 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
             self.assertNotIn("deny-secret-123", repr(result))
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
-            self.assertEqual(event_types(app_home), before_event_types)
+            after_event_types = event_types(app_home)
+            self.assertEqual(after_event_types, before_event_types)
+            assert_no_permission_prompt_events(self, after_event_types)
 
     def test_permission_gate_after_revoke_denies_without_idempotency_or_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -145,7 +163,9 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
             self.assertNotIn("revoked-secret-123", repr(result))
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
-            self.assertEqual(event_types(app_home), before_event_types)
+            after_event_types = event_types(app_home)
+            self.assertEqual(after_event_types, before_event_types)
+            assert_no_permission_prompt_events(self, after_event_types)
 
     def test_permission_gate_after_cli_grant_completes_idempotency_and_traces(
         self,
