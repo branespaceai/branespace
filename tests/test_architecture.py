@@ -1965,6 +1965,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "data_layer",
             PACKAGE_ROOT / "app" / "services",
             PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "app" / "runtime",
+            PACKAGE_ROOT / "app" / "cli",
+            PACKAGE_ROOT / "surfaces" / "http" / "application",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas",
         )
         forbidden_symbols = (
             "permission_prompt",
@@ -2990,6 +2995,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "prompt permission",
             "permission prompt",
             "recover permission",
+            "permission recovery",
+            "recovery prompt",
             "approve permission",
             "approval prompt",
         )
