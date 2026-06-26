@@ -2570,13 +2570,23 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(audit_route_files, ("bridge/permissionGrantAuditClient.ts",))
         self.assertEqual(route_offenders, ())
         self.assertEqual(phrase_offenders, ())
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
         self.assertIn(
             'import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";',
-            shell_web_required_source(sources, "host/ShellRoot.tsx"),
+            shell_root_source,
         )
         self.assertIn(
             "<PermissionGrantAuditPanel />",
-            shell_web_required_source(sources, "host/ShellRoot.tsx"),
+            shell_root_source,
+        )
+        permission_audit_identifiers = frozenset(
+            identifier
+            for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", shell_root_source)
+            if "PermissionGrant" in identifier
+        )
+        self.assertEqual(
+            permission_audit_identifiers,
+            frozenset({"PermissionGrantAuditPanel"}),
         )
 
         audit_sources = "".join(
@@ -2623,6 +2633,47 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = [symbol for symbol in forbidden_symbols if symbol in audit_sources]
 
         self.assertEqual(offenders, [])
+        shell_root_forbidden_symbols = (
+            "/api/v1/permission-grants/audit",
+            "fetchPermissionGrantAudit",
+            "postJson",
+            "Authorization",
+            "Idempotency-Key",
+            "getCommandAuthorityToken",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve permission",
+            "Prompt approval",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "Replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        self.assertEqual(
+            [
+                symbol
+                for symbol in shell_root_forbidden_symbols
+                if symbol in shell_root_source
+            ],
+            [],
+        )
 
     def test_web_shell_permission_audit_client_is_read_only(self) -> None:
         sources = shell_web_source_map()
