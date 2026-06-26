@@ -1899,6 +1899,69 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_permission_prompt_recovery_boundary_has_accepted_adr(self) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-053-permission-prompt-recovery-boundary.md"
+        )
+
+        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-053: Permission Prompt And Recovery Boundary",
+            "## Status\n\nAccepted",
+            "Promptability is not authority.",
+            "`not_promptable`",
+            "`promptable`",
+            "`presented`",
+            "`resolved`",
+            "`dismissed`",
+            "`expired`",
+            "Any HTTP grant or revoke mutation",
+            "remains forbidden without a separate ADR.",
+            "Web Shell grant/revoke/prompt/approve/recovery controls remain out of scope.",
+            "local HTTP denial before admission must remain non-mutating and non-tracing",
+            "trusted CLI denial may remain traceable according to ADR-035",
+        )
+
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, source)
+
+    def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
+        self,
+    ) -> None:
+        route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
+        forbidden_symbols = (
+            "/permission-prompt",
+            "/permission-prompts",
+            "/permission-recovery",
+            "permission_prompt",
+            "permission_prompts",
+            "permissionPrompt",
+            "permissionPrompts",
+            "PermissionPrompt",
+            "PermissionPrompts",
+            "PermissionRecovery",
+            "promptPermission",
+            "recoverPermission",
+            "approvePermission",
+            "promptable",
+            "promptability",
+            "append_prompt",
+            "kernel.permission_prompt",
+            "kernel.permission.prompt",
+            "kernel.permission.recovery",
+        )
+        offenders = []
+
+        for route_path in route_paths:
+            offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_permission_grant_audit_query_is_read_only_and_transport_neutral(
         self,
     ) -> None:
@@ -2862,6 +2925,40 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 offenders.append(f"{relative_path} references {symbol}")
 
         self.assertEqual(offenders, [])
+
+    def test_web_shell_does_not_expose_permission_prompt_or_recovery_controls(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        forbidden_symbols = (
+            "PermissionPrompt",
+            "PermissionPrompts",
+            "PermissionRecovery",
+            "permissionPrompt",
+            "permissionPrompts",
+            "permissionRecovery",
+            "promptPermission",
+            "recoverPermission",
+            "approvePermission",
+            "promptable",
+            "promptability",
+            "Prompt permission",
+            "Permission prompt",
+            "Recover permission",
+            "Approve permission",
+            "Approval prompt",
+            "/api/v1/permission-prompt",
+            "/api/v1/permission-prompts",
+            "/api/v1/permission-recovery",
+        )
+        offenders = tuple(
+            f"{relative_path} references {symbol}"
+            for relative_path, source in sorted(sources.items())
+            for symbol in forbidden_symbols
+            if symbol in source
+        )
+
+        self.assertEqual(offenders, ())
 
     def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,
