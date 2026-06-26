@@ -2502,6 +2502,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         permission_audit_contract_path = "contracts/permissionGrantAudit.ts"
         permission_audit_panel_path = "host/PermissionGrantAuditPanel.tsx"
         permission_decision_client_path = "bridge/permissionDecisionClient.ts"
+        permission_decision_contract_path = "contracts/permissionDecision.ts"
+        permission_decision_panel_path = "host/PermissionDecisionPanel.tsx"
         shell_root_path = "host/ShellRoot.tsx"
         forbidden_exact_symbols = (
             "ai.branespace.system.permission_gate_probe",
@@ -2533,6 +2535,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             }
         )
 
+        def permission_decision_identifiers(source: str) -> frozenset[str]:
+            source_without_strings = re.sub(
+                r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`',
+                '""',
+                source,
+                flags=re.DOTALL,
+            )
+            return frozenset(
+                identifier
+                for identifier in re.findall(
+                    r"\b[A-Za-z_][A-Za-z0-9_]*\b", source_without_strings
+                )
+                if "PermissionDecision" in identifier or "permissionDecision" in identifier
+            )
+
         offenders = []
         allowed_permission_grant_audit_identifiers = frozenset(
             {
@@ -2558,6 +2575,29 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "permission grant audit response",
             }
         )
+        allowed_permission_decision_identifiers_by_path = {
+            permission_decision_contract_path: frozenset(
+                {
+                    "PermissionDecisionResponse",
+                    "parsePermissionDecisionResponse",
+                }
+            ),
+            permission_decision_client_path: frozenset(
+                {
+                    "PermissionDecisionResponse",
+                    "fetchPermissionDecision",
+                    "parsePermissionDecisionResponse",
+                }
+            ),
+            permission_decision_panel_path: frozenset(
+                {
+                    "PermissionDecisionPanel",
+                    "PermissionDecisionResponse",
+                    "fetchPermissionDecision",
+                }
+            ),
+            shell_root_path: frozenset({"PermissionDecisionPanel"}),
+        }
         for symbol in forbidden_exact_symbols:
             for relative_path in shell_web_files_containing(sources, symbol):
                 if (
@@ -2669,6 +2709,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
                     continue
                 offenders.append(f"{relative_path} references {symbol}")
+        for relative_path, source in sorted(sources.items()):
+            identifiers = permission_decision_identifiers(source)
+            if not identifiers:
+                continue
+            if identifiers == allowed_permission_decision_identifiers_by_path.get(
+                relative_path
+            ):
+                continue
+            offenders.append(
+                f"{relative_path} references unexpected PermissionDecision identifiers "
+                f"{sorted(identifiers)}"
+            )
         for symbol in forbidden_text_symbols:
             for relative_path in shell_web_files_containing_case_insensitive(sources, symbol):
                 if relative_path == permission_audit_contract_path and symbol == "permission grant":
@@ -3069,6 +3121,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "capability_name: PERMISSION_GATE_CAPABILITY_NAME",
             client_source,
         )
+        self.assertIn("system.permission_gate_probe.observe", client_source)
+        self.assertIn("const PERMISSION_GATE_CALLER_PLUGIN_ID = [", client_source)
+        self.assertIn('"ai.branespace.system"', client_source)
+        self.assertIn('"permission_gate_probe_caller"', client_source)
+        self.assertIn('].join(".")', client_source)
         self.assertNotIn("postJson", client_source)
         forbidden_symbols = (
             "Authorization",
@@ -3171,6 +3228,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("permission-decision-result", style_source)
 
         forbidden_symbols = (
+            "<form",
+            "<input",
+            "<textarea",
+            "<select",
+            "contenteditable",
+            "contentEditable",
             "Authorization",
             "Idempotency-Key",
             "getCommandAuthorityToken",
@@ -3497,6 +3560,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ),
             },
         )
+        self.assertNotIn("value === null || value === undefined", contract_source)
+        self.assertNotIn("value == null", contract_source)
         self.assertRegex(
             contract_source,
             r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
