@@ -168,6 +168,48 @@ def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
     )
 
 
+def nonliteral_registered_route_method_lines(source: str) -> tuple[int, ...]:
+    tree = ast.parse(source)
+    return tuple(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        if route_call_has_standard_receiver(node)
+        if route_call_has_route_path_argument(node)
+        if route_call_has_nonliteral_methods(node)
+    )
+
+
+def route_call_has_standard_receiver(node: ast.Call) -> bool:
+    if not isinstance(node.func, ast.Attribute):
+        return False
+    if node.func.attr.casefold() not in {"get", *MUTATING_HTTP_METHODS} | {
+        "api_route",
+        "add_api_route",
+    }:
+        return False
+    return isinstance(node.func.value, ast.Name) and node.func.value.id == "router"
+
+
+def route_call_has_nonliteral_methods(node: ast.Call) -> bool:
+    if not isinstance(node.func, ast.Attribute):
+        return False
+    if node.func.attr.casefold() not in {"api_route", "add_api_route"}:
+        return False
+    return any(
+        keyword.arg == "methods" and not route_methods_are_literal(keyword.value)
+        for keyword in node.keywords
+    )
+
+
+def route_methods_are_literal(node: ast.AST) -> bool:
+    if literal_string(node) is not None:
+        return True
+    if not isinstance(node, ast.List | ast.Tuple | ast.Set):
+        return False
+    return all(literal_string(element) is not None for element in node.elts)
+
+
 def nonstandard_route_receiver_lines(source: str) -> tuple[int, ...]:
     tree = ast.parse(source)
     return tuple(
@@ -349,6 +391,32 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         )
 
         self.assertEqual(nonliteral_registered_route_path_lines(source), (2, 5))
+
+    def test_nonliteral_registered_route_method_lines_flags_dynamic_methods(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                'METHODS = ["POST"]',
+                '@router.api_route("/permission-promptability/system-gate", methods=METHODS)',
+                "def dynamic_decorator() -> None:",
+                "    pass",
+                "router.add_api_route(",
+                '    path="/permission-promptability/system-gate",',
+                "    endpoint=dynamic_call,",
+                "    methods=METHODS,",
+                ")",
+                '@router.api_route("/permission-promptability/system-gate", methods=["GET"])',
+                "def literal_decorator() -> None:",
+                "    pass",
+                "router.add_api_route(",
+                '    path="/permission-promptability/system-gate",',
+                "    endpoint=default_get_call,",
+                ")",
+            )
+        )
+
+        self.assertEqual(nonliteral_registered_route_method_lines(source), (2, 5))
 
     def test_nonstandard_route_receiver_lines_flags_route_receiver_aliases(
         self,
@@ -2259,6 +2327,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in route_sources.items()
             for lineno in nonliteral_registered_route_path_lines(source)
         )
+        nonliteral_route_method_offenders = tuple(
+            f"{relative_path} registers non-literal route methods on line {lineno}"
+            for relative_path, source in route_sources.items()
+            for lineno in nonliteral_registered_route_method_lines(source)
+        )
         nonstandard_route_receiver_offenders = tuple(
             f"{relative_path} registers route on nonstandard receiver on line {lineno}"
             for relative_path, source in route_sources.items()
@@ -2324,6 +2397,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (("permissions.py", PERMISSION_PROMPTABILITY_ROUTE),),
         )
         self.assertEqual(nonliteral_route_path_offenders, ())
+        self.assertEqual(nonliteral_route_method_offenders, ())
         self.assertEqual(nonstandard_route_receiver_offenders, ())
         self.assertEqual(
             route_method_count(
