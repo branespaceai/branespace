@@ -13,6 +13,7 @@ PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 SHELL_WEB_SRC_ROOT = PROJECT_ROOT / "shell" / "web" / "src"
 PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
 PERMISSION_DECISION_ROUTE = "/permission-decisions/inspect"
+PERMISSION_PROMPTABILITY_ROUTE = "/permission-promptability/system-gate"
 MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
 
 
@@ -2008,14 +2009,47 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source)
 
+    def test_permission_promptability_local_http_read_boundary_has_accepted_adr(
+        self,
+    ) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-055-permission-promptability-local-http-read-boundary.md"
+        )
+        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-055: Permission Promptability Local HTTP Read Boundary",
+            "## Status\n\nAccepted",
+            "Use Option B.",
+            "GET /api/v1/permission-promptability/system-gate",
+            "existing local HTTP command authority verifier",
+            "Promptability remains diagnostic only.",
+            "does not authorize recovery",
+            "No Web Shell promptability display",
+            "generic promptability inspection",
+            "must not use or require idempotency keys",
+            "- invoke provider handlers;",
+            "- append prompt events;",
+        )
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, source)
+
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
     ) -> None:
         route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
         forbidden_symbols = (
-            "/permission-prompt",
             "/permission-prompts",
             "/permission-recovery",
+            "kernel.permission_prompt",
+            "kernel.permission.prompt",
+            "kernel.permission.recovery",
+        )
+        forbidden_exact_symbols = (
             "permission_prompt",
             "permission_prompts",
             "permissionPrompt",
@@ -2026,39 +2060,114 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "promptPermission",
             "recoverPermission",
             "approvePermission",
-            "promptable",
-            "promptability",
             "append_prompt",
-            "kernel.permission_prompt",
-            "kernel.permission.prompt",
-            "kernel.permission.recovery",
         )
         offenders = []
 
         for route_path in route_paths:
+            route_source = route_path.read_text(encoding="utf-8")
+            for node in ast.walk(ast.parse(route_source)):
+                if not isinstance(node, ast.Call):
+                    continue
+                route_path_value = route_call_path(node)
+                if route_path_value is None:
+                    continue
+                if route_path_value == "/permission-prompt" or route_path_value.startswith(
+                    "/permission-prompt/"
+                ):
+                    offenders.append(
+                        f"{route_path.relative_to(PACKAGE_ROOT)} registers {route_path_value}"
+                    )
             offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+            offenders.extend(exact_symbol_references(route_path, forbidden_exact_symbols))
 
         self.assertEqual(offenders, [])
 
-    def test_http_routes_do_not_expose_permission_promptability_surface(
+    def test_permission_promptability_http_route_is_fixed_read_only_boundary(
         self,
     ) -> None:
-        route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
-        forbidden_symbols = (
-            "/permission-promptability",
-            "/permission-prompts",
-            "permission_promptability",
-            "PermissionPromptability",
-            "inspect_system_permission_gate_promptability",
-            "promptability",
-            "promptable",
+        http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
+        permission_route_path = http_routes_root / "permissions.py"
+        route_sources = {
+            str(path.relative_to(http_routes_root)): path.read_text(encoding="utf-8")
+            for path in sorted(http_routes_root.rglob("*.py"))
+        }
+        permission_route_source = route_sources["permissions.py"]
+        promptability_route_files = tuple(
+            relative_path
+            for relative_path, source in route_sources.items()
+            if PERMISSION_PROMPTABILITY_ROUTE in source
         )
-        offenders = []
+        forbidden_permission_route_symbols = (
+            "grant_permission(",
+            "revoke_permission(",
+            "append_event",
+            "CommandIdempotencyScope",
+            "idempotency_key",
+            "PermissionGrantService",
+            "SQLitePermissionGrantStore",
+            "SQLiteCommandIdempotencyRegistry",
+            "load_and_mount_plugin_runtime",
+            "load_plugin_runtime",
+            "load_plugin_runtime_providers",
+            "capability_invocation_envelopes",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "prepare_capability_invocation_envelope",
+            "request_envelope",
+            "response_envelope",
+            "record_plugin_runtime_observation",
+            "runtime_inspection",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "Idempotency-Key",
+            "plugin_source_roots",
+            "plugin_source_root",
+            "source_roots",
+            "source_root",
+            "caller_plugin_id =",
+            "capability_name =",
+            "provider_id =",
+            "payload_json",
+            "risk_class",
+            "actor_id",
+        )
 
-        for route_path in route_paths:
-            offenders.extend(text_symbol_references(route_path, forbidden_symbols))
-
-        self.assertEqual(offenders, [])
+        self.assertEqual(promptability_route_files, ("permissions.py",))
+        self.assertEqual(
+            route_method_count(
+                permission_route_source,
+                route_path=PERMISSION_PROMPTABILITY_ROUTE,
+                method="get",
+            ),
+            1,
+        )
+        for method in MUTATING_HTTP_METHODS:
+            self.assertEqual(
+                route_method_count(
+                    permission_route_source,
+                    route_path=PERMISSION_PROMPTABILITY_ROUTE,
+                    method=method,
+                ),
+                0,
+            )
+        self.assertEqual(
+            mutation_route_registration_count(
+                permission_route_source,
+                route_path=PERMISSION_PROMPTABILITY_ROUTE,
+            ),
+            0,
+        )
+        self.assertEqual(
+            text_symbol_references(
+                permission_route_path,
+                forbidden_permission_route_symbols,
+            ),
+            (),
+        )
 
     def test_python_runtime_only_exposes_accepted_permission_promptability_read_boundary(
         self,
@@ -2078,7 +2187,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py",
+            PACKAGE_ROOT / "app" / "server" / "main.py",
+            PACKAGE_ROOT / "app" / "server" / "permissions.py",
             PACKAGE_ROOT / "app" / "cli" / "main.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "permissions.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "services.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "permissions.py",
         }
         forbidden_everywhere_symbols = (
             "permission_prompt",
@@ -3205,6 +3319,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         self.assertEqual(exact_offenders + text_offenders, ())
+
+    def test_web_shell_does_not_reference_permission_promptability_http_boundary(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        forbidden_symbols = (
+            "/api/v1/permission-promptability/system-gate",
+            "PermissionPromptability",
+            "permissionPromptability",
+            "fetchPermissionPromptability",
+            "parsePermissionPromptabilityResponse",
+        )
+        offenders = tuple(
+            f"{relative_path} references {symbol}"
+            for relative_path, source in sorted(sources.items())
+            for symbol in forbidden_symbols
+            if symbol in source
+        )
+
+        self.assertEqual(offenders, ())
 
     def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,
