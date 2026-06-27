@@ -1925,6 +1925,44 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source)
 
+    def test_permission_promptability_read_projection_boundary_has_accepted_adr(
+        self,
+    ) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-054-permission-promptability-read-projection-boundary.md"
+        )
+
+        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-054: Permission Promptability Read Projection Boundary",
+            "## Status\n\nAccepted",
+            "Use Option B.",
+            "fixed permission-gated dogfood subject",
+            "trusted CLI inspection only",
+            "No local HTTP promptability endpoint",
+            "No Web Shell promptability display",
+            "Promptability is not authority.",
+            "`promptable`",
+            "`not_promptable`",
+            "`active`",
+            "`revoked`",
+            "`absent`",
+            "`unavailable`",
+            "`unknown`",
+            "must not append prompt events",
+            "must not reserve idempotency",
+            "must not create request envelopes",
+            "must not invoke provider handlers",
+        )
+
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, source)
+
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
     ) -> None:
