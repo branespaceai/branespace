@@ -112,3 +112,39 @@ class PermissionDecisionInspectionResult:
     risk_class: str | None
     caller_active: bool
     caller_declares_capability: bool
+
+
+@dataclass(frozen=True)
+class PermissionPromptabilityInspectionResult:
+    app_home: Path | None
+    source_surface: str
+    diagnostic_source: str
+    caller_plugin_id: str
+    capability_name: str
+    requested_provider_id: str | None
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_capability_name: str | None
+    selected_risk_class: str | None
+    preflight_state: str
+    preflight_reason: str
+    admission_state: str | None
+    admission_reason: str | None
+    permission_allowed: bool | None
+    permission_reason: str | None
+    caller_active: bool
+    caller_declares_capability: bool
+    handler_ready: bool | None
+    effective_grant_state: str
+    promptability: str
+    promptability_reason: str
+    missing_subject_facts: tuple[str, ...]
+    database_error: str | None
+    grant_read_error: str | None
+    runtime_lifecycle_error: str | None
+    runtime_activation_error: str | None
+    runtime_failed_import_count: int
+    runtime_failed_entrypoint_count: int
+    runtime_failed_provider_validation_count: int
+    source_error_count: int
+    source_conflict_count: int
