@@ -2395,6 +2395,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(len(promptability_calls), 1)
         promptability_call = promptability_calls[0]
+        self.assertEqual(promptability_call.args, [])
         self.assertEqual(
             tuple(keyword.arg for keyword in promptability_call.keywords),
             ("home", "plugin_source_roots"),
