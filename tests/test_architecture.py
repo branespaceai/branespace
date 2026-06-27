@@ -145,6 +145,18 @@ def route_method_sets(source: str, *, route_path: str) -> tuple[frozenset[str], 
     )
 
 
+def registered_route_paths_containing(source: str, route_path_substring: str) -> tuple[str, ...]:
+    tree = ast.parse(source)
+    return tuple(
+        route_path
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        if router_call_methods(node)
+        if (route_path := route_call_path(node)) is not None
+        if route_path_substring in route_path
+    )
+
+
 def route_call_path(node: ast.Call) -> str | None:
     if node.args:
         positional_path = literal_string(node.args[0])
@@ -2094,9 +2106,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         }
         permission_route_source = route_sources["permissions.py"]
         promptability_route_files = tuple(
-            relative_path
+            (relative_path, route_path)
             for relative_path, source in route_sources.items()
-            if PERMISSION_PROMPTABILITY_ROUTE in source
+            for route_path in registered_route_paths_containing(
+                source,
+                "/permission-promptability",
+            )
         )
         forbidden_permission_route_symbols = (
             "grant_permission(",
@@ -2135,8 +2150,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "risk_class",
             "actor_id",
         )
+        forbidden_promptability_function_symbols = (
+            "Request",
+            "Query(",
+            "request.query_params",
+            "payload_json",
+            "risk_class",
+            "actor_id",
+            "provider_id",
+            "caller_plugin_id",
+            "capability_name",
+            "idempotency_key",
+            "Idempotency-Key",
+            "source_root",
+            "source_roots",
+            "plugin_source_root",
+            "plugin_source_roots",
+        )
 
-        self.assertEqual(promptability_route_files, ("permissions.py",))
+        self.assertEqual(
+            promptability_route_files,
+            (("permissions.py", PERMISSION_PROMPTABILITY_ROUTE),),
+        )
         self.assertEqual(
             route_method_count(
                 permission_route_source,
@@ -2161,6 +2196,34 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             0,
         )
+        permission_route_tree = ast.parse(permission_route_source)
+        promptability_function = find_function_definition(
+            permission_route_tree,
+            "get_permission_promptability_system_gate",
+        )
+        self.assertIsNotNone(promptability_function)
+        assert promptability_function is not None
+        promptability_function_parameters = tuple(
+            argument.arg
+            for argument in (
+                promptability_function.args.posonlyargs
+                + promptability_function.args.args
+                + promptability_function.args.kwonlyargs
+            )
+        )
+        self.assertEqual(promptability_function_parameters, ("services", "authorization"))
+        promptability_function_source = ast.get_source_segment(
+            permission_route_source,
+            promptability_function,
+        )
+        self.assertIsNotNone(promptability_function_source)
+        assert promptability_function_source is not None
+        promptability_function_offenders = tuple(
+            symbol
+            for symbol in forbidden_promptability_function_symbols
+            if symbol in promptability_function_source
+        )
+        self.assertEqual(promptability_function_offenders, ())
         self.assertEqual(
             text_symbol_references(
                 permission_route_path,
