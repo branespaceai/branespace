@@ -49,7 +49,9 @@ from branespace.app.services.permissions import (
     PermissionGrantAuditListResult,
     PermissionGrantListResult,
     PermissionGrantResult,
+    PermissionPromptabilityInspectionResult,
     inspect_permission_decision,
+    inspect_system_permission_gate_promptability,
     list_permission_grant_audit_entries,
     list_permission_grants,
 )
@@ -353,6 +355,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Capability name to inspect.",
     )
     permission_decisions_inspect_parser.set_defaults(func=run_permission_decisions_inspect)
+
+    permission_prompts_parser = subcommands.add_parser(
+        "permission-prompts",
+        help="Inspect read-only permission promptability diagnostics.",
+    )
+    permission_prompt_subcommands = permission_prompts_parser.add_subparsers(
+        dest="permission_prompts_command",
+        required=True,
+    )
+    permission_prompts_inspect_parser = permission_prompt_subcommands.add_parser(
+        "inspect-system-gate",
+        help="Inspect promptability for the fixed permission gate dogfood path.",
+        description="Inspect promptability for the fixed permission gate dogfood path.",
+    )
+    add_home_argument(permission_prompts_inspect_parser)
+    add_plugin_source_roots_argument(permission_prompts_inspect_parser)
+    permission_prompts_inspect_parser.set_defaults(
+        func=run_permission_prompts_inspect_system_gate,
+    )
 
     capability_admissions_parser = subcommands.add_parser(
         "capability-admissions",
@@ -856,6 +877,16 @@ def run_permission_decisions_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_permission_prompts_inspect_system_gate(args: argparse.Namespace) -> int:
+    result = inspect_system_permission_gate_promptability(
+        home=args.home,
+        plugin_source_roots=plugin_source_roots_from_args(args),
+    )
+
+    print_permission_promptability_inspection_result(result)
+    return 0
+
+
 def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
     try:
         result = inspect_capability_admission(
@@ -1090,6 +1121,51 @@ def print_permission_decision_inspection_result(
         "runtime_failed_provider_validation_count: "
         f"{result.runtime_failed_provider_validation_count}"
     )
+
+
+def print_permission_promptability_inspection_result(
+    result: PermissionPromptabilityInspectionResult,
+) -> None:
+    print(f"Branespace home: {result.app_home}")
+    print(f"Permission promptability: {result.promptability}")
+    print(f"reason: {result.promptability_reason}")
+    print(f"source_surface: {result.source_surface}")
+    print(f"diagnostic_source: {result.diagnostic_source}")
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
+    print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
+    print(f"selected_provider_plugin_id: {result.selected_provider_plugin_id or 'none'}")
+    print(f"selected_capability: {result.selected_capability_name or 'none'}")
+    print(f"selected_risk_class: {result.selected_risk_class or 'none'}")
+    print(f"preflight_state: {result.preflight_state}")
+    print(f"preflight_reason: {result.preflight_reason}")
+    print(f"admission_state: {result.admission_state or 'none'}")
+    print(f"admission_reason: {result.admission_reason or 'none'}")
+    permission_allowed = (
+        "none" if result.permission_allowed is None else yes_no(result.permission_allowed)
+    )
+    print(f"permission_allowed: {permission_allowed}")
+    print(f"permission_reason: {result.permission_reason or 'none'}")
+    print(f"caller_active: {yes_no(result.caller_active)}")
+    print(f"caller_declares_capability: {yes_no(result.caller_declares_capability)}")
+    handler_ready = "none" if result.handler_ready is None else yes_no(result.handler_ready)
+    print(f"handler_ready: {handler_ready}")
+    print(f"effective_grant_state: {result.effective_grant_state}")
+    missing = ", ".join(result.missing_subject_facts) if result.missing_subject_facts else "none"
+    print(f"missing_subject_facts: {missing}")
+    print(f"database_error: {result.database_error or 'none'}")
+    print(f"grant_read_error: {result.grant_read_error or 'none'}")
+    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
+    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
+    print(f"source_error_count: {result.source_error_count}")
+    print(f"source_conflict_count: {result.source_conflict_count}")
 
 
 def permission_decision_unavailable_reason(

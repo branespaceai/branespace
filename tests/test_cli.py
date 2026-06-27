@@ -1485,6 +1485,108 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("caller_plugin_id must not be empty or padded.", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_permission_prompts_inspect_system_gate_reports_promptable_before_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.permission_gate_probe",
+                plugin_source_root,
+            )
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.permission_gate_probe_caller",
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-prompts",
+                    "inspect-system-gate",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission promptability: promptable", stdout)
+            self.assertIn(
+                "reason: permission grant required for selected high-risk provider",
+                stdout,
+            )
+            self.assertIn(
+                "caller_plugin_id: ai.branespace.system.permission_gate_probe_caller",
+                stdout,
+            )
+            self.assertIn("capability: system.permission_gate_probe.observe", stdout)
+            self.assertIn(
+                "selected_provider_id: ai.branespace.system.permission_gate_probe.default",
+                stdout,
+            )
+            self.assertIn("selected_risk_class: high", stdout)
+            self.assertIn("effective_grant_state: absent", stdout)
+            self.assertIn("missing_subject_facts: none", stdout)
+            self.assertNotIn(str(plugin_source_root), stdout)
+
+    def test_permission_prompts_inspect_system_gate_reports_not_promptable_after_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            self.run_cli(["init", "--home", str(app_home)])
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.permission_gate_probe",
+                plugin_source_root,
+            )
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.system.permission_gate_probe_caller",
+                plugin_source_root,
+            )
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.permission_gate_probe_caller",
+                    "--capability-name",
+                    "system.permission_gate_probe.observe",
+                    "--risk-class",
+                    "high",
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-prompts",
+                    "inspect-system-gate",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission promptability: not_promptable", stdout)
+            self.assertIn("reason: permission already admitted", stdout)
+            self.assertIn("effective_grant_state: active", stdout)
+            self.assertIn("preflight_state: ready", stdout)
+
     def test_capability_admissions_inspect_reports_admitted_probe_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
