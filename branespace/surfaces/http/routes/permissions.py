@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -10,6 +10,7 @@ from branespace.surfaces.http.schemas.permissions import (
     PermissionDecisionResponse,
     PermissionGrantAuditListResponse,
     PermissionGrantListResponse,
+    PermissionPromptabilityResponse,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["permissions"])
@@ -96,6 +97,34 @@ def get_permission_decision(
             ),
         )
     )
+
+
+@router.get(
+    "/permission-promptability/system-gate",
+    response_model=PermissionPromptabilityResponse,
+)
+def get_permission_promptability_system_gate(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> PermissionPromptabilityResponse:
+    verifier = services.local_http_command_authority_verifier
+    reader = services.permission_promptability_reader
+    if verifier is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission promptability service was not configured.",
+        )
+
+    authority = verifier.verify(authorization_header=authorization)
+    if not authority.allowed:
+        raise HTTPException(status_code=401, detail=authority.reason)
+    if reader is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission promptability service was not configured.",
+        )
+
+    return PermissionPromptabilityResponse.from_projection(reader.inspect_system_gate())
 
 
 def require_unpadded_query_string(field_name: str, value: str) -> str:
