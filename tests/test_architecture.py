@@ -2258,6 +2258,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         )
         self.assertEqual(promptability_function_parameters, ("services", "authorization"))
+        self.assertIsNone(promptability_function.args.vararg)
+        self.assertIsNone(promptability_function.args.kwarg)
         promptability_function_source = ast.get_source_segment(
             permission_route_source,
             promptability_function,
