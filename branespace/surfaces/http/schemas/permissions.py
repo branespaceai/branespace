@@ -9,6 +9,7 @@ from branespace.surfaces.http.contracts.permissions import (
     PermissionGrantAuditListProjection,
     PermissionGrantListProjection,
     PermissionGrantProjection,
+    PermissionPromptabilityProjection,
 )
 
 
@@ -205,4 +206,81 @@ class PermissionDecisionResponse(BaseModel):
             risk_class=projection.risk_class,
             caller_active=projection.caller_active,
             caller_declares_capability=projection.caller_declares_capability,
+        )
+
+
+class PermissionPromptabilityResponse(BaseModel):
+    app_home: str | None
+    source_surface: str
+    diagnostic_source: str
+    caller_plugin_id: str
+    capability_name: str
+    requested_provider_id: str | None
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_capability_name: str | None
+    selected_risk_class: str | None
+    preflight_state: str
+    preflight_reason: str
+    admission_state: str | None
+    admission_reason: str | None
+    permission_allowed: bool | None
+    permission_reason: str | None
+    caller_active: bool
+    caller_declares_capability: bool
+    handler_ready: bool | None
+    effective_grant_state: str
+    promptability: str
+    promptability_reason: str
+    missing_subject_facts: tuple[str, ...]
+    database_error: str | None
+    grant_read_error: str | None
+    runtime_lifecycle_error: str | None
+    runtime_activation_error: str | None
+    runtime_failed_import_count: int
+    runtime_failed_entrypoint_count: int
+    runtime_failed_provider_validation_count: int
+    source_error_count: int
+    source_conflict_count: int
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: PermissionPromptabilityProjection,
+    ) -> PermissionPromptabilityResponse:
+        return cls(
+            app_home=projection.app_home,
+            source_surface=projection.source_surface,
+            diagnostic_source=projection.diagnostic_source,
+            caller_plugin_id=projection.caller_plugin_id,
+            capability_name=projection.capability_name,
+            requested_provider_id=projection.requested_provider_id,
+            selected_provider_id=projection.selected_provider_id,
+            selected_provider_plugin_id=projection.selected_provider_plugin_id,
+            selected_capability_name=projection.selected_capability_name,
+            selected_risk_class=projection.selected_risk_class,
+            preflight_state=projection.preflight_state,
+            preflight_reason=projection.preflight_reason,
+            admission_state=projection.admission_state,
+            admission_reason=projection.admission_reason,
+            permission_allowed=projection.permission_allowed,
+            permission_reason=projection.permission_reason,
+            caller_active=projection.caller_active,
+            caller_declares_capability=projection.caller_declares_capability,
+            handler_ready=projection.handler_ready,
+            effective_grant_state=projection.effective_grant_state,
+            promptability=projection.promptability,
+            promptability_reason=projection.promptability_reason,
+            missing_subject_facts=projection.missing_subject_facts,
+            database_error=projection.database_error,
+            grant_read_error=projection.grant_read_error,
+            runtime_lifecycle_error=projection.runtime_lifecycle_error,
+            runtime_activation_error=projection.runtime_activation_error,
+            runtime_failed_import_count=projection.runtime_failed_import_count,
+            runtime_failed_entrypoint_count=projection.runtime_failed_entrypoint_count,
+            runtime_failed_provider_validation_count=(
+                projection.runtime_failed_provider_validation_count
+            ),
+            source_error_count=projection.source_error_count,
+            source_conflict_count=projection.source_conflict_count,
         )

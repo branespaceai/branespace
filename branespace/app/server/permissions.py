@@ -8,7 +8,9 @@ from branespace.app.services.permissions import (
     PermissionGrantAuditEntry,
     PermissionGrantAuditListResult,
     PermissionGrantListResult,
+    PermissionPromptabilityInspectionResult,
     inspect_permission_decision,
+    inspect_system_permission_gate_promptability,
     list_permission_grant_audit_entries,
     list_permission_grants,
 )
@@ -19,6 +21,7 @@ from branespace.surfaces.http.contracts.permissions import (
     PermissionGrantAuditListProjection,
     PermissionGrantListProjection,
     PermissionGrantProjection,
+    PermissionPromptabilityProjection,
 )
 
 
@@ -87,6 +90,25 @@ class AppPermissionDecisionReader:
                 home=self._app_home,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
+                plugin_source_roots=self._plugin_source_roots,
+            )
+        )
+
+
+class AppPermissionPromptabilityReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: tuple[str | Path, ...],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def inspect_system_gate(self) -> PermissionPromptabilityProjection:
+        return permission_promptability_projection_from_result(
+            inspect_system_permission_gate_promptability(
+                home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
             )
         )
@@ -165,6 +187,45 @@ def permission_decision_projection_from_result(
         risk_class=result.risk_class,
         caller_active=result.caller_active,
         caller_declares_capability=result.caller_declares_capability,
+    )
+
+
+def permission_promptability_projection_from_result(
+    result: PermissionPromptabilityInspectionResult,
+) -> PermissionPromptabilityProjection:
+    return PermissionPromptabilityProjection(
+        app_home=None if result.app_home is None else str(result.app_home),
+        source_surface=result.source_surface,
+        diagnostic_source=result.diagnostic_source,
+        caller_plugin_id=result.caller_plugin_id,
+        capability_name=result.capability_name,
+        requested_provider_id=result.requested_provider_id,
+        selected_provider_id=result.selected_provider_id,
+        selected_provider_plugin_id=result.selected_provider_plugin_id,
+        selected_capability_name=result.selected_capability_name,
+        selected_risk_class=result.selected_risk_class,
+        preflight_state=result.preflight_state,
+        preflight_reason=result.preflight_reason,
+        admission_state=result.admission_state,
+        admission_reason=result.admission_reason,
+        permission_allowed=result.permission_allowed,
+        permission_reason=result.permission_reason,
+        caller_active=result.caller_active,
+        caller_declares_capability=result.caller_declares_capability,
+        handler_ready=result.handler_ready,
+        effective_grant_state=result.effective_grant_state,
+        promptability=result.promptability,
+        promptability_reason=result.promptability_reason,
+        missing_subject_facts=result.missing_subject_facts,
+        database_error=result.database_error,
+        grant_read_error=result.grant_read_error,
+        runtime_lifecycle_error=result.runtime_lifecycle_error,
+        runtime_activation_error=result.runtime_activation_error,
+        runtime_failed_import_count=result.runtime_failed_import_count,
+        runtime_failed_entrypoint_count=result.runtime_failed_entrypoint_count,
+        runtime_failed_provider_validation_count=(result.runtime_failed_provider_validation_count),
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
     )
 
 

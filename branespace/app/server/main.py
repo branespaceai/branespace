@@ -24,6 +24,7 @@ from branespace.app.server.permissions import (
     AppPermissionDecisionReader,
     AppPermissionGrantAuditReader,
     AppPermissionGrantReader,
+    AppPermissionPromptabilityReader,
 )
 from branespace.app.server.plugin_contracts import AppPluginContractCatalogReader
 from branespace.app.server.plugin_list import AppPluginListReader
@@ -162,6 +163,10 @@ def create_server_app(
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
         permission_decision_reader=AppPermissionDecisionReader(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
+        permission_promptability_reader=AppPermissionPromptabilityReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),

@@ -27,6 +27,7 @@ from branespace.surfaces.http.contracts.permissions import (
     PermissionDecisionReader,
     PermissionGrantAuditReader,
     PermissionGrantReader,
+    PermissionPromptabilityReader,
 )
 from branespace.surfaces.http.contracts.plugin_contracts import PluginContractCatalogReader
 from branespace.surfaces.http.contracts.plugin_settings_schemas import (
@@ -85,6 +86,7 @@ class HttpServices:
     event_ledger_reader: EventLedgerReader | None = None
     object_store_reader: ObjectStoreReader | None = None
     permission_decision_reader: PermissionDecisionReader | None = None
+    permission_promptability_reader: PermissionPromptabilityReader | None = None
     permission_grant_audit_reader: PermissionGrantAuditReader | None = None
     permission_grant_reader: PermissionGrantReader | None = None
     plugin_contract_catalog_reader: PluginContractCatalogReader | None = None
