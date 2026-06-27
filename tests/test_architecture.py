@@ -2501,9 +2501,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if not isinstance(node, ast.ClassDef) or node.name != class_name:
                     continue
                 for item in node.body:
-                    if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
-                        if item.name == method_name:
-                            return item
+                    if (
+                        isinstance(
+                            item,
+                            ast.FunctionDef | ast.AsyncFunctionDef,
+                        )
+                        and item.name == method_name
+                    ):
+                        return item
             return None
 
         def parameter_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
