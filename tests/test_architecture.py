@@ -157,6 +157,17 @@ def registered_route_paths_containing(source: str, route_path_substring: str) ->
     )
 
 
+def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
+    tree = ast.parse(source)
+    return tuple(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        if router_call_methods(node)
+        if route_call_path(node) is None
+    )
+
+
 def decorated_route_function(
     source: str,
     *,
@@ -275,6 +286,28 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         )
 
         self.assertEqual(permission_audit_route_method_count(source, "get"), 2)
+
+    def test_nonliteral_registered_route_path_lines_flags_constant_route_paths(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                'PROMPTABILITY_PATH = "/permission-promptability/system-gate"',
+                "@router.post(PROMPTABILITY_PATH)",
+                "def constant_decorator() -> None:",
+                "    pass",
+                "router.add_api_route(",
+                "    path=PROMPTABILITY_PATH,",
+                "    endpoint=constant_call,",
+                '    methods=["DELETE"],',
+                ")",
+                '@router.get("/permission-promptability/system-gate")',
+                "def literal_decorator() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(nonliteral_registered_route_path_lines(source), (2, 5))
 
     def test_permission_audit_mutation_routes_include_path_keyword_forms(
         self,
@@ -2158,6 +2191,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "promptability",
             )
         )
+        nonliteral_route_path_offenders = tuple(
+            f"{relative_path} registers non-literal route path on line {lineno}"
+            for relative_path, source in route_sources.items()
+            for lineno in nonliteral_registered_route_path_lines(source)
+        )
         forbidden_permission_route_symbols = (
             "grant_permission(",
             "revoke_permission(",
@@ -2217,6 +2255,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             promptability_route_files,
             (("permissions.py", PERMISSION_PROMPTABILITY_ROUTE),),
         )
+        self.assertEqual(nonliteral_route_path_offenders, ())
         self.assertEqual(
             route_method_count(
                 permission_route_source,
