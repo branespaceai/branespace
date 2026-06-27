@@ -2266,6 +2266,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertIsNotNone(promptability_function_source)
         assert promptability_function_source is not None
+        required_promptability_function_snippets = (
+            "services.local_http_command_authority_verifier",
+            "verifier.verify(authorization_header=authorization)",
+            "if not authority.allowed",
+            "reader.inspect_system_gate()",
+        )
+        for snippet in required_promptability_function_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, promptability_function_source)
+        self.assertLess(
+            promptability_function_source.index("verifier.verify"),
+            promptability_function_source.index("reader.inspect_system_gate()"),
+        )
         promptability_function_offenders = tuple(
             symbol
             for symbol in forbidden_promptability_function_symbols
@@ -2276,6 +2289,113 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             text_symbol_references(
                 permission_route_path,
                 forbidden_permission_route_symbols,
+            ),
+            (),
+        )
+
+    def test_permission_promptability_reader_shape_is_fixed_subject(
+        self,
+    ) -> None:
+        server_permissions_path = PACKAGE_ROOT / "app" / "server" / "permissions.py"
+        contracts_permissions_path = (
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "permissions.py"
+        )
+        forbidden_request_control_symbols = (
+            "caller_plugin_id",
+            "capability_name",
+            "provider_id",
+            "payload_json",
+            "risk_class",
+            "actor_id",
+        )
+
+        def class_method(
+            tree: ast.AST,
+            *,
+            class_name: str,
+            method_name: str,
+        ) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef) or node.name != class_name:
+                    continue
+                for item in node.body:
+                    if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
+                        if item.name == method_name:
+                            return item
+            return None
+
+        def parameter_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
+            return tuple(
+                argument.arg
+                for argument in (
+                    function.args.posonlyargs + function.args.args + function.args.kwonlyargs
+                )
+            )
+
+        server_source = server_permissions_path.read_text(encoding="utf-8")
+        server_method = class_method(
+            ast.parse(server_source),
+            class_name="AppPermissionPromptabilityReader",
+            method_name="inspect_system_gate",
+        )
+        self.assertIsNotNone(server_method)
+        assert server_method is not None
+        self.assertEqual(parameter_names(server_method), ("self",))
+        self.assertIsNone(server_method.args.vararg)
+        self.assertIsNone(server_method.args.kwarg)
+        server_method_source = ast.get_source_segment(server_source, server_method)
+        self.assertIsNotNone(server_method_source)
+        assert server_method_source is not None
+        self.assertIn("inspect_system_permission_gate_promptability(", server_method_source)
+        promptability_calls = tuple(
+            node
+            for node in ast.walk(server_method)
+            if isinstance(node, ast.Call)
+            if isinstance(node.func, ast.Name)
+            if node.func.id == "inspect_system_permission_gate_promptability"
+        )
+        self.assertEqual(len(promptability_calls), 1)
+        promptability_call = promptability_calls[0]
+        self.assertEqual(
+            tuple(keyword.arg for keyword in promptability_call.keywords),
+            ("home", "plugin_source_roots"),
+        )
+        self.assertEqual(
+            ast.unparse(promptability_call.keywords[0].value),
+            "self._app_home",
+        )
+        self.assertEqual(
+            ast.unparse(promptability_call.keywords[1].value),
+            "self._plugin_source_roots",
+        )
+        self.assertEqual(
+            tuple(
+                symbol
+                for symbol in forbidden_request_control_symbols
+                if symbol in server_method_source
+            ),
+            (),
+        )
+
+        contracts_source = contracts_permissions_path.read_text(encoding="utf-8")
+        contracts_method = class_method(
+            ast.parse(contracts_source),
+            class_name="PermissionPromptabilityReader",
+            method_name="inspect_system_gate",
+        )
+        self.assertIsNotNone(contracts_method)
+        assert contracts_method is not None
+        self.assertEqual(parameter_names(contracts_method), ("self",))
+        self.assertIsNone(contracts_method.args.vararg)
+        self.assertIsNone(contracts_method.args.kwarg)
+        contracts_method_source = ast.get_source_segment(contracts_source, contracts_method)
+        self.assertIsNotNone(contracts_method_source)
+        assert contracts_method_source is not None
+        self.assertEqual(
+            tuple(
+                symbol
+                for symbol in forbidden_request_control_symbols
+                if symbol in contracts_method_source
             ),
             (),
         )
