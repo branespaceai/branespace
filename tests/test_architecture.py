@@ -157,6 +157,27 @@ def registered_route_paths_containing(source: str, route_path_substring: str) ->
     )
 
 
+def decorated_route_function(
+    source: str,
+    *,
+    route_path: str,
+    method: str,
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    expected_method = method.casefold()
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for decorator in node.decorator_list:
+            if not isinstance(decorator, ast.Call):
+                continue
+            if route_call_path(decorator) != route_path:
+                continue
+            if expected_method in router_call_methods(decorator):
+                return node
+    return None
+
+
 def route_call_path(node: ast.Call) -> str | None:
     if node.args:
         positional_path = literal_string(node.args[0])
@@ -213,6 +234,30 @@ def literal_string(node: ast.AST) -> str | None:
 
 
 class FastApiRouteGuardPatternTests(unittest.TestCase):
+    def test_registered_route_paths_containing_matches_positional_and_path_keyword_routes(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.get("/promptability")',
+                "def positional() -> None:",
+                "    pass",
+                "@router.get(",
+                '    path="/permissions/promptability",',
+                ")",
+                "def keyword() -> None:",
+                "    pass",
+                '@router.get("/permission-decisions/inspect")',
+                "def unrelated() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            registered_route_paths_containing(source, "promptability"),
+            ("/promptability", "/permissions/promptability"),
+        )
+
     def test_permission_audit_get_route_count_accepts_positional_and_path_keyword(
         self,
     ) -> None:
@@ -2110,7 +2155,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in route_sources.items()
             for route_path in registered_route_paths_containing(
                 source,
-                "/permission-promptability",
+                "promptability",
             )
         )
         forbidden_permission_route_symbols = (
@@ -2196,13 +2241,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             0,
         )
-        permission_route_tree = ast.parse(permission_route_source)
-        promptability_function = find_function_definition(
-            permission_route_tree,
-            "get_permission_promptability_system_gate",
+        promptability_function = decorated_route_function(
+            permission_route_source,
+            route_path=PERMISSION_PROMPTABILITY_ROUTE,
+            method="get",
         )
         self.assertIsNotNone(promptability_function)
         assert promptability_function is not None
+        self.assertEqual(promptability_function.name, "get_permission_promptability_system_gate")
         promptability_function_parameters = tuple(
             argument.arg
             for argument in (
