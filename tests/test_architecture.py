@@ -168,6 +168,47 @@ def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
     )
 
 
+def nonstandard_route_receiver_lines(source: str) -> tuple[int, ...]:
+    tree = ast.parse(source)
+    return tuple(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        if route_call_uses_nonstandard_receiver(node)
+    )
+
+
+def route_call_uses_nonstandard_receiver(node: ast.Call) -> bool:
+    if not isinstance(node.func, ast.Attribute):
+        return False
+    if node.func.attr.casefold() not in {"get", *MUTATING_HTTP_METHODS} | {
+        "api_route",
+        "add_api_route",
+    }:
+        return False
+    if not isinstance(node.func.value, ast.Name):
+        return False
+    if node.func.value.id == "router":
+        return False
+    return route_call_has_route_path_argument(node)
+
+
+def route_call_has_route_path_argument(node: ast.Call) -> bool:
+    if node.args:
+        return route_argument_is_route_path(node.args[0])
+    return any(
+        keyword.arg == "path" and route_argument_is_route_path(keyword.value)
+        for keyword in node.keywords
+    )
+
+
+def route_argument_is_route_path(node: ast.AST) -> bool:
+    route_path = literal_string(node)
+    if route_path is None:
+        return True
+    return route_path.startswith("/")
+
+
 def decorated_route_function(
     source: str,
     *,
@@ -308,6 +349,28 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         )
 
         self.assertEqual(nonliteral_registered_route_path_lines(source), (2, 5))
+
+    def test_nonstandard_route_receiver_lines_flags_route_receiver_aliases(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                'PROMPTABILITY_PATH = "/permission-promptability/system-gate"',
+                'permission_router.get("/promptability")',
+                "permission_router.post(PROMPTABILITY_PATH)",
+                "permission_router.add_api_route(",
+                "    path=PROMPTABILITY_PATH,",
+                "    endpoint=constant_call,",
+                '    methods=["DELETE"],',
+                ")",
+                '@router.get("/permission-promptability/system-gate")',
+                "def literal_decorator() -> None:",
+                "    pass",
+                'error.get("type", "value_error")',
+            )
+        )
+
+        self.assertEqual(nonstandard_route_receiver_lines(source), (2, 3, 4))
 
     def test_permission_audit_mutation_routes_include_path_keyword_forms(
         self,
@@ -2196,6 +2259,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in route_sources.items()
             for lineno in nonliteral_registered_route_path_lines(source)
         )
+        nonstandard_route_receiver_offenders = tuple(
+            f"{relative_path} registers route on nonstandard receiver on line {lineno}"
+            for relative_path, source in route_sources.items()
+            for lineno in nonstandard_route_receiver_lines(source)
+        )
         forbidden_permission_route_symbols = (
             "grant_permission(",
             "revoke_permission(",
@@ -2256,6 +2324,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (("permissions.py", PERMISSION_PROMPTABILITY_ROUTE),),
         )
         self.assertEqual(nonliteral_route_path_offenders, ())
+        self.assertEqual(nonstandard_route_receiver_offenders, ())
         self.assertEqual(
             route_method_count(
                 permission_route_source,
