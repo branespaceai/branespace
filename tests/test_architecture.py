@@ -1398,6 +1398,50 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_permission_promptability_cli_is_fixed_subject_read_only(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        source = cli_path.read_text(encoding="utf-8")
+        prompt_command_start = source.index("permission_prompts_parser = subcommands.add_parser(")
+        prompt_command_end = source.index(
+            "capability_admissions_parser = subcommands.add_parser(",
+            prompt_command_start,
+        )
+        command_block = source[prompt_command_start:prompt_command_end]
+        forbidden_symbols = (
+            "--caller-plugin-id",
+            "--capability-name",
+            "--provider-id",
+            "--payload-json",
+            "--risk-class",
+            "--actor-id",
+            "grant_permission(",
+            "revoke_permission(",
+            "invoke_capability_provider",
+            "invoke_capability_from_local_http",
+            "reserve_command_idempotency",
+            "Idempotency-Key",
+        )
+
+        offenders = [symbol for symbol in forbidden_symbols if symbol in command_block]
+
+        self.assertEqual(offenders, [])
+        self.assertIn(
+            "func=run_permission_prompts_inspect_system_gate",
+            command_block,
+        )
+
+        tree = ast.parse(source)
+        runner = find_function_definition(tree, "run_permission_prompts_inspect_system_gate")
+        self.assertIsNotNone(runner)
+        assert runner is not None
+        runner_source = ast.get_source_segment(source, runner)
+        self.assertIsNotNone(runner_source)
+        assert runner_source is not None
+        self.assertIn(
+            "inspect_system_permission_gate_promptability(",
+            runner_source,
+        )
+
     def test_app_services_use_explicit_package_layout(self) -> None:
         service_root = PACKAGE_ROOT / "app" / "services"
         root_modules = sorted(
@@ -1412,6 +1456,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
+                "promptability_queries.py",
             },
             Path("app/services/plugin_runtime"): {"lifecycle.py", "mount.py"},
         }
@@ -1995,7 +2040,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_python_runtime_does_not_implement_permission_prompt_or_recovery_boundary(
+    def test_http_routes_do_not_expose_permission_promptability_surface(
+        self,
+    ) -> None:
+        route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
+        forbidden_symbols = (
+            "/permission-promptability",
+            "/permission-prompts",
+            "permission_promptability",
+            "PermissionPromptability",
+            "inspect_system_permission_gate_promptability",
+            "promptability",
+            "promptable",
+        )
+        offenders = []
+
+        for route_path in route_paths:
+            offenders.extend(text_symbol_references(route_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_python_runtime_only_exposes_accepted_permission_promptability_read_boundary(
         self,
     ) -> None:
         source_roots = (
@@ -2009,7 +2074,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "surfaces" / "http" / "contracts",
             PACKAGE_ROOT / "surfaces" / "http" / "schemas",
         )
-        forbidden_symbols = (
+        allowed_promptability_paths = {
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py",
+            PACKAGE_ROOT / "app" / "cli" / "main.py",
+        }
+        forbidden_everywhere_symbols = (
             "permission_prompt",
             "permission_prompts",
             "permission_recovery",
@@ -2025,8 +2096,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "promptPermission",
             "recoverPermission",
             "approvePermission",
-            "promptable",
-            "promptability",
             "append_prompt",
             "append_recovery",
             "prompt_event",
@@ -2037,11 +2106,42 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "kernel.permission.prompt",
             "kernel.permission.recovery",
         )
+        promptability_symbols = (
+            "promptable",
+            "promptability",
+            "PermissionPromptability",
+        )
         offenders = []
+
+        def forbidden_everywhere_references(path: Path) -> tuple[str, ...]:
+            path_offenders = []
+            for lineno, line in enumerate(
+                path.read_text(encoding="utf-8").splitlines(),
+                start=1,
+            ):
+                for forbidden_symbol in sorted(forbidden_everywhere_symbols):
+                    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", forbidden_symbol):
+                        symbol_pattern = re.compile(
+                            rf"(?<![A-Za-z0-9_]){re.escape(forbidden_symbol)}"
+                            rf"(?![A-Za-z0-9_])"
+                        )
+                        if symbol_pattern.search(line):
+                            path_offenders.append(
+                                f"{display_path(path)} references {forbidden_symbol} "
+                                f"on line {lineno}"
+                            )
+                        continue
+                    if forbidden_symbol in line:
+                        path_offenders.append(
+                            f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
+                        )
+            return tuple(path_offenders)
 
         for source_root in source_roots:
             for path in sorted(source_root.rglob("*.py")):
-                offenders.extend(text_symbol_references(path, forbidden_symbols))
+                offenders.extend(forbidden_everywhere_references(path))
+                if path not in allowed_promptability_paths:
+                    offenders.extend(text_symbol_references(path, promptability_symbols))
 
         self.assertEqual(offenders, [])
 
@@ -2244,6 +2344,57 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 source = query_path.read_text(encoding="utf-8")
                 self.assertIn("PermissionGrantStatus.ACTIVE", source)
                 self.assertIn("status=PermissionGrantStatus.ACTIVE", source)
+
+    def test_permission_promptability_query_is_read_only_and_transport_neutral(
+        self,
+    ) -> None:
+        query_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py"
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.cli",
+            "branespace.surfaces",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.local_http_capability_invocations",
+            "branespace.app.services.command_idempotency",
+            "branespace.app.services.capability_invocation_envelopes",
+            "branespace.app.services.capability_invocation_traces",
+            "branespace.kernel.services.permissions.grants",
+            "branespace.data_layer.sqlite.command_idempotency",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.plugins",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "grant_permission",
+            "revoke_permission",
+            "invoke_capability_from_local_http",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "prepare_capability_invocation_envelope",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
+            "append_event",
+            "SQLiteEventStore",
+            "SQLiteCommandIdempotencyRegistry",
+            "SQLitePluginLifecycleStore",
+            "load_and_mount_plugin_runtime",
+            "deliver_lifecycle_ready",
+        )
+        offenders = []
+
+        for reference in import_references_with_package_context(query_path, PACKAGE_ROOT):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                offenders.append(
+                    f"{query_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(query_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
 
     def test_local_http_preflight_route_verifies_authority_before_query_values(
         self,
