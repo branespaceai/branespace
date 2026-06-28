@@ -5,13 +5,12 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.services.permissions import inspect_system_permission_gate_promptability
+from branespace.app.services.permissions.commands import grant_permission
 from branespace.app.services.permissions.recovery_commands import (
     PermissionRecoveryCommandError,
     recover_system_permission_gate_prompt,
 )
-
-from branespace.app.services.permissions import inspect_system_permission_gate_promptability
-from branespace.app.services.permissions.commands import grant_permission
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
