@@ -50,10 +50,13 @@ from branespace.app.services.permissions import (
     PermissionGrantListResult,
     PermissionGrantResult,
     PermissionPromptabilityInspectionResult,
+    PermissionRecoveryCommandError,
+    PermissionRecoveryCommandResult,
     inspect_permission_decision,
     inspect_system_permission_gate_promptability,
     list_permission_grant_audit_entries,
     list_permission_grants,
+    recover_system_permission_gate_prompt,
 )
 from branespace.app.services.permissions.commands import (
     PermissionGrantCommandError,
@@ -373,6 +376,21 @@ def build_parser() -> argparse.ArgumentParser:
     add_plugin_source_roots_argument(permission_prompts_inspect_parser)
     permission_prompts_inspect_parser.set_defaults(
         func=run_permission_prompts_inspect_system_gate,
+    )
+    permission_prompts_recover_parser = permission_prompt_subcommands.add_parser(
+        "recover-system-gate",
+        help="Recover the fixed permission gate dogfood path when promptable.",
+        description="Recover the fixed permission gate dogfood path when promptable.",
+    )
+    add_home_argument(permission_prompts_recover_parser)
+    add_plugin_source_roots_argument(permission_prompts_recover_parser)
+    permission_prompts_recover_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who recovered permission.",
+    )
+    permission_prompts_recover_parser.set_defaults(
+        func=run_permission_prompts_recover_system_gate,
     )
 
     capability_admissions_parser = subcommands.add_parser(
@@ -887,6 +905,22 @@ def run_permission_prompts_inspect_system_gate(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_permission_prompts_recover_system_gate(args: argparse.Namespace) -> int:
+    try:
+        result = recover_system_permission_gate_prompt(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except PermissionRecoveryCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_permission_recovery_command_result(result)
+    return 0 if result.recovery_state == "recovered" else 1
+
+
 def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
     try:
         result = inspect_capability_admission(
@@ -1077,6 +1111,28 @@ def print_permission_revoke_command_result(result: PermissionRevokeCommandResult
     print(f"grant_found: {grant_found}")
     already_revoked = "yes" if result.already_revoked else "no"
     print(f"already_revoked: {already_revoked}")
+
+
+def print_permission_recovery_command_result(
+    result: PermissionRecoveryCommandResult,
+) -> None:
+    print(f"Permission recovery: {result.recovery_state}")
+    print(f"reason: {result.recovery_reason}")
+    print(f"Branespace home: {result.app_home}")
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
+    print(f"selected_risk_class: {result.selected_risk_class or 'none'}")
+    print(f"promptability: {result.promptability}")
+    print(f"promptability_reason: {result.promptability_reason}")
+    print(f"effective_grant_state_before: {result.effective_grant_state_before}")
+    print(f"grant_status: {result.grant_status or 'none'}")
+    print(f"granted_by: {result.granted_by or 'unknown'}")
+    print(f"granted_at: {result.granted_at or 'none'}")
+    print(f"already_granted: {yes_no(result.already_granted)}")
+    print(f"reactivated: {yes_no(result.reactivated)}")
+    if result.actor_id is not None:
+        print(f"actor_id: {result.actor_id}")
 
 
 def print_permission_grant(grant: PermissionGrantResult) -> None:
