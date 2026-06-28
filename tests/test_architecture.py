@@ -4411,6 +4411,63 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_web_shell_permission_promptability_client_is_authorized_read_only(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        promptability_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/permission-promptability/system-gate",
+        )
+
+        self.assertEqual(
+            promptability_route_files,
+            ("bridge/permissionPromptabilityClient.ts",),
+        )
+
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/permissionPromptabilityClient.ts",
+        )
+        self.assertEqual(
+            shell_web_function_option_names(
+                client_source,
+                "fetchPermissionPromptability",
+            ),
+            frozenset({"authorityToken", "apiBase", "signal"}),
+        )
+        self.assertIn("fetchJson<unknown>(", client_source)
+        self.assertIn(
+            '"/api/v1/permission-promptability/system-gate"',
+            client_source,
+        )
+        self.assertIn("Authorization: `Bearer ${authorityToken}`", client_source)
+        self.assertIn("parsePermissionPromptabilityResponse", client_source)
+        forbidden_symbols = (
+            "postJson",
+            "Idempotency-Key",
+            "new URLSearchParams",
+            "body:",
+            "method:",
+            "caller_plugin_id",
+            "capability_name",
+            "provider_id",
+            "payload",
+            "risk_class",
+            "actor_id",
+            "source_root",
+            "plugin_source_root",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in client_source]
+
+        self.assertEqual(offenders, [])
+
     def test_web_shell_permission_audit_panel_is_read_only(self) -> None:
         sources = shell_web_source_map()
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
@@ -4696,6 +4753,211 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "source_root",
             "plugin_source_root",
             "Traceback",
+        )
+        offenders = [symbol for symbol in forbidden_symbols if symbol in contract_source]
+
+        self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_promptability_contract_is_bounded(self) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/permissionPromptability.ts",
+        )
+        response_interface_match = re.search(
+            r"export interface PermissionPromptabilityResponse \{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+
+        self.assertIsNotNone(response_interface_match)
+        assert response_interface_match is not None
+
+        def fields(body: str) -> dict[str, str]:
+            return {
+                match.group("name"): match.group("type").strip()
+                for match in re.finditer(
+                    r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
+                    body,
+                    flags=re.MULTILINE,
+                )
+            }
+
+        def function_source(function_name: str, next_function_name: str) -> str:
+            export_marker = f"export function {function_name}("
+            function_marker = f"function {function_name}("
+            if export_marker in contract_source:
+                start = contract_source.index(export_marker)
+            else:
+                start = contract_source.index(function_marker)
+            end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
+            return contract_source[start:end]
+
+        def assert_snippets(source: str, snippets: Mapping[str, str]) -> None:
+            for field_name, snippet in snippets.items():
+                with self.subTest(field_name=field_name):
+                    self.assertIn(snippet, source)
+
+        self.assertEqual(
+            fields(response_interface_match.group("body")),
+            {
+                "appHome": "string",
+                "sourceSurface": "string",
+                "diagnosticSource": "string",
+                "callerPluginId": "string",
+                "capabilityName": "string",
+                "requestedProviderId": "string | null",
+                "selectedProviderId": "string | null",
+                "selectedProviderPluginId": "string | null",
+                "selectedCapabilityName": "string | null",
+                "selectedRiskClass": "string | null",
+                "preflightState": "string",
+                "preflightReason": "string",
+                "admissionState": "string",
+                "admissionReason": "string",
+                "permissionAllowed": "boolean",
+                "permissionReason": "string",
+                "callerActive": "boolean",
+                "callerDeclaresCapability": "boolean",
+                "handlerReady": "boolean | null",
+                "effectiveGrantState": "string",
+                "promptability": "string",
+                "promptabilityReason": "string",
+                "missingSubjectFacts": "string[]",
+                "databaseError": "string | null",
+                "grantReadError": "string | null",
+                "runtimeLifecycleError": "string | null",
+                "runtimeActivationError": "string | null",
+                "runtimeFailedImportCount": "number",
+                "runtimeFailedEntrypointCount": "number",
+                "runtimeFailedProviderValidationCount": "number",
+                "sourceErrorCount": "number",
+                "sourceConflictCount": "number",
+            },
+        )
+        self.assertIn(
+            "export function parsePermissionPromptabilityResponse(",
+            contract_source,
+        )
+        response_parser_source = function_source(
+            "parsePermissionPromptabilityResponse",
+            "requireRecord",
+        )
+        assert_snippets(
+            response_parser_source,
+            {
+                "appHome": "appHome: requireString(record.app_home,",
+                "sourceSurface": "sourceSurface: requireString(record.source_surface,",
+                "diagnosticSource": (
+                    "diagnosticSource: requireString(record.diagnostic_source,"
+                ),
+                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
+                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
+                "requestedProviderId": (
+                    "requestedProviderId: requireNullableString(\n"
+                    "      record.requested_provider_id,"
+                ),
+                "selectedProviderId": (
+                    "selectedProviderId: requireNullableString(\n"
+                    "      record.selected_provider_id,"
+                ),
+                "selectedProviderPluginId": (
+                    "selectedProviderPluginId: requireNullableString(\n"
+                    "      record.selected_provider_plugin_id,"
+                ),
+                "selectedCapabilityName": (
+                    "selectedCapabilityName: requireNullableString(\n"
+                    "      record.selected_capability_name,"
+                ),
+                "selectedRiskClass": (
+                    "selectedRiskClass: requireNullableString(\n"
+                    "      record.selected_risk_class,"
+                ),
+                "preflightState": "preflightState: requireString(record.preflight_state,",
+                "preflightReason": "preflightReason: requireString(record.preflight_reason,",
+                "admissionState": "admissionState: requireString(record.admission_state,",
+                "admissionReason": "admissionReason: requireString(record.admission_reason,",
+                "permissionAllowed": (
+                    "permissionAllowed: requireBoolean(record.permission_allowed,"
+                ),
+                "permissionReason": "permissionReason: requireString(record.permission_reason,",
+                "callerActive": "callerActive: requireBoolean(record.caller_active,",
+                "callerDeclaresCapability": (
+                    "callerDeclaresCapability: requireBoolean(\n"
+                    "      record.caller_declares_capability,"
+                ),
+                "handlerReady": "handlerReady: requireNullableBoolean(record.handler_ready,",
+                "effectiveGrantState": (
+                    "effectiveGrantState: requireString(\n"
+                    "      record.effective_grant_state,"
+                ),
+                "promptability": "promptability: requireString(record.promptability,",
+                "promptabilityReason": (
+                    "promptabilityReason: requireString(record.promptability_reason,"
+                ),
+                "missingSubjectFacts": (
+                    "missingSubjectFacts: requireArray(\n"
+                    "      record.missing_subject_facts,"
+                ),
+                "databaseError": "databaseError: requireNullableString(record.database_error,",
+                "grantReadError": (
+                    "grantReadError: requireNullableString(record.grant_read_error,"
+                ),
+                "runtimeLifecycleError": (
+                    "runtimeLifecycleError: requireNullableString(\n"
+                    "      record.runtime_lifecycle_error,"
+                ),
+                "runtimeActivationError": (
+                    "runtimeActivationError: requireNullableString(\n"
+                    "      record.runtime_activation_error,"
+                ),
+                "runtimeFailedImportCount": (
+                    "runtimeFailedImportCount: requireNumber(\n"
+                    "      record.runtime_failed_import_count,"
+                ),
+                "runtimeFailedEntrypointCount": (
+                    "runtimeFailedEntrypointCount: requireNumber(\n"
+                    "      record.runtime_failed_entrypoint_count,"
+                ),
+                "runtimeFailedProviderValidationCount": (
+                    "runtimeFailedProviderValidationCount: requireNumber(\n"
+                    "      record.runtime_failed_provider_validation_count,"
+                ),
+                "sourceErrorCount": "sourceErrorCount: requireNumber(record.source_error_count,",
+                "sourceConflictCount": (
+                    "sourceConflictCount: requireNumber(record.source_conflict_count,"
+                ),
+            },
+        )
+        self.assertIn(
+            ').map((fact) => requireString(fact, "missing_subject_facts"))',
+            response_parser_source,
+        )
+        self.assertNotIn("value === null || value === undefined", contract_source)
+        self.assertNotIn("value == null", contract_source)
+        self.assertNotIn("value === undefined", contract_source)
+        self.assertNotIn('typeof value === "undefined"', contract_source)
+        self.assertNotIn("typeof value === 'undefined'", contract_source)
+        self.assertRegex(
+            contract_source,
+            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
+        )
+        forbidden_symbols = (
+            "raw_payload",
+            "payload_json",
+            "headers",
+            "Authorization",
+            "Idempotency-Key",
+            "request_envelope",
+            "response_envelope",
+            "handler_name",
+            "module_name",
+            "source_root",
+            "plugin_source_root",
+            "Traceback",
+            "traceback",
+            "secret",
+            "token",
         )
         offenders = [symbol for symbol in forbidden_symbols if symbol in contract_source]
 
