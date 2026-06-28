@@ -4929,9 +4929,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             {
                 "appHome": "appHome: requireNullableString(record.app_home,",
                 "sourceSurface": "sourceSurface: requireString(record.source_surface,",
-                "diagnosticSource": (
-                    "diagnosticSource: requireString(record.diagnostic_source,"
-                ),
+                "diagnosticSource": ("diagnosticSource: requireString(record.diagnostic_source,"),
                 "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
                 "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
                 "requestedProviderId": (
@@ -4939,8 +4937,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "      record.requested_provider_id,"
                 ),
                 "selectedProviderId": (
-                    "selectedProviderId: requireNullableString(\n"
-                    "      record.selected_provider_id,"
+                    "selectedProviderId: requireNullableString(\n      record.selected_provider_id,"
                 ),
                 "selectedProviderPluginId": (
                     "selectedProviderPluginId: requireNullableString(\n"
@@ -4951,20 +4948,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "      record.selected_capability_name,"
                 ),
                 "selectedRiskClass": (
-                    "selectedRiskClass: requireNullableString(\n"
-                    "      record.selected_risk_class,"
+                    "selectedRiskClass: requireNullableString(\n      record.selected_risk_class,"
                 ),
                 "preflightState": "preflightState: requireString(record.preflight_state,",
                 "preflightReason": "preflightReason: requireString(record.preflight_reason,",
-                "admissionState": (
-                    "admissionState: requireNullableString(record.admission_state,"
-                ),
+                "admissionState": ("admissionState: requireNullableString(record.admission_state,"),
                 "admissionReason": (
                     "admissionReason: requireNullableString(record.admission_reason,"
                 ),
                 "permissionAllowed": (
-                    "permissionAllowed: requireNullableBoolean(\n"
-                    "      record.permission_allowed,"
+                    "permissionAllowed: requireNullableBoolean(\n      record.permission_allowed,"
                 ),
                 "permissionReason": (
                     "permissionReason: requireNullableString(record.permission_reason,"
@@ -4976,16 +4969,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ),
                 "handlerReady": "handlerReady: requireNullableBoolean(record.handler_ready,",
                 "effectiveGrantState": (
-                    "effectiveGrantState: requireString(\n"
-                    "      record.effective_grant_state,"
+                    "effectiveGrantState: requireString(\n      record.effective_grant_state,"
                 ),
                 "promptability": "promptability: requireString(record.promptability,",
                 "promptabilityReason": (
                     "promptabilityReason: requireString(record.promptability_reason,"
                 ),
                 "missingSubjectFacts": (
-                    "missingSubjectFacts: requireArray(\n"
-                    "      record.missing_subject_facts,"
+                    "missingSubjectFacts: requireArray(\n      record.missing_subject_facts,"
                 ),
                 "databaseError": "databaseError: requireNullableString(record.database_error,",
                 "grantReadError": (
