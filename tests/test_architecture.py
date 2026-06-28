@@ -3933,6 +3933,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         shell_root_forbidden_substrings = (
             "/api/v1/permission-promptability/system-gate",
             "fetchPermissionPromptability",
+            "fetchJson",
+            "fetch(",
             "Authorization",
             "Idempotency-Key",
             "postJson",
