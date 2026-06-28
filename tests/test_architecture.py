@@ -3194,7 +3194,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         self.assertEqual(invocation_route_files, ("bridge/capabilityInvocationClient.ts",))
-        self.assertEqual(authorization_files, ("bridge/capabilityInvocationClient.ts",))
+        self.assertEqual(
+            authorization_files,
+            (
+                "bridge/capabilityInvocationClient.ts",
+                "bridge/permissionPromptabilityClient.ts",
+            ),
+        )
         self.assertEqual(idempotency_files, ("bridge/capabilityInvocationClient.ts",))
         capability_client_source = shell_web_required_source(
             sources,
