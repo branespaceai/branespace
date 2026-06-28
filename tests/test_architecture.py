@@ -3763,11 +3763,29 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "approve permission",
             "approval prompt",
         )
+
+        def exact_prompt_symbol_is_present(source: str, symbol: str) -> bool:
+            if symbol.startswith("/"):
+                return (
+                    re.search(
+                        rf"{re.escape(symbol)}(?![A-Za-z0-9_-])",
+                        source,
+                    )
+                    is not None
+                )
+            return (
+                re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])",
+                    source,
+                )
+                is not None
+            )
+
         exact_offenders = tuple(
             f"{relative_path} references {symbol}"
             for relative_path, source in sorted(sources.items())
             for symbol in forbidden_exact_symbols
-            if symbol in source
+            if exact_prompt_symbol_is_present(source, symbol)
         )
         diagnostic_promptability_offenders = tuple(
             f"{relative_path} references diagnostic {symbol}"
@@ -3832,12 +3850,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "<PermissionPromptabilityPanel authorityState={authorityState()} />",
             shell_root_source,
         )
-        shell_root_forbidden_symbols = (
-            "/api/v1/permission-promptability/system-gate",
-            "fetchPermissionPromptability",
-            "Authorization",
-            "Idempotency-Key",
-            "postJson",
+        shell_root_forbidden_exact_symbols = (
             "PermissionPrompt",
             "PermissionPrompts",
             "PermissionRecovery",
@@ -3847,6 +3860,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "promptPermission",
             "recoverPermission",
             "approvePermission",
+        )
+        shell_root_forbidden_substrings = (
+            "/api/v1/permission-promptability/system-gate",
+            "fetchPermissionPromptability",
+            "Authorization",
+            "Idempotency-Key",
+            "postJson",
             "grantPermission",
             "revokePermission",
             "Grant permission",
@@ -3874,7 +3894,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "handoff",
         )
         self.assertEqual(
-            [symbol for symbol in shell_root_forbidden_symbols if symbol in shell_root_source],
+            [
+                symbol
+                for symbol in shell_root_forbidden_exact_symbols
+                if re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(symbol)}(?![A-Za-z0-9_])",
+                    shell_root_source,
+                )
+            ],
+            [],
+        )
+        self.assertEqual(
+            [symbol for symbol in shell_root_forbidden_substrings if symbol in shell_root_source],
             [],
         )
 
