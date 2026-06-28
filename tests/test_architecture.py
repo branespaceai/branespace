@@ -3763,6 +3763,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "approve permission",
             "approval prompt",
         )
+        forbidden_plain_control_words = (
+            "grant",
+            "revoke",
+            "approval",
+            "recovery",
+        )
+        allowed_permission_grant_audit_diagnostics = (
+            "permission grant audit response",
+            "permission grant audit entry",
+            "invalid permission grant audit entry",
+        )
 
         def exact_prompt_symbol_is_present(source: str, symbol: str) -> bool:
             if symbol.startswith("/"):
@@ -3781,11 +3792,40 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 is not None
             )
 
+        def plain_control_source(source: str, relative_path: str) -> str:
+            if relative_path == "contracts/permissionGrantAudit.ts":
+                for diagnostic in allowed_permission_grant_audit_diagnostics:
+                    source = re.sub(
+                        re.escape(diagnostic),
+                        "",
+                        source,
+                        flags=re.IGNORECASE,
+                    )
+            return source
+
         exact_offenders = tuple(
             f"{relative_path} references {symbol}"
             for relative_path, source in sorted(sources.items())
             for symbol in forbidden_exact_symbols
             if exact_prompt_symbol_is_present(source, symbol)
+        )
+        browser_prompt_offenders = tuple(
+            f"{relative_path} references browser prompt call"
+            for relative_path, source in sorted(sources.items())
+            if re.search(
+                r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\(",
+                source,
+            )
+        )
+        plain_control_offenders = tuple(
+            f"{relative_path} references control word {word}"
+            for relative_path, source in sorted(sources.items())
+            for word in forbidden_plain_control_words
+            if re.search(
+                rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])",
+                plain_control_source(source, relative_path),
+                flags=re.IGNORECASE,
+            )
         )
         diagnostic_promptability_offenders = tuple(
             f"{relative_path} references diagnostic {symbol}"
@@ -3806,7 +3846,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            exact_offenders + diagnostic_promptability_offenders + text_offenders,
+            exact_offenders
+            + browser_prompt_offenders
+            + plain_control_offenders
+            + diagnostic_promptability_offenders
+            + text_offenders,
             (),
         )
 
@@ -3884,6 +3928,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "source_roots",
             "sourceRoot",
             "sourceRoots",
+            "source-root",
+            "source-roots",
             "localStorage",
             "sessionStorage",
             "indexedDB",
@@ -3892,6 +3938,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace_handoff",
             "bootstrapShellAuthorityFromLocation",
             "handoff",
+        )
+        shell_root_forbidden_plain_words = (
+            "grant",
+            "revoke",
+            "recovery",
+            "retry",
+            "replay",
         )
         self.assertEqual(
             [
@@ -3906,6 +3959,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(
             [symbol for symbol in shell_root_forbidden_substrings if symbol in shell_root_source],
+            [],
+        )
+        self.assertEqual(
+            [
+                word
+                for word in shell_root_forbidden_plain_words
+                if re.search(
+                    rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])",
+                    shell_root_source,
+                    flags=re.IGNORECASE,
+                )
+            ],
             [],
         )
 
