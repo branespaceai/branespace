@@ -336,6 +336,52 @@ def literal_string(node: ast.AST) -> str | None:
     return None
 
 
+def ast_node_position(node: ast.AST) -> tuple[int, int]:
+    return (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
+
+
+def assigned_name_targets(node: ast.AST) -> tuple[str, ...]:
+    if isinstance(node, ast.Name):
+        return (node.id,)
+    if isinstance(node, ast.Tuple | ast.List):
+        return tuple(name for element in node.elts for name in assigned_name_targets(element))
+    return ()
+
+
+def assignment_targets_and_value(
+    node: ast.AST,
+) -> tuple[tuple[str, ...], ast.AST | None] | None:
+    if isinstance(node, ast.Assign):
+        return (
+            tuple(
+                target_name
+                for target in node.targets
+                for target_name in assigned_name_targets(target)
+            ),
+            node.value,
+        )
+    if isinstance(node, ast.AnnAssign):
+        return (assigned_name_targets(node.target), node.value)
+    return None
+
+
+def called_function_name(node: ast.Call) -> str | None:
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return None
+
+
+def call_names(node: ast.AST) -> frozenset[str]:
+    return frozenset(
+        function_name
+        for child in ast.walk(node)
+        if isinstance(child, ast.Call)
+        if (function_name := called_function_name(child)) is not None
+    )
+
+
 class FastApiRouteGuardPatternTests(unittest.TestCase):
     def test_registered_route_paths_containing_matches_positional_and_path_keyword_routes(
         self,
@@ -1673,6 +1719,236 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             runner_source,
         )
 
+    def test_permission_recovery_cli_is_fixed_subject_without_generic_controls(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        source = cli_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        build_parser = find_function_definition(tree, "build_parser")
+        self.assertIsNotNone(build_parser)
+        assert build_parser is not None
+
+        recover_parser_names = {"permission_prompts_recover_parser"}
+
+        def is_recover_parser_reference(node: ast.AST) -> bool:
+            return isinstance(node, ast.Name) and node.id in recover_parser_names
+
+        def parser_reference_assignment_value(node: ast.AST) -> bool:
+            return is_recover_parser_reference(node)
+
+        def is_recover_parser_creation_call(node: ast.AST) -> bool:
+            return (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "add_parser"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "permission_prompt_subcommands"
+                and tuple(literal_string(argument) for argument in node.args)
+                == ("recover-system-gate",)
+            )
+
+        parser_creation_assignments = []
+        for node in ast.walk(build_parser):
+            assignment = assignment_targets_and_value(node)
+            if assignment is None:
+                continue
+            _, assignment_value = assignment
+            if assignment_value is not None and is_recover_parser_creation_call(assignment_value):
+                parser_creation_assignments.append(node)
+
+        self.assertEqual(len(parser_creation_assignments), 1)
+        parser_creation_assignment = parser_creation_assignments[0]
+        parser_creation_assignment_parts = assignment_targets_and_value(parser_creation_assignment)
+        self.assertIsNotNone(parser_creation_assignment_parts)
+        assert parser_creation_assignment_parts is not None
+        parser_creation_targets, parser_creation_value = parser_creation_assignment_parts
+        self.assertEqual(parser_creation_targets, ("permission_prompts_recover_parser",))
+        self.assertIsInstance(parser_creation_value, ast.Call)
+        assert isinstance(parser_creation_value, ast.Call)
+        self.assertIsInstance(parser_creation_value.func, ast.Attribute)
+        assert isinstance(parser_creation_value.func, ast.Attribute)
+        self.assertIsInstance(parser_creation_value.func.value, ast.Name)
+        assert isinstance(parser_creation_value.func.value, ast.Name)
+        self.assertEqual(
+            parser_creation_value.func.value.id,
+            "permission_prompt_subcommands",
+        )
+        self.assertEqual(parser_creation_value.func.attr, "add_parser")
+        self.assertEqual(
+            tuple(literal_string(argument) for argument in parser_creation_value.args),
+            ("recover-system-gate",),
+        )
+        parser_creation_keyword_names = tuple(
+            keyword.arg for keyword in parser_creation_value.keywords
+        )
+        self.assertEqual(
+            [
+                keyword_name
+                for keyword_name in parser_creation_keyword_names
+                if keyword_name not in {"help", "description"}
+            ],
+            [],
+        )
+        parser_creation_position = ast_node_position(parser_creation_assignment)
+
+        def call_uses_recover_parser_argument(node: ast.Call) -> bool:
+            return any(is_recover_parser_reference(argument) for argument in node.args) or any(
+                is_recover_parser_reference(keyword.value) for keyword in node.keywords
+            )
+
+        parser_control_calls = []
+        for node in sorted(ast.walk(build_parser), key=ast_node_position):
+            if ast_node_position(node) <= parser_creation_position:
+                continue
+            assignment = assignment_targets_and_value(node)
+            if assignment is not None:
+                assignment_targets, assignment_value = assignment
+                if assignment_value is not None and parser_reference_assignment_value(
+                    assignment_value
+                ):
+                    for alias_name in assignment_targets:
+                        if alias_name in recover_parser_names:
+                            continue
+                        recover_parser_names.add(alias_name)
+                        parser_control_calls.append(
+                            (
+                                node.lineno,
+                                node.col_offset,
+                                ("alias", alias_name),
+                            )
+                        )
+                continue
+            if not isinstance(node, ast.Call):
+                continue
+            if isinstance(node.func, ast.Name) and call_uses_recover_parser_argument(node):
+                parser_control_calls.append(
+                    (
+                        node.lineno,
+                        node.col_offset,
+                        ("helper", node.func.id),
+                    )
+                )
+                continue
+            if not (
+                isinstance(node.func, ast.Attribute)
+                and is_recover_parser_reference(node.func.value)
+            ):
+                continue
+            if node.func.attr == "set_defaults":
+                continue
+            if node.func.attr == "add_argument":
+                parser_control_calls.append(
+                    (
+                        node.lineno,
+                        node.col_offset,
+                        (
+                            "add_argument",
+                            tuple(
+                                argument_value
+                                for argument in node.args
+                                if (argument_value := literal_string(argument)) is not None
+                                if argument_value.startswith("-")
+                            ),
+                            {
+                                keyword.arg: ast.unparse(keyword.value) for keyword in node.keywords
+                            }.get("default"),
+                            tuple(
+                                sorted(
+                                    "<dynamic>" if keyword.arg is None else keyword.arg
+                                    for keyword in node.keywords
+                                    if keyword.arg not in {"default", "help"}
+                                )
+                            ),
+                        ),
+                    )
+                )
+                continue
+            parser_control_calls.append(
+                (
+                    node.lineno,
+                    node.col_offset,
+                    ("method", node.func.attr),
+                )
+            )
+
+        self.assertEqual(
+            tuple(control_call for _, _, control_call in sorted(parser_control_calls)),
+            (
+                ("helper", "add_home_argument"),
+                ("helper", "add_plugin_source_roots_argument"),
+                ("add_argument", ("--actor-id",), "None", ()),
+            ),
+        )
+
+        set_defaults_calls = tuple(
+            node
+            for node in ast.walk(build_parser)
+            if isinstance(node, ast.Call)
+            if isinstance(node.func, ast.Attribute)
+            if node.func.attr == "set_defaults"
+            if is_recover_parser_reference(node.func.value)
+        )
+        self.assertEqual(len(set_defaults_calls), 1)
+        set_defaults_call = set_defaults_calls[0]
+        self.assertEqual(set_defaults_call.args, [])
+        self.assertEqual(
+            tuple(
+                (keyword.arg, ast.unparse(keyword.value)) for keyword in set_defaults_call.keywords
+            ),
+            (("func", "run_permission_prompts_recover_system_gate"),),
+        )
+
+        forbidden_cli_args = (
+            "--caller-plugin-id",
+            "--capability-name",
+            "--provider-id",
+            "--payload-json",
+            "--risk-class",
+            "--source-surface",
+            "--prompt-id",
+            "--request-id",
+            "--idempotency-key",
+        )
+        parser_option_strings = tuple(
+            option_string
+            for _, _, control_call in parser_control_calls
+            if control_call[0] == "add_argument"
+            for option_string in control_call[1]
+        )
+        self.assertEqual(
+            [arg for arg in forbidden_cli_args if arg in parser_option_strings],
+            [],
+        )
+
+        runner = find_function_definition(tree, "run_permission_prompts_recover_system_gate")
+        self.assertIsNotNone(runner)
+        assert runner is not None
+        runner_source = ast.get_source_segment(source, runner)
+        self.assertIsNotNone(runner_source)
+        assert runner_source is not None
+        self.assertIn("recover_system_permission_gate_prompt(", runner_source)
+        service_calls = tuple(
+            node
+            for node in ast.walk(runner)
+            if isinstance(node, ast.Call)
+            if isinstance(node.func, ast.Name)
+            if node.func.id == "recover_system_permission_gate_prompt"
+        )
+        self.assertEqual(len(service_calls), 1)
+        service_call = service_calls[0]
+        self.assertEqual(service_call.args, [])
+        service_keyword_values = {
+            keyword.arg: ast.unparse(keyword.value) for keyword in service_call.keywords
+        }
+        self.assertEqual(
+            service_keyword_values,
+            {
+                "home": "args.home",
+                "plugin_source_roots": "plugin_source_roots_from_args(args)",
+                "command_origin": "LOCAL_CLI_COMMAND_ORIGIN",
+                "actor_id": "args.actor_id",
+            },
+        )
+
     def test_app_services_use_explicit_package_layout(self) -> None:
         service_root = PACKAGE_ROOT / "app" / "services"
         root_modules = sorted(
@@ -1688,6 +1964,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "audit_queries.py",
                 "decision_queries.py",
                 "promptability_queries.py",
+                "recovery_commands.py",
             },
             Path("app/services/plugin_runtime"): {"lifecycle.py", "mount.py"},
         }
@@ -2302,9 +2579,41 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 else:
                     self.assertIn(snippet, normalized_source)
 
+    def test_trusted_cli_permission_recovery_boundary_has_accepted_adr(self) -> None:
+        adr_path = (
+            PROJECT_ROOT / "docs" / "adr" / "ADR-057-trusted-cli-permission-recovery-boundary.md"
+        )
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-057: Trusted CLI Permission Recovery Boundary",
+            "## Status\n\nAccepted",
+        )
+        required_prose_snippets = (
+            "Use Option B.",
+            "branespace permission-prompts recover-system-gate",
+            "Promptability is diagnostic, not authority.",
+            "inspect_system_permission_gate_promptability",
+            "grant_permission(",
+            "no HTTP recovery routes",
+            "no Web Shell recovery controls",
+            "no retry or replay",
+            "no idempotency reservation",
+            "no capability invocation traces",
+            "no generic recovery",
+        )
+        self.assertTrue(adr_path.is_file())
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, source)
+        normalized_source = re.sub(r"\s+", " ", source)
+        for snippet in required_prose_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
+
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
     ) -> None:
+        http_python_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http").rglob("*.py")))
         route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
         forbidden_symbols = (
             "/permission-prompts",
@@ -2312,6 +2621,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "kernel.permission_prompt",
             "kernel.permission.prompt",
             "kernel.permission.recovery",
+            "append_recovery",
+            "recovery_event",
+            "permission_recovery",
+            "permission.recovery",
         )
         forbidden_exact_symbols = (
             "permission_prompt",
@@ -2330,6 +2643,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for route_path in route_paths:
             route_source = route_path.read_text(encoding="utf-8")
+            for route_path_substring in ("permission-recovery", "permission-prompts"):
+                for registered_route_path in registered_route_paths_containing(
+                    route_source,
+                    route_path_substring,
+                ):
+                    offenders.append(
+                        f"{route_path.relative_to(PACKAGE_ROOT)} registers {registered_route_path}"
+                    )
+            for lineno in nonliteral_registered_route_path_lines(route_source):
+                offenders.append(
+                    f"{route_path.relative_to(PACKAGE_ROOT)} registers "
+                    f"non-literal route path on line {lineno}"
+                )
             for node in ast.walk(ast.parse(route_source)):
                 if not isinstance(node, ast.Call):
                     continue
@@ -2344,6 +2670,42 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
             offenders.extend(text_symbol_references(route_path, forbidden_symbols))
             offenders.extend(exact_symbol_references(route_path, forbidden_exact_symbols))
+
+        self.assertEqual(offenders, [])
+        for path in http_python_paths:
+            source = path.read_text(encoding="utf-8")
+            self.assertNotIn("/permission-recovery", source)
+            self.assertNotIn("/permission-prompts", source)
+            self.assertNotIn("recover-system-gate", source)
+            self.assertNotIn("recover_system_permission_gate_prompt", source)
+            self.assertNotIn("recoverPermission", source)
+            self.assertNotIn("PermissionRecovery", source)
+            self.assertNotIn("append_recovery", source)
+            self.assertNotIn("recovery_event", source)
+            self.assertNotIn("permission_recovery", source)
+            self.assertNotIn("permission.recovery", source)
+
+    def test_server_composition_root_does_not_expose_permission_recovery_boundary(
+        self,
+    ) -> None:
+        server_python_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
+        forbidden_recovery_symbols = (
+            "/permission-recovery",
+            "/permission-prompts",
+            "recover-system-gate",
+            "recover_system_permission_gate_prompt",
+            "PermissionRecoveryCommandResult",
+            "PermissionRecoveryCommandError",
+            "branespace.app.services.permissions.recovery_commands",
+            "recovery_commands",
+            "permission_recovery",
+            "permission.recovery",
+            "append_recovery",
+            "recovery_event",
+        )
+        offenders = []
+        for path in server_python_paths:
+            offenders.extend(text_symbol_references(path, forbidden_recovery_symbols))
 
         self.assertEqual(offenders, [])
 
@@ -2649,6 +3011,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
             PACKAGE_ROOT / "app" / "services" / "permissions" / "promptability_queries.py",
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
             PACKAGE_ROOT / "app" / "server" / "main.py",
             PACKAGE_ROOT / "app" / "server" / "permissions.py",
             PACKAGE_ROOT / "app" / "cli" / "main.py",
@@ -2719,6 +3082,208 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if path not in allowed_promptability_paths:
                     offenders.extend(text_symbol_references(path, promptability_symbols))
 
+        self.assertEqual(offenders, [])
+
+    def test_permission_recovery_command_is_fixed_subject_cli_only(self) -> None:
+        service_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
+        source = service_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        command = find_function_definition(tree, "recover_system_permission_gate_prompt")
+        self.assertIsNotNone(command)
+        assert command is not None
+        parameter_names = tuple(
+            argument.arg
+            for argument in (command.args.posonlyargs + command.args.args + command.args.kwonlyargs)
+        )
+        self.assertEqual(
+            parameter_names,
+            ("home", "plugin_source_roots", "command_origin", "actor_id"),
+        )
+        self.assertEqual(command.args.posonlyargs, [])
+        self.assertEqual(command.args.args, [])
+        self.assertEqual(
+            tuple(argument.arg for argument in command.args.kwonlyargs),
+            ("home", "plugin_source_roots", "command_origin", "actor_id"),
+        )
+        self.assertIsNone(command.args.vararg)
+        self.assertIsNone(command.args.kwarg)
+        self.assertEqual(command.args.defaults, [])
+        self.assertEqual(command.args.kw_defaults, [None, None, None, None])
+        command_source = ast.get_source_segment(source, command)
+        self.assertIsNotNone(command_source)
+        assert command_source is not None
+        promptability_calls = tuple(
+            node
+            for node in ast.walk(command)
+            if isinstance(node, ast.Call)
+            if isinstance(node.func, ast.Name)
+            if node.func.id == "inspect_system_permission_gate_promptability"
+        )
+        self.assertEqual(len(promptability_calls), 1)
+        promptability_call = promptability_calls[0]
+        self.assertEqual(promptability_call.args, [])
+        self.assertEqual(
+            tuple(
+                (keyword.arg, ast.unparse(keyword.value)) for keyword in promptability_call.keywords
+            ),
+            (
+                ("home", "home"),
+                ("plugin_source_roots", "plugin_source_roots"),
+            ),
+        )
+        grant_calls = tuple(
+            node
+            for node in ast.walk(command)
+            if isinstance(node, ast.Call)
+            if isinstance(node.func, ast.Name)
+            if node.func.id == "grant_permission"
+        )
+        self.assertEqual(len(grant_calls), 1)
+        grant_call = grant_calls[0]
+        self.assertLess(
+            ast_node_position(promptability_call),
+            ast_node_position(grant_call),
+        )
+        self.assertEqual(grant_call.args, [])
+        self.assertEqual(
+            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in grant_call.keywords),
+            (
+                ("home", "home"),
+                ("caller_plugin_id", "SYSTEM_PERMISSION_GATE_PROMPT_CALLER_PLUGIN_ID"),
+                ("capability_name", "SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME"),
+                ("risk_class", "RiskClass.HIGH.value"),
+                ("command_origin", "command_origin"),
+                ("actor_id", "actor_id"),
+            ),
+        )
+        self.assertIn("LOCAL_CLI_COMMAND_ORIGIN", command_source)
+        self.assertIn("PermissionRecoveryCommandError", command_source)
+
+        def is_recovery_eligibility_name(function_name: str) -> bool:
+            lowered_name = function_name.casefold()
+            return function_name == "recovery_is_allowed" or (
+                ("recover" in lowered_name or "recovery" in lowered_name)
+                and ("allow" in lowered_name or "eligib" in lowered_name)
+            )
+
+        def is_name(node: ast.AST, name: str) -> bool:
+            return isinstance(node, ast.Name) and node.id == name
+
+        def is_non_cli_origin_test(node: ast.AST) -> bool:
+            return (
+                isinstance(node, ast.Compare)
+                and len(node.ops) == 1
+                and isinstance(node.ops[0], ast.NotEq)
+                and len(node.comparators) == 1
+                and (
+                    (
+                        is_name(node.left, "command_origin")
+                        and is_name(node.comparators[0], "LOCAL_CLI_COMMAND_ORIGIN")
+                    )
+                    or (
+                        is_name(node.left, "LOCAL_CLI_COMMAND_ORIGIN")
+                        and is_name(node.comparators[0], "command_origin")
+                    )
+                )
+            )
+
+        def raises_recovery_error(statements: list[ast.stmt]) -> bool:
+            return any(
+                isinstance(statement, ast.Raise)
+                and statement.exc is not None
+                and "PermissionRecoveryCommandError" in ast.unparse(statement.exc)
+                for statement in statements
+            )
+
+        def is_origin_enforcement_guard(node: ast.If) -> bool:
+            return is_non_cli_origin_test(node.test) and raises_recovery_error(node.body)
+
+        origin_guard_nodes = tuple(
+            node
+            for node in ast.walk(command)
+            if isinstance(node, ast.If)
+            if ast_node_position(node) < ast_node_position(grant_call)
+            if is_origin_enforcement_guard(node)
+        )
+        self.assertTrue(origin_guard_nodes)
+
+        def is_recovery_eligibility_guard(node: ast.If) -> bool:
+            test_source = ast.get_source_segment(source, node.test) or ""
+            lowered_test_source = test_source.casefold()
+            return any(
+                is_recovery_eligibility_name(function_name)
+                for function_name in call_names(node.test)
+            ) or any(
+                marker in lowered_test_source
+                for marker in (
+                    "promptability",
+                    "recoverable",
+                    "recovery_allowed",
+                    "recovery_is_allowed",
+                    "eligibility",
+                    "eligible",
+                )
+            )
+
+        eligibility_guard_nodes = tuple(
+            node
+            for node in ast.walk(command)
+            if isinstance(node, ast.If)
+            if ast_node_position(node) < ast_node_position(grant_call)
+            if is_recovery_eligibility_guard(node)
+        )
+        self.assertTrue(eligibility_guard_nodes)
+
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.cli",
+            "branespace.surfaces",
+            "branespace.data_layer",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.local_http_capability_invocations",
+            "branespace.app.services.command_idempotency",
+            "branespace.app.services.capability_invocation_envelopes",
+            "branespace.app.services.capability_invocation_traces",
+            "plugins",
+            "sqlite3",
+        )
+        forbidden_symbols = (
+            "connect_database",
+            "SQLitePermissionGrantStore",
+            "SQLiteEventStore",
+            "sqlite3",
+            ".execute(",
+            ".executemany(",
+            ".executescript(",
+            "PermissionGrantService",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "invoke_capability_from_local_http",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "prepare_capability_invocation_envelope",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
+            "append_prompt",
+            "append_recovery",
+            "prompt_event",
+            "recovery_event",
+            "permission.prompt",
+            "permission.recovery",
+            "create_job",
+            "create_run",
+            "create_brane",
+            "create_relation",
+        )
+        offenders = []
+        for reference in import_references_with_package_context(service_path, PACKAGE_ROOT):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                offenders.append(
+                    f"{service_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+        offenders.extend(text_symbol_references(service_path, forbidden_symbols))
         self.assertEqual(offenders, [])
 
     def test_permission_grant_audit_query_is_read_only_and_transport_neutral(
@@ -3892,12 +4457,26 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 symbol,
             )
         )
+        recovery_surface_offenders = tuple(
+            f"{relative_path} references {symbol}"
+            for relative_path, source in sorted(sources.items())
+            for symbol in (
+                "/api/v1/permission-recovery",
+                "/api/v1/permission-prompts",
+                "recover-system-gate",
+                "recover_system_permission_gate_prompt",
+                "recoverPermission",
+                "PermissionRecovery",
+            )
+            if symbol in source
+        )
 
         self.assertEqual(
             exact_offenders
             + control_offenders
             + diagnostic_promptability_offenders
-            + text_offenders,
+            + text_offenders
+            + recovery_surface_offenders,
             (),
         )
 
