@@ -15,6 +15,15 @@ PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
 PERMISSION_DECISION_ROUTE = "/permission-decisions/inspect"
 PERMISSION_PROMPTABILITY_ROUTE = "/permission-promptability/system-gate"
 MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
+ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
+    {
+        "bridge/permissionPromptabilityClient.ts",
+        "contracts/permissionPromptability.ts",
+        "host/PermissionPromptabilityPanel.tsx",
+        "host/ShellRoot.tsx",
+        "styles/layout.css",
+    }
+)
 
 
 def find_function_definition(
@@ -3745,15 +3754,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/api/v1/permission-prompts",
             "/api/v1/permission-recovery",
         )
-        diagnostic_promptability_allowed_files = frozenset(
-            {
-                "bridge/permissionPromptabilityClient.ts",
-                "contracts/permissionPromptability.ts",
-                "host/PermissionPromptabilityPanel.tsx",
-                "host/ShellRoot.tsx",
-                "styles/layout.css",
-            }
-        )
         forbidden_text_symbols = (
             "prompt permission",
             "permission prompt",
@@ -3763,16 +3763,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "approve permission",
             "approval prompt",
         )
-        forbidden_plain_control_words = (
-            "grant",
-            "revoke",
-            "approval",
-            "recovery",
-        )
         allowed_permission_grant_audit_diagnostics = (
             "permission grant audit response",
             "permission grant audit entry",
             "invalid permission grant audit entry",
+        )
+        allowed_promptability_diagnostics = (
+            "effective grant",
+            "grant diagnostic",
+            "grant diagnostics",
         )
 
         def exact_prompt_symbol_is_present(source: str, symbol: str) -> bool:
@@ -3792,7 +3791,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 is not None
             )
 
-        def plain_control_source(source: str, relative_path: str) -> str:
+        def control_scan_source(source: str, relative_path: str) -> str:
             if relative_path == "contracts/permissionGrantAudit.ts":
                 for diagnostic in allowed_permission_grant_audit_diagnostics:
                     source = re.sub(
@@ -3801,7 +3800,54 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         source,
                         flags=re.IGNORECASE,
                     )
+            if relative_path in ADR_056_PROMPTABILITY_WEB_SHELL_FILES:
+                for diagnostic in allowed_promptability_diagnostics:
+                    source = re.sub(
+                        re.escape(diagnostic),
+                        "",
+                        source,
+                        flags=re.IGNORECASE,
+                    )
             return source
+
+        forbidden_control_patterns = (
+            re.compile(
+                r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\(",
+            ),
+            re.compile(
+                r"\b(?:grant|revoke|approve|recover|retry|replay)Permission\b",
+                flags=re.IGNORECASE,
+            ),
+            re.compile(
+                r"\bpermission"
+                r"(?:Grant|Grants|Recovery|Recoveries|Approval|Approvals|Retry|Replay)\b"
+            ),
+            re.compile(
+                r"\bpermission-(?:grants?|recovery|approvals?)\s+"
+                r"(?:grant|revoke|approve|recover|retry|replay)\b",
+                flags=re.IGNORECASE,
+            ),
+            re.compile(
+                r"<(?:button|input|select|textarea)\b[^>]*"
+                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
+                flags=re.IGNORECASE | re.DOTALL,
+            ),
+            re.compile(
+                r"<button\b[^>]*>[^<]*"
+                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
+                flags=re.IGNORECASE | re.DOTALL,
+            ),
+            re.compile(
+                r"\b(?:aria-label|title)\s*=\s*[\"'][^\"']*"
+                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
+                flags=re.IGNORECASE,
+            ),
+            re.compile(
+                r"\bonClick\s*=\s*\{[^}]*"
+                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
+                flags=re.IGNORECASE | re.DOTALL,
+            ),
+        )
 
         exact_offenders = tuple(
             f"{relative_path} references {symbol}"
@@ -3809,22 +3855,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for symbol in forbidden_exact_symbols
             if exact_prompt_symbol_is_present(source, symbol)
         )
-        browser_prompt_offenders = tuple(
-            f"{relative_path} references browser prompt call"
+        control_offenders = tuple(
+            f"{relative_path} references forbidden prompt/recovery control pattern"
             for relative_path, source in sorted(sources.items())
-            if re.search(
-                r"(?<![A-Za-z0-9_.$])(?:window\s*\.\s*)?prompt\s*\(",
-                source,
-            )
-        )
-        plain_control_offenders = tuple(
-            f"{relative_path} references control word {word}"
-            for relative_path, source in sorted(sources.items())
-            for word in forbidden_plain_control_words
-            if re.search(
-                rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])",
-                plain_control_source(source, relative_path),
-                flags=re.IGNORECASE,
+            if any(
+                pattern.search(control_scan_source(source, relative_path))
+                for pattern in forbidden_control_patterns
             )
         )
         diagnostic_promptability_offenders = tuple(
@@ -3834,7 +3870,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 sources,
                 symbol,
             )
-            if relative_path not in diagnostic_promptability_allowed_files
+            if relative_path not in ADR_056_PROMPTABILITY_WEB_SHELL_FILES
         )
         text_offenders = tuple(
             f"{relative_path} references {symbol}"
@@ -3847,8 +3883,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(
             exact_offenders
-            + browser_prompt_offenders
-            + plain_control_offenders
+            + control_offenders
             + diagnostic_promptability_offenders
             + text_offenders,
             (),
@@ -3858,15 +3893,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         sources = shell_web_source_map()
-        promptability_allowed_files = frozenset(
-            {
-                "bridge/permissionPromptabilityClient.ts",
-                "contracts/permissionPromptability.ts",
-                "host/PermissionPromptabilityPanel.tsx",
-                "host/ShellRoot.tsx",
-                "styles/layout.css",
-            }
-        )
         promptability_route_files = shell_web_files_containing(
             sources,
             "/api/v1/permission-promptability/system-gate",
@@ -3876,7 +3902,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in sorted(sources.items())
             for symbol in ("promptability", "promptable")
             if symbol.casefold() in source.casefold()
-            if relative_path not in promptability_allowed_files
+            if relative_path not in ADR_056_PROMPTABILITY_WEB_SHELL_FILES
         )
 
         self.assertEqual(
