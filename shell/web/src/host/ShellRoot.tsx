@@ -7,6 +7,7 @@ import { CapabilityInvocationDogfood } from "./CapabilityInvocationDogfood";
 import { OverlayHost } from "./OverlayHost";
 import { PermissionDecisionPanel } from "./PermissionDecisionPanel";
 import { PermissionGrantAuditPanel } from "./PermissionGrantAuditPanel";
+import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 import {
   type ShellAuthorityBootstrapState,
   bootstrapShellAuthorityFromLocation,
@@ -119,6 +120,7 @@ export function ShellRoot() {
         </section>
         <CapabilityInvocationDogfood authorityState={authorityState()} />
         <PermissionDecisionPanel />
+        <PermissionPromptabilityPanel authorityState={authorityState()} />
         <PermissionGrantAuditPanel />
         <SurfaceHost />
         <OverlayHost />

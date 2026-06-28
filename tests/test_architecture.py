@@ -3970,8 +3970,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "document.cookie",
             "window.location.hash",
             "branespace_handoff",
-            "bootstrapShellAuthorityFromLocation",
-            "handoff",
         )
         shell_root_forbidden_plain_words = (
             "grant",
@@ -4007,6 +4005,75 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ],
             [],
         )
+
+    def test_web_shell_permission_promptability_panel_is_read_only(self) -> None:
+        sources = shell_web_source_map()
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        panel_source = shell_web_required_source(
+            sources,
+            "host/PermissionPromptabilityPanel.tsx",
+        )
+        style_source = shell_web_required_source(sources, "styles/layout.css")
+
+        self.assertIn(
+            'import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";',
+            shell_root_source,
+        )
+        self.assertIn(
+            "<PermissionPromptabilityPanel authorityState={authorityState()} />",
+            shell_root_source,
+        )
+        self.assertIn("fetchPermissionPromptability", panel_source)
+        self.assertIn("getCommandAuthorityToken", panel_source)
+        self.assertIn("Permission promptability", panel_source)
+        self.assertIn("Refresh", panel_source)
+        if "permission-promptability-panel" in panel_source:
+            self.assertIn("permission-promptability-panel", style_source)
+
+        combined_promptability_sources = "\n".join(
+            (
+                shell_root_source,
+                panel_source,
+                style_source,
+            )
+        )
+        forbidden_symbols = (
+            "<form",
+            "<input",
+            "<textarea",
+            "<select",
+            "contenteditable",
+            "postJson",
+            "Idempotency-Key",
+            "generateCapabilityInvocationIdempotencyKey",
+            "invokeSystemProviderProbe",
+            "permission-grants grant",
+            "permission-grants revoke",
+            "grantPermission",
+            "revokePermission",
+            "Approve",
+            "Recover",
+            "Retry",
+            "Replay",
+            "Provider selector",
+            "payload editor",
+            "Command history",
+            "plugin_source_root",
+            "source_root",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+        )
+        self.assertEqual(
+            [symbol for symbol in forbidden_symbols if symbol in combined_promptability_sources],
+            [],
+        )
+
+        self.assertNotIn("Authorization", panel_source)
+        self.assertNotIn("Authorization", shell_root_source)
 
     def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,

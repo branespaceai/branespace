@@ -264,6 +264,10 @@
   overflow: hidden;
 }
 
+.permission-promptability-panel {
+  overflow: hidden;
+}
+
 .permission-decision-result {
   background: var(--shell-panel);
 }
