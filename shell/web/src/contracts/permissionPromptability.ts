@@ -1,5 +1,5 @@
 export interface PermissionPromptabilityResponse {
-  appHome: string;
+  appHome: string | null;
   sourceSurface: string;
   diagnosticSource: string;
   callerPluginId: string;
@@ -11,10 +11,10 @@ export interface PermissionPromptabilityResponse {
   selectedRiskClass: string | null;
   preflightState: string;
   preflightReason: string;
-  admissionState: string;
-  admissionReason: string;
-  permissionAllowed: boolean;
-  permissionReason: string;
+  admissionState: string | null;
+  admissionReason: string | null;
+  permissionAllowed: boolean | null;
+  permissionReason: string | null;
   callerActive: boolean;
   callerDeclaresCapability: boolean;
   handlerReady: boolean | null;
@@ -38,7 +38,7 @@ export function parsePermissionPromptabilityResponse(
 ): PermissionPromptabilityResponse {
   const record = requireRecord(payload, "permission promptability response");
   return {
-    appHome: requireString(record.app_home, "app_home"),
+    appHome: requireNullableString(record.app_home, "app_home"),
     sourceSurface: requireString(record.source_surface, "source_surface"),
     diagnosticSource: requireString(record.diagnostic_source, "diagnostic_source"),
     callerPluginId: requireString(
@@ -71,10 +71,13 @@ export function parsePermissionPromptabilityResponse(
     ),
     preflightState: requireString(record.preflight_state, "preflight_state"),
     preflightReason: requireString(record.preflight_reason, "preflight_reason"),
-    admissionState: requireString(record.admission_state, "admission_state"),
-    admissionReason: requireString(record.admission_reason, "admission_reason"),
-    permissionAllowed: requireBoolean(record.permission_allowed, "permission_allowed"),
-    permissionReason: requireString(record.permission_reason, "permission_reason"),
+    admissionState: requireNullableString(record.admission_state, "admission_state"),
+    admissionReason: requireNullableString(record.admission_reason, "admission_reason"),
+    permissionAllowed: requireNullableBoolean(
+      record.permission_allowed,
+      "permission_allowed",
+    ),
+    permissionReason: requireNullableString(record.permission_reason, "permission_reason"),
     callerActive: requireBoolean(record.caller_active, "caller_active"),
     callerDeclaresCapability: requireBoolean(
       record.caller_declares_capability,

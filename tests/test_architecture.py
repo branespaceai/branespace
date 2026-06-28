@@ -4437,9 +4437,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             frozenset({"authorityToken", "apiBase", "signal"}),
         )
         self.assertIn("fetchJson<unknown>(", client_source)
-        self.assertIn(
-            '"/api/v1/permission-promptability/system-gate"',
+        fetch_path_match = re.search(
+            r"fetchJson<unknown>\(\s*(?P<quote>[\"'])"
+            r"(?P<path>[^\"']+)(?P=quote)\s*,",
             client_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(fetch_path_match)
+        assert fetch_path_match is not None
+        self.assertEqual(
+            fetch_path_match.group("path"),
+            "/api/v1/permission-promptability/system-gate",
         )
         self.assertIn("Authorization: `Bearer ${authorityToken}`", client_source)
         self.assertIn("parsePermissionPromptabilityResponse", client_source)
@@ -4801,7 +4809,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             fields(response_interface_match.group("body")),
             {
-                "appHome": "string",
+                "appHome": "string | null",
                 "sourceSurface": "string",
                 "diagnosticSource": "string",
                 "callerPluginId": "string",
@@ -4813,10 +4821,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "selectedRiskClass": "string | null",
                 "preflightState": "string",
                 "preflightReason": "string",
-                "admissionState": "string",
-                "admissionReason": "string",
-                "permissionAllowed": "boolean",
-                "permissionReason": "string",
+                "admissionState": "string | null",
+                "admissionReason": "string | null",
+                "permissionAllowed": "boolean | null",
+                "permissionReason": "string | null",
                 "callerActive": "boolean",
                 "callerDeclaresCapability": "boolean",
                 "handlerReady": "boolean | null",
@@ -4846,7 +4854,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert_snippets(
             response_parser_source,
             {
-                "appHome": "appHome: requireString(record.app_home,",
+                "appHome": "appHome: requireNullableString(record.app_home,",
                 "sourceSurface": "sourceSurface: requireString(record.source_surface,",
                 "diagnosticSource": (
                     "diagnosticSource: requireString(record.diagnostic_source,"
@@ -4875,12 +4883,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ),
                 "preflightState": "preflightState: requireString(record.preflight_state,",
                 "preflightReason": "preflightReason: requireString(record.preflight_reason,",
-                "admissionState": "admissionState: requireString(record.admission_state,",
-                "admissionReason": "admissionReason: requireString(record.admission_reason,",
-                "permissionAllowed": (
-                    "permissionAllowed: requireBoolean(record.permission_allowed,"
+                "admissionState": (
+                    "admissionState: requireNullableString(record.admission_state,"
                 ),
-                "permissionReason": "permissionReason: requireString(record.permission_reason,",
+                "admissionReason": (
+                    "admissionReason: requireNullableString(record.admission_reason,"
+                ),
+                "permissionAllowed": (
+                    "permissionAllowed: requireNullableBoolean(\n"
+                    "      record.permission_allowed,"
+                ),
+                "permissionReason": (
+                    "permissionReason: requireNullableString(record.permission_reason,"
+                ),
                 "callerActive": "callerActive: requireBoolean(record.caller_active,",
                 "callerDeclaresCapability": (
                     "callerDeclaresCapability: requireBoolean(\n"
