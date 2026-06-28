@@ -1118,7 +1118,6 @@ def print_permission_recovery_command_result(
 ) -> None:
     print(f"Permission recovery: {result.recovery_state}")
     print(f"reason: {result.recovery_reason}")
-    print(f"Branespace home: {result.app_home}")
     print(f"caller_plugin_id: {result.caller_plugin_id}")
     print(f"capability: {result.capability_name}")
     print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
