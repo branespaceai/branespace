@@ -2259,6 +2259,40 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source)
 
+    def test_permission_promptability_web_shell_read_boundary_has_accepted_adr(
+        self,
+    ) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-056-permission-promptability-web-shell-read-boundary.md"
+        )
+        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-056: Permission Promptability Web Shell Read Boundary",
+            "## Status\n\nAccepted",
+            "Use Option B.",
+            "GET /api/v1/permission-promptability/system-gate",
+            "Authorization: Bearer <local shell command authority token>",
+            "Promptability is diagnostic, not authority.",
+            "does not classify promptability locally",
+            "no grant/revoke mutation",
+            "no recovery",
+            "no retry/replay",
+            "no idempotency",
+            "no source-root controls",
+            "no generic promptability",
+        )
+        normalized_source = re.sub(r"\s+", " ", source)
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                if "\n" in snippet:
+                    self.assertIn(snippet, source)
+                else:
+                    self.assertIn(snippet, normalized_source)
+
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
     ) -> None:
@@ -3707,11 +3741,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "promptPermission",
             "recoverPermission",
             "approvePermission",
-            "promptable",
-            "promptability",
             "/api/v1/permission-prompt",
             "/api/v1/permission-prompts",
             "/api/v1/permission-recovery",
+        )
+        diagnostic_promptability_allowed_files = frozenset(
+            {
+                "bridge/permissionPromptabilityClient.ts",
+                "contracts/permissionPromptability.ts",
+                "host/PermissionPromptabilityPanel.tsx",
+                "host/ShellRoot.tsx",
+                "styles/layout.css",
+            }
         )
         forbidden_text_symbols = (
             "prompt permission",
@@ -3728,6 +3769,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for symbol in forbidden_exact_symbols
             if symbol in source
         )
+        diagnostic_promptability_offenders = tuple(
+            f"{relative_path} references diagnostic {symbol}"
+            for symbol in ("promptable", "promptability")
+            for relative_path in shell_web_files_containing_case_insensitive(
+                sources,
+                symbol,
+            )
+            if relative_path not in diagnostic_promptability_allowed_files
+        )
         text_offenders = tuple(
             f"{relative_path} references {symbol}"
             for symbol in forbidden_text_symbols
@@ -3737,27 +3787,96 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         )
 
-        self.assertEqual(exact_offenders + text_offenders, ())
+        self.assertEqual(
+            exact_offenders + diagnostic_promptability_offenders + text_offenders,
+            (),
+        )
 
-    def test_web_shell_does_not_reference_permission_promptability_http_boundary(
+    def test_web_shell_permission_promptability_display_allows_only_read_surface(
         self,
     ) -> None:
         sources = shell_web_source_map()
-        forbidden_symbols = (
-            "/api/v1/permission-promptability/system-gate",
-            "PermissionPromptability",
-            "permissionPromptability",
-            "fetchPermissionPromptability",
-            "parsePermissionPromptabilityResponse",
+        promptability_allowed_files = frozenset(
+            {
+                "bridge/permissionPromptabilityClient.ts",
+                "contracts/permissionPromptability.ts",
+                "host/PermissionPromptabilityPanel.tsx",
+                "host/ShellRoot.tsx",
+                "styles/layout.css",
+            }
         )
-        offenders = tuple(
+        promptability_route_files = shell_web_files_containing(
+            sources,
+            "/api/v1/permission-promptability/system-gate",
+        )
+        promptability_reference_offenders = tuple(
             f"{relative_path} references {symbol}"
             for relative_path, source in sorted(sources.items())
-            for symbol in forbidden_symbols
-            if symbol in source
+            for symbol in ("promptability", "promptable")
+            if symbol.casefold() in source.casefold()
+            if relative_path not in promptability_allowed_files
         )
 
-        self.assertEqual(offenders, ())
+        self.assertEqual(
+            promptability_route_files,
+            ("bridge/permissionPromptabilityClient.ts",),
+        )
+        self.assertEqual(promptability_reference_offenders, ())
+
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        self.assertIn(
+            'import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";',
+            shell_root_source,
+        )
+        self.assertIn(
+            "<PermissionPromptabilityPanel authorityState={authorityState()} />",
+            shell_root_source,
+        )
+        shell_root_forbidden_symbols = (
+            "/api/v1/permission-promptability/system-gate",
+            "fetchPermissionPromptability",
+            "Authorization",
+            "Idempotency-Key",
+            "postJson",
+            "PermissionPrompt",
+            "PermissionPrompts",
+            "PermissionRecovery",
+            "permissionPrompt",
+            "permissionPrompts",
+            "permissionRecovery",
+            "promptPermission",
+            "recoverPermission",
+            "approvePermission",
+            "grantPermission",
+            "revokePermission",
+            "Grant permission",
+            "Revoke permission",
+            "Approve permission",
+            "Recover permission",
+            "Recovery prompt",
+            "Retry",
+            "Replay",
+            "retry",
+            "replay",
+            "plugin_source_root",
+            "plugin_source_roots",
+            "source_root",
+            "source_roots",
+            "sourceRoot",
+            "sourceRoots",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+            "bootstrapShellAuthorityFromLocation",
+            "handoff",
+        )
+        self.assertEqual(
+            [symbol for symbol in shell_root_forbidden_symbols if symbol in shell_root_source],
+            [],
+        )
 
     def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,
