@@ -361,7 +361,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     permission_prompts_parser = subcommands.add_parser(
         "permission-prompts",
-        help="Inspect read-only permission promptability diagnostics.",
+        help="Inspect promptability diagnostics and run fixed trusted recovery.",
     )
     permission_prompt_subcommands = permission_prompts_parser.add_subparsers(
         dest="permission_prompts_command",
