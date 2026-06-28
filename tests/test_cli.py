@@ -1587,6 +1587,210 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("effective_grant_state: active", stdout)
             self.assertIn("preflight_state: ready", stdout)
 
+    def test_permission_prompts_recover_system_gate_recovers_before_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            self.run_cli(["init", "--home", str(app_home)])
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-prompts",
+                    "recover-system-gate",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--actor-id",
+                    "local-user",
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission recovery: recovered", stdout)
+            self.assertIn(
+                "reason: fixed system permission gate promptability recovered",
+                stdout,
+            )
+            self.assertIn("promptability: promptable", stdout)
+            self.assertIn(
+                "promptability_reason: permission grant required for selected high-risk provider",
+                stdout,
+            )
+            self.assertIn("effective_grant_state_before: absent", stdout)
+            self.assertIn(
+                "caller_plugin_id: ai.branespace.system.permission_gate_probe_caller",
+                stdout,
+            )
+            self.assertIn("capability: system.permission_gate_probe.observe", stdout)
+            self.assertIn("selected_risk_class: high", stdout)
+            self.assertIn("grant_status: active", stdout)
+            self.assertIn("granted_by: local-user", stdout)
+            self.assertIn("already_granted: no", stdout)
+            self.assertIn("reactivated: no", stdout)
+            self.assertNotIn(str(plugin_source_root), stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].caller_plugin_id, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            self.assertEqual(grants[0].capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
+            self.assertEqual(grants[0].status.value, "active")
+            self.assertEqual(grants[0].granted_by, "local-user")
+            self.assertEqual(event_types, ("kernel.permission.granted",))
+
+    def test_permission_prompts_recover_system_gate_refuses_after_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            self.run_cli(["init", "--home", str(app_home)])
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--risk-class",
+                    "high",
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-prompts",
+                    "recover-system-gate",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission recovery: not_recovered", stdout)
+            self.assertIn("promptability: not_promptable", stdout)
+            self.assertIn("promptability_reason: permission already admitted", stdout)
+            self.assertIn("effective_grant_state_before: active", stdout)
+            self.assertIn("grant_status: none", stdout)
+            self.assertNotIn(str(plugin_source_root), stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].caller_plugin_id, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            self.assertEqual(grants[0].capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
+            self.assertEqual(grants[0].status.value, "active")
+            self.assertEqual(event_types, ("kernel.permission.granted",))
+
+    def test_permission_prompts_recover_system_gate_reactivates_revoked_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            self.run_cli(["init", "--home", str(app_home)])
+            self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+            grant_command = [
+                "permission-grants",
+                "grant",
+                "--home",
+                str(app_home),
+                "--caller-plugin-id",
+                PERMISSION_GATE_CALLER_PLUGIN_ID,
+                "--capability-name",
+                PERMISSION_GATE_CAPABILITY_NAME,
+                "--risk-class",
+                "high",
+            ]
+            self.run_cli(grant_command)
+            self.run_cli(
+                [
+                    "permission-grants",
+                    "revoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    PERMISSION_GATE_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    PERMISSION_GATE_CAPABILITY_NAME,
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
+                app_home
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "permission-prompts",
+                    "recover-system-gate",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Permission recovery: recovered", stdout)
+            self.assertIn("effective_grant_state_before: revoked", stdout)
+            self.assertIn("grant_status: active", stdout)
+            self.assertIn("reactivated: yes", stdout)
+            self.assertNotIn(str(plugin_source_root), stdout)
+            grants, event_types = permission_grants_and_event_types(app_home)
+            self.assertEqual(len(before_recovery_grants), 1)
+            self.assertEqual(before_recovery_grants[0].status.value, "revoked")
+            self.assertEqual(len(grants), 1)
+            self.assertEqual(grants[0].caller_plugin_id, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            self.assertEqual(grants[0].capability_name, PERMISSION_GATE_CAPABILITY_NAME)
+            self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
+            self.assertEqual(grants[0].status.value, "active")
+            self.assertIsNone(grants[0].revoked_by)
+            self.assertIsNone(grants[0].revoked_at)
+            self.assertEqual(
+                event_types[len(before_recovery_event_types) :],
+                ("kernel.permission.granted",),
+            )
+
+    def test_permission_prompts_recover_system_gate_rejects_generic_controls(
+        self,
+    ) -> None:
+        forbidden_args = (
+            ("--caller-plugin-id", "ai.branespace.system.permission_gate_probe_caller"),
+            ("--capability-name", "system.permission_gate_probe.observe"),
+            ("--provider-id", "provider"),
+            ("--payload-json", "{}"),
+            ("--risk-class", "high"),
+            ("--source-surface", "local_http"),
+            ("--prompt-id", "prompt-1"),
+            ("--request-id", "request-1"),
+            ("--idempotency-key", "idem-1"),
+            ("--source-root", str(PROJECT_ROOT / "plugins")),
+        )
+
+        for flag, value in forbidden_args:
+            with self.subTest(flag=flag):
+                code, stdout, stderr = self.run_cli(
+                    ["permission-prompts", "recover-system-gate", flag, value]
+                )
+
+                self.assertEqual(code, 2)
+                self.assertEqual(stdout, "")
+                self.assertIn("unrecognized arguments", stderr)
+                self.assertIn(flag, stderr)
+
     def test_capability_admissions_inspect_reports_admitted_probe_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
