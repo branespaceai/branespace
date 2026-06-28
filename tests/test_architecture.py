@@ -3819,7 +3819,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             re.compile(
                 r"\bpermission"
-                r"(?:Grant|Grants|Recovery|Recoveries|Approval|Approvals|Retry|Replay)\b"
+                r"(?:Grant|Grants|Recovery|Recoveries|Approval|Approvals|Retry|Replay)\b",
+                flags=re.IGNORECASE,
             ),
             re.compile(
                 r"\bpermission-(?:grants?|recovery|approvals?)\s+"
@@ -3837,7 +3838,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 flags=re.IGNORECASE | re.DOTALL,
             ),
             re.compile(
-                r"\b(?:aria-label|title)\s*=\s*[\"'][^\"']*"
+                r"<button\b[^>]*>.*?"
+                r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b"
+                r".*?</button>",
+                flags=re.IGNORECASE | re.DOTALL,
+            ),
+            re.compile(
+                r"\b(?:aria-label|title)\s*=\s*(?:\{\s*)?[\"'][^\"']*"
                 r"\b(?:grant|revoke|approval|approve|recovery|recover|retry|replay)\b",
                 flags=re.IGNORECASE,
             ),
