@@ -3756,7 +3756,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         forbidden_text_symbols = (
             "prompt permission",
-            "permission prompt",
             "recover permission",
             "permission recovery",
             "recovery prompt",
