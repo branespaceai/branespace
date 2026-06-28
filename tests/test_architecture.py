@@ -2618,6 +2618,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_symbols = (
             "/permission-prompts",
             "/permission-recovery",
+            "recover-system-gate",
+            "recover_system_permission_gate_prompt",
+            "PermissionRecoveryCommandResult",
             "kernel.permission_prompt",
             "kernel.permission.prompt",
             "kernel.permission.recovery",
@@ -2670,6 +2673,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     )
             offenders.extend(text_symbol_references(route_path, forbidden_symbols))
             offenders.extend(exact_symbol_references(route_path, forbidden_exact_symbols))
+
+        for path in http_python_paths:
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
         for path in http_python_paths:
@@ -3272,6 +3278,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "prepare_capability_invocation_envelope",
             "CapabilityInvocationRequestEnvelope",
             "CapabilityInvocationResponseEnvelope",
+            "append_event",
             "append_prompt",
             "append_recovery",
             "prompt_event",
@@ -3280,6 +3287,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "permission.recovery",
             "create_job",
             "create_run",
+            "create_move",
             "create_brane",
             "create_relation",
         )
