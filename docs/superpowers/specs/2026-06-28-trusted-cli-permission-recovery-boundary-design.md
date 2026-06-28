@@ -28,9 +28,10 @@ invocation, idempotency reservation, request envelopes, or generic recovery.
 
 ## Current State
 
-ADR-053 defined prompt and recovery vocabulary without adding prompt behavior,
-prompt persistence, recovery commands, HTTP prompt routes, browser controls, or
-mutation.
+ADR-053 defined permission prompt concepts, promptability criteria, conceptual
+prompt lifecycle state names, and recovery semantics without adding prompt
+behavior, prompt persistence, recovery commands, HTTP prompt routes, browser
+controls, or mutation.
 
 ADR-054 added the first executable fixed promptability projection and exposed
 it only through a trusted CLI diagnostic:
@@ -305,7 +306,8 @@ recover_system_permission_gate_prompt(
 The recovery command may compose:
 
 1. `inspect_system_permission_gate_promptability(...)`; and
-2. `grant_permission(...)`.
+2. the existing `grant_permission(...)` path in
+   `branespace/app/services/permissions/commands.py`.
 
 It should not duplicate grant persistence logic or write SQL directly. SQL and
 SQLite remain confined to `branespace/data_layer`.
