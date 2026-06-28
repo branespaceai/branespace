@@ -1678,12 +1678,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_promptability_cli_is_fixed_subject_read_only(self) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
         source = cli_path.read_text(encoding="utf-8")
-        prompt_command_start = source.index("permission_prompts_parser = subcommands.add_parser(")
-        prompt_command_end = source.index(
-            "capability_admissions_parser = subcommands.add_parser(",
-            prompt_command_start,
+        inspect_command_start = source.index(
+            "permission_prompts_inspect_parser = permission_prompt_subcommands.add_parser("
         )
-        command_block = source[prompt_command_start:prompt_command_end]
+        inspect_command_end = source.index(
+            "permission_prompts_recover_parser = permission_prompt_subcommands.add_parser(",
+            inspect_command_start,
+        )
+        inspect_command_block = source[inspect_command_start:inspect_command_end]
         forbidden_symbols = (
             "--caller-plugin-id",
             "--capability-name",
@@ -1699,12 +1701,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "Idempotency-Key",
         )
 
-        offenders = [symbol for symbol in forbidden_symbols if symbol in command_block]
+        offenders = [symbol for symbol in forbidden_symbols if symbol in inspect_command_block]
 
         self.assertEqual(offenders, [])
         self.assertIn(
             "func=run_permission_prompts_inspect_system_gate",
-            command_block,
+            inspect_command_block,
         )
 
         tree = ast.parse(source)
