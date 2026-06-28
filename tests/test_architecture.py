@@ -3087,6 +3087,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_recovery_command_is_fixed_subject_cli_only(self) -> None:
         service_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
         source = service_path.read_text(encoding="utf-8")
+        self.assertNotIn("__kwdefaults__", source)
         tree = ast.parse(source)
         command = find_function_definition(tree, "recover_system_permission_gate_prompt")
         self.assertIsNotNone(command)
@@ -3108,7 +3109,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIsNone(command.args.vararg)
         self.assertIsNone(command.args.kwarg)
         self.assertEqual(command.args.defaults, [])
-        self.assertEqual(command.args.kw_defaults, [None, None, None, None])
+        self.assertEqual(
+            tuple(
+                None if default is None else ast.unparse(default)
+                for default in command.args.kw_defaults
+            ),
+            (None, "()", None, "None"),
+        )
         command_source = ast.get_source_segment(source, command)
         self.assertIsNotNone(command_source)
         assert command_source is not None

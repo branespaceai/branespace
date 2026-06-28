@@ -14,6 +14,7 @@ from branespace.app.services.permissions.dtos import (
     PermissionGrantListResult,
     PermissionGrantResult,
     PermissionPromptabilityInspectionResult,
+    PermissionRecoveryCommandResult,
 )
 from branespace.app.services.permissions.promptability_queries import (
     NOT_PROMPTABLE,
@@ -28,6 +29,10 @@ from branespace.app.services.permissions.queries import (
     DEFAULT_PERMISSION_GRANT_LIMIT,
     MAX_PERMISSION_GRANT_LIMIT,
     list_permission_grants,
+)
+from branespace.app.services.permissions.recovery_commands import (
+    PermissionRecoveryCommandError,
+    recover_system_permission_gate_prompt,
 )
 
 __all__ = [
@@ -46,10 +51,13 @@ __all__ = [
     "PermissionGrantListResult",
     "PermissionGrantResult",
     "PermissionPromptabilityInspectionResult",
+    "PermissionRecoveryCommandError",
+    "PermissionRecoveryCommandResult",
     "SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME",
     "SYSTEM_PERMISSION_GATE_PROMPT_CALLER_PLUGIN_ID",
     "inspect_permission_decision",
     "inspect_system_permission_gate_promptability",
     "list_permission_grant_audit_entries",
     "list_permission_grants",
+    "recover_system_permission_gate_prompt",
 ]

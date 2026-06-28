@@ -148,3 +148,23 @@ class PermissionPromptabilityInspectionResult:
     runtime_failed_provider_validation_count: int
     source_error_count: int
     source_conflict_count: int
+
+
+@dataclass(frozen=True)
+class PermissionRecoveryCommandResult:
+    recovery_state: str
+    recovery_reason: str
+    app_home: Path | None
+    caller_plugin_id: str
+    capability_name: str
+    selected_provider_id: str | None
+    selected_risk_class: str | None
+    promptability: str
+    promptability_reason: str
+    effective_grant_state_before: str
+    grant_status: str | None
+    granted_by: str | None
+    granted_at: str | None
+    already_granted: bool
+    reactivated: bool
+    actor_id: str | None
