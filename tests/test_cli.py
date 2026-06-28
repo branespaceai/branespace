@@ -1595,6 +1595,10 @@ class BranespaceCliTests(unittest.TestCase):
             plugin_source_root = PROJECT_ROOT / "plugins"
             self.run_cli(["init", "--home", str(app_home)])
             self.install_enable_activate_permission_gate_plugins(app_home, plugin_source_root)
+            before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
+                app_home
+            )
+            self.assertEqual(before_recovery_grants, ())
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -1640,7 +1644,10 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
             self.assertEqual(grants[0].status.value, "active")
             self.assertEqual(grants[0].granted_by, "local-user")
-            self.assertEqual(event_types, ("kernel.permission.granted",))
+            self.assertEqual(
+                event_types[len(before_recovery_event_types) :],
+                ("kernel.permission.granted",),
+            )
 
     def test_permission_prompts_recover_system_gate_refuses_after_grant(
         self,
@@ -1664,6 +1671,12 @@ class BranespaceCliTests(unittest.TestCase):
                     "high",
                 ]
             )
+            before_recovery_grants, before_recovery_event_types = permission_grants_and_event_types(
+                app_home
+            )
+            self.assertEqual(len(before_recovery_grants), 1)
+            self.assertEqual(before_recovery_grants[0].status.value, "active")
+            self.assertEqual(before_recovery_grants[0].risk_class, RiskClass.HIGH)
 
             code, stdout, stderr = self.run_cli(
                 [
@@ -1690,7 +1703,7 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(grants[0].capability_name, PERMISSION_GATE_CAPABILITY_NAME)
             self.assertEqual(grants[0].risk_class, RiskClass.HIGH)
             self.assertEqual(grants[0].status.value, "active")
-            self.assertEqual(event_types, ("kernel.permission.granted",))
+            self.assertEqual(event_types, before_recovery_event_types)
 
     def test_permission_prompts_recover_system_gate_reactivates_revoked_grant(
         self,
