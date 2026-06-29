@@ -48,7 +48,7 @@ PERMISSION_RECOVERY_COMMAND_POLICY = CommandPolicy(
 
 
 class PermissionRecoveryCommandError(RuntimeError):
-    """Raised when trusted CLI permission recovery cannot be attempted."""
+    """Raised when fixed permission recovery cannot be attempted."""
 
 
 def recover_system_permission_gate_prompt(
