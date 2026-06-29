@@ -116,6 +116,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
         expected_mutating_routes = {
             "/api/v1/capability-invocations": {"POST"},
+            "/api/v1/permission-recovery/system-gate": {"POST"},
             handoff_path: {"POST"},
         }
         observed_mutating_routes = {
