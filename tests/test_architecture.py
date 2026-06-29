@@ -2850,6 +2850,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         path = PACKAGE_ROOT / "app" / "server" / "permissions.py"
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
+        imports_by_module: dict[str, list[str]] = {}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or node.module is None:
+                continue
+            imports_by_module.setdefault(node.module, []).extend(
+                alias.name for alias in node.names
+            )
+        service_imports = imports_by_module.get("branespace.app.services.permissions", ())
+        self.assertIn("PermissionRecoveryCommandResult", service_imports)
+        self.assertIn("recover_system_permission_gate_prompt_from_local_http", service_imports)
+        command_imports = imports_by_module.get("branespace.kernel.domain.commands", ())
+        self.assertIn("LOCAL_HTTP_COMMAND_ORIGIN", command_imports)
+        contract_imports = imports_by_module.get(
+            "branespace.surfaces.http.contracts.permissions",
+            (),
+        )
+        self.assertIn("PermissionRecoveryProjection", contract_imports)
+        projection_function = find_function_definition(
+            tree,
+            "permission_recovery_projection_from_result",
+        )
+        self.assertIsNotNone(projection_function)
         adapter = next(
             (
                 node
@@ -3348,6 +3370,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         from_projection = find_function_definition(response, "from_projection")
         self.assertIsNotNone(from_projection)
         assert from_projection is not None
+        self.assertEqual(
+            tuple(ast.unparse(decorator) for decorator in from_projection.decorator_list),
+            ("classmethod",),
+        )
         from_projection_parameters = tuple(
             argument.arg
             for argument in (
@@ -3843,6 +3869,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if node.name == "_grant_permission_through_lifecycle"
         )
         self.assertEqual(len(helper_definitions), 1)
+        helper_export_assignments = tuple(
+            node
+            for node in ast.walk(command_tree)
+            if isinstance(node, ast.Assign | ast.AnnAssign)
+            if assignment_targets_and_value(node) is not None
+            if "__all__" in assignment_targets_and_value(node)[0]
+        )
+        for assignment in helper_export_assignments:
+            assignment_source = ast.get_source_segment(
+                command_path.read_text(encoding="utf-8"),
+                assignment,
+            )
+            self.assertIsNotNone(assignment_source)
+            assert assignment_source is not None
+            self.assertNotIn("_grant_permission_through_lifecycle", assignment_source)
 
         package_init = PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py"
         init_source = package_init.read_text(encoding="utf-8")
