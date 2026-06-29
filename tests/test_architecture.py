@@ -5835,12 +5835,53 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             'import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";',
             panel_source,
         )
-        self.assertIn("const recoveryAvailable = createMemo(", panel_source)
-        self.assertIn('snapshot()?.promptability === "promptable"', panel_source)
-        self.assertIn("!loading()", panel_source)
-        self.assertIn("!recoveryLoading()", panel_source)
-        self.assertIn("recoverPermissionGate({ authorityToken })", panel_source)
-        self.assertIn("await refreshPromptability();", panel_source)
+        recovery_available_match = re.search(
+            r"const recoveryAvailable = createMemo\(\s*\(\) =>(?P<body>.*?)\n\s*\);",
+            panel_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(recovery_available_match)
+        assert recovery_available_match is not None
+        recovery_available_source = recovery_available_match.group("body")
+        recovery_available_snippets = (
+            "authorityAvailable()",
+            "error() === undefined",
+            'snapshot()?.promptability === "promptable"',
+            "!loading()",
+            "!recoveryLoading()",
+        )
+        self.assertEqual(
+            [
+                snippet
+                for snippet in recovery_available_snippets
+                if snippet not in recovery_available_source
+            ],
+            [],
+        )
+        self.assertIn("<Show when={recoveryAvailable()}>", panel_source)
+        self.assertIn("disabled={!recoveryAvailable()}", panel_source)
+        self.assertIn("void recoverPromptableGate();", panel_source)
+        recover_gate_match = re.search(
+            r"async function recoverPromptableGate\(\) \{(?P<body>.*?)\n\}",
+            panel_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(recover_gate_match)
+        assert recover_gate_match is not None
+        recover_gate_source = recover_gate_match.group("body")
+        recover_gate_snippets = (
+            "getCommandAuthorityToken()",
+            "recoverPermissionGate({ authorityToken })",
+            "await refreshPromptability();",
+        )
+        self.assertEqual(
+            [
+                snippet
+                for snippet in recover_gate_snippets
+                if snippet not in recover_gate_source
+            ],
+            [],
+        )
         self.assertIn("Enable system gate", panel_source)
         if "permission-promptability-panel" in panel_source:
             self.assertIn("permission-promptability-panel", style_source)
@@ -6372,28 +6413,60 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             shell_web_function_option_names(client_source, "recoverPermissionGate"),
             frozenset({"authorityToken", "apiBase", "signal"}),
         )
+        self.assertIn(
+            f'const SYSTEM_GATE_RECOVERY_PATH = "{WEB_SHELL_PERMISSION_RECOVERY_ROUTE}";',
+            client_source,
+        )
+        self.assertIn(
+            "postBodylessRecoveryJson(SYSTEM_GATE_RECOVERY_PATH, {",
+            client_source,
+        )
         self.assertIn(WEB_SHELL_PERMISSION_RECOVERY_ROUTE, client_source)
         self.assertIn('method: "POST"', client_source)
         self.assertIn('Accept: "application/json"', client_source)
         self.assertIn("Authorization: `Bearer ${authorityToken}`", client_source)
         self.assertIn("parsePermissionRecoveryResponse", client_source)
         self.assertNotIn("postJson", client_source)
+        self.assertIsNone(
+            re.search(
+                r"(?:^|[,{])\s*(?:body|[\"']body[\"'])\s*:",
+                client_source,
+                flags=re.MULTILINE,
+            )
+        )
+        self.assertIsNone(
+            re.search(
+                rf"{re.escape(WEB_SHELL_PERMISSION_RECOVERY_ROUTE)}\?",
+                client_source,
+            )
+        )
+        self.assertNotIn("`${SYSTEM_GATE_RECOVERY_PATH}?", client_source)
         forbidden_symbols = (
             "Content-Type",
             "Idempotency-Key",
             "body:",
             "JSON.stringify",
+            "URLSearchParams",
             "new URLSearchParams",
             "caller_plugin_id",
+            "callerPluginId",
             "capability_name",
+            "capabilityName",
             "provider_id",
+            "providerId",
             "payload",
             "risk_class",
+            "riskClass",
             "actor_id",
+            "actorId",
             "prompt_id",
+            "promptId",
             "request_id",
+            "requestId",
             "source_root",
+            "sourceRoot",
             "plugin_source_root",
+            "pluginSourceRoot",
             "localStorage",
             "sessionStorage",
             "indexedDB",
@@ -6741,6 +6814,51 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         )
         self.assertIn("export function parsePermissionRecoveryResponse(", contract_source)
+        export_marker = "export function parsePermissionRecoveryResponse("
+        function_marker = "function parsePermissionRecoveryResponse("
+        if export_marker in contract_source:
+            parser_start = contract_source.index(export_marker)
+        else:
+            parser_start = contract_source.index(function_marker)
+        parser_end_match = re.search(
+            r"\n\}\n\n(?:export\s+)?function ",
+            contract_source[parser_start:],
+        )
+        self.assertIsNotNone(parser_end_match)
+        assert parser_end_match is not None
+        parser_source = contract_source[
+            parser_start : parser_start + parser_end_match.start() + 3
+        ]
+        parser_snippets = {
+            "recoveryState": "recoveryState: requireString(record.recovery_state,",
+            "recoveryReason": "recoveryReason: requireString(record.recovery_reason,",
+            "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
+            "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
+            "selectedProviderId": (
+                "selectedProviderId: requireNullableString(\n"
+                "      record.selected_provider_id,"
+            ),
+            "selectedRiskClass": (
+                "selectedRiskClass: requireNullableString(\n"
+                "      record.selected_risk_class,"
+            ),
+            "promptability": "promptability: requireString(record.promptability,",
+            "promptabilityReason": (
+                "promptabilityReason: requireString(record.promptability_reason,"
+            ),
+            "effectiveGrantStateBefore": (
+                "effectiveGrantStateBefore: requireString(\n"
+                "      record.effective_grant_state_before,"
+            ),
+            "grantStatus": "grantStatus: requireNullableString(record.grant_status,",
+            "grantedBy": "grantedBy: requireNullableString(record.granted_by,",
+            "grantedAt": "grantedAt: requireNullableString(record.granted_at,",
+            "alreadyGranted": "alreadyGranted: requireBoolean(record.already_granted,",
+            "reactivated": "reactivated: requireBoolean(record.reactivated,",
+        }
+        for field_name, snippet in parser_snippets.items():
+            with self.subTest(field_name=field_name):
+                self.assertIn(snippet, parser_source)
         forbidden_symbols = (
             "appHome",
             "app_home",
