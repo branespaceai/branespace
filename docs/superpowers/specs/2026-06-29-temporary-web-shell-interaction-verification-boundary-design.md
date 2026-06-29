@@ -4,7 +4,7 @@ Date: 2026-06-29
 
 ## Status
 
-Draft for written review. Captures the proposed direction for ADR-060.
+Approved for implementation. ADR-060 is accepted.
 
 ## Target ADR
 
@@ -145,8 +145,8 @@ shell/web/src/host/PermissionPromptabilityPanel.interaction.test.tsx
 tests/test_architecture.py
 ```
 
-Do not add implementation-plan or test-harness files until this written spec
-is reviewed and approved.
+The written spec has been reviewed and approved. Implementation may proceed
+through the task plan, without broadening beyond the files listed here.
 
 ## Test Harness Contract
 
@@ -298,7 +298,7 @@ npm --prefix shell/web run test:interaction
 git diff --check
 ```
 
-## Open Review Questions
+## Review Resolutions
 
 1. Is one dev-only DOM-backed component test harness acceptable for the
    temporary Web Shell, given the explicit ADR-059 residual risk?
@@ -315,3 +315,5 @@ The recommended answers are:
 2. Use `jsdom` unless implementation review finds a compelling reason to use a
    smaller equivalent.
 3. Keep ADR-060 limited to `PermissionPromptabilityPanel`.
+
+These answers are accepted for ADR-060 implementation.

@@ -4,7 +4,7 @@ Date: 2026-06-29
 
 ## Status
 
-Proposed for written review
+Accepted
 
 ## Context
 
@@ -57,7 +57,7 @@ Add the smallest dev-only Web Shell test harness needed to render
 `PermissionPromptabilityPanel`, mock its fixed browser bridges, click the fixed
 recovery control, and assert the resulting promptability refresh behavior.
 
-This is the proposed option. It verifies the only current browser interaction
+This is the chosen option. It verifies the only current browser interaction
 gap without adding backend end-to-end tests, a running server, screenshots,
 generic shell testing architecture, provider execution, or final Web Shell UX.
 
@@ -82,7 +82,7 @@ the component shape mainly for tests.
 
 ## Decision
 
-Use Option C after this written design is approved.
+Use Option C.
 
 Add a narrow, dev-only rendered interaction verification boundary for the
 temporary Web Shell. The harness may add only the minimal Web Shell test runner
