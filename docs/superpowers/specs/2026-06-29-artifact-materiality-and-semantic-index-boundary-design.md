@@ -93,6 +93,7 @@ Examples include:
 - images;
 - audio and video;
 - generated model outputs;
+- agentic engine job inputs and generated outputs;
 - generated apps or app outputs;
 - tool results;
 - message bodies when represented as durable material content;
@@ -104,6 +105,11 @@ Artifacts are not limited to files. A message can be a conversation event, but
 the durable content of a message may also be treated as artifact-like material
 when it needs versioning, embedding, rendering, provenance, or relations beyond
 transcript display.
+
+Agentic jobs, runs, and moves may consume artifacts as material inputs and
+produce artifacts as material outputs. The artifact should not absorb the
+execution semantics of the job. The job/run/move remains the execution brane;
+the artifact remains the material input or generated result.
 
 ## Object Store Boundary
 
@@ -123,6 +129,7 @@ What material object is this?
 Where did it come from?
 Which branes does it relate to?
 Which version is current in this scope?
+Which job, run, move, or tool consumed or produced it?
 Which objects or representations belong to it?
 What can be embedded, rendered, verified, or searched?
 ```
@@ -226,6 +233,7 @@ Possible relation type contracts:
 - artifact has content object;
 - artifact has extracted representation;
 - artifact belongs to a conversation, run, move, app, memory, or workspace.
+- artifact is input to or output from a job, run, move, agentic engine, or tool.
 
 Possible event type contracts:
 
@@ -345,7 +353,8 @@ This design does not add:
 Before approving ADR-065, verify:
 
 1. Artifact is broad enough to cover files, attachments, messages-as-content,
-   generated outputs, app outputs, media, and future captures.
+   generated outputs, agentic job inputs and outputs, app outputs, media, and
+   future captures.
 2. Object store remains byte/payload substrate, not artifact truth.
 3. Embeddings and vector indexes remain derived projections.
 4. Provider-agnostic means local open-source hardware, local runtimes,

@@ -16,8 +16,9 @@ plugin contract declarations. The next candidate core plugin boundary is
 Artifacts are more foundational than ordinary "attachments." In branespace, an
 artifact should mean materialized content in the semantic space: files,
 attachments, images, documents, generated outputs, message bodies when treated
-as durable content, model outputs, app outputs, multimodal captures, and future
-physical-world records. Artifacts are the material side of the brane graph.
+as durable content, model outputs, agentic engine job inputs and generated
+outputs, app outputs, multimodal captures, and future physical-world records.
+Artifacts are the material side of the brane graph.
 
 The blueprint already points in this direction:
 
@@ -73,9 +74,9 @@ provider, local-only execution, or one embedding model family.
 Define artifacts as file attachments or object-store records.
 
 This is rejected. It is too narrow. Messages, generated outputs, images,
-documents, app outputs, physical-world captures, and other materialized content
-should all fit the artifact vocabulary. Object storage is necessary, but it is
-not semantic truth.
+documents, agentic job inputs and outputs, app outputs, physical-world
+captures, and other materialized content should all fit the artifact
+vocabulary. Object storage is necessary, but it is not semantic truth.
 
 ### Option B: Artifact Plus Embedding Implementation
 
@@ -127,6 +128,7 @@ An artifact may represent:
 - an attachment;
 - a message body promoted or represented as durable material content;
 - a generated model output;
+- an agentic engine job input or generated output;
 - a generated app or app output;
 - a tool result;
 - a physical-world capture or sensor record;
@@ -135,6 +137,11 @@ An artifact may represent:
 This list is illustrative, not closed. The important property is materialized
 content with identity, provenance, relations, lifecycle, and semantic
 addressability.
+
+Agentic jobs, runs, and moves may consume artifacts as inputs and produce
+artifacts as outputs. The artifact is the material input or output; the job,
+run, or move remains the execution/control brane. Artifact contracts must keep
+that distinction clear.
 
 ### 2. Artifact Truth Is Not Object Storage
 
@@ -216,7 +223,8 @@ contract names for later review:
 
 - brane type candidates such as `core.artifact`;
 - relation candidates such as artifact versioning, derivation, reference, or
-  representation relations;
+  representation relations, including relations that mark artifacts as inputs
+  to or outputs from jobs, runs, and moves;
 - event candidates for artifact creation, version creation, representation
   extraction, and semantic indexing lifecycle;
 - projection candidates for artifact lists, artifact previews, and semantic
