@@ -6889,6 +6889,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [symbol for symbol in forbidden_symbols if symbol in contract_source],
             [],
         )
+        payload_guard_source = contract_source.replace(
+            "parsePermissionRecoveryResponse(\n  payload: unknown,\n)",
+            "parsePermissionRecoveryResponse(\n  __allowed_parser_parameter__: unknown,\n)",
+            1,
+        ).replace(
+            "requireRecord(payload, ",
+            "requireRecord(__allowed_parser_parameter__, ",
+            1,
+        )
+        payload_symbols = re.findall(
+            r"\b[A-Za-z0-9_]*[Pp]ayload[A-Za-z0-9_]*\b",
+            payload_guard_source,
+        )
+        self.assertEqual(payload_symbols, [])
 
     def test_web_shell_permission_promptability_contract_is_bounded(self) -> None:
         sources = shell_web_source_map()
