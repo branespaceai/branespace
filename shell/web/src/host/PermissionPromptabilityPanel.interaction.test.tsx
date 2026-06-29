@@ -25,6 +25,7 @@ const COMMAND_AUTHORITY = "test-command-authority";
 const fetchPromptability = vi.mocked(fetchPermissionPromptability);
 const recoverGate = vi.mocked(recoverPermissionGate);
 const commandAuthority = vi.mocked(getCommandAuthorityToken);
+const activeDisposers: Array<() => void> = [];
 
 describe("PermissionPromptabilityPanel interaction boundary", () => {
   beforeEach(() => {
@@ -35,6 +36,7 @@ describe("PermissionPromptabilityPanel interaction boundary", () => {
   });
 
   afterEach(() => {
+    disposeActivePanels();
     document.body.replaceChildren();
   });
 
@@ -98,12 +100,13 @@ function renderUnavailablePanel() {
     () => <PermissionPromptabilityPanel authorityState="absent" />,
     host,
   );
+  const dispose = trackDisposer(() => {
+    disposeSolid();
+    host.remove();
+  });
   return {
     host,
-    dispose: () => {
-      disposeSolid();
-      host.remove();
-    },
+    dispose,
   };
 }
 
@@ -114,13 +117,37 @@ function renderRedeemedPanel() {
     () => <PermissionPromptabilityPanel authorityState="redeemed" />,
     host,
   );
+  const dispose = trackDisposer(() => {
+    disposeSolid();
+    host.remove();
+  });
   return {
     host,
-    dispose: () => {
-      disposeSolid();
-      host.remove();
-    },
+    dispose,
   };
+}
+
+function trackDisposer(disposePanel: () => void): () => void {
+  let disposed = false;
+  const trackedDispose = () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    const index = activeDisposers.indexOf(trackedDispose);
+    if (index !== -1) {
+      activeDisposers.splice(index, 1);
+    }
+    disposePanel();
+  };
+  activeDisposers.push(trackedDispose);
+  return trackedDispose;
+}
+
+function disposeActivePanels(): void {
+  for (const disposePanel of activeDisposers.splice(0)) {
+    disposePanel();
+  }
 }
 
 function queryRecoveryAction(root: ParentNode): HTMLButtonElement | undefined {
