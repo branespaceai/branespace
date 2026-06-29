@@ -2717,10 +2717,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 self.assertIn(snippet, source)
         normalized_source = re.sub(r"\s+", " ", source)
         required_prose_snippets = (
-            "ADR-058 adds no idempotency reservation and does not consume "
-            "`Idempotency-Key`",
-            "The response must not include: - `app_home`; - `command_name`; "
-            "- `command_origin`;",
+            "ADR-058 adds no idempotency reservation and does not consume `Idempotency-Key`",
+            "The response must not include: - `app_home`; - `command_name`; - `command_origin`;",
         )
         for snippet in required_prose_snippets:
             with self.subTest(snippet=snippet):
@@ -2767,8 +2765,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ):
                 if registered_route_path != "/permission-recovery/system-gate":
                     offenders.append(
-                        f"{route_path.relative_to(PACKAGE_ROOT)} registers "
-                        f"{registered_route_path}"
+                        f"{route_path.relative_to(PACKAGE_ROOT)} registers {registered_route_path}"
                     )
             for registered_route_path in registered_route_paths_containing(
                 route_source,
@@ -2854,9 +2851,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom) or node.module is None:
                 continue
-            imports_by_module.setdefault(node.module, []).extend(
-                alias.name for alias in node.names
-            )
+            imports_by_module.setdefault(node.module, []).extend(alias.name for alias in node.names)
         service_imports = imports_by_module.get("branespace.app.services.permissions", ())
         self.assertIn("PermissionRecoveryCommandResult", service_imports)
         self.assertIn("recover_system_permission_gate_prompt_from_local_http", service_imports)
@@ -2918,7 +2913,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert return_value is not None
         self.assertIsInstance(return_value, ast.Call)
         assert isinstance(return_value, ast.Call)
-        self.assertEqual(ast.unparse(return_value.func), "permission_recovery_projection_from_result")
+        self.assertEqual(
+            ast.unparse(return_value.func), "permission_recovery_projection_from_result"
+        )
         self.assertEqual(return_value.keywords, [])
         self.assertEqual(len(return_value.args), 1)
         service_call = return_value.args[0]
@@ -3026,9 +3023,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "permissions.py"
         route_files = tuple(sorted(http_routes_root.rglob("*.py")))
-        route_trees = {
-            path: ast.parse(path.read_text(encoding="utf-8")) for path in route_files
-        }
+        route_trees = {path: ast.parse(path.read_text(encoding="utf-8")) for path in route_files}
         fixed_route_path = "/permission-recovery/system-gate"
         fixed_route_calls = tuple(
             (path, node)
@@ -3038,9 +3033,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if route_call_path(node) == fixed_route_path
         )
         fixed_route_registrations = tuple(
-            (path, node)
-            for path, node in fixed_route_calls
-            if router_call_methods(node)
+            (path, node) for path, node in fixed_route_calls if router_call_methods(node)
         )
         self.assertEqual(len(fixed_route_calls), 1)
         self.assertEqual(len(fixed_route_registrations), 1)
@@ -3066,8 +3059,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(len(recovery_routes), 1)
         route_call = recovery_routes[0]
         self.assertTrue(
-            isinstance(route_call.func, ast.Attribute)
-            and route_call.func.attr == "post",
+            isinstance(route_call.func, ast.Attribute) and route_call.func.attr == "post",
         )
         function = decorated_function_for_decorator(tree, route_call)
         self.assertIsNotNone(function)
@@ -3089,7 +3081,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ast.unparse(function.args.args[1].annotation),
             "Annotated[str | None, Header(alias='Authorization')]",
         )
-        self.assertEqual(tuple(ast.unparse(default) for default in function.args.defaults), ("None",))
+        self.assertEqual(
+            tuple(ast.unparse(default) for default in function.args.defaults), ("None",)
+        )
         self.assertEqual(function.args.kwonlyargs, [])
         self.assertIsNone(function.args.vararg)
         self.assertIsNone(function.args.kwarg)
@@ -3331,7 +3325,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for statement in protocol.body
             if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef)
         )
-        self.assertEqual(tuple(method.name for method in protocol_methods), ("recover_system_gate",))
+        self.assertEqual(
+            tuple(method.name for method in protocol_methods), ("recover_system_gate",)
+        )
         recover_method = protocol_methods[0]
         self.assertEqual(tuple(argument.arg for argument in recover_method.args.args), ("self",))
         self.assertEqual(recover_method.args.posonlyargs, [])
@@ -3818,8 +3814,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for node in ast.walk(tree)
             if isinstance(node, ast.Assign)
             if any(
-                isinstance(target, ast.Name)
-                and target.id == "PERMISSION_GRANT_COMMAND_POLICY"
+                isinstance(target, ast.Name) and target.id == "PERMISSION_GRANT_COMMAND_POLICY"
                 for target in node.targets
             )
         )
@@ -3921,9 +3916,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert command is not None
         parameter_names = tuple(
             argument.arg
-            for argument in (
-                command.args.posonlyargs + command.args.args + command.args.kwonlyargs
-            )
+            for argument in (command.args.posonlyargs + command.args.args + command.args.kwonlyargs)
         )
         self.assertEqual(
             parameter_names,
@@ -3981,7 +3974,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         descriptor_call = descriptor_calls[0]
         self.assertEqual(descriptor_call.args, [])
         self.assertEqual(
-            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in descriptor_call.keywords),
+            tuple(
+                (keyword.arg, ast.unparse(keyword.value)) for keyword in descriptor_call.keywords
+            ),
             (
                 ("name", "PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND"),
                 ("allowed_origins", "(LOCAL_HTTP_COMMAND_ORIGIN,)"),
@@ -4016,7 +4011,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(ast.unparse(command_request.func), "CommandRequest")
         self.assertEqual(command_request.args, [])
         self.assertEqual(
-            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in command_request.keywords),
+            tuple(
+                (keyword.arg, ast.unparse(keyword.value)) for keyword in command_request.keywords
+            ),
             (
                 ("command_name", "PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND"),
                 ("origin", "command_origin"),
