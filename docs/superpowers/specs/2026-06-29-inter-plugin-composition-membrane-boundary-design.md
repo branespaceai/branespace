@@ -67,6 +67,12 @@ These systems validate the direction, but branespace adds a specific semantic
 constraint: durable branes and events are the shared truth, while capabilities
 are controlled effects.
 
+The design must also reserve controlled room for unknown future ideas. External
+contributors will invent contract families that the core team cannot predict.
+Those contracts should be possible, but only as namespaced, owned, inspectable,
+policy-aware extension data that follows the same inert discovery, activation,
+runtime, and permission boundaries as core contracts.
+
 ## Design Principles
 
 ### 1. No Plugin Owns A Product Feature
@@ -90,10 +96,16 @@ Contracts should be:
 
 - named;
 - owned;
+- namespaced;
 - versionable when schema evolution begins;
 - inspectable;
 - policy-gated when they produce effects;
 - testable without runtime side effects.
+
+Ad-hoc contracts are not second-class, but they are not ungoverned. A plugin may
+introduce a new contract family only through the membrane. Unknown contracts
+must not become a way to smuggle direct calls, private shared state, or ambient
+authority into the system.
 
 ### 3. Branes And Events Are Shared Truth
 
@@ -155,6 +167,14 @@ A powerful agentic engine should be able to:
 It should not need to import `core.chat`, own all chat state, or become a
 special kernel subsystem.
 
+The default branespace agentic engine must also be decomposable. It may ship
+with excellent default memory, planning, retrieval, model-role, and tool-use
+components, but those components should themselves become plugin-addressable
+contracts when they are meaningful independent extension points. A future
+memory architecture should be able to complement or replace the default memory
+component through contracts and policy, not by forking the whole agentic
+engine.
+
 ## Composition Taxonomy
 
 ### Additive Contribution
@@ -177,6 +197,20 @@ Examples:
 - a simple chat responder and an agentic engine both provide a future
   conversation response capability;
 - two renderers provide projections for the same artifact brane type.
+
+### Ad-Hoc Contract Introduction
+
+A plugin declares a new contract family that branespace did not predict.
+
+Examples:
+
+- a research plugin introduces a new reasoning-trace brane type;
+- a robotics plugin introduces a sensor-calibration relation type;
+- a memory plugin introduces a retrieval-context projection contract;
+- an agentic engine introduces a planning-state event type.
+
+The contract can become part of the shared space only if it remains inspectable,
+namespaced, owned, lifecycle-aware, and policy-gated where it can cause effects.
 
 ### Layered Projection
 
@@ -226,6 +260,9 @@ The architecture should reject:
 - treating provider ambiguity as installation or activation failure;
 - plugin load order as priority;
 - unscoped override flags;
+- ad-hoc contracts without namespace, owner, inspection, or policy semantics;
+- default agentic engine memory or planning internals that can only be replaced
+  by forking the whole engine;
 - projections that mutate canonical truth;
 - reaction loops without causal IDs, budgets, or replay policy.
 
@@ -297,6 +334,9 @@ must answer:
 6. Which facts are monotonic, and which require stronger non-monotonic policy?
 7. How are supersession facts represented without deleting original truth?
 8. How does the shell discover projections without becoming a plugin router?
+9. How are ad-hoc contract namespaces, ownership, and trust reviewed?
+10. Which default agentic engine components must become replaceable contracts
+    first, especially memory and retrieval?
 
 ## Non-Goals
 

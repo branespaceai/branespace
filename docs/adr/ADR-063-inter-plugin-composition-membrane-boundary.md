@@ -57,6 +57,14 @@ These precedents are useful but not sufficient. branespace needs a stricter
 local-first semantic rule: plugins compose through shared durable facts and
 policy-gated effects, not through feature ownership.
 
+The rule must not close the system to unknown future ideas. branespace should
+invite contributors to create capabilities, brane types, projections, streams,
+and other contract families that the core team cannot predict. The membrane
+therefore needs a controlled extension path for ad-hoc contracts: new contracts
+may enter the system as data with ownership, namespace, risk, provenance, and
+policy boundaries, but they must not bypass the same inert discovery,
+activation, runtime, and permission rules that govern core contracts.
+
 ## Problem Statement
 
 The dangerous model is:
@@ -167,37 +175,45 @@ The membrane admits these composition modes:
    event types, projections, streams, settings schemas, and capability
    requirements/providers. Source declarations are data only.
 
-2. **Capability Provision**
+2. **Extension Contract Declaration**
+   A plugin may declare a new contract family that branespace did not predict
+   in core ADRs. These ad-hoc contracts are allowed only as controlled extension
+   data: namespaced, owned, inspectable, policy-aware when effects are involved,
+   and inert until accepted lifecycle/runtime paths make them operational. They
+   must not become an escape hatch for direct plugin calls, ambient authority,
+   private shared state, or source-discovery behavior.
+
+3. **Capability Provision**
    A runtime plugin registers providers for named capabilities. Multiple
    providers for the same capability are valid. Ambiguity is not resolved by
    the caller unless an accepted routing policy allows a provider, role, or
    context to be selected.
 
-3. **Capability Consumption**
+4. **Capability Consumption**
    A plugin requests a capability by contract. The caller must not import a
    concrete provider or downgrade the effective risk class. Policy derives risk
    from provider contracts and durable grants.
 
-4. **Durable Fact Contribution**
+5. **Durable Fact Contribution**
    A plugin appends events and creates or relates branes through kernel
    services. Facts carry provenance so later projections can distinguish who
    contributed what.
 
-5. **Projection Contribution**
+6. **Projection Contribution**
    A plugin may publish a projection over canonical truth. Projections are
    replaceable views, not truth. Multiple projections over the same branes are
    valid.
 
-6. **Stream Contribution**
+7. **Stream Contribution**
    A plugin may publish or consume transient streams for tokens, audio, video,
    telemetry, or similar high-frequency data when that subsystem exists.
    Streams must not become hidden durable truth.
 
-7. **Scoped Selection**
+8. **Scoped Selection**
    A future policy may bind a provider or projection to a scope such as user,
    workspace, brane, role, or task. Selection must be visible and auditable.
 
-8. **Scoped Supersession**
+9. **Scoped Supersession**
    A future policy may mark one contribution as superseding another for a
    defined scope. Supersession must not delete the original fact or contract.
 
@@ -230,6 +246,15 @@ It must not:
 
 This keeps the future powerful agentic engine aligned with branespace instead
 of forcing branespace to become a wrapper around that engine.
+
+The default branespace agentic engine must follow the same rule internally. It
+may ship as an excellent default, but its memory architecture, planning
+strategies, tool-use policy, model-role bindings, retrieval mechanisms, and
+projection surfaces should be replaceable or complementable through contracts
+wherever those components become meaningful independent extension points. A
+default engine may provide default memory and planning behavior; it must not
+make those components private monopolies that future memory, retrieval, or
+agent-runtime plugins can only replace by forking the engine.
 
 ## Contract Ownership
 
@@ -273,6 +298,10 @@ Future ADRs and tests should explicitly guard against:
 - private plugin tables becoming the only source of shared truth;
 - feature names becoming singletons such as "the chat engine";
 - broad "override" flags without scope, subject, provenance, and audit;
+- ad-hoc contracts that bypass namespace, ownership, policy, or lifecycle
+  rules;
+- default agentic engine internals becoming private monopolies over memory,
+  retrieval, planning, or model role selection;
 - projection output being treated as canonical truth;
 - non-monotonic reactions without policy and audit;
 - plugin reaction loops without causality, budget, or replay guards;
