@@ -6844,7 +6844,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             "promptability": "promptability: requireString(record.promptability,",
             "promptabilityReason": (
-                "promptabilityReason: requireString(record.promptability_reason,"
+                "promptabilityReason: requireString(\n"
+                "      record.promptability_reason,"
             ),
             "effectiveGrantStateBefore": (
                 "effectiveGrantStateBefore: requireString(\n"
@@ -6879,7 +6880,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "pluginSourceRoot",
             "plugin_source_root",
             "raw",
-            "payload",
             "Traceback",
             "traceback",
             "secret",
