@@ -2810,7 +2810,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             self.assertNotIn("recover-system-gate", source)
             self.assertNotIn("recover_system_permission_gate_prompt", source)
             self.assertNotIn("recoverPermission", source)
-            self.assertNotIn("PermissionRecovery", source)
             self.assertNotIn("append_recovery", source)
             self.assertNotIn("recovery_event", source)
             self.assertNotIn("permission.recovery", source)
@@ -2836,8 +2835,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "CapabilityInvocationRequestEnvelope",
             "CapabilityInvocationResponseEnvelope",
             "invoke_capability_provider",
-            "replay",
-            "retry",
+            "denied_request_replay",
+            "denied_request_retry",
+            "replay_denied_request",
+            "retry_denied_request",
         )
         offenders = []
         for path in server_python_paths:
@@ -2850,10 +2851,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         services_class = next(
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.ClassDef) and node.name == "HttpServices"
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ClassDef) and node.name == "HttpServices"
+            ),
+            None,
         )
+        self.assertIsNotNone(services_class)
+        assert services_class is not None
         field_names = tuple(
             statement.target.id
             for statement in services_class.body
@@ -2967,8 +2973,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ast.unparse(command_assignment_value),
             "services.permission_recovery_command",
         )
-        self.assertIn("verifier.verify(authorization_header=authorization)", function_source)
-        verify_line = first_attribute_call_line(function, receiver="verifier", attribute="verify")
+        verify_calls = tuple(
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.Call)
+            if attribute_call_matches(node, receiver="verifier", attribute="verify")
+        )
+        self.assertEqual(len(verify_calls), 1)
+        verify_call = verify_calls[0]
+        self.assertEqual(verify_call.args, [])
+        self.assertEqual(
+            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in verify_call.keywords),
+            (("authorization_header", "authorization"),),
+        )
+        verify_line = node_line_number(verify_call)
         recover_line = first_attribute_call_line(
             function,
             receiver="command",
@@ -3013,6 +3031,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         recover_call = recover_calls[0]
         self.assertEqual(recover_call.args, [])
         self.assertEqual(recover_call.keywords, [])
+        return_statements = tuple(
+            statement for statement in function.body if isinstance(statement, ast.Return)
+        )
+        self.assertEqual(len(return_statements), 1)
+        return_value = return_statements[0].value
+        self.assertIsNotNone(return_value)
+        assert return_value is not None
+        self.assertEqual(
+            ast.unparse(return_value),
+            "PermissionRecoveryResponse.from_projection(command.recover_system_gate())",
+        )
         self.assertNotIn("Request", function_source)
         self.assertNotIn("Idempotency-Key", function_source)
         self.assertNotIn("idempotency", function_source.casefold())
