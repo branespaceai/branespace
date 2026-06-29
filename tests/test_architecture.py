@@ -5669,6 +5669,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for symbol in ("promptability", "promptable")
             if symbol.casefold() in source.casefold()
             if relative_path not in ADR_056_PROMPTABILITY_WEB_SHELL_FILES
+            if relative_path not in ADR_059_WEB_SHELL_RECOVERY_FILES
         )
 
         self.assertEqual(
