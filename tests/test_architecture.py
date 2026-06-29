@@ -2688,6 +2688,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "approvePermission",
             "append_prompt",
         )
+        forbidden_http_exact_symbols = ("permission_recovery",)
         offenders = []
 
         for route_path in route_paths:
@@ -2730,6 +2731,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for path in http_python_paths:
             offenders.extend(text_symbol_references(path, forbidden_symbols))
+            offenders.extend(exact_symbol_references(path, forbidden_http_exact_symbols))
 
         self.assertEqual(offenders, [])
         for path in http_python_paths:
@@ -2787,9 +2789,30 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_permission_recovery_http_route_is_fixed_post_only_without_idempotency_or_body_controls(
         self,
     ) -> None:
+        http_routes_root = PACKAGE_ROOT / "surfaces" / "http" / "routes"
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "permissions.py"
+        route_files = tuple(sorted(http_routes_root.rglob("*.py")))
+        route_trees = {
+            path: ast.parse(path.read_text(encoding="utf-8")) for path in route_files
+        }
+        fixed_route_path = "/permission-recovery/system-gate"
+        fixed_route_calls = tuple(
+            (path, node)
+            for path, tree in route_trees.items()
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            if route_call_path(node) == fixed_route_path
+        )
+        fixed_route_registrations = tuple(
+            (path, node)
+            for path, node in fixed_route_calls
+            if router_call_methods(node)
+        )
+        self.assertEqual(len(fixed_route_calls), 1)
+        self.assertEqual(len(fixed_route_registrations), 1)
+        self.assertEqual(fixed_route_registrations[0][0], route_path)
         source = route_path.read_text(encoding="utf-8")
-        tree = ast.parse(source)
+        tree = route_trees[route_path]
         route_paths = tuple(
             route_call_path(node)
             for node in ast.walk(tree)
@@ -2797,14 +2820,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if route_call_path(node) is not None
         )
         self.assertEqual(
-            route_paths.count("/permission-recovery/system-gate"),
+            route_paths.count(fixed_route_path),
             1,
         )
         recovery_routes = tuple(
             node
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
-            if route_call_path(node) == "/permission-recovery/system-gate"
+            if route_call_path(node) == fixed_route_path
         )
         self.assertEqual(len(recovery_routes), 1)
         route_call = recovery_routes[0]
