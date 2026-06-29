@@ -5901,6 +5901,78 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         }
         self.assertEqual(sorted(forbidden_dev_dependencies & set(dev_dependencies)), [])
 
+    def test_web_shell_permission_promptability_interaction_test_is_fixed_scope(
+        self,
+    ) -> None:
+        sources = shell_web_source_map()
+        test_source = shell_web_required_source(sources, ADR_060_INTERACTION_TEST)
+
+        required_snippets = (
+            'import { render } from "solid-js/web";',
+            'from "vitest"',
+            'vi.mock("../bridge/permissionPromptabilityClient"',
+            'vi.mock("../bridge/permissionRecoveryClient"',
+            'vi.mock("./shellAuthority"',
+            "<PermissionPromptabilityPanel",
+            'authorityState="redeemed"',
+            '"not_promptable"',
+            '"promptable"',
+            "queryRecoveryAction",
+            "recoverPermissionGate",
+            "fetchPermissionPromptability",
+            "getCommandAuthorityToken",
+            "toHaveBeenCalledTimes(1)",
+            "toHaveBeenCalledWith({ authorityToken: COMMAND_AUTHORITY })",
+            "expect(fetchPromptability).toHaveBeenCalledTimes(2)",
+        )
+        self.assertEqual(
+            [snippet for snippet in required_snippets if snippet not in test_source],
+            [],
+        )
+
+        forbidden_symbols = (
+            "/api/v1/",
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+            "body:",
+            "query:",
+            "URLSearchParams",
+            "prompt_id",
+            "promptId",
+            "request_id",
+            "requestId",
+            "provider_id",
+            "providerId",
+            "payload",
+            "risk_class",
+            "riskClass",
+            "actor_id",
+            "actorId",
+            "source_root",
+            "sourceRoot",
+            "plugin_source_root",
+            "pluginSourceRoot",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+            "invokeSystemProviderProbe",
+            "preflightSystemProviderProbe",
+            "capabilityInvocationClient",
+            "/api/v1/capability-invocations",
+            "Retry",
+            "Replay",
+            "grantPermission",
+            "revokePermission",
+        )
+        self.assertEqual(
+            [symbol for symbol in forbidden_symbols if symbol in test_source],
+            [],
+        )
+
     def test_web_shell_permission_promptability_panel_has_only_fixed_recovery_control(
         self,
     ) -> None:

@@ -1,0 +1,201 @@
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { fetchPermissionPromptability } from "../bridge/permissionPromptabilityClient";
+import { recoverPermissionGate } from "../bridge/permissionRecoveryClient";
+import type { PermissionPromptabilityResponse } from "../contracts/permissionPromptability";
+import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";
+import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
+import { getCommandAuthorityToken } from "./shellAuthority";
+
+vi.mock("../bridge/permissionPromptabilityClient", () => ({
+  fetchPermissionPromptability: vi.fn(),
+}));
+
+vi.mock("../bridge/permissionRecoveryClient", () => ({
+  recoverPermissionGate: vi.fn(),
+}));
+
+vi.mock("./shellAuthority", () => ({
+  getCommandAuthorityToken: vi.fn(),
+}));
+
+const COMMAND_AUTHORITY = "test-command-authority";
+
+const fetchPromptability = vi.mocked(fetchPermissionPromptability);
+const recoverGate = vi.mocked(recoverPermissionGate);
+const commandAuthority = vi.mocked(getCommandAuthorityToken);
+
+describe("PermissionPromptabilityPanel interaction boundary", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+    fetchPromptability.mockReset();
+    recoverGate.mockReset();
+    commandAuthority.mockReset();
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  test("hides the recovery action when command authority is unavailable", async () => {
+    commandAuthority.mockReturnValue(undefined);
+
+    const { host, dispose } = renderUnavailablePanel();
+    await waitFor(() => host.textContent?.includes("Command authority unavailable."));
+
+    expect(queryRecoveryAction(host)).toBeUndefined();
+    expect(fetchPromptability).not.toHaveBeenCalled();
+    expect(recoverGate).not.toHaveBeenCalled();
+
+    dispose();
+  });
+
+  test("hides the recovery action when the snapshot is not promptable", async () => {
+    commandAuthority.mockReturnValue(COMMAND_AUTHORITY);
+    fetchPromptability.mockResolvedValueOnce(promptabilitySnapshot("not_promptable"));
+
+    const { host, dispose } = renderRedeemedPanel();
+    await waitFor(() => host.textContent?.includes("not_promptable"));
+
+    expect(queryRecoveryAction(host)).toBeUndefined();
+    expect(fetchPromptability).toHaveBeenCalledTimes(1);
+    expect(recoverGate).not.toHaveBeenCalled();
+
+    dispose();
+  });
+
+  test("invokes fixed recovery once and refreshes promptability after recovery", async () => {
+    commandAuthority.mockReturnValue(COMMAND_AUTHORITY);
+    fetchPromptability
+      .mockResolvedValueOnce(promptabilitySnapshot("promptable"))
+      .mockResolvedValueOnce(promptabilitySnapshot("not_promptable"));
+    recoverGate.mockResolvedValueOnce(recoveryResponse());
+
+    const { host, dispose } = renderRedeemedPanel();
+    await waitFor(() => queryRecoveryAction(host) !== undefined);
+
+    const recoveryAction = queryRecoveryAction(host);
+    expect(recoveryAction).toBeDefined();
+    recoveryAction?.click();
+
+    await waitFor(() => recoverGate.mock.calls.length === 1);
+    await waitFor(() => fetchPromptability.mock.calls.length === 2);
+
+    expect(recoverGate).toHaveBeenCalledTimes(1);
+    expect(recoverGate).toHaveBeenCalledWith({ authorityToken: COMMAND_AUTHORITY });
+    expect(fetchPromptability).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("not_promptable");
+
+    dispose();
+  });
+});
+
+function renderUnavailablePanel() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const disposeSolid = render(
+    () => <PermissionPromptabilityPanel authorityState="absent" />,
+    host,
+  );
+  return {
+    host,
+    dispose: () => {
+      disposeSolid();
+      host.remove();
+    },
+  };
+}
+
+function renderRedeemedPanel() {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const disposeSolid = render(
+    () => <PermissionPromptabilityPanel authorityState="redeemed" />,
+    host,
+  );
+  return {
+    host,
+    dispose: () => {
+      disposeSolid();
+      host.remove();
+    },
+  };
+}
+
+function queryRecoveryAction(root: ParentNode): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll("button")).find(
+    (button) => button.textContent?.trim() === "Enable system gate",
+  );
+}
+
+async function waitFor(assertion: () => boolean | undefined): Promise<void> {
+  for (let attempt = 0; attempt < 25; attempt += 1) {
+    if (assertion()) {
+      return;
+    }
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+  throw new Error("Timed out waiting for interaction state.");
+}
+
+function promptabilitySnapshot(
+  promptability: "promptable" | "not_promptable",
+): PermissionPromptabilityResponse {
+  return {
+    appHome: null,
+    sourceSurface: "local_http",
+    diagnosticSource: "local_http_capability_invocation_preflight",
+    callerPluginId: "ai.branespace.system.permission_gate_probe_caller",
+    capabilityName: "system.permission_gate_probe.observe",
+    requestedProviderId: null,
+    selectedProviderId: "system.permission_gate_probe_provider",
+    selectedProviderPluginId: "ai.branespace.system.permission_gate_probe_provider",
+    selectedCapabilityName: "system.permission_gate_probe.observe",
+    selectedRiskClass: "high",
+    preflightState: "admission_denied",
+    preflightReason: "permission_required",
+    admissionState: "denied",
+    admissionReason: "permission_required",
+    permissionAllowed: false,
+    permissionReason: "missing_permission_grant",
+    callerActive: true,
+    callerDeclaresCapability: true,
+    handlerReady: true,
+    effectiveGrantState: promptability === "promptable" ? "absent" : "active",
+    promptability,
+    promptabilityReason:
+      promptability === "promptable" ? "permission_can_be_recovered" : "already_granted",
+    missingSubjectFacts: [],
+    databaseError: null,
+    grantReadError: null,
+    runtimeLifecycleError: null,
+    runtimeActivationError: null,
+    runtimeFailedImportCount: 0,
+    runtimeFailedEntrypointCount: 0,
+    runtimeFailedProviderValidationCount: 0,
+    sourceErrorCount: 0,
+    sourceConflictCount: 0,
+  };
+}
+
+function recoveryResponse(): PermissionRecoveryResponse {
+  return {
+    recoveryState: "granted",
+    recoveryReason: "permission_recovered",
+    callerPluginId: "ai.branespace.system.permission_gate_probe_caller",
+    capabilityName: "system.permission_gate_probe.observe",
+    selectedProviderId: "system.permission_gate_probe_provider",
+    selectedRiskClass: "high",
+    promptability: "promptable",
+    promptabilityReason: "permission_can_be_recovered",
+    effectiveGrantStateBefore: "absent",
+    grantStatus: "active",
+    grantedBy: "local.http",
+    grantedAt: "2026-06-29T00:00:00Z",
+    alreadyGranted: false,
+    reactivated: false,
+  };
+}
