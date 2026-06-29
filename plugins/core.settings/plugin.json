@@ -14,5 +14,9 @@
   "projections": [],
   "streams": [],
   "migrations": [],
-  "settings_schema": {}
+  "settings_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "description": "Source-only Core Settings schema boundary. It declares no accepted setting keys yet."
+  }
 }

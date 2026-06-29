@@ -11,9 +11,19 @@ from branespace.app.runtime.plugin_sources import (
     discover_source_plugins,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.plugins.settings_schema_catalog import (
+    DeclaredPluginSettingsSchemaCatalog,
+)
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_SETTINGS_SOURCE_ONLY_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "description": (
+        "Source-only Core Settings schema boundary. It declares no accepted setting keys yet."
+    ),
+}
 
 
 class PluginSourceCatalogTests(unittest.TestCase):
@@ -259,6 +269,40 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIn("ai.branespace.core.settings", discovered_ids)
         self.assertEqual(discovery.errors, ())
         self.assertEqual(discovery.conflicts, ())
+
+    def test_repository_core_settings_declares_source_only_settings_schema(
+        self,
+    ) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+        manifest = records_by_id["ai.branespace.core.settings"].manifest
+        settings_catalog = DeclaredPluginSettingsSchemaCatalog.from_manifests(
+            [manifest],
+        )
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(manifest.brane_types, ())
+        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(manifest.event_types, ())
+        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+        self.assertEqual(manifest.settings_schema, CORE_SETTINGS_SOURCE_ONLY_SCHEMA)
+        self.assertEqual(settings_catalog.count(), 1)
+        self.assertEqual(
+            [(schema.plugin_id, schema.schema) for schema in settings_catalog.schemas()],
+            [
+                (
+                    "ai.branespace.core.settings",
+                    CORE_SETTINGS_SOURCE_ONLY_SCHEMA,
+                ),
+            ],
+        )
 
 
 def write_manifest(
