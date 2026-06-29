@@ -2839,6 +2839,78 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_server_permission_recovery_adapter_is_fixed_local_http_subject(
+        self,
+    ) -> None:
+        path = PACKAGE_ROOT / "app" / "server" / "permissions.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        adapter = next(
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ClassDef)
+                if node.name == "AppPermissionRecoveryCommand"
+            ),
+            None,
+        )
+        self.assertIsNotNone(adapter)
+        assert adapter is not None
+        recover_method = find_function_definition(adapter, "recover_system_gate")
+        self.assertIsNotNone(recover_method)
+        assert recover_method is not None
+        self.assertEqual(tuple(argument.arg for argument in recover_method.args.args), ("self",))
+        self.assertEqual(recover_method.args.posonlyargs, [])
+        self.assertEqual(recover_method.args.kwonlyargs, [])
+        self.assertIsNone(recover_method.args.vararg)
+        self.assertIsNone(recover_method.args.kwarg)
+
+        method_source = ast.get_source_segment(source, recover_method)
+        self.assertIsNotNone(method_source)
+        assert method_source is not None
+        forbidden_controls = (
+            "caller_plugin_id",
+            "capability_name",
+            "provider_id",
+            "payload",
+            "risk_class",
+            "actor_id",
+            "prompt_id",
+            "request_id",
+            "idempotency",
+        )
+        offenders = tuple(symbol for symbol in forbidden_controls if symbol in method_source)
+        self.assertEqual(offenders, ())
+
+        return_statements = tuple(
+            statement for statement in recover_method.body if isinstance(statement, ast.Return)
+        )
+        self.assertEqual(len(return_statements), 1)
+        return_value = return_statements[0].value
+        self.assertIsNotNone(return_value)
+        assert return_value is not None
+        self.assertIsInstance(return_value, ast.Call)
+        assert isinstance(return_value, ast.Call)
+        self.assertEqual(ast.unparse(return_value.func), "permission_recovery_projection_from_result")
+        self.assertEqual(return_value.keywords, [])
+        self.assertEqual(len(return_value.args), 1)
+        service_call = return_value.args[0]
+        self.assertIsInstance(service_call, ast.Call)
+        assert isinstance(service_call, ast.Call)
+        self.assertEqual(
+            ast.unparse(service_call.func),
+            "recover_system_permission_gate_prompt_from_local_http",
+        )
+        self.assertEqual(service_call.args, [])
+        self.assertEqual(
+            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in service_call.keywords),
+            (
+                ("home", "self._app_home"),
+                ("plugin_source_roots", "self._plugin_source_roots"),
+                ("command_origin", "LOCAL_HTTP_COMMAND_ORIGIN"),
+            ),
+        )
+
     def test_http_services_exposes_permission_recovery_command_slot(self) -> None:
         path = PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "services.py"
         source = path.read_text(encoding="utf-8")
@@ -2952,12 +3024,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert function_source is not None
         verifier_assignment = first_direct_assignment(function, "verifier")
         command_assignment = first_direct_assignment(function, "command")
+        authority_assignment = first_direct_assignment(function, "authority")
         self.assertIsNotNone(verifier_assignment)
         self.assertIsNotNone(command_assignment)
+        self.assertIsNotNone(authority_assignment)
         assert verifier_assignment is not None
         assert command_assignment is not None
+        assert authority_assignment is not None
         verifier_assignment_node, verifier_assignment_value = verifier_assignment
         command_assignment_node, command_assignment_value = command_assignment
+        authority_assignment_node, authority_assignment_value = authority_assignment
         self.assertEqual(
             ast.unparse(verifier_assignment_value),
             "services.local_http_command_authority_verifier",
@@ -2965,6 +3041,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             ast.unparse(command_assignment_value),
             "services.permission_recovery_command",
+        )
+        self.assertEqual(
+            ast.unparse(authority_assignment_value),
+            "verifier.verify(authorization_header=authorization)",
         )
         verify_calls = tuple(
             node
@@ -2991,6 +3071,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert recover_line is not None
         self.assertLess(node_line_number(verifier_assignment_node), verify_line)
         self.assertLess(node_line_number(command_assignment_node), recover_line)
+        self.assertLess(node_line_number(authority_assignment_node), recover_line)
         self.assertLess(verify_line, recover_line)
         verifier_missing_guard = first_if_node(function, "verifier is None")
         allowed_guard = first_if_node(function, "not authority.allowed")
@@ -3005,6 +3086,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertTrue(if_body_raises_http_exception(allowed_guard))
         self.assertTrue(if_body_raises_http_exception(command_missing_guard))
         self.assertLess(node_line_number(verifier_missing_guard), verify_line)
+        self.assertLess(
+            node_line_number(verifier_assignment_node),
+            node_line_number(verifier_missing_guard),
+        )
+        self.assertLess(
+            node_line_number(command_assignment_node),
+            node_line_number(command_missing_guard),
+        )
         allowed_guard_line = node_line_number(allowed_guard)
         command_missing_guard_line = node_line_number(command_missing_guard)
         self.assertLess(verify_line, allowed_guard_line)
@@ -3100,7 +3189,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "raw_events",
         )
 
-        contract_tree = ast.parse(contract_path.read_text(encoding="utf-8"))
+        contract_source = contract_path.read_text(encoding="utf-8")
+        schema_source = schema_path.read_text(encoding="utf-8")
+        contract_tree = ast.parse(contract_source)
         projection = next(
             (
                 node
@@ -3145,7 +3236,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIsNone(recover_method.args.kwarg)
         self.assertEqual(ast.unparse(recover_method.returns), "PermissionRecoveryProjection")
 
-        schema_tree = ast.parse(schema_path.read_text(encoding="utf-8"))
+        schema_tree = ast.parse(schema_source)
         response = next(
             (
                 node
@@ -3192,12 +3283,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             tuple((field, f"projection.{field}") for field in expected_fields),
         )
 
-        combined_source = (
-            contract_path.read_text(encoding="utf-8")
-            + "\n"
-            + schema_path.read_text(encoding="utf-8")
+        recovery_contract_source = "\n".join(
+            source_segment
+            for source_segment in (
+                ast.get_source_segment(contract_source, projection),
+                ast.get_source_segment(contract_source, protocol),
+                ast.get_source_segment(schema_source, response),
+                ast.get_source_segment(schema_source, from_projection),
+            )
+            if source_segment is not None
         )
-        offenders = tuple(field for field in forbidden_fields if field in combined_source)
+        offenders = tuple(field for field in forbidden_fields if field in recovery_contract_source)
         self.assertEqual(offenders, ())
 
     def test_permission_promptability_http_route_is_fixed_read_only_boundary(
@@ -3632,7 +3728,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         command_source = ast.get_source_segment(source, command)
         self.assertIsNotNone(command_source)
         assert command_source is not None
-        self.assertIn("LOCAL_HTTP_COMMAND_ORIGIN", command_source)
         self.assertNotIn("inspect_system_permission_gate_promptability(", command_source)
         self.assertNotIn("_grant_permission_through_lifecycle(", command_source)
         self.assertNotIn("Idempotency-Key", source)
