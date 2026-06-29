@@ -387,13 +387,6 @@ def first_attribute_call_line(
     return min(call_lines)
 
 
-def first_if_test_line(node: ast.AST, expected_test_source: str) -> int | None:
-    for child in ast.walk(node):
-        if isinstance(child, ast.If) and ast.unparse(child.test) == expected_test_source:
-            return node_line_number(child)
-    return None
-
-
 def first_if_node(node: ast.AST, expected_test_source: str) -> ast.If | None:
     for child in ast.walk(node):
         if isinstance(child, ast.If) and ast.unparse(child.test) == expected_test_source:
@@ -3067,6 +3060,145 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = [symbol for symbol in forbidden_controls if symbol in function_source]
         self.assertEqual(offenders, [])
+
+    def test_permission_recovery_http_contract_is_bounded_fixed_projection(
+        self,
+    ) -> None:
+        contract_path = PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "permissions.py"
+        schema_path = PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "permissions.py"
+        expected_fields = (
+            "recovery_state",
+            "recovery_reason",
+            "caller_plugin_id",
+            "capability_name",
+            "selected_provider_id",
+            "selected_risk_class",
+            "promptability",
+            "promptability_reason",
+            "effective_grant_state_before",
+            "grant_status",
+            "granted_by",
+            "granted_at",
+            "already_granted",
+            "reactivated",
+        )
+        forbidden_fields = (
+            "app_home",
+            "command_name",
+            "command_origin",
+            "actor_id",
+            "prompt_id",
+            "request_id",
+            "idempotency_key",
+            "headers",
+            "body",
+            "payload",
+            "source_root",
+            "source_roots",
+            "traceback",
+            "raw_grants",
+            "raw_events",
+        )
+
+        contract_tree = ast.parse(contract_path.read_text(encoding="utf-8"))
+        projection = next(
+            (
+                node
+                for node in ast.walk(contract_tree)
+                if isinstance(node, ast.ClassDef)
+                if node.name == "PermissionRecoveryProjection"
+            ),
+            None,
+        )
+        self.assertIsNotNone(projection)
+        assert projection is not None
+        projection_fields = tuple(
+            statement.target.id
+            for statement in projection.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        )
+        self.assertEqual(projection_fields, expected_fields)
+
+        protocol = next(
+            (
+                node
+                for node in ast.walk(contract_tree)
+                if isinstance(node, ast.ClassDef)
+                if node.name == "PermissionRecoveryCommand"
+            ),
+            None,
+        )
+        self.assertIsNotNone(protocol)
+        assert protocol is not None
+        protocol_methods = tuple(
+            statement
+            for statement in protocol.body
+            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef)
+        )
+        self.assertEqual(tuple(method.name for method in protocol_methods), ("recover_system_gate",))
+        recover_method = protocol_methods[0]
+        self.assertEqual(tuple(argument.arg for argument in recover_method.args.args), ("self",))
+        self.assertEqual(recover_method.args.posonlyargs, [])
+        self.assertEqual(recover_method.args.kwonlyargs, [])
+        self.assertIsNone(recover_method.args.vararg)
+        self.assertIsNone(recover_method.args.kwarg)
+        self.assertEqual(ast.unparse(recover_method.returns), "PermissionRecoveryProjection")
+
+        schema_tree = ast.parse(schema_path.read_text(encoding="utf-8"))
+        response = next(
+            (
+                node
+                for node in ast.walk(schema_tree)
+                if isinstance(node, ast.ClassDef)
+                if node.name == "PermissionRecoveryResponse"
+            ),
+            None,
+        )
+        self.assertIsNotNone(response)
+        assert response is not None
+        response_fields = tuple(
+            statement.target.id
+            for statement in response.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        )
+        self.assertEqual(response_fields, expected_fields)
+        from_projection = find_function_definition(response, "from_projection")
+        self.assertIsNotNone(from_projection)
+        assert from_projection is not None
+        from_projection_parameters = tuple(
+            argument.arg
+            for argument in (
+                from_projection.args.posonlyargs
+                + from_projection.args.args
+                + from_projection.args.kwonlyargs
+            )
+        )
+        self.assertEqual(from_projection_parameters, ("cls", "projection"))
+        response_returns = tuple(
+            node
+            for node in ast.walk(from_projection)
+            if isinstance(node, ast.Return)
+            if isinstance(node.value, ast.Call)
+            if ast.unparse(node.value.func) == "cls"
+        )
+        self.assertEqual(len(response_returns), 1)
+        return_call = response_returns[0].value
+        assert isinstance(return_call, ast.Call)
+        self.assertEqual(return_call.args, [])
+        self.assertEqual(
+            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in return_call.keywords),
+            tuple((field, f"projection.{field}") for field in expected_fields),
+        )
+
+        combined_source = (
+            contract_path.read_text(encoding="utf-8")
+            + "\n"
+            + schema_path.read_text(encoding="utf-8")
+        )
+        offenders = tuple(field for field in forbidden_fields if field in combined_source)
+        self.assertEqual(offenders, ())
 
     def test_permission_promptability_http_route_is_fixed_read_only_boundary(
         self,
