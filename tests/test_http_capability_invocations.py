@@ -65,7 +65,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )
-            ).post("/api/v1/capability-invocations", data="not-json")
+            ).post("/api/v1/capability-invocations", content="not-json")
 
             self.assertEqual(response.status_code, 401)
             self.assertFalse(app_home.exists())
