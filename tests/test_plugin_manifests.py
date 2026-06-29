@@ -98,6 +98,20 @@ class PluginManifestTests(unittest.TestCase):
         with self.assertRaises(PluginManifestValidationError):
             PluginManifest.from_mapping(data)
 
+    def test_source_manifest_rejects_extension_contracts_until_separately_designed(
+        self,
+    ) -> None:
+        data = valid_manifest_data()
+        data["extension_contracts"] = []
+
+        with (
+            self.assertRaisesRegex(
+                PluginManifestValidationError,
+                "plugin manifest contains unknown fields: extension_contracts.",
+            ),
+        ):
+            PluginManifest.from_source_mapping(data)
+
     def test_manifest_rejects_top_level_permissions_field(self) -> None:
         data = valid_manifest_data()
         data["permissions"] = ["model.infer"]
