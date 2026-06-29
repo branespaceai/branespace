@@ -344,13 +344,49 @@ def decorated_function_for_decorator(
     tree: ast.AST,
     decorator_call: ast.Call,
 ) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
-    target_position = ast_node_position(decorator_call)
     for node in ast.walk(tree):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
         for decorator in node.decorator_list:
-            if ast_node_position(decorator) == target_position:
+            if decorator is decorator_call:
                 return node
+    return None
+
+
+def attribute_call_matches(node: ast.Call, *, receiver: str, attribute: str) -> bool:
+    return (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == attribute
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == receiver
+    )
+
+
+def node_line_number(node: ast.AST) -> int:
+    return getattr(node, "lineno", 0)
+
+
+def first_attribute_call_line(
+    node: ast.AST,
+    *,
+    receiver: str,
+    attribute: str,
+) -> int | None:
+    call_lines = tuple(
+        node_line_number(child)
+        for child in ast.walk(node)
+        if isinstance(child, ast.Call)
+        if attribute_call_matches(child, receiver=receiver, attribute=attribute)
+    )
+    if not call_lines:
+        return None
+    return min(call_lines)
+
+
+def first_if_test_line(node: ast.AST, expected_test_source: str) -> int | None:
+    for child in ast.walk(node):
+        if isinstance(child, ast.If) and ast.unparse(child.test) == expected_test_source:
+            return node_line_number(child)
     return None
 
 
@@ -2745,7 +2781,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             self.assertNotIn("recovery_event", source)
             self.assertNotIn("permission.recovery", source)
 
-    def test_server_composition_root_does_not_expose_permission_recovery_boundary(
+    def test_server_composition_permission_recovery_boundary_is_narrow(
         self,
     ) -> None:
         server_python_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
@@ -2753,15 +2789,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/permission-recovery",
             "/permission-prompts",
             "recover-system-gate",
-            "recover_system_permission_gate_prompt",
-            "PermissionRecoveryCommandResult",
             "PermissionRecoveryCommandError",
             "branespace.app.services.permissions.recovery_commands",
             "recovery_commands",
-            "permission_recovery",
             "permission.recovery",
             "append_recovery",
             "recovery_event",
+            "prompt_id",
+            "request_id",
+            "Idempotency-Key",
+            "reserve_command_idempotency",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
+            "invoke_capability_provider",
+            "replay",
+            "retry",
         )
         offenders = []
         for path in server_python_paths:
@@ -2785,6 +2827,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if isinstance(statement.target, ast.Name)
         )
         self.assertIn("permission_recovery_command", field_names)
+        recovery_fields = tuple(
+            statement
+            for statement in services_class.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+            if "recovery" in statement.target.id
+        )
+        self.assertEqual(len(recovery_fields), 1)
+        recovery_field = recovery_fields[0]
+        self.assertEqual(recovery_field.target.id, "permission_recovery_command")
+        self.assertEqual(
+            ast.unparse(recovery_field.annotation),
+            "PermissionRecoveryCommand | None",
+        )
+        self.assertEqual(ast.unparse(recovery_field.value), "None")
+        source = path.read_text(encoding="utf-8")
+        self.assertIn("PermissionRecoveryCommand", source)
+        self.assertNotIn("PermissionGrantCommand", source)
 
     def test_permission_recovery_http_route_is_fixed_post_only_without_idempotency_or_body_controls(
         self,
@@ -2860,6 +2920,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("services.local_http_command_authority_verifier", function_source)
         self.assertIn("services.permission_recovery_command", function_source)
         self.assertIn("verifier.verify(authorization_header=authorization)", function_source)
+        verify_line = first_attribute_call_line(function, receiver="verifier", attribute="verify")
+        recover_line = first_attribute_call_line(
+            function,
+            receiver="command",
+            attribute="recover_system_gate",
+        )
+        self.assertIsNotNone(verify_line)
+        self.assertIsNotNone(recover_line)
+        assert verify_line is not None
+        assert recover_line is not None
+        self.assertLess(verify_line, recover_line)
+        allowed_guard_line = first_if_test_line(function, "not authority.allowed")
+        command_missing_guard_line = first_if_test_line(function, "command is None")
+        self.assertIsNotNone(allowed_guard_line)
+        self.assertIsNotNone(command_missing_guard_line)
+        assert allowed_guard_line is not None
+        assert command_missing_guard_line is not None
+        self.assertLess(verify_line, allowed_guard_line)
+        self.assertLess(allowed_guard_line, recover_line)
+        self.assertLess(command_missing_guard_line, recover_line)
+        recover_calls = tuple(
+            node
+            for node in ast.walk(function)
+            if isinstance(node, ast.Call)
+            if attribute_call_matches(
+                node,
+                receiver="command",
+                attribute="recover_system_gate",
+            )
+        )
+        self.assertEqual(len(recover_calls), 1)
         self.assertNotIn("Request", function_source)
         self.assertNotIn("Idempotency-Key", function_source)
         self.assertNotIn("idempotency", function_source.casefold())
@@ -3326,6 +3417,40 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertNotIn("invoke_capability_provider", source)
         self.assertNotIn("CapabilityInvocationRequestEnvelope", source)
         self.assertNotIn("CapabilityInvocationResponseEnvelope", source)
+
+        policy_assignment = next(
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Assign)
+                if any(
+                    isinstance(target, ast.Name)
+                    and target.id == "PERMISSION_RECOVERY_COMMAND_POLICY"
+                    for target in node.targets
+                )
+            ),
+            None,
+        )
+        self.assertIsNotNone(policy_assignment)
+        assert policy_assignment is not None
+        policy_source = ast.get_source_segment(source, policy_assignment)
+        self.assertIsNotNone(policy_source)
+        assert policy_source is not None
+        self.assertIn("PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND", policy_source)
+        self.assertIn("allowed_origins=(LOCAL_HTTP_COMMAND_ORIGIN,)", policy_source)
+        self.assertNotIn("LOCAL_CLI_COMMAND_ORIGIN", policy_source)
+
+        admission = find_function_definition(
+            tree,
+            "require_permission_recovery_command_allowed",
+        )
+        self.assertIsNotNone(admission)
+        assert admission is not None
+        admission_source = ast.get_source_segment(source, admission)
+        self.assertIsNotNone(admission_source)
+        assert admission_source is not None
+        self.assertIn("PERMISSION_RECOVERY_COMMAND_POLICY.require_allowed", admission_source)
+        self.assertIn("PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND", admission_source)
 
     def test_permission_recovery_command_is_fixed_subject_cli_only(self) -> None:
         service_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
