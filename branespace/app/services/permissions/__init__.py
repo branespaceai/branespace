@@ -33,6 +33,7 @@ from branespace.app.services.permissions.queries import (
 from branespace.app.services.permissions.recovery_commands import (
     PermissionRecoveryCommandError,
     recover_system_permission_gate_prompt,
+    recover_system_permission_gate_prompt_from_local_http,
 )
 
 __all__ = [
@@ -60,4 +61,5 @@ __all__ = [
     "list_permission_grant_audit_entries",
     "list_permission_grants",
     "recover_system_permission_gate_prompt",
+    "recover_system_permission_gate_prompt_from_local_http",
 ]

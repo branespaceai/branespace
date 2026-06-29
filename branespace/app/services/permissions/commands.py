@@ -83,6 +83,23 @@ def grant_permission(
         actor_id,
         PermissionGrantCommandError,
     )
+    return _grant_permission_through_lifecycle(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        risk_class=risk_class,
+        actor_id=actor_id,
+    )
+
+
+def _grant_permission_through_lifecycle(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    risk_class: str,
+    actor_id: str | None = None,
+) -> PermissionGrantCommandResult:
     app_home = resolve_home(home)
     db_path = database_path(app_home)
     if not db_path.is_file():

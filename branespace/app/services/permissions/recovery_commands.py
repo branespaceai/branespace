@@ -3,10 +3,17 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+    CommandDescriptor,
+    CommandRequest,
+    CommandValidationError,
+)
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
-from .commands import PermissionGrantCommandError, grant_permission
+from .commands import PermissionGrantCommandError, _grant_permission_through_lifecycle
 from .dtos import (
     PermissionPromptabilityInspectionResult,
     PermissionRecoveryCommandResult,
@@ -28,6 +35,16 @@ RECOVERY_ALLOWED_REASON = "fixed system permission gate promptability recovered"
 RECOVERY_NOT_PROMPTABLE_REASON = "permission promptability is not currently recoverable"
 RECOVERY_SUBJECT_MISMATCH_REASON = "fixed recovery subject facts did not match"
 RECOVERY_COMMAND_ORIGIN_REASON = "permission recovery command is trusted CLI only"
+RECOVERY_LOCAL_HTTP_COMMAND_ORIGIN_REASON = "permission recovery command is local HTTP only"
+PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND = "kernel.permission_recovery.recover_system_gate"
+PERMISSION_RECOVERY_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND,
+            allowed_origins=(LOCAL_HTTP_COMMAND_ORIGIN,),
+        ),
+    )
+)
 
 
 class PermissionRecoveryCommandError(RuntimeError):
@@ -44,6 +61,54 @@ def recover_system_permission_gate_prompt(
     if command_origin != LOCAL_CLI_COMMAND_ORIGIN:
         raise PermissionRecoveryCommandError(RECOVERY_COMMAND_ORIGIN_REASON)
 
+    return _recover_system_permission_gate_prompt_after_admission(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        actor_id=actor_id,
+    )
+
+
+def recover_system_permission_gate_prompt_from_local_http(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path] = (),
+    command_origin: str | None,
+    actor_id: str | None = None,
+) -> PermissionRecoveryCommandResult:
+    require_permission_recovery_command_allowed(
+        command_origin=command_origin,
+        actor_id=actor_id,
+    )
+    return _recover_system_permission_gate_prompt_after_admission(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        actor_id=actor_id,
+    )
+
+
+def require_permission_recovery_command_allowed(
+    *,
+    command_origin: str | None,
+    actor_id: str | None,
+) -> None:
+    try:
+        PERMISSION_RECOVERY_COMMAND_POLICY.require_allowed(
+            CommandRequest(
+                command_name=PERMISSION_RECOVERY_SYSTEM_GATE_COMMAND,
+                origin=command_origin,
+                actor_id=actor_id,
+            )
+        )
+    except (CommandValidationError, CommandPolicyDenied) as exc:
+        raise PermissionRecoveryCommandError(RECOVERY_LOCAL_HTTP_COMMAND_ORIGIN_REASON) from exc
+
+
+def _recover_system_permission_gate_prompt_after_admission(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    actor_id: str | None,
+) -> PermissionRecoveryCommandResult:
     if plugin_source_roots is None:
         plugin_source_roots = ()
 
@@ -55,12 +120,11 @@ def recover_system_permission_gate_prompt(
         return not_recovered_result(promptability, actor_id=actor_id)
 
     try:
-        grant = grant_permission(
+        grant = _grant_permission_through_lifecycle(
             home=home,
             caller_plugin_id=SYSTEM_PERMISSION_GATE_PROMPT_CALLER_PLUGIN_ID,
             capability_name=SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME,
             risk_class=RiskClass.HIGH.value,
-            command_origin=command_origin,
             actor_id=actor_id,
         )
     except PermissionGrantCommandError as exc:
