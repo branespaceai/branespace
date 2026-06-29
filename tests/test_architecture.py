@@ -2639,9 +2639,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "## Status\n\nAccepted",
             "Use Option B.",
             "POST /api/v1/permission-recovery/system-gate",
-            "no `Idempotency-Key`",
-            "no idempotency reservation",
-            "no command metadata in the HTTP response",
             "The generic permission grant command remains trusted CLI only.",
             "no denied-request retry or replay",
             "Web Shell exposes no recovery client",
@@ -2650,6 +2647,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for snippet in required_snippets:
             with self.subTest(snippet=snippet):
                 self.assertIn(snippet, source)
+        normalized_source = re.sub(r"\s+", " ", source)
+        required_prose_snippets = (
+            "ADR-058 adds no idempotency reservation and does not consume "
+            "`Idempotency-Key`",
+            "The response must not include: - `app_home`; - `command_name`; "
+            "- `command_origin`;",
+        )
+        for snippet in required_prose_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
 
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
@@ -2816,6 +2823,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             )
         )
         self.assertEqual(parameter_names, ("services", "authorization"))
+        self.assertEqual(function.args.posonlyargs, [])
+        self.assertEqual(
+            tuple(argument.arg for argument in function.args.args),
+            ("services", "authorization"),
+        )
+        self.assertEqual(function.args.kwonlyargs, [])
+        self.assertIsNone(function.args.vararg)
+        self.assertIsNone(function.args.kwarg)
         function_source = ast.get_source_segment(source, function)
         self.assertIsNotNone(function_source)
         assert function_source is not None
@@ -2826,14 +2841,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertNotIn("Idempotency-Key", function_source)
         self.assertNotIn("idempotency", function_source.casefold())
         forbidden_controls = (
+            "caller",
             "caller_plugin_id",
+            "capability",
             "capability_name",
+            "provider",
             "provider_id",
             "payload",
+            "risk",
             "risk_class",
+            "prompt",
             "prompt_id",
+            "request",
             "request_id",
             "source_root",
+            "source_roots",
             "command_origin",
         )
         offenders = [symbol for symbol in forbidden_controls if symbol in function_source]
@@ -3260,6 +3282,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             parameter_names,
             ("home", "plugin_source_roots", "command_origin", "actor_id"),
         )
+        self.assertEqual(command.args.posonlyargs, [])
+        self.assertEqual(command.args.args, [])
+        self.assertEqual(
+            tuple(argument.arg for argument in command.args.kwonlyargs),
+            ("home", "plugin_source_roots", "command_origin", "actor_id"),
+        )
+        self.assertIsNone(command.args.vararg)
+        self.assertIsNone(command.args.kwarg)
         command_source = ast.get_source_segment(source, command)
         self.assertIsNotNone(command_source)
         assert command_source is not None

@@ -136,9 +136,8 @@ durable permission grant. It is not a prompt, prompt presentation, prompt
 lifecycle API, permission approval API, denied-request retry, denied-request
 replay, generic permission grant route, or Web Shell recovery UX.
 
-The route binds no request body, no subject query parameters, and no `Idempotency-Key`.
-It returns no command metadata in the HTTP response. It recovers only the fixed
-system permission gate subject.
+The route binds no request body, no subject query parameters, and no
+idempotency key. It recovers only the fixed system permission gate subject.
 
 ## Fixed Recovery Subject
 
