@@ -403,6 +403,20 @@ def if_body_raises_http_exception(node: ast.If) -> bool:
     )
 
 
+def if_body_raises_http_status(node: ast.If, status_code: int) -> bool:
+    for statement in node.body:
+        if not isinstance(statement, ast.Raise) or statement.exc is None:
+            continue
+        if not isinstance(statement.exc, ast.Call):
+            continue
+        if ast.unparse(statement.exc.func) != "HTTPException":
+            continue
+        for keyword in statement.exc.keywords:
+            if keyword.arg == "status_code" and ast.unparse(keyword.value) == str(status_code):
+                return True
+    return False
+
+
 def first_direct_assignment(
     function: ast.FunctionDef | ast.AsyncFunctionDef,
     target_name: str,
@@ -3129,9 +3143,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert verifier_missing_guard is not None
         assert allowed_guard is not None
         assert command_missing_guard is not None
-        self.assertTrue(if_body_raises_http_exception(verifier_missing_guard))
-        self.assertTrue(if_body_raises_http_exception(allowed_guard))
-        self.assertTrue(if_body_raises_http_exception(command_missing_guard))
+        self.assertTrue(if_body_raises_http_status(verifier_missing_guard, 503))
+        self.assertTrue(if_body_raises_http_status(allowed_guard, 401))
+        self.assertTrue(if_body_raises_http_status(command_missing_guard, 503))
         self.assertLess(node_line_number(verifier_missing_guard), verify_line)
         self.assertLess(
             node_line_number(verifier_assignment_node),
@@ -3268,6 +3282,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertIsNotNone(projection)
         assert projection is not None
+        self.assertEqual(
+            tuple(ast.unparse(decorator) for decorator in projection.decorator_list),
+            ("dataclass(frozen=True)",),
+        )
         projection_fields = tuple(
             statement.target.id
             for statement in projection.body
