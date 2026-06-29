@@ -1450,8 +1450,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["id"], "ai.branespace.core.artifacts")
         self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
-        self.assertEqual(manifest["brane_types"], ["core.artifact"])
-        self.assertEqual(manifest["relation_types"], [])
+        self.assertEqual(
+            manifest["brane_types"],
+            [
+                "core.artifact",
+                "core.artifact.version",
+            ],
+        )
+        self.assertEqual(
+            manifest["relation_types"],
+            ["core.artifact.has_content_object"],
+        )
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
         self.assertEqual(manifest["streams"], [])

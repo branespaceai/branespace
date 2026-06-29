@@ -9,9 +9,12 @@
     "requires": []
   },
   "brane_types": [
-    "core.artifact"
+    "core.artifact",
+    "core.artifact.version"
   ],
-  "relation_types": [],
+  "relation_types": [
+    "core.artifact.has_content_object"
+  ],
   "event_types": [],
   "projections": [],
   "streams": [],

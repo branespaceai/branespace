@@ -23,6 +23,8 @@ from branespace.kernel.services.plugins.source_catalog import PluginLifecycleSta
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CORE_ARTIFACTS_PLUGIN_ID = "ai.branespace.core.artifacts"
 CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
+CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
+CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.artifact.has_content_object"
 CORE_SETTINGS_SOURCE_ONLY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -310,7 +312,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             ],
         )
 
-    def test_repository_core_artifacts_declares_source_only_artifact_brane_contract(
+    def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,
     ) -> None:
         discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
@@ -326,8 +328,17 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(manifest.capabilities.requires, ())
-        self.assertEqual(manifest.brane_types, (CORE_ARTIFACT_BRANE_TYPE,))
-        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(
+            manifest.brane_types,
+            (
+                CORE_ARTIFACT_BRANE_TYPE,
+                CORE_ARTIFACT_VERSION_BRANE_TYPE,
+            ),
+        )
+        self.assertEqual(
+            manifest.relation_types,
+            (CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,),
+        )
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
         self.assertEqual(manifest.streams, ())
@@ -344,11 +355,21 @@ class PluginSourceCatalogTests(unittest.TestCase):
                     CORE_ARTIFACT_BRANE_TYPE,
                     CORE_ARTIFACTS_PLUGIN_ID,
                 ),
+                (
+                    PluginContractKind.BRANE_TYPE,
+                    CORE_ARTIFACT_VERSION_BRANE_TYPE,
+                    CORE_ARTIFACTS_PLUGIN_ID,
+                ),
+                (
+                    PluginContractKind.RELATION_TYPE,
+                    CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    CORE_ARTIFACTS_PLUGIN_ID,
+                ),
             ],
         )
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 1)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 2)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 1)
         for kind in (
-            PluginContractKind.RELATION_TYPE,
             PluginContractKind.EVENT_TYPE,
             PluginContractKind.PROJECTION,
             PluginContractKind.STREAM,
