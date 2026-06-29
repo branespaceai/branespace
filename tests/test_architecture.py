@@ -3777,7 +3777,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 path.read_text(encoding="utf-8").splitlines(),
                 start=1,
             ):
-                for forbidden_symbol in sorted(forbidden_everywhere_symbols):
+                for forbidden_symbol in sorted(forbidden_symbols):
                     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", forbidden_symbol):
                         symbol_pattern = re.compile(
                             rf"(?<![A-Za-z0-9_]){re.escape(forbidden_symbol)}"
@@ -4739,38 +4739,57 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
-        allowed_counts = {
-            ("routes/capability_invocations.py", "@router.post"): 1,
-            ("routes/shell_authority_handoff.py", "@router.post"): 1,
+        allowed_routes = {
+            ("routes/capability_invocations.py", "/capability-invocations", "post"): 1,
+            ("routes/shell_authority_handoff.py", "/shell/authority-handoff", "post"): 1,
         }
-        optional_allowed_counts = {
-            ("routes/permissions.py", "@router.post"): 1,
+        optional_allowed_routes = {
+            ("routes/permissions.py", "/permission-recovery/system-gate", "post"): 1,
         }
-        observed_allowed_counts = {}
-        observed_optional_allowed_counts = {}
+        observed_allowed_routes = {}
+        observed_optional_allowed_routes = {}
         offenders = []
         for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")):
             relative = str(path.relative_to(PACKAGE_ROOT / "surfaces" / "http"))
-            text = path.read_text(encoding="utf-8")
-            for decorator in ("@router.post", "@router.put", "@router.patch", "@router.delete"):
-                count = text.count(decorator)
-                if count == 0:
+            source = path.read_text(encoding="utf-8")
+            for lineno in nonliteral_registered_route_path_lines(source):
+                offenders.append(f"{relative} registers non-literal route path on line {lineno}")
+            for lineno in nonliteral_registered_route_method_lines(source):
+                offenders.append(f"{relative} registers non-literal route methods on line {lineno}")
+            for lineno in nonstandard_route_receiver_lines(source):
+                offenders.append(
+                    f"{relative} registers route on non-standard receiver on line {lineno}"
+                )
+            for node in ast.walk(ast.parse(source)):
+                if not isinstance(node, ast.Call):
                     continue
-                key = (relative, decorator)
-                if key in allowed_counts:
-                    observed_allowed_counts[key] = count
-                elif key in optional_allowed_counts:
-                    observed_optional_allowed_counts[key] = count
-                else:
-                    offenders.append(f"{relative} uses {decorator} {count} time(s)")
+                route_path = route_call_path(node)
+                methods = router_call_methods(node)
+                if route_path is None or not methods:
+                    continue
+                for method in sorted(methods & frozenset(MUTATING_HTTP_METHODS)):
+                    key = (relative, route_path, method)
+                    if key in allowed_routes:
+                        observed_allowed_routes[key] = observed_allowed_routes.get(key, 0) + 1
+                    elif key in optional_allowed_routes:
+                        observed_optional_allowed_routes[key] = (
+                            observed_optional_allowed_routes.get(key, 0) + 1
+                        )
+                    else:
+                        offenders.append(
+                            f"{relative} registers {method.upper()} {route_path} "
+                            f"on line {node.lineno}"
+                        )
 
         self.assertEqual(offenders, [])
-        self.assertEqual(observed_allowed_counts, allowed_counts)
+        self.assertEqual(observed_allowed_routes, allowed_routes)
         self.assertEqual(
             tuple(
-                f"{relative} uses {decorator} {count} time(s)"
-                for (relative, decorator), count in sorted(observed_optional_allowed_counts.items())
-                if optional_allowed_counts[(relative, decorator)] != count
+                f"{relative} registers {method.upper()} {route_path} {count} time(s)"
+                for (relative, route_path, method), count in sorted(
+                    observed_optional_allowed_routes.items()
+                )
+                if optional_allowed_routes[(relative, route_path, method)] != count
             ),
             (),
         )
