@@ -83,9 +83,9 @@ POST /api/v1/permission-recovery/system-gate
 Authorization: Bearer <local shell command authority token>
 ```
 
-The route accepts no request body, no query parameters that affect the
-subject, and no idempotency key. It recovers only the same fixed system
-permission gate subject used by ADR-054 through ADR-057.
+The route binds no request body, no query parameters that affect the subject,
+and no idempotency key. It recovers only the same fixed system permission gate
+subject used by ADR-054 through ADR-057.
 
 The command should:
 
@@ -185,6 +185,22 @@ ADR-058 should explicitly choose no idempotency reservation and no
 `Idempotency-Key` for this recovery command. A later ADR may add durable
 recovery records or response replay if there is a concrete need.
 
+## Resolved Review Decisions
+
+ADR-058 should keep the route smaller than the generic HTTP capability
+invocation command:
+
+- no `Idempotency-Key`;
+- no idempotency reservation;
+- no command metadata fields in the HTTP response;
+- no request body binding; and
+- no extra app/server module.
+
+The existing durable permission grant lifecycle is the only duplicate
+suppression mechanism for this command. Active grants are already stable,
+revoked grants are explicitly reactivated, and a recovered request must be
+submitted again through the normal capability invocation path.
+
 ## Decision
 
 Use Option B.
@@ -257,7 +273,7 @@ one fixed recovery command, not arbitrary HTTP permission grants.
 
 ## Request Contract
 
-The endpoint accepts no body and no subject query parameters.
+The endpoint binds no body and no subject query parameters.
 
 Allowed request data:
 
@@ -290,8 +306,9 @@ Forbidden request data:
 
 Unexpected query parameters may be ignored by FastAPI's normal binding, but
 they must not be reflected in the response or used to alter command behavior.
-The route must not parse, validate, echo, persist, or derive authority from a
-request body.
+Unexpected request bodies must not be parsed, validated, echoed, persisted, or
+used to derive authority or command behavior. The route should not accept a
+`Request` argument.
 
 ## Recovery Eligibility
 
@@ -324,7 +341,8 @@ The implementation should preserve these rules:
 - no new permission grant table;
 - no second permission state machine;
 - no generic local HTTP grant command;
-- no broadening of `grant_permission(...)` to arbitrary `local.http` subjects;
+- no broadening of `grant_permission(...)` or
+  `PERMISSION_GRANT_COMMAND_POLICY` to arbitrary `local.http` subjects;
 - no prompt events;
 - no recovery events;
 - no capability invocation traces;
@@ -365,7 +383,7 @@ details, settings values, or secrets.
 ## Response Shape
 
 The response should include bounded metadata equivalent to the existing
-recovery result:
+recovery result, minus local paths and CLI-only audit fields:
 
 - `recovery_state`;
 - `recovery_reason`;
@@ -380,13 +398,11 @@ recovery result:
 - `granted_by`;
 - `granted_at`;
 - `already_granted`;
-- `reactivated`; and
-- `actor_id` only if the implementation uses a fixed internal actor value.
+- `reactivated`.
 
-The response may include command metadata if useful:
-
-- `command_name`;
-- `command_origin`.
+The response should not include `command_name` or `command_origin`. The fixed
+route and authority boundary already define the command, and omitting constant
+fields keeps the HTTP response smaller.
 
 The response must not include:
 
@@ -416,15 +432,19 @@ The response must not include:
 Follow the existing HTTP command layering:
 
 ```text
-branespace/app/services/permissions/local_http_recovery_commands.py
-  fixed local HTTP recovery command composition
+branespace/app/services/permissions/recovery_commands.py
+  fixed CLI recovery command, fixed local HTTP recovery command, and shared
+  recovery eligibility helpers
 
 branespace/app/services/permissions/dtos.py
   bounded recovery result DTO, reused or extended only as needed
 
+branespace/app/services/permissions/commands.py
+  extract a package-internal durable grant lifecycle helper so local HTTP
+  recovery does not duplicate SQL/data-layer composition
+
 branespace/app/server/permissions.py
-  app-service result to HTTP projection adapter, or a small adjacent
-  permission recovery adapter if the file would become unclear
+  app-service result to HTTP projection adapter
 
 branespace/surfaces/http/contracts/permissions.py
   framework-neutral recovery projection and command protocol
@@ -443,8 +463,8 @@ branespace/app/server/main.py
 ```
 
 Do not create a prompt route package, generic permission management service,
-browser recovery bridge, Web Shell recovery panel, database migration, or
-plugin-provided frontend surface.
+browser recovery bridge, Web Shell recovery panel, app/server recovery module,
+database migration, or plugin-provided frontend surface.
 
 ## Relationship To Existing Commands
 
@@ -557,6 +577,8 @@ Add or update tests in small layers:
    - HTTP recovery app-service code does not invoke providers, append traces,
      reserve idempotency, create envelopes, append prompt/recovery events,
      create jobs/runs/branes/relations, or import top-level plugins.
+   - Any extracted durable grant lifecycle helper is referenced only by the
+     generic CLI grant command and the fixed recovery command implementation.
 
 2. App-service tests:
    - before grant: recovery succeeds and creates one active fixed grant;
@@ -573,10 +595,10 @@ Add or update tests in small layers:
    - authorized promptable state returns recovered;
    - authorized active-grant state returns not recovered;
    - authorized revoked-grant state returns recovered/reactivated;
-   - route accepts no body-derived or query-derived subject controls;
+   - route uses no body-derived or query-derived subject controls;
    - route does not require or consume `Idempotency-Key`;
    - response omits app home, source roots, authority token, request body,
-     request headers, raw grant rows, and tracebacks.
+     request headers, command metadata, raw grant rows, and tracebacks.
 
 4. Web Shell guards:
    - no recovery client;
@@ -619,15 +641,17 @@ ADR-058 does not add:
 - marketplace trust; or
 - plugin-provided frontend surfaces.
 
-## Review Questions
+## Audit Notes
 
-1. Should ADR-058 explicitly reject `Idempotency-Key` for this route, as this
-   design recommends, because the durable grant lifecycle already suppresses
-   duplicate active grants?
-2. Should the HTTP recovery response include `command_name` and
-   `command_origin`, or stay identical to the existing CLI recovery result
-   fields minus `app_home`?
-3. Should the implementation place the app/server adapter in
-   `app/server/permissions.py`, or create a small adjacent
-   `app/server/permission_recovery.py` to keep read and command composition
-   visually separate?
+The pre-plan boundary audit found three constraints that should be preserved
+in ADR-058 implementation:
+
+1. `PERMISSION_GRANT_COMMAND_POLICY` currently admits
+   `kernel.permission_grants.grant` only from `local.cli`. Keep that invariant.
+2. The HTTP recovery path should not duplicate SQL or grant event composition.
+   If shared code is needed, extract a package-internal helper from
+   `commands.py` and guard its call sites.
+3. Existing architecture guards intentionally forbid HTTP and Web Shell
+   recovery. ADR-058 implementation must replace those broad forbiddance
+   guards with one precise HTTP recovery allowlist while keeping Web Shell
+   recovery forbidden.
