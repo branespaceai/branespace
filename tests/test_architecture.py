@@ -5642,8 +5642,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 }
             )
             if not (
-                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES
-                and symbol == "PermissionRecovery"
+                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES and symbol == "PermissionRecovery"
             )
         )
 
@@ -5882,11 +5881,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "await refreshPromptability();",
         )
         self.assertEqual(
-            [
-                snippet
-                for snippet in recover_gate_snippets
-                if snippet not in recover_gate_source
-            ],
+            [snippet for snippet in recover_gate_snippets if snippet not in recover_gate_source],
             [],
         )
         self.assertIn("Enable system gate", panel_source)
@@ -6833,26 +6828,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertIsNotNone(parser_end_match)
         assert parser_end_match is not None
-        parser_source = contract_source[
-            parser_start : parser_start + parser_end_match.start() + 3
-        ]
+        parser_source = contract_source[parser_start : parser_start + parser_end_match.start() + 3]
         parser_snippets = {
             "recoveryState": "recoveryState: requireString(record.recovery_state,",
             "recoveryReason": "recoveryReason: requireString(record.recovery_reason,",
             "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
             "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
             "selectedProviderId": (
-                "selectedProviderId: requireNullableString(\n"
-                "      record.selected_provider_id,"
+                "selectedProviderId: requireNullableString(\n      record.selected_provider_id,"
             ),
             "selectedRiskClass": (
-                "selectedRiskClass: requireNullableString(\n"
-                "      record.selected_risk_class,"
+                "selectedRiskClass: requireNullableString(\n      record.selected_risk_class,"
             ),
             "promptability": "promptability: requireString(record.promptability,",
             "promptabilityReason": (
-                "promptabilityReason: requireString(\n"
-                "      record.promptability_reason,"
+                "promptabilityReason: requireString(\n      record.promptability_reason,"
             ),
             "effectiveGrantStateBefore": (
                 "effectiveGrantStateBefore: requireString(\n"
