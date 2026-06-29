@@ -1404,6 +1404,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_core_settings_manifest_remains_source_only_contract_data(self) -> None:
+        manifest_path = PROJECT_ROOT / "plugins" / "core.settings" / "plugin.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        plugin_files = sorted(
+            str(path.relative_to(manifest_path.parent))
+            for path in manifest_path.parent.rglob("*")
+            if path.is_file()
+        )
+
+        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(manifest["id"], "ai.branespace.core.settings")
+        self.assertEqual(manifest["entrypoints"], {})
+        self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
+        self.assertEqual(manifest["brane_types"], [])
+        self.assertEqual(manifest["relation_types"], [])
+        self.assertEqual(manifest["event_types"], [])
+        self.assertEqual(manifest["projections"], [])
+        self.assertEqual(manifest["streams"], [])
+        self.assertEqual(manifest["migrations"], [])
+        self.assertEqual(
+            manifest["settings_schema"],
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "description": (
+                    "Source-only Core Settings schema boundary. "
+                    "It declares no accepted setting keys yet."
+                ),
+            },
+        )
+
     def test_activation_paths_do_not_populate_active_capability_registry_or_load_runtime(
         self,
     ) -> None:
