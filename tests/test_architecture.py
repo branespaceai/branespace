@@ -5606,6 +5606,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 symbol,
             )
             if relative_path not in ADR_056_PROMPTABILITY_WEB_SHELL_FILES
+            if relative_path not in ADR_059_WEB_SHELL_RECOVERY_FILES
         )
         text_offenders = tuple(
             f"{relative_path} references {symbol}"
@@ -5613,6 +5614,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path in shell_web_files_containing_case_insensitive(
                 sources,
                 symbol,
+            )
+            if not (
+                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES
+                and symbol == "permission recovery"
             )
         )
         recovery_surface_offenders = tuple(

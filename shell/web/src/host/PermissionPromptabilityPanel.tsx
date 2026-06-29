@@ -2,7 +2,9 @@ import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
 
 import { ApiClientError } from "../bridge/apiClient";
 import { fetchPermissionPromptability } from "../bridge/permissionPromptabilityClient";
+import { recoverPermissionGate } from "../bridge/permissionRecoveryClient";
 import type { PermissionPromptabilityResponse } from "../contracts/permissionPromptability";
+import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";
 import {
   type ShellAuthorityBootstrapState,
   getCommandAuthorityToken,
@@ -18,6 +20,11 @@ export function PermissionPromptabilityPanel(
   const [snapshot, setSnapshot] = createSignal<PermissionPromptabilityResponse>();
   const [error, setError] = createSignal<string>();
   const [loading, setLoading] = createSignal(false);
+  const [recoveryResult, setRecoveryResult] =
+    createSignal<PermissionRecoveryResponse>();
+  const [recoveryError, setRecoveryError] = createSignal<string>();
+  const [recoveryLoading, setRecoveryLoading] = createSignal(false);
+  let recoverySequence = 0;
   let readSequence = 0;
 
   const authorityAvailable = createMemo(
@@ -26,12 +33,25 @@ export function PermissionPromptabilityPanel(
       getCommandAuthorityToken() !== undefined,
   );
 
+  const recoveryAvailable = createMemo(
+    () =>
+      authorityAvailable() &&
+      error() === undefined &&
+      snapshot()?.promptability === "promptable" &&
+      !loading() &&
+      !recoveryLoading(),
+  );
+
   createEffect(() => {
     if (!authorityAvailable()) {
       readSequence += 1;
+      recoverySequence += 1;
       setSnapshot(undefined);
       setError(undefined);
       setLoading(false);
+      setRecoveryResult(undefined);
+      setRecoveryError(undefined);
+      setRecoveryLoading(false);
       return;
     }
 
@@ -75,11 +95,49 @@ export function PermissionPromptabilityPanel(
     }
   }
 
+  async function recoverPromptableGate() {
+    if (!recoveryAvailable()) {
+      return;
+    }
+
+    const authorityToken = getCommandAuthorityToken();
+    if (authorityToken === undefined) {
+      setRecoveryResult(undefined);
+      setRecoveryError("Command authority unavailable.");
+      setRecoveryLoading(false);
+      return;
+    }
+
+    const sequence = recoverySequence + 1;
+    recoverySequence = sequence;
+    setRecoveryLoading(true);
+    setRecoveryResult(undefined);
+    setRecoveryError(undefined);
+
+    try {
+      const response = await recoverPermissionGate({ authorityToken });
+      if (recoverySequence === sequence) {
+        setRecoveryResult(response);
+      }
+    } catch (caught) {
+      if (recoverySequence === sequence) {
+        setRecoveryError(recoveryErrorMessage(caught));
+      }
+    } finally {
+      if (recoverySequence === sequence) {
+        await refreshPromptability();
+        if (recoverySequence === sequence) {
+          setRecoveryLoading(false);
+        }
+      }
+    }
+  }
+
   return (
     <section
       class="dogfood-panel permission-promptability-panel"
       aria-labelledby="permission-promptability-title"
-      aria-busy={loading()}
+      aria-busy={loading() || recoveryLoading()}
     >
       <div class="dogfood-panel__header">
         <div>
@@ -106,7 +164,7 @@ export function PermissionPromptabilityPanel(
         <button
           class="shell-button"
           type="button"
-          disabled={!authorityAvailable() || loading()}
+          disabled={!authorityAvailable() || loading() || recoveryLoading()}
           onClick={() => {
             void refreshPromptability();
           }}
@@ -141,100 +199,135 @@ export function PermissionPromptabilityPanel(
 
       <Show when={authorityAvailable() && !error() && snapshot()}>
         {(current) => (
-          <dl class="dogfood-result" aria-live="polite">
-            <PromptabilityResultRow
-              label="Promptability"
-              value={current().promptability}
-            />
-            <PromptabilityResultRow
-              label="Reason"
-              value={current().promptabilityReason}
-            />
-            <PromptabilityResultRow
-              label="Effective grant"
-              value={current().effectiveGrantState}
-            />
-            <PromptabilityResultRow
-              label="Preflight"
-              value={current().preflightState}
-            />
-            <PromptabilityResultRow
-              label="Preflight reason"
-              value={current().preflightReason}
-            />
-            <PromptabilityResultRow
-              label="Admission"
-              value={formatNullable(current().admissionState)}
-            />
-            <PromptabilityResultRow
-              label="Admission reason"
-              value={formatNullable(current().admissionReason)}
-            />
-            <PromptabilityResultRow
-              label="Permission allowed"
-              value={formatNullableBoolean(current().permissionAllowed)}
-            />
-            <PromptabilityResultRow
-              label="Permission reason"
-              value={formatNullable(current().permissionReason)}
-            />
-            <PromptabilityResultRow
-              label="Caller active"
-              value={formatBoolean(current().callerActive)}
-            />
-            <PromptabilityResultRow
-              label="Caller declares capability"
-              value={formatBoolean(current().callerDeclaresCapability)}
-            />
-            <PromptabilityResultRow
-              label="Handler ready"
-              value={formatNullableBoolean(current().handlerReady)}
-            />
-            <PromptabilityResultRow
-              label="Selected provider"
-              value={formatNullable(current().selectedProviderId)}
-            />
-            <PromptabilityResultRow
-              label="Selected provider plugin"
-              value={formatNullable(current().selectedProviderPluginId)}
-            />
-            <PromptabilityResultRow
-              label="Selected capability"
-              value={formatNullable(current().selectedCapabilityName)}
-            />
-            <PromptabilityResultRow
-              label="Selected risk"
-              value={formatNullable(current().selectedRiskClass)}
-            />
-            <PromptabilityResultRow
-              label="Requested provider"
-              value={formatNullable(current().requestedProviderId)}
-            />
-            <PromptabilityResultRow
-              label="Missing facts"
-              value={formatList(current().missingSubjectFacts)}
-            />
-            <PromptabilityResultRow
-              label="Database diagnostic"
-              value={formatNullable(current().databaseError)}
-            />
-            <PromptabilityResultRow
-              label="Grant diagnostic"
-              value={formatNullable(current().grantReadError)}
-            />
-            <PromptabilityResultRow
-              label="Runtime diagnostics"
-              value={runtimeDiagnosticSummary(current())}
-            />
-            <PromptabilityResultRow
-              label="Source diagnostics"
-              value={sourceDiagnosticSummary(current())}
-            />
-            <PromptabilityResultRow
-              label="Diagnostic source"
-              value={current().diagnosticSource}
-            />
-          </dl>
+          <>
+            <Show when={recoveryAvailable()}>
+              <div class="dogfood-action-row">
+                <button
+                  class="shell-button"
+                  type="button"
+                  disabled={!recoveryAvailable()}
+                  onClick={() => {
+                    void recoverPromptableGate();
+                  }}
+                >
+                  Enable system gate
+                </button>
+              </div>
+            </Show>
+            <Show when={recoveryLoading()}>
+              <div class="status-message" aria-live="polite">
+                Enabling system gate permission.
+              </div>
+            </Show>
+            <Show when={recoveryError()}>
+              {(message) => (
+                <div
+                  class="status-message status-message--error"
+                  aria-live="polite"
+                  role="alert"
+                >
+                  {message()}
+                </div>
+              )}
+            </Show>
+            <Show when={recoveryResult()}>
+              {(result) => <RecoveryResult result={result()} />}
+            </Show>
+            <dl class="dogfood-result" aria-live="polite">
+              <PromptabilityResultRow
+                label="Promptability"
+                value={current().promptability}
+              />
+              <PromptabilityResultRow
+                label="Reason"
+                value={current().promptabilityReason}
+              />
+              <PromptabilityResultRow
+                label="Effective grant"
+                value={current().effectiveGrantState}
+              />
+              <PromptabilityResultRow
+                label="Preflight"
+                value={current().preflightState}
+              />
+              <PromptabilityResultRow
+                label="Preflight reason"
+                value={current().preflightReason}
+              />
+              <PromptabilityResultRow
+                label="Admission"
+                value={formatNullable(current().admissionState)}
+              />
+              <PromptabilityResultRow
+                label="Admission reason"
+                value={formatNullable(current().admissionReason)}
+              />
+              <PromptabilityResultRow
+                label="Permission allowed"
+                value={formatNullableBoolean(current().permissionAllowed)}
+              />
+              <PromptabilityResultRow
+                label="Permission reason"
+                value={formatNullable(current().permissionReason)}
+              />
+              <PromptabilityResultRow
+                label="Caller active"
+                value={formatBoolean(current().callerActive)}
+              />
+              <PromptabilityResultRow
+                label="Caller declares capability"
+                value={formatBoolean(current().callerDeclaresCapability)}
+              />
+              <PromptabilityResultRow
+                label="Handler ready"
+                value={formatNullableBoolean(current().handlerReady)}
+              />
+              <PromptabilityResultRow
+                label="Selected provider"
+                value={formatNullable(current().selectedProviderId)}
+              />
+              <PromptabilityResultRow
+                label="Selected provider plugin"
+                value={formatNullable(current().selectedProviderPluginId)}
+              />
+              <PromptabilityResultRow
+                label="Selected capability"
+                value={formatNullable(current().selectedCapabilityName)}
+              />
+              <PromptabilityResultRow
+                label="Selected risk"
+                value={formatNullable(current().selectedRiskClass)}
+              />
+              <PromptabilityResultRow
+                label="Requested provider"
+                value={formatNullable(current().requestedProviderId)}
+              />
+              <PromptabilityResultRow
+                label="Missing facts"
+                value={formatList(current().missingSubjectFacts)}
+              />
+              <PromptabilityResultRow
+                label="Database diagnostic"
+                value={formatNullable(current().databaseError)}
+              />
+              <PromptabilityResultRow
+                label="Grant diagnostic"
+                value={formatNullable(current().grantReadError)}
+              />
+              <PromptabilityResultRow
+                label="Runtime diagnostics"
+                value={runtimeDiagnosticSummary(current())}
+              />
+              <PromptabilityResultRow
+                label="Source diagnostics"
+                value={sourceDiagnosticSummary(current())}
+              />
+              <PromptabilityResultRow
+                label="Diagnostic source"
+                value={current().diagnosticSource}
+              />
+            </dl>
+          </>
         )}
       </Show>
     </section>
@@ -285,6 +378,41 @@ function PromptabilityResultRow(props: { label: string; value: string }) {
       <dt>{props.label}</dt>
       <dd>{props.value}</dd>
     </div>
+  );
+}
+
+function RecoveryResult(props: { result: PermissionRecoveryResponse }) {
+  return (
+    <dl class="dogfood-result permission-recovery-result" aria-live="polite">
+      <PromptabilityResultRow
+        label="Recovery state"
+        value={props.result.recoveryState}
+      />
+      <PromptabilityResultRow
+        label="Recovery reason"
+        value={props.result.recoveryReason}
+      />
+      <PromptabilityResultRow
+        label="Effective grant before"
+        value={props.result.effectiveGrantStateBefore}
+      />
+      <PromptabilityResultRow
+        label="Grant status"
+        value={formatNullable(props.result.grantStatus)}
+      />
+      <PromptabilityResultRow
+        label="Already granted"
+        value={formatBoolean(props.result.alreadyGranted)}
+      />
+      <PromptabilityResultRow
+        label="Reactivated"
+        value={formatBoolean(props.result.reactivated)}
+      />
+      <PromptabilityResultRow
+        label="Promptability before"
+        value={props.result.promptability}
+      />
+    </dl>
   );
 }
 
@@ -352,4 +480,14 @@ function promptabilityErrorMessage(caught: unknown): string {
     return caught.message;
   }
   return "Unable to read permission promptability.";
+}
+
+function recoveryErrorMessage(caught: unknown): string {
+  if (caught instanceof ApiClientError) {
+    return caught.message;
+  }
+  if (caught instanceof Error) {
+    return caught.message;
+  }
+  return "Unable to enable the system permission gate.";
 }
