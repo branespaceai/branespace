@@ -394,15 +394,6 @@ def first_if_node(node: ast.AST, expected_test_source: str) -> ast.If | None:
     return None
 
 
-def if_body_raises_http_exception(node: ast.If) -> bool:
-    return any(
-        isinstance(statement, ast.Raise)
-        and statement.exc is not None
-        and "HTTPException" in ast.unparse(statement.exc)
-        for statement in node.body
-    )
-
-
 def if_body_raises_http_status(node: ast.If, status_code: int) -> bool:
     for statement in node.body:
         if not isinstance(statement, ast.Raise) or statement.exc is None:
@@ -3817,9 +3808,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 for node in ast.walk(function):
                     if not isinstance(node, ast.Call):
                         continue
-                    if not isinstance(node.func, ast.Name):
+                    if isinstance(node.func, ast.Name):
+                        function_name = node.func.id
+                    elif isinstance(node.func, ast.Attribute):
+                        function_name = node.func.attr
+                    else:
                         continue
-                    if node.func.id != "_grant_permission_through_lifecycle":
+                    if function_name != "_grant_permission_through_lifecycle":
                         continue
                     call_sites.append((path, function.name, node.lineno))
 
@@ -3888,6 +3883,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert command_source is not None
         self.assertNotIn("inspect_system_permission_gate_promptability(", command_source)
         self.assertNotIn("_grant_permission_through_lifecycle(", command_source)
+        self.assertNotIn("grant_permission(", command_source)
         self.assertNotIn("Idempotency-Key", source)
         self.assertNotIn("reserve_command_idempotency", source)
         self.assertNotIn("invoke_capability_provider", source)
@@ -4244,6 +4240,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "branespace.app.services.command_idempotency",
             "branespace.app.services.capability_invocation_envelopes",
             "branespace.app.services.capability_invocation_traces",
+            "branespace.app.services.plugins",
+            "branespace.data_layer.sqlite.plugins",
             "plugins",
             "sqlite3",
         )
@@ -4277,6 +4275,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "create_move",
             "create_brane",
             "create_relation",
+            "install_plugin",
+            "enable_plugin",
+            "disable_plugin",
+            "activate_plugin",
+            "deactivate_plugin",
+            "PluginLifecycleService",
+            "SQLitePluginLifecycleStore",
+            "record_plugin_runtime_observation",
+            "load_and_mount_plugin_runtime",
         )
         offenders = []
         for reference in import_references_with_package_context(service_path, PACKAGE_ROOT):
