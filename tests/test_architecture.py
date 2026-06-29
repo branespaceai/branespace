@@ -5517,6 +5517,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         source,
                         flags=re.IGNORECASE,
                     )
+            if relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES:
+                for identifier in ("PermissionRecovery", "permissionRecovery"):
+                    source = re.sub(
+                        rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])",
+                        "",
+                        source,
+                    )
             return source
 
         forbidden_control_patterns = (
