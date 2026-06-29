@@ -4902,6 +4902,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (
                 "bridge/capabilityInvocationClient.ts",
                 "bridge/permissionPromptabilityClient.ts",
+                "bridge/permissionRecoveryClient.ts",
             ),
         )
         self.assertEqual(idempotency_files, ("bridge/capabilityInvocationClient.ts",))

@@ -95,6 +95,11 @@ export function PermissionPromptabilityPanel(
     }
   }
 
+  function clearRecoveryStatus() {
+    setRecoveryResult(undefined);
+    setRecoveryError(undefined);
+  }
+
   async function recoverPromptableGate() {
     if (!recoveryAvailable()) {
       return;
@@ -166,6 +171,7 @@ export function PermissionPromptabilityPanel(
           type="button"
           disabled={!authorityAvailable() || loading() || recoveryLoading()}
           onClick={() => {
+            clearRecoveryStatus();
             void refreshPromptability();
           }}
         >
