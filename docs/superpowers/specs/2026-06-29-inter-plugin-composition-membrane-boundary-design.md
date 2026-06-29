@@ -167,6 +167,16 @@ A powerful agentic engine should be able to:
 It should not need to import `core.chat`, own all chat state, or become a
 special kernel subsystem.
 
+The current external agentic engine research prototype lives at:
+
+```text
+/Users/ivansivak/dev/scratch_pads/multi_agentic_engine
+```
+
+That prototype may inform future plugin boundary design, but it is not part of
+the branespace source tree and is not a dependency. No implementation should
+import, vendor, probe, or assume that path without a separate ADR.
+
 The default branespace agentic engine must also be decomposable. It may ship
 with excellent default memory, planning, retrieval, model-role, and tool-use
 components, but those components should themselves become plugin-addressable

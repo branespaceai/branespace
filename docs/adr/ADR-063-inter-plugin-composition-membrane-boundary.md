@@ -247,6 +247,18 @@ It must not:
 This keeps the future powerful agentic engine aligned with branespace instead
 of forcing branespace to become a wrapper around that engine.
 
+Current agentic engine research and prototyping is happening outside this
+kernel repository at:
+
+```text
+/Users/ivansivak/dev/scratch_pads/multi_agentic_engine
+```
+
+That path is reference context only. The branespace kernel must not import,
+vendor, assume filesystem availability of, or structurally depend on that
+prototype without a separate ADR that defines the plugin boundary, contract
+surface, lifecycle, and authority model.
+
 The default branespace agentic engine must follow the same rule internally. It
 may ship as an excellent default, but its memory architecture, planning
 strategies, tool-use policy, model-role bindings, retrieval mechanisms, and
