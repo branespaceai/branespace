@@ -4,8 +4,9 @@ Date: 2026-06-29
 
 ## Status
 
-Drafted for review. ADR-067 is proposed as the artifact content-reference and
-version boundary before any source-only manifest expansion.
+Approved for implementation. ADR-067 is accepted as the artifact
+content-reference and version boundary before any source-only manifest
+expansion.
 
 ## Target ADR
 
