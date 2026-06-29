@@ -340,6 +340,20 @@ def ast_node_position(node: ast.AST) -> tuple[int, int]:
     return (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
 
 
+def decorated_function_for_decorator(
+    tree: ast.AST,
+    decorator_call: ast.Call,
+) -> ast.FunctionDef | ast.AsyncFunctionDef | None:
+    target_position = ast_node_position(decorator_call)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        for decorator in node.decorator_list:
+            if ast_node_position(decorator) == target_position:
+                return node
+    return None
+
+
 def assigned_name_targets(node: ast.AST) -> tuple[str, ...]:
     if isinstance(node, ast.Name):
         return (node.id,)
@@ -2612,6 +2626,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             with self.subTest(snippet=snippet):
                 self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
 
+    def test_fixed_local_http_permission_recovery_boundary_has_accepted_adr(self) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-058-fixed-local-http-permission-recovery-command-boundary.md"
+        )
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-058: Fixed Local HTTP Permission Recovery Command Boundary",
+            "## Status\n\nAccepted",
+            "Use Option B.",
+            "POST /api/v1/permission-recovery/system-gate",
+            "no `Idempotency-Key`",
+            "no idempotency reservation",
+            "no command metadata in the HTTP response",
+            "The generic permission grant command remains trusted CLI only.",
+            "no denied-request retry or replay",
+            "Web Shell exposes no recovery client",
+        )
+        self.assertTrue(adr_path.is_file())
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                self.assertIn(snippet, source)
+
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
     ) -> None:
@@ -2619,7 +2658,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
         forbidden_symbols = (
             "/permission-prompts",
-            "/permission-recovery",
             "recover-system-gate",
             "recover_system_permission_gate_prompt",
             "PermissionRecoveryCommandResult",
@@ -2628,7 +2666,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "kernel.permission.recovery",
             "append_recovery",
             "recovery_event",
-            "permission_recovery",
             "permission.recovery",
         )
         forbidden_exact_symbols = (
@@ -2648,14 +2685,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for route_path in route_paths:
             route_source = route_path.read_text(encoding="utf-8")
-            for route_path_substring in ("permission-recovery", "permission-prompts"):
-                for registered_route_path in registered_route_paths_containing(
-                    route_source,
-                    route_path_substring,
-                ):
+            for registered_route_path in registered_route_paths_containing(
+                route_source,
+                "permission-recovery",
+            ):
+                if registered_route_path != "/permission-recovery/system-gate":
                     offenders.append(
-                        f"{route_path.relative_to(PACKAGE_ROOT)} registers {registered_route_path}"
+                        f"{route_path.relative_to(PACKAGE_ROOT)} registers "
+                        f"{registered_route_path}"
                     )
+            for registered_route_path in registered_route_paths_containing(
+                route_source,
+                "permission-prompts",
+            ):
+                offenders.append(
+                    f"{route_path.relative_to(PACKAGE_ROOT)} registers {registered_route_path}"
+                )
             for lineno in nonliteral_registered_route_path_lines(route_source):
                 offenders.append(
                     f"{route_path.relative_to(PACKAGE_ROOT)} registers "
@@ -2682,7 +2727,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
         for path in http_python_paths:
             source = path.read_text(encoding="utf-8")
-            self.assertNotIn("/permission-recovery", source)
             self.assertNotIn("/permission-prompts", source)
             self.assertNotIn("recover-system-gate", source)
             self.assertNotIn("recover_system_permission_gate_prompt", source)
@@ -2690,7 +2734,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             self.assertNotIn("PermissionRecovery", source)
             self.assertNotIn("append_recovery", source)
             self.assertNotIn("recovery_event", source)
-            self.assertNotIn("permission_recovery", source)
             self.assertNotIn("permission.recovery", source)
 
     def test_server_composition_root_does_not_expose_permission_recovery_boundary(
@@ -2715,6 +2758,85 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in server_python_paths:
             offenders.extend(text_symbol_references(path, forbidden_recovery_symbols))
 
+        self.assertEqual(offenders, [])
+
+    def test_http_services_exposes_permission_recovery_command_slot(self) -> None:
+        path = PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "services.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        services_class = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ClassDef) and node.name == "HttpServices"
+        )
+        field_names = tuple(
+            statement.target.id
+            for statement in services_class.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        )
+        self.assertIn("permission_recovery_command", field_names)
+
+    def test_permission_recovery_http_route_is_fixed_post_only_without_idempotency_or_body_controls(
+        self,
+    ) -> None:
+        route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "permissions.py"
+        source = route_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        route_paths = tuple(
+            route_call_path(node)
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            if route_call_path(node) is not None
+        )
+        self.assertEqual(
+            route_paths.count("/permission-recovery/system-gate"),
+            1,
+        )
+        recovery_routes = tuple(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            if route_call_path(node) == "/permission-recovery/system-gate"
+        )
+        self.assertEqual(len(recovery_routes), 1)
+        route_call = recovery_routes[0]
+        self.assertTrue(
+            isinstance(route_call.func, ast.Attribute)
+            and route_call.func.attr == "post",
+        )
+        function = decorated_function_for_decorator(tree, route_call)
+        self.assertIsNotNone(function)
+        assert function is not None
+        self.assertEqual(function.name, "post_permission_recovery_system_gate")
+        parameter_names = tuple(
+            argument.arg
+            for argument in (
+                function.args.posonlyargs + function.args.args + function.args.kwonlyargs
+            )
+        )
+        self.assertEqual(parameter_names, ("services", "authorization"))
+        function_source = ast.get_source_segment(source, function)
+        self.assertIsNotNone(function_source)
+        assert function_source is not None
+        self.assertIn("services.local_http_command_authority_verifier", function_source)
+        self.assertIn("services.permission_recovery_command", function_source)
+        self.assertIn("verifier.verify(authorization_header=authorization)", function_source)
+        self.assertNotIn("Request", function_source)
+        self.assertNotIn("Idempotency-Key", function_source)
+        self.assertNotIn("idempotency", function_source.casefold())
+        forbidden_controls = (
+            "caller_plugin_id",
+            "capability_name",
+            "provider_id",
+            "payload",
+            "risk_class",
+            "prompt_id",
+            "request_id",
+            "source_root",
+            "command_origin",
+        )
+        offenders = [symbol for symbol in forbidden_controls if symbol in function_source]
         self.assertEqual(offenders, [])
 
     def test_permission_promptability_http_route_is_fixed_read_only_boundary(
@@ -3091,6 +3213,66 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.extend(text_symbol_references(path, promptability_symbols))
 
         self.assertEqual(offenders, [])
+
+    def test_generic_permission_grant_command_policy_remains_cli_only(self) -> None:
+        path = PACKAGE_ROOT / "app" / "services" / "permissions" / "commands.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        self.assertIn("PERMISSION_GRANTS_GRANT_COMMAND", source)
+        self.assertIn("LOCAL_CLI_COMMAND_ORIGIN", source)
+        self.assertNotIn("LOCAL_HTTP_COMMAND_ORIGIN", source)
+        self.assertNotIn("local.http", source)
+        grant_policy_assignment = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            if any(
+                isinstance(target, ast.Name)
+                and target.id == "PERMISSION_GRANT_COMMAND_POLICY"
+                for target in node.targets
+            )
+        )
+        assignment_source = ast.get_source_segment(source, grant_policy_assignment)
+        self.assertIsNotNone(assignment_source)
+        assert assignment_source is not None
+        self.assertIn("allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,)", assignment_source)
+        self.assertNotIn("LOCAL_HTTP_COMMAND_ORIGIN", assignment_source)
+
+    def test_fixed_local_http_permission_recovery_command_is_not_generic_grant(
+        self,
+    ) -> None:
+        path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        command = find_function_definition(
+            tree,
+            "recover_system_permission_gate_prompt_from_local_http",
+        )
+        self.assertIsNotNone(command)
+        assert command is not None
+        parameter_names = tuple(
+            argument.arg
+            for argument in (
+                command.args.posonlyargs + command.args.args + command.args.kwonlyargs
+            )
+        )
+        self.assertEqual(
+            parameter_names,
+            ("home", "plugin_source_roots", "command_origin", "actor_id"),
+        )
+        command_source = ast.get_source_segment(source, command)
+        self.assertIsNotNone(command_source)
+        assert command_source is not None
+        self.assertIn("LOCAL_HTTP_COMMAND_ORIGIN", command_source)
+        self.assertIn("inspect_system_permission_gate_promptability(", command_source)
+        self.assertIn("SYSTEM_PERMISSION_GATE_PROMPT_CALLER_PLUGIN_ID", command_source)
+        self.assertIn("SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME", command_source)
+        self.assertIn("RiskClass.HIGH.value", command_source)
+        self.assertNotIn("Idempotency-Key", source)
+        self.assertNotIn("reserve_command_idempotency", source)
+        self.assertNotIn("invoke_capability_provider", source)
+        self.assertNotIn("CapabilityInvocationRequestEnvelope", source)
+        self.assertNotIn("CapabilityInvocationResponseEnvelope", source)
 
     def test_permission_recovery_command_is_fixed_subject_cli_only(self) -> None:
         service_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py"
@@ -4341,6 +4523,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/api/v1/permission-prompt",
             "/api/v1/permission-prompts",
             "/api/v1/permission-recovery",
+            "/api/v1/permission-recovery/system-gate",
         )
         forbidden_text_symbols = (
             "prompt permission",
@@ -4479,6 +4662,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in sorted(sources.items())
             for symbol in (
                 "/api/v1/permission-recovery",
+                "/api/v1/permission-recovery/system-gate",
                 "/api/v1/permission-prompts",
                 "recover-system-gate",
                 "recover_system_permission_gate_prompt",
