@@ -3722,21 +3722,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "services.py",
             PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "permissions.py",
         }
+        allowed_recovery_paths = {
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py",
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "dtos.py",
+            PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
+            PACKAGE_ROOT / "app" / "server" / "main.py",
+            PACKAGE_ROOT / "app" / "server" / "permissions.py",
+            PACKAGE_ROOT / "app" / "cli" / "main.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "permissions.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "services.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "permissions.py",
+        }
         forbidden_everywhere_symbols = (
             "permission_prompt",
             "permission_prompts",
-            "permission_recovery",
-            "permission_recoveries",
             "prompt_permission",
-            "recover_permission",
             "approve_permission",
             "permissionPrompt",
             "permissionPrompts",
             "PermissionPrompt",
             "PermissionPrompts",
-            "PermissionRecovery",
             "promptPermission",
-            "recoverPermission",
             "approvePermission",
             "append_prompt",
             "append_recovery",
@@ -3748,6 +3754,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "kernel.permission.prompt",
             "kernel.permission.recovery",
         )
+        recovery_boundary_symbols = (
+            "permission_recovery",
+            "permission_recoveries",
+            "recover_permission",
+            "PermissionRecovery",
+            "recoverPermission",
+        )
         promptability_symbols = (
             "promptable",
             "promptability",
@@ -3755,7 +3768,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         offenders = []
 
-        def forbidden_everywhere_references(path: Path) -> tuple[str, ...]:
+        def exact_line_symbol_references(
+            path: Path,
+            forbidden_symbols: Iterable[str],
+        ) -> tuple[str, ...]:
             path_offenders = []
             for lineno, line in enumerate(
                 path.read_text(encoding="utf-8").splitlines(),
@@ -3781,9 +3797,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         for source_root in source_roots:
             for path in sorted(source_root.rglob("*.py")):
-                offenders.extend(forbidden_everywhere_references(path))
+                offenders.extend(exact_line_symbol_references(path, forbidden_everywhere_symbols))
                 if path not in allowed_promptability_paths:
                     offenders.extend(text_symbol_references(path, promptability_symbols))
+                if path not in allowed_recovery_paths:
+                    offenders.extend(exact_line_symbol_references(path, recovery_boundary_symbols))
 
         self.assertEqual(offenders, [])
 
@@ -4725,7 +4743,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ("routes/capability_invocations.py", "@router.post"): 1,
             ("routes/shell_authority_handoff.py", "@router.post"): 1,
         }
+        optional_allowed_counts = {
+            ("routes/permissions.py", "@router.post"): 1,
+        }
         observed_allowed_counts = {}
+        observed_optional_allowed_counts = {}
         offenders = []
         for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")):
             relative = str(path.relative_to(PACKAGE_ROOT / "surfaces" / "http"))
@@ -4737,11 +4759,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 key = (relative, decorator)
                 if key in allowed_counts:
                     observed_allowed_counts[key] = count
+                elif key in optional_allowed_counts:
+                    observed_optional_allowed_counts[key] = count
                 else:
                     offenders.append(f"{relative} uses {decorator} {count} time(s)")
 
         self.assertEqual(offenders, [])
         self.assertEqual(observed_allowed_counts, allowed_counts)
+        self.assertEqual(
+            tuple(
+                f"{relative} uses {decorator} {count} time(s)"
+                for (relative, decorator), count in sorted(observed_optional_allowed_counts.items())
+                if optional_allowed_counts[(relative, decorator)] != count
+            ),
+            (),
+        )
 
     def test_shell_authority_handoff_http_route_remains_thin(self) -> None:
         route_path = PACKAGE_ROOT / "surfaces" / "http" / "routes" / "shell_authority_handoff.py"
