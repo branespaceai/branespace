@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import re
 import tempfile
 import unittest
@@ -10,7 +11,9 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ROOT = PROJECT_ROOT / "branespace"
-SHELL_WEB_SRC_ROOT = PROJECT_ROOT / "shell" / "web" / "src"
+SHELL_WEB_ROOT = PROJECT_ROOT / "shell" / "web"
+SHELL_WEB_SRC_ROOT = SHELL_WEB_ROOT / "src"
+SHELL_WEB_PACKAGE_JSON = SHELL_WEB_ROOT / "package.json"
 PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
 PERMISSION_DECISION_ROUTE = "/permission-decisions/inspect"
 PERMISSION_PROMPTABILITY_ROUTE = "/permission-promptability/system-gate"
@@ -33,6 +36,7 @@ ADR_059_WEB_SHELL_RECOVERY_FILES = frozenset(
         "styles/layout.css",
     }
 )
+ADR_060_INTERACTION_TEST = "host/PermissionPromptabilityPanel.interaction.test.tsx"
 
 
 def find_function_definition(
@@ -57,6 +61,10 @@ def shell_web_required_source(sources: Mapping[str, str], relative_path: str) ->
         return sources[relative_path]
     except KeyError:
         raise FileNotFoundError(SHELL_WEB_SRC_ROOT / relative_path) from None
+
+
+def shell_web_package_json() -> Mapping[str, object]:
+    return json.loads(SHELL_WEB_PACKAGE_JSON.read_text(encoding="utf-8"))
 
 
 def shell_web_files_containing(sources: Mapping[str, str], symbol: str) -> tuple[str, ...]:
@@ -2755,6 +2763,35 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "no `Idempotency-Key`",
             "does not create final shell architecture",
             "does not replay denied requests",
+        )
+        normalized_source = re.sub(r"\s+", " ", source)
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                if "\n" in snippet:
+                    self.assertIn(snippet, source)
+                else:
+                    self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
+
+    def test_temporary_web_shell_interaction_verification_boundary_has_accepted_adr(
+        self,
+    ) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-060-temporary-web-shell-interaction-verification-boundary.md"
+        )
+        self.assertTrue(adr_path.is_file())
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-060: Temporary Web Shell Interaction Verification Boundary",
+            "## Status\n\nAccepted",
+            "Use Option C.",
+            "PermissionPromptabilityPanel.interaction.test.tsx",
+            "devDependencies.vitest",
+            "devDependencies.jsdom",
+            "The test harness is a verification boundary, not runtime architecture.",
+            "must not create a shell test framework that leaks into production code",
         )
         normalized_source = re.sub(r"\s+", " ", source)
         for snippet in required_snippets:
@@ -5809,6 +5846,60 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [symbol for symbol in shell_root_forbidden_symbols if symbol in shell_root_source],
             [],
         )
+
+    def test_web_shell_interaction_test_harness_is_dev_only_and_bounded(self) -> None:
+        package_config = shell_web_package_json()
+        scripts = package_config.get("scripts")
+        dependencies = package_config.get("dependencies")
+        dev_dependencies = package_config.get("devDependencies")
+        self.assertIsInstance(scripts, dict)
+        self.assertIsInstance(dependencies, dict)
+        self.assertIsInstance(dev_dependencies, dict)
+        assert isinstance(scripts, dict)
+        assert isinstance(dependencies, dict)
+        assert isinstance(dev_dependencies, dict)
+
+        self.assertEqual(
+            scripts.get("test:interaction"),
+            "vitest run --environment jsdom",
+        )
+        self.assertEqual(set(dependencies), {"solid-js"})
+        self.assertIn("vitest", dev_dependencies)
+        self.assertIn("jsdom", dev_dependencies)
+
+        forbidden_runtime_dependencies = {
+            "vitest",
+            "jsdom",
+            "happy-dom",
+            "playwright",
+            "@playwright/test",
+            "cypress",
+            "puppeteer",
+            "selenium-webdriver",
+            "@testing-library/dom",
+            "@testing-library/jest-dom",
+            "@testing-library/solid",
+            "@testing-library/user-event",
+            "react",
+            "react-dom",
+        }
+        self.assertEqual(sorted(forbidden_runtime_dependencies & set(dependencies)), [])
+
+        forbidden_dev_dependencies = {
+            "happy-dom",
+            "playwright",
+            "@playwright/test",
+            "cypress",
+            "puppeteer",
+            "selenium-webdriver",
+            "@testing-library/dom",
+            "@testing-library/jest-dom",
+            "@testing-library/solid",
+            "@testing-library/user-event",
+            "react",
+            "react-dom",
+        }
+        self.assertEqual(sorted(forbidden_dev_dependencies & set(dev_dependencies)), [])
 
     def test_web_shell_permission_promptability_panel_has_only_fixed_recovery_control(
         self,
