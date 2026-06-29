@@ -10,6 +10,7 @@ from branespace.surfaces.http.contracts.permissions import (
     PermissionGrantListProjection,
     PermissionGrantProjection,
     PermissionPromptabilityProjection,
+    PermissionRecoveryProjection,
 )
 
 
@@ -283,4 +284,43 @@ class PermissionPromptabilityResponse(BaseModel):
             ),
             source_error_count=projection.source_error_count,
             source_conflict_count=projection.source_conflict_count,
+        )
+
+
+class PermissionRecoveryResponse(BaseModel):
+    recovery_state: str
+    recovery_reason: str
+    caller_plugin_id: str
+    capability_name: str
+    selected_provider_id: str | None
+    selected_risk_class: str | None
+    promptability: str
+    promptability_reason: str
+    effective_grant_state_before: str
+    grant_status: str | None
+    granted_by: str | None
+    granted_at: str | None
+    already_granted: bool
+    reactivated: bool
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: PermissionRecoveryProjection,
+    ) -> PermissionRecoveryResponse:
+        return cls(
+            recovery_state=projection.recovery_state,
+            recovery_reason=projection.recovery_reason,
+            caller_plugin_id=projection.caller_plugin_id,
+            capability_name=projection.capability_name,
+            selected_provider_id=projection.selected_provider_id,
+            selected_risk_class=projection.selected_risk_class,
+            promptability=projection.promptability,
+            promptability_reason=projection.promptability_reason,
+            effective_grant_state_before=projection.effective_grant_state_before,
+            grant_status=projection.grant_status,
+            granted_by=projection.granted_by,
+            granted_at=projection.granted_at,
+            already_granted=projection.already_granted,
+            reactivated=projection.reactivated,
         )

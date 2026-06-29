@@ -9,11 +9,14 @@ from branespace.app.services.permissions import (
     PermissionGrantAuditListResult,
     PermissionGrantListResult,
     PermissionPromptabilityInspectionResult,
+    PermissionRecoveryCommandResult,
     inspect_permission_decision,
     inspect_system_permission_gate_promptability,
     list_permission_grant_audit_entries,
     list_permission_grants,
+    recover_system_permission_gate_prompt_from_local_http,
 )
+from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.contracts.permissions import (
     InvalidPermissionGrantAuditEntryProjection,
     PermissionDecisionProjection,
@@ -22,6 +25,7 @@ from branespace.surfaces.http.contracts.permissions import (
     PermissionGrantListProjection,
     PermissionGrantProjection,
     PermissionPromptabilityProjection,
+    PermissionRecoveryProjection,
 )
 
 
@@ -110,6 +114,26 @@ class AppPermissionPromptabilityReader:
             inspect_system_permission_gate_promptability(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+            )
+        )
+
+
+class AppPermissionRecoveryCommand:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: tuple[str | Path, ...],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def recover_system_gate(self) -> PermissionRecoveryProjection:
+        return permission_recovery_projection_from_result(
+            recover_system_permission_gate_prompt_from_local_http(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
         )
 
@@ -226,6 +250,27 @@ def permission_promptability_projection_from_result(
         runtime_failed_provider_validation_count=(result.runtime_failed_provider_validation_count),
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
+    )
+
+
+def permission_recovery_projection_from_result(
+    result: PermissionRecoveryCommandResult,
+) -> PermissionRecoveryProjection:
+    return PermissionRecoveryProjection(
+        recovery_state=result.recovery_state,
+        recovery_reason=result.recovery_reason,
+        caller_plugin_id=result.caller_plugin_id,
+        capability_name=result.capability_name,
+        selected_provider_id=result.selected_provider_id,
+        selected_risk_class=result.selected_risk_class,
+        promptability=result.promptability,
+        promptability_reason=result.promptability_reason,
+        effective_grant_state_before=result.effective_grant_state_before,
+        grant_status=result.grant_status,
+        granted_by=result.granted_by,
+        granted_at=result.granted_at,
+        already_granted=result.already_granted,
+        reactivated=result.reactivated,
     )
 
 

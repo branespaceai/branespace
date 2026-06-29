@@ -124,6 +124,24 @@ class PermissionPromptabilityProjection:
     source_conflict_count: int
 
 
+@dataclass(frozen=True)
+class PermissionRecoveryProjection:
+    recovery_state: str
+    recovery_reason: str
+    caller_plugin_id: str
+    capability_name: str
+    selected_provider_id: str | None
+    selected_risk_class: str | None
+    promptability: str
+    promptability_reason: str
+    effective_grant_state_before: str
+    grant_status: str | None
+    granted_by: str | None
+    granted_at: str | None
+    already_granted: bool
+    reactivated: bool
+
+
 class PermissionGrantReader(Protocol):
     def list_permission_grants(
         self,
@@ -156,3 +174,7 @@ class PermissionDecisionReader(Protocol):
 
 class PermissionPromptabilityReader(Protocol):
     def inspect_system_gate(self) -> PermissionPromptabilityProjection: ...
+
+
+class PermissionRecoveryCommand(Protocol):
+    def recover_system_gate(self) -> PermissionRecoveryProjection: ...

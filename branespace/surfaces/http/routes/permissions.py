@@ -11,6 +11,7 @@ from branespace.surfaces.http.schemas.permissions import (
     PermissionGrantAuditListResponse,
     PermissionGrantListResponse,
     PermissionPromptabilityResponse,
+    PermissionRecoveryResponse,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["permissions"])
@@ -125,6 +126,34 @@ def get_permission_promptability_system_gate(
         )
 
     return PermissionPromptabilityResponse.from_projection(reader.inspect_system_gate())
+
+
+@router.post(
+    "/permission-recovery/system-gate",
+    response_model=PermissionRecoveryResponse,
+)
+def post_permission_recovery_system_gate(
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> PermissionRecoveryResponse:
+    verifier = services.local_http_command_authority_verifier
+    command = services.permission_recovery_command
+    if verifier is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission recovery service was not configured.",
+        )
+
+    authority = verifier.verify(authorization_header=authorization)
+    if not authority.allowed:
+        raise HTTPException(status_code=401, detail=authority.reason)
+    if command is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Permission recovery service was not configured.",
+        )
+
+    return PermissionRecoveryResponse.from_projection(command.recover_system_gate())
 
 
 def require_unpadded_query_string(field_name: str, value: str) -> str:

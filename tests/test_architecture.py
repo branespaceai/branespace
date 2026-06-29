@@ -3087,7 +3087,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(
             ast.unparse(function.args.args[1].annotation),
-            'Annotated[str | None, Header(alias="Authorization")]',
+            "Annotated[str | None, Header(alias='Authorization')]",
         )
         self.assertEqual(tuple(ast.unparse(default) for default in function.args.defaults), ("None",))
         self.assertEqual(function.args.kwonlyargs, [])
