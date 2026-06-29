@@ -2911,6 +2911,48 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
         )
 
+    def test_server_composition_wires_fixed_permission_recovery_command(self) -> None:
+        path = PACKAGE_ROOT / "app" / "server" / "main.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        permission_imports = tuple(
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            if node.module == "branespace.app.server.permissions"
+            for alias in node.names
+        )
+        self.assertIn("AppPermissionRecoveryCommand", permission_imports)
+        create_server_app = find_function_definition(tree, "create_server_app")
+        self.assertIsNotNone(create_server_app)
+        assert create_server_app is not None
+        http_services_calls = tuple(
+            node
+            for node in ast.walk(create_server_app)
+            if isinstance(node, ast.Call)
+            if ast.unparse(node.func) == "HttpServices"
+        )
+        self.assertEqual(len(http_services_calls), 1)
+        http_services_call = http_services_calls[0]
+        recovery_keywords = tuple(
+            keyword
+            for keyword in http_services_call.keywords
+            if keyword.arg == "permission_recovery_command"
+        )
+        self.assertEqual(len(recovery_keywords), 1)
+        recovery_value = recovery_keywords[0].value
+        self.assertIsInstance(recovery_value, ast.Call)
+        assert isinstance(recovery_value, ast.Call)
+        self.assertEqual(ast.unparse(recovery_value.func), "AppPermissionRecoveryCommand")
+        self.assertEqual(recovery_value.args, [])
+        self.assertEqual(
+            tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in recovery_value.keywords),
+            (
+                ("app_home", "app_home"),
+                ("plugin_source_roots", "source_roots"),
+            ),
+        )
+
     def test_http_services_exposes_permission_recovery_command_slot(self) -> None:
         path = PACKAGE_ROOT / "surfaces" / "http" / "contracts" / "services.py"
         source = path.read_text(encoding="utf-8")
@@ -3016,6 +3058,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             tuple(argument.arg for argument in function.args.args),
             ("services", "authorization"),
         )
+        self.assertEqual(
+            ast.unparse(function.args.args[1].annotation),
+            'Annotated[str | None, Header(alias="Authorization")]',
+        )
+        self.assertEqual(tuple(ast.unparse(default) for default in function.args.defaults), ("None",))
         self.assertEqual(function.args.kwonlyargs, [])
         self.assertIsNone(function.args.vararg)
         self.assertIsNone(function.args.kwarg)
@@ -3097,7 +3144,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_guard_line = node_line_number(allowed_guard)
         command_missing_guard_line = node_line_number(command_missing_guard)
         self.assertLess(verify_line, allowed_guard_line)
+        self.assertLess(verify_line, command_missing_guard_line)
         self.assertLess(allowed_guard_line, recover_line)
+        self.assertLess(allowed_guard_line, command_missing_guard_line)
         self.assertLess(command_missing_guard_line, recover_line)
         recover_calls = tuple(
             node
@@ -3222,6 +3271,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertIsNotNone(protocol)
         assert protocol is not None
+        self.assertEqual(tuple(ast.unparse(base) for base in protocol.bases), ("Protocol",))
         protocol_methods = tuple(
             statement
             for statement in protocol.body
@@ -3248,6 +3298,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertIsNotNone(response)
         assert response is not None
+        self.assertEqual(tuple(ast.unparse(base) for base in response.bases), ("BaseModel",))
         response_fields = tuple(
             statement.target.id
             for statement in response.body
