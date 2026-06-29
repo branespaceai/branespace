@@ -3220,6 +3220,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "already_granted",
             "reactivated",
         )
+        expected_annotations = {
+            "recovery_state": "str",
+            "recovery_reason": "str",
+            "caller_plugin_id": "str",
+            "capability_name": "str",
+            "selected_provider_id": "str | None",
+            "selected_risk_class": "str | None",
+            "promptability": "str",
+            "promptability_reason": "str",
+            "effective_grant_state_before": "str",
+            "grant_status": "str | None",
+            "granted_by": "str | None",
+            "granted_at": "str | None",
+            "already_granted": "bool",
+            "reactivated": "bool",
+        }
         forbidden_fields = (
             "app_home",
             "command_name",
@@ -3259,6 +3275,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if isinstance(statement.target, ast.Name)
         )
         self.assertEqual(projection_fields, expected_fields)
+        projection_annotations = {
+            statement.target.id: ast.unparse(statement.annotation)
+            for statement in projection.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        }
+        self.assertEqual(projection_annotations, expected_annotations)
 
         protocol = next(
             (
@@ -3306,6 +3329,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if isinstance(statement.target, ast.Name)
         )
         self.assertEqual(response_fields, expected_fields)
+        response_annotations = {
+            statement.target.id: ast.unparse(statement.annotation)
+            for statement in response.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        }
+        self.assertEqual(response_annotations, expected_annotations)
         from_projection = find_function_definition(response, "from_projection")
         self.assertIsNotNone(from_projection)
         assert from_projection is not None
@@ -3745,6 +3775,51 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         assert assignment_source is not None
         self.assertIn("allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,)", assignment_source)
         self.assertNotIn("LOCAL_HTTP_COMMAND_ORIGIN", assignment_source)
+
+    def test_permission_grant_lifecycle_helper_is_not_public_http_grant_surface(
+        self,
+    ) -> None:
+        allowed_calls = {
+            (
+                PACKAGE_ROOT / "app" / "services" / "permissions" / "commands.py",
+                "grant_permission",
+            ),
+            (
+                PACKAGE_ROOT / "app" / "services" / "permissions" / "recovery_commands.py",
+                "_recover_system_permission_gate_prompt_after_admission",
+            ),
+        }
+        call_sites = []
+        for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source)
+            for function in ast.walk(tree):
+                if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                    continue
+                for node in ast.walk(function):
+                    if not isinstance(node, ast.Call):
+                        continue
+                    if not isinstance(node.func, ast.Name):
+                        continue
+                    if node.func.id != "_grant_permission_through_lifecycle":
+                        continue
+                    call_sites.append((path, function.name, node.lineno))
+
+        unexpected = tuple(
+            f"{display_path(path)}:{lineno}:{function_name}"
+            for path, function_name, lineno in call_sites
+            if (path, function_name) not in allowed_calls
+        )
+        self.assertEqual(unexpected, ())
+        actual_callers = set((path, function_name) for path, function_name, _ in call_sites)
+        missing_callers = tuple(
+            f"{display_path(path)}:{function_name}"
+            for path, function_name in sorted(
+                allowed_calls - actual_callers,
+                key=lambda item: (str(item[0]), item[1]),
+            )
+        )
+        self.assertEqual(missing_callers, ())
 
     def test_fixed_local_http_permission_recovery_command_is_not_generic_grant(
         self,
