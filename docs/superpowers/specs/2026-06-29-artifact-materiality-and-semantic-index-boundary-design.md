@@ -4,8 +4,8 @@ Date: 2026-06-29
 
 ## Status
 
-Drafted for review. ADR-065 is proposed as the artifact materiality and
-semantic index boundary for this checkpoint.
+Approved for implementation planning. ADR-065 is accepted as the artifact
+materiality and semantic index boundary for this checkpoint.
 
 ## Target ADR
 
