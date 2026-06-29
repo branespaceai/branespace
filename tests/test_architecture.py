@@ -3839,6 +3839,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(missing_callers, ())
 
+        command_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "commands.py"
+        command_tree = ast.parse(command_path.read_text(encoding="utf-8"))
+        helper_definitions = tuple(
+            node
+            for node in ast.walk(command_tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            if node.name == "_grant_permission_through_lifecycle"
+        )
+        self.assertEqual(len(helper_definitions), 1)
+
+        package_init = PACKAGE_ROOT / "app" / "services" / "permissions" / "__init__.py"
+        init_source = package_init.read_text(encoding="utf-8")
+        self.assertNotIn("_grant_permission_through_lifecycle", init_source)
+
     def test_fixed_local_http_permission_recovery_command_is_not_generic_grant(
         self,
     ) -> None:
