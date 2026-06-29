@@ -5910,6 +5910,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self,
     ) -> None:
         sources = shell_web_source_map(include_tests=True)
+        test_source_paths = {
+            relative_path
+            for relative_path in sources
+            if shell_web_is_test_source(SHELL_WEB_SRC_ROOT / relative_path)
+        }
+        self.assertEqual(test_source_paths, {ADR_060_INTERACTION_TEST})
         test_source = shell_web_required_source(sources, ADR_060_INTERACTION_TEST)
 
         required_snippets = (

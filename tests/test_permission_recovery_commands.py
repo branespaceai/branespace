@@ -102,6 +102,41 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
             self.assertEqual(result.admission_state, "admitted")
             self.assertTrue(result.permission_allowed)
 
+    def test_permission_gate_duplicate_recovery_after_absent_recovery_does_not_mutate(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_permission_gate_home(tmpdir)
+
+            recover_system_permission_gate_prompt(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local-user",
+            )
+            first_recovery_event_types = event_types(app_home)
+            first_recovery_grant_rows = permission_grant_rows(app_home)
+
+            result = recover_system_permission_gate_prompt(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local-user",
+            )
+
+            self.assertEqual(result.recovery_state, "not_recovered")
+            self.assertEqual(result.promptability, "not_promptable")
+            self.assertEqual(result.promptability_reason, "permission already admitted")
+            self.assertEqual(result.effective_grant_state_before, "active")
+            self.assertIsNone(result.grant_status)
+
+            after_event_types = event_types(app_home)
+            self.assertEqual(after_event_types, first_recovery_event_types)
+            self.assertEqual(permission_grant_rows(app_home), first_recovery_grant_rows)
+            self.assertEqual(command_idempotency_rows(app_home), ())
+            self.assertEqual(capability_invocation_trace_events(app_home), ())
+            assert_no_permission_prompt_events(self, after_event_types)
+
     def test_local_http_permission_gate_recovery_before_grant_creates_active_grant(
         self,
     ) -> None:
@@ -141,6 +176,39 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
             after_event_types = event_types(app_home)
             new_event_types = after_event_types[len(before_event_types) :]
             self.assertEqual(new_event_types, ("kernel.permission.granted",))
+            assert_no_permission_prompt_events(self, after_event_types)
+
+    def test_local_http_permission_gate_duplicate_recovery_after_absent_recovery_does_not_mutate(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_permission_gate_home(tmpdir)
+
+            recover_system_permission_gate_prompt_from_local_http(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+            first_recovery_event_types = event_types(app_home)
+            first_recovery_grant_rows = permission_grant_rows(app_home)
+
+            result = recover_system_permission_gate_prompt_from_local_http(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+
+            self.assertEqual(result.recovery_state, "not_recovered")
+            self.assertEqual(result.promptability, "not_promptable")
+            self.assertEqual(result.promptability_reason, "permission already admitted")
+            self.assertEqual(result.effective_grant_state_before, "active")
+            self.assertIsNone(result.grant_status)
+
+            after_event_types = event_types(app_home)
+            self.assertEqual(after_event_types, first_recovery_event_types)
+            self.assertEqual(permission_grant_rows(app_home), first_recovery_grant_rows)
+            self.assertEqual(command_idempotency_rows(app_home), ())
+            self.assertEqual(capability_invocation_trace_events(app_home), ())
             assert_no_permission_prompt_events(self, after_event_types)
 
     def test_permission_gate_recovery_after_revoke_reactivates_grant(self) -> None:
