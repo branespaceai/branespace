@@ -11,12 +11,18 @@ from branespace.app.runtime.plugin_sources import (
     discover_source_plugins,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.plugins.contract_catalog import (
+    DeclaredPluginContractCatalog,
+    PluginContractKind,
+)
 from branespace.kernel.services.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
 )
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_ARTIFACTS_PLUGIN_ID = "ai.branespace.core.artifacts"
+CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
 CORE_SETTINGS_SOURCE_ONLY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -303,6 +309,52 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_repository_core_artifacts_declares_source_only_artifact_brane_contract(
+        self,
+    ) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertIn(CORE_ARTIFACTS_PLUGIN_ID, records_by_id)
+        manifest = records_by_id[CORE_ARTIFACTS_PLUGIN_ID].manifest
+        contract_catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(manifest.brane_types, (CORE_ARTIFACT_BRANE_TYPE,))
+        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(manifest.event_types, ())
+        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+        self.assertEqual(manifest.settings_schema, {})
+        self.assertEqual(
+            [
+                (declaration.kind, declaration.contract_name, declaration.plugin_id)
+                for declaration in contract_catalog.declarations()
+            ],
+            [
+                (
+                    PluginContractKind.BRANE_TYPE,
+                    CORE_ARTIFACT_BRANE_TYPE,
+                    CORE_ARTIFACTS_PLUGIN_ID,
+                ),
+            ],
+        )
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 1)
+        for kind in (
+            PluginContractKind.RELATION_TYPE,
+            PluginContractKind.EVENT_TYPE,
+            PluginContractKind.PROJECTION,
+            PluginContractKind.STREAM,
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(contract_catalog.count_for_kind(kind), 0)
 
 
 def write_manifest(
