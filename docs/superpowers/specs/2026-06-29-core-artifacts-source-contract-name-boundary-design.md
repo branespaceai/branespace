@@ -4,8 +4,8 @@ Date: 2026-06-29
 
 ## Status
 
-Drafted for review. ADR-066 is proposed as the contract-name boundary before a
-source-only `core.artifacts` implementation plan.
+Approved for implementation. ADR-066 is accepted as the contract-name boundary
+before a source-only `core.artifacts` implementation plan.
 
 ## Target ADR
 
