@@ -48,12 +48,17 @@ def find_function_definition(
     return None
 
 
-def shell_web_source_map() -> dict[str, str]:
+def shell_web_source_map(*, include_tests: bool = False) -> dict[str, str]:
     return {
         str(path.relative_to(SHELL_WEB_SRC_ROOT)): path.read_text(encoding="utf-8")
         for path in sorted(SHELL_WEB_SRC_ROOT.rglob("*"))
         if path.suffix in {".ts", ".tsx", ".js", ".jsx", ".css", ".scss"}
+        if include_tests or not shell_web_is_test_source(path)
     }
+
+
+def shell_web_is_test_source(path: Path) -> bool:
+    return ".test." in path.name or ".spec." in path.name
 
 
 def shell_web_required_source(sources: Mapping[str, str], relative_path: str) -> str:
@@ -5904,7 +5909,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_web_shell_permission_promptability_interaction_test_is_fixed_scope(
         self,
     ) -> None:
-        sources = shell_web_source_map()
+        sources = shell_web_source_map(include_tests=True)
         test_source = shell_web_required_source(sources, ADR_060_INTERACTION_TEST)
 
         required_snippets = (
