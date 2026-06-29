@@ -62,6 +62,24 @@ class DeclaredPluginContractCatalogTests(unittest.TestCase):
         self.assertEqual(catalog.count_for_kind(PluginContractKind.PROJECTION), 1)
         self.assertEqual(catalog.count_for_kind(PluginContractKind.STREAM), 1)
 
+    def test_catalog_keeps_settings_schemas_out_of_named_contracts(self) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture.settings",
+            settings_schema={
+                "type": "object",
+                "properties": {
+                    "theme": {"type": "string"},
+                },
+            },
+        )
+
+        catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+
+        self.assertEqual(catalog.declarations(), ())
+        for kind in PluginContractKind:
+            with self.subTest(kind=kind):
+                self.assertEqual(catalog.count_for_kind(kind), 0)
+
     def test_catalog_allows_multiple_plugins_to_declare_same_contract_name(self) -> None:
         first = plugin_manifest(
             "ai.branespace.fixture.first",
@@ -94,6 +112,7 @@ def plugin_manifest(
     event_types: tuple[str, ...] = (),
     projections: tuple[str, ...] = (),
     streams: tuple[str, ...] = (),
+    settings_schema: dict[str, object] | None = None,
 ) -> PluginManifest:
     return PluginManifest.from_source_mapping(
         {
@@ -117,7 +136,7 @@ def plugin_manifest(
             "projections": list(projections),
             "streams": list(streams),
             "migrations": [],
-            "settings_schema": {},
+            "settings_schema": settings_schema if settings_schema is not None else {},
         }
     )
 
