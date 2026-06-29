@@ -4,8 +4,8 @@ Date: 2026-06-29
 
 ## Status
 
-Drafted for review. ADR-064 is proposed as the vocabulary boundary for this
-checkpoint.
+Approved for implementation planning. ADR-064 is accepted as the vocabulary
+boundary for this checkpoint.
 
 ## Target ADR
 
