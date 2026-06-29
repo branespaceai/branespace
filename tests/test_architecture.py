@@ -24,6 +24,15 @@ ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
         "styles/layout.css",
     }
 )
+WEB_SHELL_PERMISSION_RECOVERY_ROUTE = "/api/v1/permission-recovery/system-gate"
+ADR_059_WEB_SHELL_RECOVERY_FILES = frozenset(
+    {
+        "bridge/permissionRecoveryClient.ts",
+        "contracts/permissionRecovery.ts",
+        "host/PermissionPromptabilityPanel.tsx",
+        "styles/layout.css",
+    }
+)
 
 
 def find_function_definition(
@@ -2723,6 +2732,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for snippet in required_prose_snippets:
             with self.subTest(snippet=snippet):
                 self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
+
+    def test_web_shell_fixed_permission_recovery_control_boundary_has_accepted_adr(
+        self,
+    ) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-059-web-shell-fixed-permission-recovery-control-boundary.md"
+        )
+        self.assertTrue(adr_path.is_file())
+        source = adr_path.read_text(encoding="utf-8")
+        required_snippets = (
+            "# ADR-059: Web Shell Fixed Permission Recovery Control Boundary",
+            "## Status\n\nAccepted",
+            "Use Option B.",
+            "POST /api/v1/permission-recovery/system-gate",
+            "hidden unless the current snapshot is promptable",
+            "no body",
+            "no query string",
+            "no `Idempotency-Key`",
+            "does not create final shell architecture",
+            "does not replay denied requests",
+        )
+        normalized_source = re.sub(r"\s+", " ", source)
+        for snippet in required_snippets:
+            with self.subTest(snippet=snippet):
+                if "\n" in snippet:
+                    self.assertIn(snippet, source)
+                else:
+                    self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
 
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
@@ -5530,6 +5570,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in sorted(sources.items())
             for symbol in forbidden_exact_symbols
             if exact_prompt_symbol_is_present(source, symbol)
+            if not (
+                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES
+                and symbol in {"PermissionRecovery", "permissionRecovery"}
+            )
+            if not (
+                relative_path == "bridge/permissionRecoveryClient.ts"
+                and symbol
+                in {
+                    "/api/v1/permission-recovery",
+                    "/api/v1/permission-recovery/system-gate",
+                }
+            )
         )
         control_offenders = tuple(
             f"{relative_path} references forbidden prompt/recovery control pattern"
@@ -5565,10 +5617,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "/api/v1/permission-prompts",
                 "recover-system-gate",
                 "recover_system_permission_gate_prompt",
-                "recoverPermission",
                 "PermissionRecovery",
             )
             if symbol in source
+            if not (
+                relative_path == "bridge/permissionRecoveryClient.ts"
+                and symbol
+                in {
+                    "/api/v1/permission-recovery",
+                    "/api/v1/permission-recovery/system-gate",
+                }
+            )
+            if not (
+                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES
+                and symbol == "PermissionRecovery"
+            )
         )
 
         self.assertEqual(
@@ -5691,7 +5754,52 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             [],
         )
 
-    def test_web_shell_permission_promptability_panel_is_read_only(self) -> None:
+    def test_web_shell_permission_recovery_control_allows_only_fixed_surface(self) -> None:
+        sources = shell_web_source_map()
+        route_files = shell_web_files_containing(
+            sources,
+            WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
+        )
+        self.assertEqual(route_files, ("bridge/permissionRecoveryClient.ts",))
+
+        allowed_files = ADR_059_WEB_SHELL_RECOVERY_FILES
+        recovery_symbols = (
+            "PermissionRecoveryResponse",
+            "parsePermissionRecoveryResponse",
+            "recoverPermissionGate",
+        )
+        offenders = tuple(
+            f"{relative_path} references {symbol}"
+            for relative_path, source in sorted(sources.items())
+            for symbol in recovery_symbols
+            if symbol in source
+            if relative_path not in allowed_files
+        )
+        self.assertEqual(offenders, ())
+
+        shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
+        shell_root_forbidden_symbols = (
+            WEB_SHELL_PERMISSION_RECOVERY_ROUTE,
+            "permissionRecovery",
+            "PermissionRecovery",
+            "recoverPermissionGate",
+            "Authorization",
+            "Idempotency-Key",
+            "Content-Type",
+            "body:",
+            "prompt_id",
+            "request_id",
+            "retry",
+            "replay",
+        )
+        self.assertEqual(
+            [symbol for symbol in shell_root_forbidden_symbols if symbol in shell_root_source],
+            [],
+        )
+
+    def test_web_shell_permission_promptability_panel_has_only_fixed_recovery_control(
+        self,
+    ) -> None:
         sources = shell_web_source_map()
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
         panel_source = shell_web_required_source(
@@ -5712,6 +5820,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIn("getCommandAuthorityToken", panel_source)
         self.assertIn("Permission promptability", panel_source)
         self.assertIn("Refresh", panel_source)
+        self.assertIn(
+            'import { recoverPermissionGate } from "../bridge/permissionRecoveryClient";',
+            panel_source,
+        )
+        self.assertIn(
+            'import type { PermissionRecoveryResponse } from "../contracts/permissionRecovery";',
+            panel_source,
+        )
+        self.assertIn("const recoveryAvailable = createMemo(", panel_source)
+        self.assertIn('snapshot()?.promptability === "promptable"', panel_source)
+        self.assertIn("!loading()", panel_source)
+        self.assertIn("!recoveryLoading()", panel_source)
+        self.assertIn("recoverPermissionGate({ authorityToken })", panel_source)
+        self.assertIn("await refreshPromptability();", panel_source)
+        self.assertIn("Enable system gate", panel_source)
         if "permission-promptability-panel" in panel_source:
             self.assertIn("permission-promptability-panel", style_source)
 
@@ -5730,6 +5853,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "contenteditable",
             "postJson",
             "Idempotency-Key",
+            "Content-Type",
             "generateCapabilityInvocationIdempotencyKey",
             "invokeSystemProviderProbe",
             "permission-grants grant",
@@ -5737,9 +5861,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "grantPermission",
             "revokePermission",
             "Approve",
-            "Recover",
             "Retry",
             "Replay",
+            "/api/v1/permission-recovery/system-gate",
+            "/api/v1/capability-invocations",
             "Provider selector",
             "payload editor",
             "Command history",
@@ -5759,6 +5884,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertNotIn("Authorization", panel_source)
         self.assertNotIn("Authorization", shell_root_source)
+        self.assertNotIn("recoverPermissionGate", shell_root_source)
+        self.assertNotIn("PermissionRecoveryResponse", shell_root_source)
 
     def test_web_shell_permission_decision_display_allows_only_read_surface(
         self,
@@ -6228,6 +6355,53 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_web_shell_permission_recovery_client_is_fixed_bodyless_post(self) -> None:
+        sources = shell_web_source_map()
+        client_source = shell_web_required_source(
+            sources,
+            "bridge/permissionRecoveryClient.ts",
+        )
+        self.assertEqual(
+            shell_web_function_option_names(client_source, "recoverPermissionGate"),
+            frozenset({"authorityToken", "apiBase", "signal"}),
+        )
+        self.assertIn(WEB_SHELL_PERMISSION_RECOVERY_ROUTE, client_source)
+        self.assertIn('method: "POST"', client_source)
+        self.assertIn('Accept: "application/json"', client_source)
+        self.assertIn("Authorization: `Bearer ${authorityToken}`", client_source)
+        self.assertIn("parsePermissionRecoveryResponse", client_source)
+        self.assertNotIn("postJson", client_source)
+        forbidden_symbols = (
+            "Content-Type",
+            "Idempotency-Key",
+            "body:",
+            "JSON.stringify",
+            "new URLSearchParams",
+            "caller_plugin_id",
+            "capability_name",
+            "provider_id",
+            "payload",
+            "risk_class",
+            "actor_id",
+            "prompt_id",
+            "request_id",
+            "source_root",
+            "plugin_source_root",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "document.cookie",
+            "window.location.hash",
+            "branespace_handoff",
+            "/api/v1/capability-invocations",
+            "retry",
+            "replay",
+        )
+        self.assertEqual(
+            [symbol for symbol in forbidden_symbols if symbol in client_source],
+            [],
+        )
+
     def test_web_shell_permission_audit_panel_is_read_only(self) -> None:
         sources = shell_web_source_map()
         shell_root_source = shell_web_required_source(sources, "host/ShellRoot.tsx")
@@ -6517,6 +6691,79 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         offenders = [symbol for symbol in forbidden_symbols if symbol in contract_source]
 
         self.assertEqual(offenders, [])
+
+    def test_web_shell_permission_recovery_contract_is_bounded(self) -> None:
+        sources = shell_web_source_map()
+        contract_source = shell_web_required_source(
+            sources,
+            "contracts/permissionRecovery.ts",
+        )
+        response_interface_match = re.search(
+            r"export interface PermissionRecoveryResponse \{(?P<body>.*?)\n\}",
+            contract_source,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(response_interface_match)
+        assert response_interface_match is not None
+
+        fields = {
+            match.group("name"): match.group("type").strip()
+            for match in re.finditer(
+                r"^\s*(?P<name>[A-Za-z][A-Za-z0-9]*)\s*:\s*(?P<type>[^;]+);",
+                response_interface_match.group("body"),
+                flags=re.MULTILINE,
+            )
+        }
+        self.assertEqual(
+            fields,
+            {
+                "recoveryState": "string",
+                "recoveryReason": "string",
+                "callerPluginId": "string",
+                "capabilityName": "string",
+                "selectedProviderId": "string | null",
+                "selectedRiskClass": "string | null",
+                "promptability": "string",
+                "promptabilityReason": "string",
+                "effectiveGrantStateBefore": "string",
+                "grantStatus": "string | null",
+                "grantedBy": "string | null",
+                "grantedAt": "string | null",
+                "alreadyGranted": "boolean",
+                "reactivated": "boolean",
+            },
+        )
+        self.assertIn("export function parsePermissionRecoveryResponse(", contract_source)
+        forbidden_symbols = (
+            "appHome",
+            "app_home",
+            "commandName",
+            "command_name",
+            "commandOrigin",
+            "command_origin",
+            "headers",
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+            "promptId",
+            "prompt_id",
+            "requestId",
+            "request_id",
+            "sourceRoot",
+            "source_root",
+            "pluginSourceRoot",
+            "plugin_source_root",
+            "raw",
+            "payload",
+            "Traceback",
+            "traceback",
+            "secret",
+            "token",
+        )
+        self.assertEqual(
+            [symbol for symbol in forbidden_symbols if symbol in contract_source],
+            [],
+        )
 
     def test_web_shell_permission_promptability_contract_is_bounded(self) -> None:
         sources = shell_web_source_map()
