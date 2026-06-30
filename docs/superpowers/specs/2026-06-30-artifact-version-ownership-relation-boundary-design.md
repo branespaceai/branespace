@@ -4,7 +4,8 @@ Date: 2026-06-30
 
 ## Status
 
-Draft for review. ADR-069 is proposed.
+Approved for implementation planning. ADR-069 is accepted as the artifact
+version ownership relation boundary.
 
 ## Target ADR
 
