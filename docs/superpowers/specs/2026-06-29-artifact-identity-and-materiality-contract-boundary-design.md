@@ -4,7 +4,8 @@ Date: 2026-06-29
 
 ## Status
 
-Draft for review. ADR-068 is proposed.
+Approved for follow-up design planning. ADR-068 is accepted as the artifact
+identity and materiality contract boundary.
 
 ## Target ADR
 
