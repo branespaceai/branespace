@@ -1459,7 +1459,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(
             manifest["relation_types"],
-            ["core.artifact.has_content_object"],
+            [
+                "core.artifact.has_version",
+                "core.artifact.has_content_object",
+            ],
         )
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
