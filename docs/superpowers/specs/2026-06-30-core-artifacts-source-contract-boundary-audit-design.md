@@ -2,7 +2,7 @@
 
 ## Status
 
-Draft for review. Companion to proposed ADR-070.
+Accepted. Companion to ADR-070.
 
 ## Goal
 
@@ -237,12 +237,12 @@ The audit design succeeds when reviewers can answer:
    search as future derived projections.
 4. The audit leaves room for complementary plugins and future ad-hoc contract
    families without turning `core.artifacts` into a feature silo.
-5. The next step after approval is an audit execution plan, not artifact
+5. The accepted next step is the audit execution plan, not artifact
    implementation.
 
-## Next Step After Approval
+## Accepted Next Step
 
-If ADR-070 is accepted, write an audit execution plan using the Subagent-Driven
-workflow. The plan should assign the independent audit passes, define the
-finding report shape, and list verification commands. It should still avoid
-artifact behavior.
+ADR-070 is accepted. The follow-up audit execution plan uses the
+Subagent-Driven workflow, assigns independent audit passes, defines the finding
+report shape, and lists verification commands. It still avoids artifact
+behavior.
