@@ -35,9 +35,16 @@ class ModelInferenceContractValidationError(ValueError):
 class ModelInferenceRequest:
     payload: Mapping[str, Any]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "payload",
+            validate_model_infer_request_payload(self.payload),
+        )
+
     @classmethod
     def from_payload(cls, payload: Any) -> ModelInferenceRequest:
-        return cls(validate_model_infer_request_payload(payload))
+        return cls(payload)
 
     @property
     def text_inputs(self) -> tuple[str, ...]:
@@ -48,9 +55,16 @@ class ModelInferenceRequest:
 class ModelInferenceResponse:
     payload: Mapping[str, Any]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "payload",
+            validate_model_infer_response_payload(self.payload),
+        )
+
     @classmethod
     def from_payload(cls, payload: Any) -> ModelInferenceResponse:
-        return cls(validate_model_infer_response_payload(payload))
+        return cls(payload)
 
     @property
     def text_outputs(self) -> tuple[str, ...]:

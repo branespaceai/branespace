@@ -60,6 +60,25 @@ class ModelInferenceContractTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             request.payload["schema_version"] = 2
 
+    def test_request_direct_construction_validates_and_freezes_payload(self) -> None:
+        payload = text_request_payload("direct request")
+
+        request = ModelInferenceRequest(payload)
+
+        payload["input"][0]["text"] = "changed"  # type: ignore[index]
+
+        self.assertEqual(request.payload["input"][0]["text"], "direct request")
+        self.assertEqual(request.text_inputs, ("direct request",))
+        with self.assertRaises(TypeError):
+            request.payload["schema_version"] = 2
+        with self.assertRaises(ModelInferenceContractValidationError):
+            ModelInferenceRequest(
+                {
+                    "schema_version": 1,
+                    "input": [{"type": "text", "text": ""}],
+                }
+            )
+
     def test_request_rejects_semantic_drift_without_echoing_values(self) -> None:
         invalid_payloads = (
             {},
@@ -121,6 +140,25 @@ class ModelInferenceContractTests(unittest.TestCase):
         self.assertEqual(response.text_outputs, ("deterministic: hello",))
         with self.assertRaises(TypeError):
             response.payload["schema_version"] = 2
+
+    def test_response_direct_construction_validates_and_freezes_payload(self) -> None:
+        payload = text_response_payload("direct response")
+
+        response = ModelInferenceResponse(payload)
+
+        payload["output"][0]["text"] = "changed"  # type: ignore[index]
+
+        self.assertEqual(response.payload["output"][0]["text"], "direct response")
+        self.assertEqual(response.text_outputs, ("direct response",))
+        with self.assertRaises(TypeError):
+            response.payload["schema_version"] = 2
+        with self.assertRaises(ModelInferenceContractValidationError):
+            ModelInferenceResponse(
+                {
+                    "schema_version": 1,
+                    "output": [{"type": "image", "text": "secret-token-123"}],
+                }
+            )
 
     def test_response_rejects_semantic_drift_without_echoing_values(self) -> None:
         invalid_payloads = (
