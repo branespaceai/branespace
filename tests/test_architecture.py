@@ -1384,6 +1384,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "contract_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "lifecycle.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "metadata_facet_schema_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "settings_schema_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "source_catalog.py",
         )

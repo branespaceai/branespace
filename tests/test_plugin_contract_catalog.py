@@ -80,6 +80,29 @@ class DeclaredPluginContractCatalogTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(catalog.count_for_kind(kind), 0)
 
+    def test_catalog_keeps_metadata_facet_schemas_out_of_named_contracts(self) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture.metadata",
+            metadata_facet_schemas=(
+                {
+                    "name": "model.infer.provider_metadata",
+                    "schema_id": "model.infer.provider_metadata.v1",
+                    "subject_type": "provider",
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                    },
+                },
+            ),
+        )
+
+        catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+
+        self.assertEqual(catalog.declarations(), ())
+        for kind in PluginContractKind:
+            with self.subTest(kind=kind):
+                self.assertEqual(catalog.count_for_kind(kind), 0)
+
     def test_catalog_allows_multiple_plugins_to_declare_same_contract_name(self) -> None:
         first = plugin_manifest(
             "ai.branespace.fixture.first",
@@ -113,6 +136,7 @@ def plugin_manifest(
     projections: tuple[str, ...] = (),
     streams: tuple[str, ...] = (),
     settings_schema: dict[str, object] | None = None,
+    metadata_facet_schemas: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
     return PluginManifest.from_source_mapping(
         {
@@ -137,6 +161,7 @@ def plugin_manifest(
             "streams": list(streams),
             "migrations": [],
             "settings_schema": settings_schema if settings_schema is not None else {},
+            "metadata_facet_schemas": list(metadata_facet_schemas),
         }
     )
 
