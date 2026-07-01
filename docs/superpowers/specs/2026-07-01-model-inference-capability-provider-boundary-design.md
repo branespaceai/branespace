@@ -4,7 +4,7 @@ Date: 2026-07-01
 
 ## Status
 
-Drafted for review. Companion to ADR-071.
+Accepted. Companion to ADR-071.
 
 ## Target ADR
 
