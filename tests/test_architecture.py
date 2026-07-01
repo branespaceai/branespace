@@ -4,6 +4,7 @@ import ast
 import json
 import re
 import tempfile
+import tomllib
 import unittest
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -7614,6 +7615,50 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_model_inference_first_slice_uses_no_provider_sdk_or_network_clients(
+        self,
+    ) -> None:
+        forbidden_import_prefixes = (
+            "openai",
+            "anthropic",
+            "google.genai",
+            "google.generativeai",
+            "requests",
+            "httpx",
+            "aiohttp",
+        )
+        forbidden_dependency_names = frozenset(
+            {
+                "openai",
+                "anthropic",
+                "google-genai",
+                "google-generativeai",
+                "google-cloud-aiplatform",
+                "requests",
+                "httpx",
+                "aiohttp",
+            }
+        )
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_import_prefixes):
+                    offenders.append(f"{relative_path} imports {imported_name}")
+
+        pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        dependencies = list(pyproject["project"].get("dependencies", ()))
+        for group_dependencies in pyproject["project"].get("optional-dependencies", {}).values():
+            dependencies.extend(group_dependencies)
+
+        for dependency in dependencies:
+            dependency_name = normalized_dependency_name(dependency)
+            if dependency_name in forbidden_dependency_names:
+                offenders.append(f"pyproject.toml declares dependency {dependency_name}")
+
+        self.assertEqual(offenders, [])
+
 
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
@@ -8070,6 +8115,13 @@ def imported_module_names(path: Path) -> tuple[str, ...]:
         if isinstance(node, ast.ImportFrom) and node.module is not None:
             names.append(node.module)
     return tuple(names)
+
+
+def normalized_dependency_name(dependency: str) -> str:
+    normalized = dependency
+    for separator in ("[", "<", ">", "=", "~", "!", ";"):
+        normalized = normalized.split(separator, 1)[0]
+    return normalized.strip().casefold().replace("_", "-")
 
 
 def import_references(path: Path) -> tuple[ImportReference, ...]:
