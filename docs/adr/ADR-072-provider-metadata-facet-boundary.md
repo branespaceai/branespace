@@ -4,7 +4,7 @@ Date: 2026-07-01
 
 ## Status
 
-Draft for review
+Accepted
 
 ## Context
 
