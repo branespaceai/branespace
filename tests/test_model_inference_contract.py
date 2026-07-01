@@ -59,6 +59,8 @@ class ModelInferenceContractTests(unittest.TestCase):
         self.assertEqual(request.text_inputs, ("hello model",))
         with self.assertRaises(TypeError):
             request.payload["schema_version"] = 2
+        with self.assertRaises(TypeError):
+            request.payload["input"][0]["text"] = "changed"
 
     def test_request_direct_construction_validates_and_freezes_payload(self) -> None:
         payload = text_request_payload("direct request")
@@ -71,6 +73,8 @@ class ModelInferenceContractTests(unittest.TestCase):
         self.assertEqual(request.text_inputs, ("direct request",))
         with self.assertRaises(TypeError):
             request.payload["schema_version"] = 2
+        with self.assertRaises(TypeError):
+            request.payload["input"][0]["text"] = "changed"
         with self.assertRaises(ModelInferenceContractValidationError):
             ModelInferenceRequest(
                 {
@@ -108,9 +112,9 @@ class ModelInferenceContractTests(unittest.TestCase):
             },
         )
 
-        for payload in invalid_payloads:
+        for index, payload in enumerate(invalid_payloads):
             with (
-                self.subTest(payload=payload),
+                self.subTest(case=index),
                 self.assertRaises(
                     ModelInferenceContractValidationError,
                 ) as raised,
@@ -140,6 +144,8 @@ class ModelInferenceContractTests(unittest.TestCase):
         self.assertEqual(response.text_outputs, ("deterministic: hello",))
         with self.assertRaises(TypeError):
             response.payload["schema_version"] = 2
+        with self.assertRaises(TypeError):
+            response.payload["output"][0]["text"] = "changed"
 
     def test_response_direct_construction_validates_and_freezes_payload(self) -> None:
         payload = text_response_payload("direct response")
@@ -152,6 +158,8 @@ class ModelInferenceContractTests(unittest.TestCase):
         self.assertEqual(response.text_outputs, ("direct response",))
         with self.assertRaises(TypeError):
             response.payload["schema_version"] = 2
+        with self.assertRaises(TypeError):
+            response.payload["output"][0]["text"] = "changed"
         with self.assertRaises(ModelInferenceContractValidationError):
             ModelInferenceResponse(
                 {
@@ -192,9 +200,9 @@ class ModelInferenceContractTests(unittest.TestCase):
             },
         )
 
-        for payload in invalid_payloads:
+        for index, payload in enumerate(invalid_payloads):
             with (
-                self.subTest(payload=payload),
+                self.subTest(case=index),
                 self.assertRaises(
                     ModelInferenceContractValidationError,
                 ) as raised,
