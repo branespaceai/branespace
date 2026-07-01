@@ -10,6 +10,8 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
@@ -21,6 +23,8 @@ from branespace.kernel.services.plugins.settings_schema_catalog import (
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_MODELS_PLUGIN_ID = "ai.branespace.core.models"
+MODEL_INFER_CAPABILITY = "model.infer"
 CORE_ARTIFACTS_PLUGIN_ID = "ai.branespace.core.artifacts"
 CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
 CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
@@ -312,6 +316,45 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_repository_core_models_declares_source_only_model_inference_contract(
+        self,
+    ) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertIn(CORE_MODELS_PLUGIN_ID, records_by_id)
+        manifest = records_by_id[CORE_MODELS_PLUGIN_ID].manifest
+        capability_catalog = CapabilityCatalog.from_manifests([manifest])
+        active_registry = ActiveCapabilityRegistry()
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(len(manifest.capabilities.provides), 1)
+        provided = manifest.capabilities.provides[0]
+        self.assertEqual(provided.name, MODEL_INFER_CAPABILITY)
+        self.assertIs(provided.risk_class, RiskClass.HIGH)
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(manifest.brane_types, ())
+        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(manifest.event_types, ())
+        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+        self.assertEqual(manifest.settings_schema, {})
+        self.assertEqual(
+            capability_catalog.providers_for(MODEL_INFER_CAPABILITY),
+            (CORE_MODELS_PLUGIN_ID,),
+        )
+        declarations = capability_catalog.provided_declarations_for(
+            MODEL_INFER_CAPABILITY,
+        )
+        self.assertEqual(len(declarations), 1)
+        self.assertEqual(declarations[0].plugin_id, CORE_MODELS_PLUGIN_ID)
+        self.assertIs(declarations[0].risk_class, RiskClass.HIGH)
+        self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
 
     def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,
