@@ -4,7 +4,7 @@ Date: 2026-07-01
 
 ## Status
 
-Draft for review. Companion to proposed ADR-073.
+Accepted. Companion to ADR-073.
 
 ## Target ADR
 
@@ -476,10 +476,10 @@ git log --oneline -5
 No Python tests, provider SDKs, network calls, HTTP server, or frontend checks
 are required because this design must not change runtime behavior.
 
-## Proposed Next Step
+## Next Step
 
-After ADR-073 and this companion spec are reviewed, write an implementation
-plan for the deterministic local `model.infer` proof slice.
+Write an implementation plan for the deterministic local `model.infer` proof
+slice.
 
 That plan should be TDD-first and should decide exact file ownership before
 adding validators or test provider fixtures.
