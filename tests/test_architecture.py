@@ -836,6 +836,10 @@ class ImportReferenceTests(unittest.TestCase):
         self.assertEqual(normalized_dependency_name("httpx>=0.27"), "httpx")
         self.assertEqual(normalized_dependency_name("Anthropic[bedrock] ~= 1.0"), "anthropic")
         self.assertEqual(
+            normalized_dependency_name("google.cloud.aiplatform>=1"),
+            "google-cloud-aiplatform",
+        )
+        self.assertEqual(
             normalized_dependency_name("httpx @ https://example.invalid/httpx.whl"), "httpx"
         )
         self.assertEqual(normalized_dependency_name("httpx2"), "httpx2")
@@ -8133,7 +8137,7 @@ def normalized_dependency_name(dependency: str) -> str:
     normalized = dependency
     for separator in ("@", "[", "<", ">", "=", "~", "!", ";"):
         normalized = normalized.split(separator, 1)[0]
-    return normalized.strip().casefold().replace("_", "-")
+    return re.sub(r"[-_.]+", "-", normalized.strip().casefold())
 
 
 def import_references(path: Path) -> tuple[ImportReference, ...]:
