@@ -15,7 +15,7 @@ from branespace.kernel.domain.json_values import (
 )
 from branespace.kernel.domain.permissions import RiskClass
 
-MANIFEST_FIELDS = frozenset(
+REQUIRED_MANIFEST_FIELDS = frozenset(
     {
         "id",
         "name",
@@ -32,8 +32,12 @@ MANIFEST_FIELDS = frozenset(
         "settings_schema",
     }
 )
+OPTIONAL_MANIFEST_FIELDS = frozenset({"metadata_facet_schemas"})
+MANIFEST_FIELDS = REQUIRED_MANIFEST_FIELDS | OPTIONAL_MANIFEST_FIELDS
 CAPABILITY_FIELDS = frozenset({"provides", "requires"})
 PROVIDED_CAPABILITY_FIELDS = frozenset({"name", "risk_class"})
+METADATA_FACET_SCHEMA_FIELDS = frozenset({"name", "schema_id", "subject_type", "schema"})
+SUPPORTED_METADATA_FACET_SUBJECT_TYPES = frozenset({"provider"})
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 PLUGIN_EVENT_SOURCE = "kernel.plugins"
@@ -176,6 +180,41 @@ class ProvidedCapability:
 
 
 @dataclass(frozen=True)
+class PluginMetadataFacetSchema:
+    name: str
+    schema_id: str
+    subject_type: str
+    schema: Mapping[str, Any]
+
+    @classmethod
+    def from_value(cls, value: Any) -> PluginMetadataFacetSchema:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("metadata_facet_schemas items must be objects.")
+
+        keys = set(value.keys())
+        missing_fields = METADATA_FACET_SCHEMA_FIELDS - keys
+        if missing_fields:
+            raise PluginManifestValidationError(
+                "metadata_facet_schemas item is missing fields: "
+                f"{format_field_names(missing_fields)}."
+            )
+
+        unknown_fields = keys - METADATA_FACET_SCHEMA_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                "metadata_facet_schemas item contains unknown fields: "
+                f"{format_field_names(unknown_fields)}."
+            )
+
+        return cls(
+            name=validate_identifier("metadata_facet_schemas.name", value["name"]),
+            schema_id=validate_identifier("metadata_facet_schemas.schema_id", value["schema_id"]),
+            subject_type=validate_metadata_facet_subject_type(value["subject_type"]),
+            schema=validate_metadata_facet_schema(value["schema"]),
+        )
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     id: str
     name: str
@@ -190,6 +229,7 @@ class PluginManifest:
     streams: tuple[str, ...]
     migrations: tuple[str, ...]
     settings_schema: Mapping[str, Any]
+    metadata_facet_schemas: tuple[PluginMetadataFacetSchema, ...]
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
@@ -235,12 +275,15 @@ class PluginManifest:
             streams=validate_identifier_sequence("streams", value["streams"]),
             migrations=validate_migrations(value["migrations"]),
             settings_schema=validate_settings_schema(value["settings_schema"]),
+            metadata_facet_schemas=validate_metadata_facet_schemas(
+                value.get("metadata_facet_schemas", ())
+            ),
         )
 
 
 def validate_manifest_fields(value: Mapping[str, Any]) -> None:
     keys = set(value.keys())
-    missing_fields = MANIFEST_FIELDS - keys
+    missing_fields = REQUIRED_MANIFEST_FIELDS - keys
     if missing_fields:
         raise PluginManifestValidationError(
             f"plugin manifest is missing fields: {format_field_names(missing_fields)}."
@@ -325,6 +368,45 @@ def validate_settings_schema(value: Any) -> Mapping[str, Any]:
         validate_json_object(value)
     except JsonValueValidationError as exc:
         raise PluginManifestValidationError("settings_schema must be a JSON object.") from exc
+    return freeze_json_like(value)
+
+
+def validate_metadata_facet_schemas(value: Any) -> tuple[PluginMetadataFacetSchema, ...]:
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise PluginManifestValidationError("metadata_facet_schemas must be a list.")
+
+    schemas = tuple(PluginMetadataFacetSchema.from_value(item) for item in value)
+    duplicate_names = duplicate_values([schema.name for schema in schemas])
+    if duplicate_names:
+        raise PluginManifestValidationError(
+            "metadata_facet_schemas must not contain duplicate names: "
+            f"{format_field_names(duplicate_names)}."
+        )
+
+    duplicate_schema_ids = duplicate_values([schema.schema_id for schema in schemas])
+    if duplicate_schema_ids:
+        raise PluginManifestValidationError(
+            "metadata_facet_schemas must not contain duplicate schema ids: "
+            f"{format_field_names(duplicate_schema_ids)}."
+        )
+
+    return schemas
+
+
+def validate_metadata_facet_subject_type(value: Any) -> str:
+    subject_type = validate_non_empty_string("metadata_facet_schemas.subject_type", value)
+    if subject_type not in SUPPORTED_METADATA_FACET_SUBJECT_TYPES:
+        raise PluginManifestValidationError("metadata_facet_schemas.subject_type is not supported.")
+    return subject_type
+
+
+def validate_metadata_facet_schema(value: Any) -> Mapping[str, Any]:
+    try:
+        validate_json_object(value)
+    except JsonValueValidationError as exc:
+        raise PluginManifestValidationError(
+            "metadata_facet_schemas.schema must be a JSON object."
+        ) from exc
     return freeze_json_like(value)
 
 

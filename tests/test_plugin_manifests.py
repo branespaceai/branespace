@@ -40,6 +40,43 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.id, "ai.branespace.core.settings")
         self.assertEqual(manifest.entrypoints, {})
 
+    def test_manifest_accepts_metadata_facet_schema_declarations(self) -> None:
+        data = valid_manifest_data()
+        data["metadata_facet_schemas"] = [valid_metadata_facet_schema()]
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(len(manifest.metadata_facet_schemas), 1)
+        schema = manifest.metadata_facet_schemas[0]
+        self.assertEqual(schema.name, "model.infer.provider_metadata")
+        self.assertEqual(schema.schema_id, "model.infer.provider_metadata.v1")
+        self.assertEqual(schema.subject_type, "provider")
+        self.assertEqual(
+            schema.schema,
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "description": "Fixture provider metadata facet schema.",
+            },
+        )
+        with self.assertRaises(TypeError):
+            schema.schema["type"] = "array"
+
+    def test_manifest_accepts_metadata_facet_schema_sequence_declarations(self) -> None:
+        data = valid_manifest_data()
+        data["metadata_facet_schemas"] = (valid_metadata_facet_schema(),)
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(len(manifest.metadata_facet_schemas), 1)
+
+    def test_manifest_allows_missing_metadata_facet_schemas(self) -> None:
+        data = valid_manifest_data()
+
+        manifest = PluginManifest.from_source_mapping(data)
+
+        self.assertEqual(manifest.metadata_facet_schemas, ())
+
     def test_activation_manifest_validation_still_requires_entrypoints(self) -> None:
         data = valid_manifest_data()
         data["entrypoints"] = {}
@@ -179,6 +216,60 @@ class PluginManifestTests(unittest.TestCase):
             ):
                 PluginManifest.from_mapping(data)
 
+    def test_manifest_rejects_invalid_metadata_facet_schemas(self) -> None:
+        invalid_values = (
+            "model.infer.provider_metadata",
+            [{"name": "model.infer.provider_metadata"}],
+            [
+                {
+                    **valid_metadata_facet_schema(),
+                    "name": "Model.Infer.ProviderMetadata",
+                }
+            ],
+            [
+                {
+                    **valid_metadata_facet_schema(),
+                    "schema_id": "model.infer.provider_metadata.v1 ",
+                }
+            ],
+            [
+                {
+                    **valid_metadata_facet_schema(),
+                    "subject_type": "brane",
+                }
+            ],
+            [
+                {
+                    **valid_metadata_facet_schema(),
+                    "schema": [],
+                }
+            ],
+            [
+                {
+                    **valid_metadata_facet_schema(),
+                    "extra": "not allowed",
+                }
+            ],
+            [
+                valid_metadata_facet_schema(),
+                valid_metadata_facet_schema(schema_id="model.infer.provider_metadata.v2"),
+            ],
+            [
+                valid_metadata_facet_schema(),
+                valid_metadata_facet_schema(name="model.infer.provider_metadata.alt"),
+            ],
+        )
+
+        for value in invalid_values:
+            data = valid_manifest_data()
+            data["metadata_facet_schemas"] = value
+
+            with (
+                self.subTest(value=value),
+                self.assertRaises(PluginManifestValidationError),
+            ):
+                PluginManifest.from_source_mapping(data)
+
     def test_manifest_rejects_provided_capabilities_without_risk_class(self) -> None:
         data = valid_manifest_data()
         data["capabilities"] = {
@@ -232,6 +323,23 @@ class PluginManifestTests(unittest.TestCase):
 
             with self.assertRaises(PluginManifestValidationError):
                 load_plugin_manifest(manifest_path)
+
+
+def valid_metadata_facet_schema(
+    *,
+    name: str = "model.infer.provider_metadata",
+    schema_id: str = "model.infer.provider_metadata.v1",
+) -> dict[str, object]:
+    return {
+        "name": name,
+        "schema_id": schema_id,
+        "subject_type": "provider",
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "description": "Fixture provider metadata facet schema.",
+        },
+    }
 
 
 def valid_manifest_data() -> dict[str, object]:
