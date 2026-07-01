@@ -830,6 +830,16 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
 
 
 class ImportReferenceTests(unittest.TestCase):
+    def test_normalized_dependency_name_handles_versions_extras_and_direct_references(
+        self,
+    ) -> None:
+        self.assertEqual(normalized_dependency_name("httpx>=0.27"), "httpx")
+        self.assertEqual(normalized_dependency_name("Anthropic[bedrock] ~= 1.0"), "anthropic")
+        self.assertEqual(
+            normalized_dependency_name("httpx @ https://example.invalid/httpx.whl"), "httpx"
+        )
+        self.assertEqual(normalized_dependency_name("httpx2"), "httpx2")
+
     def test_forbidden_import_prefix_can_allow_narrow_package(self) -> None:
         forbidden_roots = ("branespace.app.services",)
         allowed_roots = ("branespace.app.services.shell_authority_handoff",)
@@ -7623,9 +7633,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "anthropic",
             "google.genai",
             "google.generativeai",
+            "google.cloud.aiplatform",
             "requests",
             "httpx",
             "aiohttp",
+            "vertexai",
         )
         forbidden_dependency_names = frozenset(
             {
@@ -8119,7 +8131,7 @@ def imported_module_names(path: Path) -> tuple[str, ...]:
 
 def normalized_dependency_name(dependency: str) -> str:
     normalized = dependency
-    for separator in ("[", "<", ">", "=", "~", "!", ";"):
+    for separator in ("@", "[", "<", ">", "=", "~", "!", ";"):
         normalized = normalized.split(separator, 1)[0]
     return normalized.strip().casefold().replace("_", "-")
 
