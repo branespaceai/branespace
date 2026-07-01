@@ -1469,6 +1469,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["streams"], [])
         self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
+        self.assertEqual(
+            manifest["metadata_facet_schemas"],
+            [
+                {
+                    "name": "model.infer.provider_metadata",
+                    "schema_id": "model.infer.provider_metadata.v1",
+                    "subject_type": "provider",
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "description": (
+                            "Source-only model inference provider metadata facet boundary. "
+                            "It declares no accepted facet value fields yet."
+                        ),
+                    },
+                },
+            ],
+        )
 
     def test_core_artifacts_manifest_remains_source_only_artifact_contract_data(
         self,

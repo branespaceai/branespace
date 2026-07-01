@@ -21,6 +21,7 @@ from branespace.kernel.services.plugins.activation import (
     PluginMigrationPhaseResult,
     activation_statuses_from_events,
     manifest_contract_digest,
+    manifest_contract_payload,
     plugin_is_currently_activated,
 )
 from branespace.kernel.services.plugins.activation_preflight import (
@@ -37,6 +38,60 @@ class PluginActivationTests(unittest.TestCase):
 
         self.assertEqual(digest, manifest_contract_digest(second))
         self.assertTrue(digest.startswith("sha256:"))
+
+    def test_manifest_contract_digest_includes_non_empty_metadata_facet_schemas(
+        self,
+    ) -> None:
+        without_schema = plugin_manifest("ai.branespace.fixture")
+        with_schema = plugin_manifest(
+            "ai.branespace.fixture",
+            metadata_facet_schemas=(valid_metadata_facet_schema(),),
+        )
+        equivalent_with_schema = plugin_manifest(
+            "ai.branespace.fixture",
+            metadata_facet_schemas=(valid_metadata_facet_schema(),),
+        )
+        changed_with_schema = plugin_manifest(
+            "ai.branespace.fixture",
+            metadata_facet_schemas=(
+                {
+                    **valid_metadata_facet_schema(),
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "description": "Changed schema content.",
+                    },
+                },
+            ),
+        )
+
+        self.assertNotIn("metadata_facet_schemas", manifest_contract_payload(without_schema))
+        self.assertEqual(
+            manifest_contract_payload(with_schema)["metadata_facet_schemas"],
+            [
+                {
+                    "name": "model.infer.provider_metadata",
+                    "schema_id": "model.infer.provider_metadata.v1",
+                    "subject_type": "provider",
+                    "schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                    },
+                },
+            ],
+        )
+        self.assertNotEqual(
+            manifest_contract_digest(without_schema),
+            manifest_contract_digest(with_schema),
+        )
+        self.assertEqual(
+            manifest_contract_digest(with_schema),
+            manifest_contract_digest(equivalent_with_schema),
+        )
+        self.assertNotEqual(
+            manifest_contract_digest(with_schema),
+            manifest_contract_digest(changed_with_schema),
+        )
 
     def test_activation_status_fold_uses_latest_phase_event_per_plugin(self) -> None:
         success = event(
@@ -474,29 +529,43 @@ def plugin_manifest(
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
     migrations: tuple[str, ...] = (),
+    metadata_facet_schemas: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
-    return PluginManifest.from_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": version,
-            "type": "feature",
-            "entrypoints": {"python": "fixture_runtime:Plugin"},
-            "capabilities": {
-                "provides": [
-                    {"name": capability_name, "risk_class": "low"} for capability_name in provides
-                ],
-                "requires": list(requires),
-            },
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": [],
-            "projections": [],
-            "streams": [],
-            "migrations": list(migrations),
-            "settings_schema": {},
-        }
-    )
+    data: dict[str, object] = {
+        "id": plugin_id,
+        "name": plugin_id,
+        "version": version,
+        "type": "feature",
+        "entrypoints": {"python": "fixture_runtime:Plugin"},
+        "capabilities": {
+            "provides": [
+                {"name": capability_name, "risk_class": "low"} for capability_name in provides
+            ],
+            "requires": list(requires),
+        },
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": list(migrations),
+        "settings_schema": {},
+    }
+    if metadata_facet_schemas:
+        data["metadata_facet_schemas"] = list(metadata_facet_schemas)
+    return PluginManifest.from_mapping(data)
+
+
+def valid_metadata_facet_schema() -> dict[str, object]:
+    return {
+        "name": "model.infer.provider_metadata",
+        "schema_id": "model.infer.provider_metadata.v1",
+        "subject_type": "provider",
+        "schema": {
+            "type": "object",
+            "additionalProperties": False,
+        },
+    }
 
 
 def event(

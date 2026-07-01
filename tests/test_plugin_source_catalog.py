@@ -17,6 +17,9 @@ from branespace.kernel.services.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
 )
+from branespace.kernel.services.plugins.metadata_facet_schema_catalog import (
+    DeclaredPluginMetadataFacetSchemaCatalog,
+)
 from branespace.kernel.services.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
 )
@@ -25,6 +28,14 @@ from branespace.kernel.services.plugins.source_catalog import PluginLifecycleSta
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 CORE_MODELS_PLUGIN_ID = "ai.branespace.core.models"
 MODEL_INFER_CAPABILITY = "model.infer"
+CORE_MODEL_PROVIDER_METADATA_FACET_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "description": (
+        "Source-only model inference provider metadata facet boundary. "
+        "It declares no accepted facet value fields yet."
+    ),
+}
 CORE_ARTIFACTS_PLUGIN_ID = "ai.branespace.core.artifacts"
 CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
 CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
@@ -329,6 +340,9 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIn(CORE_MODELS_PLUGIN_ID, records_by_id)
         manifest = records_by_id[CORE_MODELS_PLUGIN_ID].manifest
         capability_catalog = CapabilityCatalog.from_manifests([manifest])
+        metadata_facet_catalog = DeclaredPluginMetadataFacetSchemaCatalog.from_manifests(
+            [manifest],
+        )
         active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(manifest.entrypoints, {})
@@ -344,6 +358,37 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(manifest.streams, ())
         self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
+        self.assertEqual(len(manifest.metadata_facet_schemas), 1)
+        metadata_facet_schema = manifest.metadata_facet_schemas[0]
+        self.assertEqual(metadata_facet_schema.name, "model.infer.provider_metadata")
+        self.assertEqual(metadata_facet_schema.schema_id, "model.infer.provider_metadata.v1")
+        self.assertEqual(metadata_facet_schema.subject_type, "provider")
+        self.assertEqual(
+            metadata_facet_schema.schema,
+            CORE_MODEL_PROVIDER_METADATA_FACET_SCHEMA,
+        )
+        self.assertEqual(metadata_facet_catalog.count(), 1)
+        self.assertEqual(
+            [
+                (
+                    schema.plugin_id,
+                    schema.name,
+                    schema.schema_id,
+                    schema.subject_type,
+                    schema.schema,
+                )
+                for schema in metadata_facet_catalog.schemas()
+            ],
+            [
+                (
+                    CORE_MODELS_PLUGIN_ID,
+                    "model.infer.provider_metadata",
+                    "model.infer.provider_metadata.v1",
+                    "provider",
+                    CORE_MODEL_PROVIDER_METADATA_FACET_SCHEMA,
+                ),
+            ],
+        )
         self.assertEqual(
             capability_catalog.providers_for(MODEL_INFER_CAPABILITY),
             (CORE_MODELS_PLUGIN_ID,),

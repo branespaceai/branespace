@@ -129,7 +129,7 @@ def manifest_contract_digest(manifest: PluginManifest) -> str:
 
 
 def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "id": manifest.id,
         "name": manifest.name,
         "version": manifest.version,
@@ -150,6 +150,17 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
         "migrations": list(manifest.migrations),
         "settings_schema": to_json_compatible(manifest.settings_schema),
     }
+    if manifest.metadata_facet_schemas:
+        payload["metadata_facet_schemas"] = [
+            {
+                "name": schema.name,
+                "schema_id": schema.schema_id,
+                "subject_type": schema.subject_type,
+                "schema": to_json_compatible(schema.schema),
+            }
+            for schema in manifest.metadata_facet_schemas
+        ]
+    return payload
 
 
 def activation_statuses_from_events(
