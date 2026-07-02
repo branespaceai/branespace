@@ -30,9 +30,7 @@ class EnvironmentSecretVault:
 
     def _require_namespace(self, secret_ref: SecretRef) -> None:
         if secret_ref.namespace != self.namespace:
-            raise SecretBackendUnavailable(
-                f"secret backend is unavailable: {secret_ref.namespace}"
-            )
+            raise SecretBackendUnavailable(f"secret backend is unavailable: {secret_ref.namespace}")
 
     def _raise_read_only(self) -> None:
         raise SecretNamespaceReadOnly(f"secret namespace is read-only: {self.namespace}")

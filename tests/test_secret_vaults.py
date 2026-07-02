@@ -56,9 +56,10 @@ class NamespaceSecretVaultRegistryTests(unittest.TestCase):
             lambda: registry.update_secret(secret_ref, SecretValue("stored-value")),
             lambda: registry.delete_secret(secret_ref),
         ):
-            with self.subTest(operation=operation), self.assertRaises(
-                SecretBackendUnavailable
-            ) as context:
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretBackendUnavailable) as context,
+            ):
                 operation()
 
             message = str(context.exception)
@@ -119,9 +120,10 @@ class ReadOnlySecretVaultTests(unittest.TestCase):
             lambda: vault.update_secret(secret_ref, SecretValue("stored-value")),
             lambda: vault.delete_secret(secret_ref),
         ):
-            with self.subTest(operation=operation), self.assertRaises(
-                SecretNamespaceReadOnly
-            ) as context:
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretNamespaceReadOnly) as context,
+            ):
                 operation()
 
             message = str(context.exception)
@@ -152,9 +154,10 @@ class UnavailableSecretVaultTests(unittest.TestCase):
             lambda: vault.update_secret(secret_ref, SecretValue("stored-value")),
             lambda: vault.delete_secret(secret_ref),
         ):
-            with self.subTest(operation=operation), self.assertRaises(
-                SecretBackendUnavailable
-            ) as context:
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretBackendUnavailable) as context,
+            ):
                 operation()
 
             message = str(context.exception)
@@ -228,12 +231,8 @@ class DotenvSecretVaultTests(unittest.TestCase):
             vault = DotenvSecretVault(path=dotenv_path)
 
             self.assertTrue(vault.has_secret(SecretRef(namespace="dotenv", name="PLAIN")))
-            self.assertTrue(
-                vault.has_secret(SecretRef(namespace="dotenv", name="DOUBLE_QUOTED"))
-            )
-            self.assertTrue(
-                vault.has_secret(SecretRef(namespace="dotenv", name="SINGLE_QUOTED"))
-            )
+            self.assertTrue(vault.has_secret(SecretRef(namespace="dotenv", name="DOUBLE_QUOTED")))
+            self.assertTrue(vault.has_secret(SecretRef(namespace="dotenv", name="SINGLE_QUOTED")))
             self.assertFalse(vault.has_secret(SecretRef(namespace="dotenv", name="EMPTY")))
             self.assertFalse(vault.has_secret(SecretRef(namespace="dotenv", name="MISSING")))
 
