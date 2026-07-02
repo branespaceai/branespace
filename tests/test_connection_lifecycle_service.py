@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import unittest
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -18,6 +18,7 @@ from branespace.kernel.domain.connections import (
     ConnectionStatus,
     ConnectionValidationError,
 )
+from branespace.kernel.domain.events import Event
 from branespace.kernel.services.connections.service import ConnectionLifecycleService
 
 
@@ -59,10 +60,11 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
     def test_update_replaces_settings_and_refs_and_rejects_deleted(self) -> None:
         store = FakeConnectionStore.with_active_openai()
         events = FakeEventAppender()
+        transactions = FakeTransactionManager()
         service = ConnectionLifecycleService(
             connections=store,
             events=events,
-            transactions=FakeTransactionManager(),
+            transactions=transactions,
         )
 
         updated = service.update(
@@ -81,6 +83,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(updated.display_name, "OpenAI team")
         self.assertEqual(updated.settings, {"base_url": "https://api.openai.com/v1"})
         self.assertEqual(events.appended[-1]["event_type"], CONNECTION_UPDATED_EVENT_TYPE)
+        self.assertEqual(len(events.appended), 1)
         with self.assertRaisesRegex(ConnectionValidationError, "connection is deleted"):
             service.update(
                 connection_id=CONNECTION_ID,
@@ -93,6 +96,62 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
                 origin=ORIGIN,
                 actor_id="user",
             )
+        self.assertEqual(len(events.appended), 1)
+        self.assertEqual(transactions.calls, ["begin", "commit", "begin", "rollback"])
+
+    def test_update_rejects_connection_type_rebinding_without_event(self) -> None:
+        store = FakeConnectionStore.with_active_openai()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ConnectionLifecycleService(
+            connections=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with self.assertRaisesRegex(ConnectionValidationError, "connection type mismatch"):
+            service.update(
+                connection_id=CONNECTION_ID,
+                display_name="Ollama runtime",
+                connection_type_id="ai.branespace.provider.ollama.connection.runtime",
+                declaring_plugin_id="ai.branespace.provider.openai",
+                connection_type_digest=DIGEST,
+                settings={},
+                secret_refs={"api_key": "os:openai.personal"},
+                origin=ORIGIN,
+                actor_id="user",
+            )
+
+        self.assertEqual(store.records[CONNECTION_ID], active_record())
+        self.assertEqual(events.appended, [])
+        self.assertEqual(transactions.calls, ["begin", "rollback"])
+
+    def test_update_rejects_declaring_plugin_rebinding_without_event(self) -> None:
+        store = FakeConnectionStore.with_active_openai()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ConnectionLifecycleService(
+            connections=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with self.assertRaisesRegex(ConnectionValidationError, "declaring plugin mismatch"):
+            service.update(
+                connection_id=CONNECTION_ID,
+                display_name="OpenAI via other plugin",
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                declaring_plugin_id="ai.branespace.provider.other",
+                connection_type_digest=DIGEST,
+                settings={},
+                secret_refs={"api_key": "os:openai.personal"},
+                origin=ORIGIN,
+                actor_id="user",
+            )
+
+        self.assertEqual(store.records[CONNECTION_ID], active_record())
+        self.assertEqual(events.appended, [])
+        self.assertEqual(transactions.calls, ["begin", "rollback"])
 
     def test_disable_and_delete_are_noop_when_already_in_target_terminal_state(self) -> None:
         store = FakeConnectionStore.with_active_openai()
@@ -122,10 +181,11 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
     def test_set_global_default_requires_active_matching_connection(self) -> None:
         store = FakeConnectionStore.with_active_openai()
         events = FakeEventAppender()
+        transactions = FakeTransactionManager()
         service = ConnectionLifecycleService(
             connections=store,
             events=events,
-            transactions=FakeTransactionManager(),
+            transactions=transactions,
         )
 
         default = service.set_global_default(
@@ -137,6 +197,7 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
 
         self.assertEqual(default.connection_id, CONNECTION_ID)
         self.assertEqual(events.appended[-1]["event_type"], CONNECTION_DEFAULT_SET_EVENT_TYPE)
+        self.assertEqual(len(events.appended), 1)
         with self.assertRaisesRegex(ConnectionValidationError, "connection type mismatch"):
             service.set_global_default(
                 connection_type_id="ai.branespace.provider.ollama.connection.runtime",
@@ -144,6 +205,8 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
                 origin=ORIGIN,
                 actor_id="user",
             )
+        self.assertEqual(len(events.appended), 1)
+        self.assertEqual(transactions.calls, ["begin", "commit", "begin", "rollback"])
 
 
 CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"
@@ -293,9 +356,31 @@ class FakeEventAppender:
     def __init__(self) -> None:
         self.appended: list[dict[str, Any]] = []
 
-    def append(self, **kwargs: Any) -> object:
-        self.appended.append(kwargs)
-        return object()
+    def append(
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
+    ) -> Event:
+        self.appended.append(
+            {
+                "event_type": event_type,
+                "actor_id": actor_id,
+                "source": source,
+                "payload": dict(payload),
+            }
+        )
+        return Event(
+            sequence=len(self.appended),
+            id=f"event-{len(self.appended)}",
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=dict(payload),
+            created_at="2026-07-02T00:00:00.000Z",
+        )
 
 
 class FakeTransactionManager:

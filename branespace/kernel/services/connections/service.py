@@ -131,6 +131,10 @@ class ConnectionLifecycleService:
             existing = self._required_record(connection_id)
             if existing.status is ConnectionStatus.DELETED:
                 raise ConnectionValidationError("connection is deleted.")
+            if existing.connection_type_id != payload["connection_type_id"]:
+                raise ConnectionValidationError("connection type mismatch.")
+            if existing.declaring_plugin_id != payload["declaring_plugin_id"]:
+                raise ConnectionValidationError("declaring plugin mismatch.")
 
             record = self._connections.update(
                 connection_id=payload["connection_id"],
