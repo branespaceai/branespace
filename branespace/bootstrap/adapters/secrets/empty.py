@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from branespace.kernel.domain.secrets import SecretRef
+from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.ports.secrets import SecretBackendUnavailable
 
 
 class EmptySecretVault:
@@ -8,3 +9,16 @@ class EmptySecretVault:
 
     def has_secret(self, secret_ref: SecretRef) -> bool:
         return False
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        raise_unavailable(secret_ref)
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        raise_unavailable(secret_ref)
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        raise_unavailable(secret_ref)
+
+
+def raise_unavailable(secret_ref: SecretRef) -> None:
+    raise SecretBackendUnavailable(f"secret backend is unavailable: {secret_ref.namespace}")
