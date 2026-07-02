@@ -20,6 +20,29 @@ SECRET_KEYS = frozenset(
     }
 )
 SECRET_REF_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+SECRET_EVENT_SOURCE = "kernel.secrets"
+SECRET_STORED_EVENT_TYPE = "kernel.secret.stored"
+SECRET_UPDATED_EVENT_TYPE = "kernel.secret.updated"
+SECRET_DELETED_EVENT_TYPE = "kernel.secret.deleted"
+
+SECRET_LIFECYCLE_PAYLOAD_KEYS = frozenset(
+    {"secret_ref", "namespace", "connection_binding", "origin"}
+)
+SECRET_CONNECTION_BINDING_KEYS = frozenset({"connection_id", "requirement_name"})
+SECRET_ORIGIN_KEYS = frozenset({"surface", "authority"})
+RAW_SECRET_LIFECYCLE_KEYS = SECRET_KEYS | frozenset(
+    {
+        "authorization",
+        "bearer_token",
+        "oauth_token",
+        "raw_secret",
+        "raw_secret_value",
+        "raw_value",
+        "secret_material",
+        "secret_value",
+        "value",
+    }
+)
 
 
 class SecretRefValidationError(ValueError):
@@ -28,6 +51,28 @@ class SecretRefValidationError(ValueError):
 
 class SecretValueValidationError(ValueError):
     """Raised when durable JSON-like values contain raw secret-shaped data."""
+
+
+class SecretLifecycleValidationError(ValueError):
+    """Raised when secret lifecycle domain values are malformed."""
+
+
+class SecretValue:
+    """In-memory wrapper for raw secret material with redacted formatting."""
+
+    __slots__ = ("_raw_value",)
+
+    def __init__(self, raw_value: str) -> None:
+        self._raw_value = validate_secret_material(raw_value)
+
+    def reveal(self) -> str:
+        return self._raw_value
+
+    def __repr__(self) -> str:
+        return "SecretValue(<redacted>)"
+
+    def __str__(self) -> str:
+        return "SecretValue(<redacted>)"
 
 
 @dataclass(frozen=True)
@@ -68,6 +113,24 @@ class SecretRef:
         return {"secret_ref": str(self)}
 
 
+@dataclass(frozen=True)
+class SecretOrigin:
+    surface: str
+    authority: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "surface",
+            validate_lifecycle_segment("origin.surface", self.surface),
+        )
+        object.__setattr__(
+            self,
+            "authority",
+            validate_lifecycle_segment("origin.authority", self.authority),
+        )
+
+
 def validate_namespace(namespace: str) -> None:
     validate_segment("namespace", namespace)
     if ":" in namespace:
@@ -99,6 +162,9 @@ def validate_secret_value_for_key(key: str, value: Any) -> None:
 
 
 def validate_no_raw_secret_values(value: Any) -> None:
+    if is_secret_lifecycle_payload(value):
+        return
+
     if is_secret_ref_value(value):
         return
 
@@ -157,5 +223,197 @@ def is_secret_ref_value(value: Any) -> bool:
     try:
         SecretRef.from_settings_value(value)
     except SecretRefValidationError:
+        return False
+    return True
+
+
+def secret_stored_payload(
+    secret_ref: str,
+    connection_id: str,
+    requirement_name: str,
+    origin: SecretOrigin,
+) -> dict[str, Any]:
+    return build_secret_lifecycle_payload(
+        secret_ref=secret_ref,
+        connection_id=connection_id,
+        requirement_name=requirement_name,
+        origin=origin,
+    )
+
+
+def secret_updated_payload(
+    secret_ref: str,
+    connection_id: str,
+    requirement_name: str,
+    origin: SecretOrigin,
+) -> dict[str, Any]:
+    return build_secret_lifecycle_payload(
+        secret_ref=secret_ref,
+        connection_id=connection_id,
+        requirement_name=requirement_name,
+        origin=origin,
+    )
+
+
+def secret_deleted_payload(
+    secret_ref: str,
+    connection_id: str,
+    requirement_name: str,
+    origin: SecretOrigin,
+) -> dict[str, Any]:
+    return build_secret_lifecycle_payload(
+        secret_ref=secret_ref,
+        connection_id=connection_id,
+        requirement_name=requirement_name,
+        origin=origin,
+    )
+
+
+def parse_secret_stored_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return parse_secret_lifecycle_payload(payload)
+
+
+def parse_secret_updated_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return parse_secret_lifecycle_payload(payload)
+
+
+def parse_secret_deleted_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return parse_secret_lifecycle_payload(payload)
+
+
+def build_secret_lifecycle_payload(
+    *,
+    secret_ref: str,
+    connection_id: str,
+    requirement_name: str,
+    origin: SecretOrigin,
+) -> dict[str, Any]:
+    ref = parse_lifecycle_secret_ref(secret_ref)
+    if not isinstance(origin, SecretOrigin):
+        raise SecretLifecycleValidationError("origin must be a SecretOrigin.")
+    payload = {
+        "secret_ref": str(ref),
+        "namespace": ref.namespace,
+        "connection_binding": {
+            "connection_id": validate_lifecycle_segment(
+                "connection_binding.connection_id", connection_id
+            ),
+            "requirement_name": validate_lifecycle_segment(
+                "connection_binding.requirement_name", requirement_name
+            ),
+        },
+        "origin": {
+            "surface": origin.surface,
+            "authority": origin.authority,
+        },
+    }
+    reject_raw_secret_lifecycle_keys(payload)
+    return payload
+
+
+def parse_secret_lifecycle_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        raise SecretLifecycleValidationError("secret lifecycle payload must be an object.")
+
+    reject_raw_secret_lifecycle_keys(payload)
+    require_exact_keys("secret lifecycle payload", payload, SECRET_LIFECYCLE_PAYLOAD_KEYS)
+
+    ref = parse_lifecycle_secret_ref(payload["secret_ref"])
+    namespace = require_lifecycle_string("namespace", payload["namespace"])
+    if namespace != ref.namespace:
+        raise SecretLifecycleValidationError("namespace must match the secret ref namespace.")
+
+    return {
+        "secret_ref": str(ref),
+        "namespace": ref.namespace,
+        "connection_binding": parse_connection_binding(payload["connection_binding"]),
+        "origin": parse_origin_payload(payload["origin"]),
+    }
+
+
+def parse_connection_binding(value: Any) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise SecretLifecycleValidationError("connection_binding must be an object.")
+    reject_raw_secret_lifecycle_keys(value)
+    require_exact_keys("connection_binding", value, SECRET_CONNECTION_BINDING_KEYS)
+    return {
+        "connection_id": validate_lifecycle_segment(
+            "connection_binding.connection_id", value["connection_id"]
+        ),
+        "requirement_name": validate_lifecycle_segment(
+            "connection_binding.requirement_name", value["requirement_name"]
+        ),
+    }
+
+
+def parse_origin_payload(value: Any) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise SecretLifecycleValidationError("origin must be an object.")
+    reject_raw_secret_lifecycle_keys(value)
+    require_exact_keys("origin", value, SECRET_ORIGIN_KEYS)
+    origin = SecretOrigin(surface=value["surface"], authority=value["authority"])
+    return {
+        "surface": origin.surface,
+        "authority": origin.authority,
+    }
+
+
+def require_exact_keys(label: str, value: Mapping[str, Any], expected_keys: frozenset[str]) -> None:
+    if set(value.keys()) != expected_keys:
+        raise SecretLifecycleValidationError(f"{label} must contain exactly {sorted(expected_keys)}.")
+
+
+def reject_raw_secret_lifecycle_keys(value: Any) -> None:
+    if isinstance(value, Mapping):
+        for nested_key, nested_value in value.items():
+            if str(nested_key).lower() in RAW_SECRET_LIFECYCLE_KEYS:
+                raise SecretLifecycleValidationError(
+                    "secret lifecycle payload must not contain raw secret fields."
+                )
+            reject_raw_secret_lifecycle_keys(nested_value)
+        return
+
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        for nested_value in value:
+            reject_raw_secret_lifecycle_keys(nested_value)
+
+
+def parse_lifecycle_secret_ref(value: Any) -> SecretRef:
+    try:
+        return SecretRef.parse(value)
+    except SecretRefValidationError as exc:
+        raise SecretLifecycleValidationError("secret_ref must be a valid secret ref.") from exc
+
+
+def require_lifecycle_string(label: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise SecretLifecycleValidationError(f"{label} must be a string.")
+    return value
+
+
+def validate_lifecycle_segment(label: str, value: Any) -> str:
+    if not isinstance(value, str):
+        raise SecretLifecycleValidationError(f"{label} must be a string.")
+    if value != value.strip() or not value:
+        raise SecretLifecycleValidationError(f"{label} must not be empty or padded.")
+    if any(character.isspace() for character in value):
+        raise SecretLifecycleValidationError(f"{label} must not contain whitespace.")
+    if not SECRET_REF_SEGMENT_PATTERN.fullmatch(value):
+        raise SecretLifecycleValidationError(f"{label} must use compact segment characters.")
+    return value
+
+
+def validate_secret_material(value: Any) -> str:
+    if not isinstance(value, str):
+        raise SecretLifecycleValidationError("secret value must be a string.")
+    if value != value.strip() or not value:
+        raise SecretLifecycleValidationError("secret value must not be empty or padded.")
+    return value
+
+
+def is_secret_lifecycle_payload(value: Any) -> bool:
+    try:
+        parse_secret_lifecycle_payload(value)
+    except SecretLifecycleValidationError:
         return False
     return True
