@@ -30,9 +30,11 @@ SECRET_DELETED_EVENT_TYPE = "kernel.secret.deleted"
 SECRET_LIFECYCLE_PAYLOAD_KEYS = frozenset(
     {"secret_ref", "namespace", "connection_binding", "origin"}
 )
+SECRET_UNBOUND_LIFECYCLE_PAYLOAD_KEYS = frozenset({"secret_ref", "namespace", "origin"})
 SECRET_CONNECTION_BINDING_KEYS = frozenset({"connection_id", "requirement_name"})
-SECRET_ORIGIN_KEYS = frozenset({"surface", "authority"})
-SECRET_ORIGIN_SURFACES = frozenset({"cli"})
+SECRET_ORIGIN_REQUIRED_KEYS = frozenset({"surface", "authority"})
+SECRET_ORIGIN_KEYS = frozenset({"surface", "authority", "command_id"})
+SECRET_ORIGIN_SURFACES = frozenset({"cli", "local_http", "web_shell", "runtime"})
 SECRET_ORIGIN_AUTHORITIES = frozenset({"trusted_local_command"})
 RAW_SECRET_LIFECYCLE_KEYS = SECRET_KEYS | frozenset(
     {
@@ -121,6 +123,7 @@ class SecretRef:
 class SecretOrigin:
     surface: str
     authority: str
+    command_id: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -133,6 +136,37 @@ class SecretOrigin:
             "authority",
             validate_origin_authority(self.authority),
         )
+        object.__setattr__(
+            self,
+            "command_id",
+            validate_optional_command_id(self.command_id),
+        )
+
+    @classmethod
+    def from_payload(cls, value: Any) -> SecretOrigin:
+        if not isinstance(value, Mapping):
+            raise SecretLifecycleValidationError("origin must be an object.")
+        reject_raw_secret_lifecycle_keys(value)
+        keys = frozenset(value.keys())
+        if not SECRET_ORIGIN_REQUIRED_KEYS.issubset(keys):
+            raise SecretLifecycleValidationError("origin is missing required fields.")
+        unknown_keys = keys - SECRET_ORIGIN_KEYS
+        if unknown_keys:
+            raise SecretLifecycleValidationError("origin contains unknown fields.")
+        return cls(
+            surface=value["surface"],
+            authority=value["authority"],
+            command_id=value.get("command_id"),
+        )
+
+    def to_payload(self) -> dict[str, str]:
+        payload = {
+            "surface": self.surface,
+            "authority": self.authority,
+        }
+        if self.command_id is not None:
+            payload["command_id"] = self.command_id
+        return payload
 
 
 def validate_namespace(namespace: str) -> None:
@@ -233,9 +267,9 @@ def is_secret_ref_value(value: Any) -> bool:
 
 def secret_stored_payload(
     secret_ref: str,
-    connection_id: str,
-    requirement_name: str,
-    origin: SecretOrigin,
+    connection_id: str | None = None,
+    requirement_name: str | None = None,
+    origin: SecretOrigin | None = None,
 ) -> dict[str, Any]:
     return build_secret_lifecycle_payload(
         secret_ref=secret_ref,
@@ -247,9 +281,9 @@ def secret_stored_payload(
 
 def secret_updated_payload(
     secret_ref: str,
-    connection_id: str,
-    requirement_name: str,
-    origin: SecretOrigin,
+    connection_id: str | None = None,
+    requirement_name: str | None = None,
+    origin: SecretOrigin | None = None,
 ) -> dict[str, Any]:
     return build_secret_lifecycle_payload(
         secret_ref=secret_ref,
@@ -261,9 +295,9 @@ def secret_updated_payload(
 
 def secret_deleted_payload(
     secret_ref: str,
-    connection_id: str,
-    requirement_name: str,
-    origin: SecretOrigin,
+    connection_id: str | None = None,
+    requirement_name: str | None = None,
+    origin: SecretOrigin | None = None,
 ) -> dict[str, Any]:
     return build_secret_lifecycle_payload(
         secret_ref=secret_ref,
@@ -288,9 +322,9 @@ def parse_secret_deleted_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
 def build_secret_lifecycle_payload(
     *,
     secret_ref: str,
-    connection_id: str,
-    requirement_name: str,
-    origin: SecretOrigin,
+    connection_id: str | None = None,
+    requirement_name: str | None = None,
+    origin: SecretOrigin | None = None,
 ) -> dict[str, Any]:
     ref = parse_lifecycle_secret_ref(secret_ref)
     if not isinstance(origin, SecretOrigin):
@@ -298,15 +332,19 @@ def build_secret_lifecycle_payload(
     payload = {
         "secret_ref": str(ref),
         "namespace": ref.namespace,
-        "connection_binding": {
+        "origin": origin.to_payload(),
+    }
+
+    if (connection_id is None) != (requirement_name is None):
+        raise SecretLifecycleValidationError(
+            "connection_id and requirement_name must be provided together."
+        )
+    if connection_id is not None and requirement_name is not None:
+        payload["connection_binding"] = {
             "connection_id": validate_connection_id(connection_id),
             "requirement_name": validate_requirement_name(requirement_name),
-        },
-        "origin": {
-            "surface": origin.surface,
-            "authority": origin.authority,
-        },
-    }
+        }
+
     reject_raw_secret_lifecycle_keys(payload)
     return payload
 
@@ -316,7 +354,7 @@ def parse_secret_lifecycle_payload(payload: Mapping[str, Any]) -> dict[str, Any]
         raise SecretLifecycleValidationError("secret lifecycle payload must be an object.")
 
     reject_raw_secret_lifecycle_keys(payload)
-    require_exact_keys("secret lifecycle payload", payload, SECRET_LIFECYCLE_PAYLOAD_KEYS)
+    validate_secret_lifecycle_payload_keys(payload)
 
     ref = parse_lifecycle_secret_ref(payload["secret_ref"])
     namespace = require_lifecycle_string("namespace", payload["namespace"])
@@ -326,7 +364,7 @@ def parse_secret_lifecycle_payload(payload: Mapping[str, Any]) -> dict[str, Any]
     return {
         "secret_ref": str(ref),
         "namespace": ref.namespace,
-        "connection_binding": parse_connection_binding(payload["connection_binding"]),
+        **parse_optional_connection_binding(payload),
         "origin": parse_origin_payload(payload["origin"]),
     }
 
@@ -343,15 +381,19 @@ def parse_connection_binding(value: Any) -> dict[str, str]:
 
 
 def parse_origin_payload(value: Any) -> dict[str, str]:
-    if not isinstance(value, Mapping):
-        raise SecretLifecycleValidationError("origin must be an object.")
-    reject_raw_secret_lifecycle_keys(value)
-    require_exact_keys("origin", value, SECRET_ORIGIN_KEYS)
-    origin = SecretOrigin(surface=value["surface"], authority=value["authority"])
-    return {
-        "surface": origin.surface,
-        "authority": origin.authority,
-    }
+    return SecretOrigin.from_payload(value).to_payload()
+
+
+def parse_optional_connection_binding(payload: Mapping[str, Any]) -> dict[str, dict[str, str]]:
+    if "connection_binding" not in payload:
+        return {}
+    return {"connection_binding": parse_connection_binding(payload["connection_binding"])}
+
+
+def validate_secret_lifecycle_payload_keys(payload: Mapping[str, Any]) -> None:
+    keys = frozenset(payload.keys())
+    if keys not in (SECRET_UNBOUND_LIFECYCLE_PAYLOAD_KEYS, SECRET_LIFECYCLE_PAYLOAD_KEYS):
+        raise SecretLifecycleValidationError("secret lifecycle payload fields do not match schema.")
 
 
 def require_exact_keys(label: str, value: Mapping[str, Any], expected_keys: frozenset[str]) -> None:
@@ -431,6 +473,15 @@ def validate_origin_authority(value: Any) -> str:
     return value
 
 
+def validate_optional_command_id(value: Any) -> str | None:
+    if value is None:
+        return None
+    value = validate_lifecycle_segment("origin.command_id", value)
+    if len(value) > 128:
+        raise SecretLifecycleValidationError("origin.command_id must be bounded.")
+    return value
+
+
 def validate_secret_material(value: Any) -> str:
     if not isinstance(value, str):
         raise SecretLifecycleValidationError("secret value must be a string.")
@@ -450,4 +501,7 @@ def is_secret_lifecycle_payload(value: Any) -> bool:
 
 
 def is_secret_lifecycle_payload_candidate(value: Any) -> bool:
-    return isinstance(value, Mapping) and set(value.keys()) == SECRET_LIFECYCLE_PAYLOAD_KEYS
+    if not isinstance(value, Mapping):
+        return False
+    keys = frozenset(value.keys())
+    return keys in (SECRET_UNBOUND_LIFECYCLE_PAYLOAD_KEYS, SECRET_LIFECYCLE_PAYLOAD_KEYS)

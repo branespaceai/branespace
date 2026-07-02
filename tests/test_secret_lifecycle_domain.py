@@ -22,6 +22,7 @@ from branespace.kernel.domain.secrets import (
 )
 
 SECRET_REF = "os:conn_0123456789abcdef0123456789abcdef.api_key"
+UNBOUND_SECRET_REF = "os:shared.openai.team"
 CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"
 REQUIREMENT_NAME = "api_key"
 ORIGIN = SecretOrigin(surface="cli", authority="trusted_local_command")
@@ -66,6 +67,76 @@ class SecretLifecycleDomainTests(unittest.TestCase):
                 self.assertEqual(parser(payload), expected_payload())
                 validate_no_raw_secret_values(payload)
                 self.assert_no_secret_value_keys(payload)
+
+    def test_unbound_standalone_payload_round_trips_without_connection_binding(self) -> None:
+        payload = secret_stored_payload(secret_ref=UNBOUND_SECRET_REF, origin=ORIGIN)
+
+        self.assertEqual(payload, expected_unbound_payload())
+        self.assertEqual(parse_secret_stored_payload(payload), expected_unbound_payload())
+        validate_no_raw_secret_values(payload)
+        self.assert_no_secret_value_keys(payload)
+
+    def test_unbound_updated_and_deleted_payloads_omit_connection_binding(self) -> None:
+        cases = (
+            ("updated", secret_updated_payload, parse_secret_updated_payload),
+            ("deleted", secret_deleted_payload, parse_secret_deleted_payload),
+        )
+
+        for label, builder, parser in cases:
+            with self.subTest(label=label):
+                payload = builder(secret_ref=UNBOUND_SECRET_REF, origin=ORIGIN)
+
+                self.assertEqual(payload, expected_unbound_payload())
+                self.assertEqual(parser(payload), expected_unbound_payload())
+                validate_no_raw_secret_values(payload)
+                self.assert_no_secret_value_keys(payload)
+
+    def test_half_bound_payload_builders_are_rejected(self) -> None:
+        cases = (
+            {"connection_id": CONNECTION_ID, "requirement_name": None},
+            {"connection_id": None, "requirement_name": REQUIREMENT_NAME},
+        )
+
+        for override in cases:
+            with self.subTest(override=override), self.assertRaises(SecretLifecycleValidationError):
+                secret_stored_payload(secret_ref=UNBOUND_SECRET_REF, origin=ORIGIN, **override)
+
+    def test_origin_supports_bounded_surfaces_and_command_id_round_trip(self) -> None:
+        for surface in ("local_http", "web_shell", "runtime"):
+            with self.subTest(surface=surface):
+                origin = SecretOrigin(
+                    surface=surface,
+                    authority="trusted_local_command",
+                    command_id="secret-command-001",
+                )
+                payload = origin.to_payload()
+
+                self.assertEqual(
+                    payload,
+                    {
+                        "surface": surface,
+                        "authority": "trusted_local_command",
+                        "command_id": "secret-command-001",
+                    },
+                )
+                self.assertEqual(SecretOrigin.from_payload(payload), origin)
+                self.assertEqual(
+                    parse_secret_stored_payload(
+                        secret_stored_payload(secret_ref=UNBOUND_SECRET_REF, origin=origin)
+                    )["origin"],
+                    payload,
+                )
+
+    def test_origin_rejects_invalid_command_id(self) -> None:
+        for command_id in ("", " padded ", "command id", "command:id"):
+            with self.subTest(command_id=command_id), self.assertRaises(
+                SecretLifecycleValidationError
+            ):
+                SecretOrigin(
+                    surface="cli",
+                    authority="trusted_local_command",
+                    command_id=command_id,
+                )
 
     def test_raw_secret_like_keys_are_rejected_at_each_payload_level(self) -> None:
         cases = (
@@ -185,6 +256,17 @@ def expected_payload() -> dict[str, Any]:
             "connection_id": CONNECTION_ID,
             "requirement_name": REQUIREMENT_NAME,
         },
+        "origin": {
+            "surface": "cli",
+            "authority": "trusted_local_command",
+        },
+    }
+
+
+def expected_unbound_payload() -> dict[str, Any]:
+    return {
+        "secret_ref": UNBOUND_SECRET_REF,
+        "namespace": "os",
         "origin": {
             "surface": "cli",
             "authority": "trusted_local_command",
