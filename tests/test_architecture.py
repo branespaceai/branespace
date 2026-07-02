@@ -1397,6 +1397,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "plugin_settings_schemas" / "queries.py",
             PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "connection_type_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "contract_catalog.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "lifecycle.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "metadata_facet_schema_catalog.py",
@@ -4966,6 +4967,51 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_symbols = (
             "SettingService",
             "SQLiteSettingStore",
+            "__import__",
+            "compile",
+            "eval",
+            "exec",
+        )
+
+        offenders = []
+        for path in catalog_paths:
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_imports):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+            text = path.read_text(encoding="utf-8")
+            for forbidden_symbol in forbidden_symbols:
+                if forbidden_symbol in text:
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} references {forbidden_symbol}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_connection_type_catalog_remains_runtime_settings_and_vault_inert(
+        self,
+    ) -> None:
+        catalog_paths = (
+            PACKAGE_ROOT / "kernel" / "services" / "plugins" / "connection_type_catalog.py",
+            PACKAGE_ROOT / "app" / "services" / "activated_plugin_contracts" / "queries.py",
+        )
+        forbidden_imports = (
+            "branespace.data_layer",
+            "branespace.kernel.services.settings",
+            "branespace.kernel.services.secrets",
+            "branespace.kernel.services.capabilities.registry",
+            "branespace.app.runtime.plugin_loader",
+            "importlib",
+            "runpy",
+            "sqlite3",
+            "subprocess",
+        )
+        forbidden_symbols = (
+            "SecretVault",
+            "SecretService",
+            "SettingService",
+            "SQLiteSettingStore",
+            "ActiveCapabilityRegistry",
+            "register_provider",
             "__import__",
             "compile",
             "eval",
