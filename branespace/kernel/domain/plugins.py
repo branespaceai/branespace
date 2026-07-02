@@ -373,7 +373,7 @@ class PluginManifest:
             type=plugin_type,
             entrypoints=validate_entrypoints(
                 value["entrypoints"],
-                allow_empty=phase is ManifestValidationPhase.SOURCE,
+                allow_empty=allow_empty_entrypoints_for_phase(value, phase=phase),
             ),
             capabilities=PluginCapabilities.from_value(value["capabilities"]),
             brane_types=validate_identifier_sequence("brane_types", value["brane_types"]),
@@ -406,6 +406,33 @@ def validate_manifest_fields(value: Mapping[str, Any]) -> None:
         raise PluginManifestValidationError(
             f"plugin manifest contains unknown fields: {format_field_names(unknown_fields)}."
         )
+
+
+def allow_empty_entrypoints_for_phase(
+    value: Mapping[str, Any],
+    *,
+    phase: ManifestValidationPhase,
+) -> bool:
+    return phase is ManifestValidationPhase.SOURCE or is_connection_type_only_manifest(value)
+
+
+def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
+    capabilities = value.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return False
+
+    return (
+        bool(value.get("connection_types"))
+        and not capabilities.get("provides", ())
+        and not capabilities.get("requires", ())
+        and not value.get("brane_types")
+        and not value.get("relation_types")
+        and not value.get("event_types")
+        and not value.get("projections")
+        and not value.get("streams")
+        and not value.get("migrations")
+        and not value.get("metadata_facet_schemas", ())
+    )
 
 
 def validate_entrypoints(value: Any, *, allow_empty: bool = False) -> Mapping[str, str]:

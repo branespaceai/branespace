@@ -87,6 +87,37 @@ class PluginConnectionTypesManifestTests(unittest.TestCase):
                 )
             )
 
+    def test_activation_manifest_allows_empty_entrypoints_for_connection_type_contract(
+        self,
+    ) -> None:
+        manifest = PluginManifest.from_mapping(
+            manifest_data(connection_types=[valid_connection_type()])
+        )
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(len(manifest.connection_types), 1)
+
+    def test_activation_manifest_rejects_empty_entrypoints_for_mixed_contracts(
+        self,
+    ) -> None:
+        data = manifest_data(connection_types=[valid_connection_type()])
+        data["brane_types"] = ["fixture.brane"]
+
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "entrypoints must not be empty",
+        ):
+            PluginManifest.from_mapping(data)
+
+    def test_activation_manifest_still_rejects_empty_entrypoints_without_connection_types(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "entrypoints must not be empty",
+        ):
+            PluginManifest.from_mapping(manifest_data())
+
 
 def manifest_data(
     *,
