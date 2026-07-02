@@ -93,6 +93,65 @@ class PluginActivationTests(unittest.TestCase):
             manifest_contract_digest(changed_with_schema),
         )
 
+    def test_manifest_contract_digest_includes_non_empty_connection_types(self) -> None:
+        without_connection_type = plugin_manifest("ai.branespace.fixture")
+        with_connection_type = plugin_manifest(
+            "ai.branespace.fixture",
+            connection_types=(valid_connection_type(),),
+        )
+        equivalent_with_connection_type = plugin_manifest(
+            "ai.branespace.fixture",
+            connection_types=(valid_connection_type(),),
+        )
+        changed_with_connection_type = plugin_manifest(
+            "ai.branespace.fixture",
+            connection_types=(
+                {
+                    **valid_connection_type(),
+                    "display_name": "OpenAI Account",
+                },
+            ),
+        )
+
+        self.assertNotIn("connection_types", manifest_contract_payload(without_connection_type))
+        self.assertEqual(
+            manifest_contract_payload(with_connection_type)["connection_types"],
+            [
+                {
+                    "id": "ai.branespace.provider.openai.connection.account",
+                    "display_name": "OpenAI",
+                    "aliases": ["openai"],
+                    "settings_schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {"organization_id": {"type": "string"}},
+                        "required": [],
+                    },
+                    "secret_requirements": {
+                        "api_key": {
+                            "kind": "api_key",
+                            "required": True,
+                            "display_name": "API key",
+                        }
+                    },
+                    "advertised_roles": ["model.infer"],
+                    "default_recommended": True,
+                },
+            ],
+        )
+        self.assertNotEqual(
+            manifest_contract_digest(without_connection_type),
+            manifest_contract_digest(with_connection_type),
+        )
+        self.assertEqual(
+            manifest_contract_digest(with_connection_type),
+            manifest_contract_digest(equivalent_with_connection_type),
+        )
+        self.assertNotEqual(
+            manifest_contract_digest(with_connection_type),
+            manifest_contract_digest(changed_with_connection_type),
+        )
+
     def test_activation_status_fold_uses_latest_phase_event_per_plugin(self) -> None:
         success = event(
             sequence=1,
@@ -530,6 +589,7 @@ def plugin_manifest(
     requires: tuple[str, ...] = (),
     migrations: tuple[str, ...] = (),
     metadata_facet_schemas: tuple[dict[str, object], ...] = (),
+    connection_types: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
     data: dict[str, object] = {
         "id": plugin_id,
@@ -553,6 +613,8 @@ def plugin_manifest(
     }
     if metadata_facet_schemas:
         data["metadata_facet_schemas"] = list(metadata_facet_schemas)
+    if connection_types:
+        data["connection_types"] = list(connection_types)
     return PluginManifest.from_mapping(data)
 
 
@@ -565,6 +627,29 @@ def valid_metadata_facet_schema() -> dict[str, object]:
             "type": "object",
             "additionalProperties": False,
         },
+    }
+
+
+def valid_connection_type() -> dict[str, object]:
+    return {
+        "id": "ai.branespace.provider.openai.connection.account",
+        "display_name": "OpenAI",
+        "aliases": ["openai"],
+        "settings_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"organization_id": {"type": "string"}},
+            "required": [],
+        },
+        "secret_requirements": {
+            "api_key": {
+                "kind": "api_key",
+                "required": True,
+                "display_name": "API key",
+            }
+        },
+        "advertised_roles": ["model.infer"],
+        "default_recommended": True,
     }
 
 

@@ -26,6 +26,9 @@ from branespace.kernel.services.plugins.activation_preflight import (
     PluginActivationPreflightReport,
     build_activation_preflight_report,
 )
+from branespace.kernel.services.plugins.connection_type_catalog import (
+    connection_type_contract_payload,
+)
 from branespace.kernel.services.plugins.source_catalog import SourceManifestConflict
 
 ACTIVATION_MIGRATION_PHASE_REQUIRED = "activation_migration_phase_required"
@@ -159,6 +162,11 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
                 "schema": to_json_compatible(schema.schema),
             }
             for schema in manifest.metadata_facet_schemas
+        ]
+    if manifest.connection_types:
+        payload["connection_types"] = [
+            connection_type_contract_payload(connection_type)
+            for connection_type in manifest.connection_types
         ]
     return payload
 
