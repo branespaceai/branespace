@@ -17,7 +17,10 @@ from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
-from branespace.kernel.domain.connections import validate_connection_type_id
+from branespace.kernel.domain.connections import (
+    ConnectionValidationError,
+    validate_connection_type_id,
+)
 from branespace.kernel.domain.events import EventValidationError
 from branespace.kernel.domain.json_values import (
     JsonValueValidationError,
@@ -61,7 +64,10 @@ def resolve_activated_connection_type(
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
 ) -> ResolvedConnectionType:
-    normalized_connection_type_id = validate_connection_type_id(connection_type_id)
+    try:
+        normalized_connection_type_id = validate_connection_type_id(connection_type_id)
+    except ConnectionValidationError as exc:
+        raise ConnectionContractResolutionError(str(exc)) from exc
     home = resolve_home(app_home)
     db_path = database_path(home)
     if not db_path.is_file():

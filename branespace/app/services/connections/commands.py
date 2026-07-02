@@ -144,7 +144,7 @@ def update_connection(
     require_connection_command_allowed(CONNECTION_UPDATE_COMMAND, command_origin, actor_id)
     app_home = resolve_home(home)
     _require_initialized_database(app_home)
-    normalized_connection_id = validate_connection_id(connection_id)
+    normalized_connection_id = _validate_connection_id_for_command(connection_id)
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -332,6 +332,13 @@ def _validate_secret_refs(
             required_names=required_names,
             allowed_names=allowed_names,
         )
+    except ConnectionValidationError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _validate_connection_id_for_command(connection_id: str) -> str:
+    try:
+        return validate_connection_id(connection_id)
     except ConnectionValidationError as exc:
         raise ConnectionCommandError(str(exc)) from exc
 

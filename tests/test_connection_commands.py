@@ -22,7 +22,10 @@ from branespace.app.services.plugins.commands import (
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.connections import CONNECTION_CREATED_EVENT_TYPE
+from branespace.kernel.domain.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    ConnectionValidationError,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
@@ -107,6 +110,40 @@ class ConnectionCommandTests(unittest.TestCase):
                     secret_refs={"api_key": "os:openai.personal"},
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
+
+    def test_create_maps_malformed_connection_type_id_to_command_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaises(ConnectionCommandError) as context:
+                create_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id="not valid",
+                    display_name="OpenAI personal",
+                    settings={},
+                    secret_refs={"api_key": "os:openai.personal"},
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+        self.assertNotIsInstance(context.exception, ConnectionValidationError)
+
+    def test_update_maps_malformed_connection_id_to_command_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaises(ConnectionCommandError) as context:
+                update_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_id="not valid",
+                    display_name="OpenAI team",
+                    settings={},
+                    secret_refs={"api_key": "os:openai.team"},
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+        self.assertNotIsInstance(context.exception, ConnectionValidationError)
 
     def test_create_validates_closed_settings_schema_and_secret_refs(self) -> None:
         invalid_cases = (
