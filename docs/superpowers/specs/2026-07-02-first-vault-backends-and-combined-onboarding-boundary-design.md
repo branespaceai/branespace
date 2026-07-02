@@ -256,11 +256,9 @@ Store/update payload:
 {
   "secret_ref": "os:conn_0123456789abcdef0123456789abcdef.api_key",
   "namespace": "os",
-  "owner": {
+  "connection_binding": {
     "connection_id": "conn_0123456789abcdef0123456789abcdef",
-    "requirement_name": "api_key",
-    "declaring_plugin_id": "ai.branespace.provider.openai",
-    "connection_type_id": "ai.branespace.provider.openai.connection.account"
+    "requirement_name": "api_key"
   },
   "origin": {
     "surface": "cli",
@@ -275,7 +273,7 @@ Delete payload:
 {
   "secret_ref": "os:conn_0123456789abcdef0123456789abcdef.api_key",
   "namespace": "os",
-  "owner": {
+  "connection_binding": {
     "connection_id": "conn_0123456789abcdef0123456789abcdef",
     "requirement_name": "api_key"
   },
@@ -286,9 +284,15 @@ Delete payload:
 }
 ```
 
-The `owner` object is bounded and optional. It should be present for
-host-generated connection-owned refs and may be absent for standalone
+The `connection_binding` object is bounded and optional. It should be present
+for host-generated connection-bound refs and may be absent for standalone
 advanced secret commands.
+
+`connection_binding` is provenance, not authority. It records that the ref was
+created for a connection requirement. It does not mean the declaring plugin
+owns the secret, and it does not decide which plugins may later use the
+connection. Runtime access remains governed by selected connection policy,
+capability permission context, and later accepted cross-plugin grant rules.
 
 The payload must not include:
 
@@ -576,7 +580,7 @@ Runtime secret resolution needs a later ADR because it must combine:
 - selected/default usable connection resolution;
 - capability permission context;
 - plugin identity;
-- declaring provider plugin ownership;
+- connection type declaration provenance;
 - cross-plugin grants;
 - backend read semantics;
 - no durable decrypted storage;
@@ -595,7 +599,7 @@ Responsibilities:
 - `SecretRef` validation;
 - secret lifecycle event constants;
 - metadata-only payload validation;
-- secret owner metadata validation;
+- connection binding metadata validation;
 - no OS calls;
 - no environment access;
 - no dotenv parsing.
