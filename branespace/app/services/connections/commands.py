@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable, Mapping
+from contextlib import closing
+from pathlib import Path
+from typing import Any
+
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import (
+    SQLiteUnitOfWork,
+    TransactionError,
+)
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    CommandDescriptor,
+    CommandRequest,
+    CommandValidationError,
+)
+from branespace.kernel.domain.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_DEFAULT_SET_EVENT_TYPE,
+    CONNECTION_DELETED_EVENT_TYPE,
+    CONNECTION_DISABLED_EVENT_TYPE,
+    CONNECTION_UPDATED_EVENT_TYPE,
+    ConnectionOrigin,
+    ConnectionValidationError,
+    new_connection_id,
+    validate_connection_id,
+    validate_secret_ref_map,
+)
+from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
+from branespace.kernel.services.connections.service import ConnectionLifecycleService
+
+from .contract_resolution import (
+    ConnectionContractResolutionError,
+    resolve_activated_connection_type,
+    validate_connection_settings_against_schema,
+)
+from .dtos import (
+    ConnectionCommandResult,
+    ConnectionDefaultResult,
+    connection_command_result,
+    connection_default_result,
+)
+
+
+class ConnectionCommandError(RuntimeError):
+    """Raised when a connection command cannot be applied."""
+
+
+CONNECTION_CREATE_COMMAND = "kernel.connections.create"
+CONNECTION_UPDATE_COMMAND = "kernel.connections.update"
+CONNECTION_DISABLE_COMMAND = "kernel.connections.disable"
+CONNECTION_DELETE_COMMAND = "kernel.connections.delete"
+CONNECTION_DEFAULT_SET_COMMAND = "kernel.connections.default_set"
+
+CONNECTION_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=CONNECTION_CREATE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONNECTION_UPDATE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONNECTION_DISABLE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONNECTION_DELETE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONNECTION_DEFAULT_SET_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+    )
+)
+
+
+def create_connection(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+    display_name: str,
+    settings: Mapping[str, Any],
+    secret_refs: Mapping[str, str],
+    command_origin: str | None,
+    actor_id: str | None = None,
+) -> ConnectionCommandResult:
+    require_connection_command_allowed(CONNECTION_CREATE_COMMAND, command_origin, actor_id)
+    app_home = resolve_home(home)
+    _require_initialized_database(app_home)
+    resolved = _resolve_connection_type(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        connection_type_id=connection_type_id,
+    )
+    validated_settings = _validate_settings(settings, resolved.settings_schema)
+    validated_secret_refs = _validate_secret_refs(
+        secret_refs,
+        required_names=resolved.required_secret_names,
+        allowed_names=resolved.allowed_secret_names,
+    )
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            service = _lifecycle_service(connection)
+            record = service.create(
+                connection_id=new_connection_id(),
+                display_name=display_name,
+                connection_type_id=resolved.connection_type_id,
+                declaring_plugin_id=resolved.plugin_id,
+                connection_type_digest=resolved.digest,
+                settings=validated_settings,
+                secret_refs=validated_secret_refs,
+                origin=_command_origin(),
+                actor_id=actor_id,
+            )
+    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+    return connection_command_result(record, event_type=CONNECTION_CREATED_EVENT_TYPE)
+
+
+def update_connection(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    connection_id: str,
+    display_name: str,
+    settings: Mapping[str, Any],
+    secret_refs: Mapping[str, str],
+    command_origin: str | None,
+    actor_id: str | None = None,
+) -> ConnectionCommandResult:
+    require_connection_command_allowed(CONNECTION_UPDATE_COMMAND, command_origin, actor_id)
+    app_home = resolve_home(home)
+    _require_initialized_database(app_home)
+    normalized_connection_id = validate_connection_id(connection_id)
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            store = SQLiteConnectionStore(connection)
+            existing = store.get(normalized_connection_id)
+            if existing is None:
+                raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
+            resolved = _resolve_connection_type(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=existing.connection_type_id,
+            )
+            validated_settings = _validate_settings(settings, resolved.settings_schema)
+            validated_secret_refs = _validate_secret_refs(
+                secret_refs,
+                required_names=resolved.required_secret_names,
+                allowed_names=resolved.allowed_secret_names,
+            )
+            service = _lifecycle_service_with_store(connection, store)
+            record = service.update(
+                connection_id=normalized_connection_id,
+                display_name=display_name,
+                connection_type_id=existing.connection_type_id,
+                declaring_plugin_id=resolved.plugin_id,
+                connection_type_digest=resolved.digest,
+                settings=validated_settings,
+                secret_refs=validated_secret_refs,
+                origin=_command_origin(),
+                actor_id=actor_id,
+            )
+    except ConnectionCommandError:
+        raise
+    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+    return connection_command_result(record, event_type=CONNECTION_UPDATED_EVENT_TYPE)
+
+
+def disable_connection(
+    *,
+    home: Path | None,
+    connection_id: str,
+    command_origin: str | None,
+    actor_id: str | None = None,
+) -> ConnectionCommandResult:
+    require_connection_command_allowed(CONNECTION_DISABLE_COMMAND, command_origin, actor_id)
+    app_home = resolve_home(home)
+    _require_initialized_database(app_home)
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            service = _lifecycle_service(connection)
+            result = service.disable(
+                connection_id=connection_id,
+                origin=_command_origin(),
+                actor_id=actor_id,
+            )
+    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+    if result.record is None:
+        raise ConnectionCommandError(f"connection not found: {connection_id}.")
+    event_type = None
+    if not result.already_disabled and not result.already_deleted:
+        event_type = CONNECTION_DISABLED_EVENT_TYPE
+    return connection_command_result(
+        result.record,
+        event_type=event_type,
+        already_disabled=result.already_disabled,
+        already_deleted=result.already_deleted,
+    )
+
+
+def delete_connection(
+    *,
+    home: Path | None,
+    connection_id: str,
+    command_origin: str | None,
+    actor_id: str | None = None,
+) -> ConnectionCommandResult:
+    require_connection_command_allowed(CONNECTION_DELETE_COMMAND, command_origin, actor_id)
+    app_home = resolve_home(home)
+    _require_initialized_database(app_home)
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            service = _lifecycle_service(connection)
+            result = service.delete(
+                connection_id=connection_id,
+                origin=_command_origin(),
+                actor_id=actor_id,
+            )
+    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+    if result.record is None:
+        raise ConnectionCommandError(f"connection not found: {connection_id}.")
+    return connection_command_result(
+        result.record,
+        event_type=None if result.already_deleted else CONNECTION_DELETED_EVENT_TYPE,
+        already_deleted=result.already_deleted,
+    )
+
+
+def set_global_default_connection(
+    *,
+    home: Path | None,
+    connection_type_id: str,
+    connection_id: str,
+    command_origin: str | None,
+    actor_id: str | None = None,
+) -> ConnectionDefaultResult:
+    require_connection_command_allowed(CONNECTION_DEFAULT_SET_COMMAND, command_origin, actor_id)
+    app_home = resolve_home(home)
+    _require_initialized_database(app_home)
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            service = _lifecycle_service(connection)
+            record = service.set_global_default(
+                connection_type_id=connection_type_id,
+                connection_id=connection_id,
+                origin=_command_origin(),
+                actor_id=actor_id,
+            )
+    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+    _ = CONNECTION_DEFAULT_SET_EVENT_TYPE
+    return connection_default_result(record)
+
+
+def require_connection_command_allowed(
+    command_name: str,
+    command_origin: str | None,
+    actor_id: str | None,
+) -> None:
+    try:
+        CONNECTION_COMMAND_POLICY.require_allowed(
+            CommandRequest(
+                command_name=command_name,
+                origin=command_origin,
+                actor_id=actor_id,
+            )
+        )
+    except (CommandValidationError, CommandPolicyDenied) as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _resolve_connection_type(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+):
+    try:
+        return resolve_activated_connection_type(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=connection_type_id,
+        )
+    except ConnectionContractResolutionError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _validate_settings(
+    settings: Mapping[str, Any],
+    schema: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    try:
+        return validate_connection_settings_against_schema(settings, schema)
+    except ConnectionContractResolutionError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _validate_secret_refs(
+    secret_refs: Mapping[str, str],
+    *,
+    required_names: frozenset[str],
+    allowed_names: frozenset[str],
+) -> Mapping[str, str]:
+    try:
+        return validate_secret_ref_map(
+            secret_refs,
+            required_names=required_names,
+            allowed_names=allowed_names,
+        )
+    except ConnectionValidationError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _require_initialized_database(app_home: Path) -> None:
+    if not database_path(app_home).is_file():
+        raise ConnectionCommandError("Branespace home is not initialized; run `branespace init` first.")
+
+
+def _lifecycle_service(connection) -> ConnectionLifecycleService:
+    return _lifecycle_service_with_store(connection, SQLiteConnectionStore(connection))
+
+
+def _lifecycle_service_with_store(connection, store: SQLiteConnectionStore) -> ConnectionLifecycleService:
+    return ConnectionLifecycleService(
+        connections=store,
+        events=SQLiteEventStore(connection),
+        transactions=SQLiteUnitOfWork(connection),
+    )
+
+
+def _command_origin() -> ConnectionOrigin:
+    return ConnectionOrigin(surface="cli", authority="trusted_local_command")

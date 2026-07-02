@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from branespace.app.services.connections import (
+    ConnectionCommandError,
+    create_connection,
+    delete_connection,
+    disable_connection,
+    get_connection,
+    list_connections,
+    set_global_default_connection,
+    update_connection,
+)
+from branespace.app.services.plugins.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.connections import CONNECTION_CREATED_EVENT_TYPE
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
+OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
+
+
+class ConnectionCommandTests(unittest.TestCase):
+    def test_create_update_disable_delete_list_and_inspect_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+
+            created = create_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI personal",
+                settings={"organization_id": "org_123"},
+                secret_refs={"api_key": "os:openai.personal"},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            updated = update_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_id=created.connection_id,
+                display_name="OpenAI team",
+                settings={"base_url": "https://api.openai.com/v1"},
+                secret_refs={"api_key": "os:openai.team"},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            disabled = disable_connection(
+                home=app_home,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            deleted = delete_connection(
+                home=app_home,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            listed = list_connections(home=app_home)
+            inspected = get_connection(home=app_home, connection_id=created.connection_id)
+
+        self.assertTrue(created.connection_id.startswith("conn_"))
+        self.assertEqual(created.event_type, CONNECTION_CREATED_EVENT_TYPE)
+        self.assertEqual(created.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(created.declaring_plugin_id, OPENAI_PLUGIN_ID)
+        self.assertTrue(created.connection_type_digest.startswith("sha256:"))
+        self.assertEqual(len(created.connection_type_digest), 71)
+        self.assertEqual(created.display_name, "OpenAI personal")
+        self.assertEqual(created.settings, {"organization_id": "org_123"})
+        self.assertEqual(created.secret_refs, {"api_key": "os:openai.personal"})
+
+        self.assertEqual(updated.connection_id, created.connection_id)
+        self.assertEqual(updated.display_name, "OpenAI team")
+        self.assertEqual(updated.settings, {"base_url": "https://api.openai.com/v1"})
+        self.assertEqual(updated.secret_refs, {"api_key": "os:openai.team"})
+        self.assertEqual(disabled.status, "disabled")
+        self.assertFalse(disabled.already_disabled)
+        self.assertEqual(deleted.status, "deleted")
+        self.assertFalse(deleted.already_deleted)
+        self.assertEqual([record.connection_id for record in listed.connections], [created.connection_id])
+        self.assertEqual(inspected.connection.connection_id, created.connection_id)
+        self.assertEqual(inspected.connection.status, "deleted")
+        self.assertIsNotNone(inspected.connection.deleted_at)
+
+    def test_create_requires_activated_connection_type_declaration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaisesRegex(
+                ConnectionCommandError,
+                "connection type is not activated",
+            ):
+                create_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    display_name="OpenAI personal",
+                    settings={},
+                    secret_refs={"api_key": "os:openai.personal"},
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+    def test_create_validates_closed_settings_schema_and_secret_refs(self) -> None:
+        invalid_cases = (
+            (
+                {"unknown": "value"},
+                {"api_key": "os:openai.personal"},
+                "unknown setting",
+            ),
+            (
+                {"api_key": "sk-test"},
+                {"api_key": "os:openai.personal"},
+                "unknown setting",
+            ),
+            (
+                {"base_url": "sk-test"},
+                {"api_key": "os:openai.personal"},
+                "settings must be a non-secret JSON object",
+            ),
+            (
+                {},
+                {},
+                "missing required secret ref",
+            ),
+            (
+                {},
+                {"api_key": "os:openai.personal", "unknown": "os:extra"},
+                "unknown secret ref requirement",
+            ),
+        )
+        for settings, secret_refs, message in invalid_cases:
+            with self.subTest(message=message), tempfile.TemporaryDirectory() as tmpdir:
+                app_home = initialized_home(tmpdir)
+                activate_openai_plugin(app_home)
+
+                with self.assertRaisesRegex(ConnectionCommandError, message):
+                    create_connection(
+                        home=app_home,
+                        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                        display_name="OpenAI personal",
+                        settings=settings,
+                        secret_refs=secret_refs,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+
+    def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            created = create_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI personal",
+                settings={},
+                secret_refs={"api_key": "os:openai.personal"},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = set_global_default_connection(
+                home=app_home,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            disable_connection(
+                home=app_home,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            with self.assertRaisesRegex(ConnectionCommandError, "default connection is unavailable"):
+                set_global_default_connection(
+                    home=app_home,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    connection_id=created.connection_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+        self.assertEqual(result.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(result.connection_id, created.connection_id)
+        self.assertIsNotNone(result.set_at)
+
+
+def initialized_home(tmpdir: str) -> Path:
+    app_home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def activate_openai_plugin(app_home: Path) -> None:
+    install_plugin(
+        home=app_home,
+        plugin_id=OPENAI_PLUGIN_ID,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    enable_plugin(
+        home=app_home,
+        plugin_id=OPENAI_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    activate_plugin(
+        home=app_home,
+        plugin_id=OPENAI_PLUGIN_ID,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
