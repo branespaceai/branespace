@@ -20,6 +20,8 @@ SECRET_KEYS = frozenset(
     }
 )
 SECRET_REF_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
+SECRET_CONNECTION_ID_PATTERN = re.compile(r"^conn_[0-9a-f]{32}$")
+SECRET_REQUIREMENT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 SECRET_EVENT_SOURCE = "kernel.secrets"
 SECRET_STORED_EVENT_TYPE = "kernel.secret.stored"
 SECRET_UPDATED_EVENT_TYPE = "kernel.secret.updated"
@@ -30,6 +32,8 @@ SECRET_LIFECYCLE_PAYLOAD_KEYS = frozenset(
 )
 SECRET_CONNECTION_BINDING_KEYS = frozenset({"connection_id", "requirement_name"})
 SECRET_ORIGIN_KEYS = frozenset({"surface", "authority"})
+SECRET_ORIGIN_SURFACES = frozenset({"cli"})
+SECRET_ORIGIN_AUTHORITIES = frozenset({"trusted_local_command"})
 RAW_SECRET_LIFECYCLE_KEYS = SECRET_KEYS | frozenset(
     {
         "authorization",
@@ -122,12 +126,12 @@ class SecretOrigin:
         object.__setattr__(
             self,
             "surface",
-            validate_lifecycle_segment("origin.surface", self.surface),
+            validate_origin_surface(self.surface),
         )
         object.__setattr__(
             self,
             "authority",
-            validate_lifecycle_segment("origin.authority", self.authority),
+            validate_origin_authority(self.authority),
         )
 
 
@@ -162,7 +166,7 @@ def validate_secret_value_for_key(key: str, value: Any) -> None:
 
 
 def validate_no_raw_secret_values(value: Any) -> None:
-    if is_secret_lifecycle_payload(value):
+    if is_secret_lifecycle_payload_candidate(value) and is_secret_lifecycle_payload(value):
         return
 
     if is_secret_ref_value(value):
@@ -295,12 +299,8 @@ def build_secret_lifecycle_payload(
         "secret_ref": str(ref),
         "namespace": ref.namespace,
         "connection_binding": {
-            "connection_id": validate_lifecycle_segment(
-                "connection_binding.connection_id", connection_id
-            ),
-            "requirement_name": validate_lifecycle_segment(
-                "connection_binding.requirement_name", requirement_name
-            ),
+            "connection_id": validate_connection_id(connection_id),
+            "requirement_name": validate_requirement_name(requirement_name),
         },
         "origin": {
             "surface": origin.surface,
@@ -337,12 +337,8 @@ def parse_connection_binding(value: Any) -> dict[str, str]:
     reject_raw_secret_lifecycle_keys(value)
     require_exact_keys("connection_binding", value, SECRET_CONNECTION_BINDING_KEYS)
     return {
-        "connection_id": validate_lifecycle_segment(
-            "connection_binding.connection_id", value["connection_id"]
-        ),
-        "requirement_name": validate_lifecycle_segment(
-            "connection_binding.requirement_name", value["requirement_name"]
-        ),
+        "connection_id": validate_connection_id(value["connection_id"]),
+        "requirement_name": validate_requirement_name(value["requirement_name"]),
     }
 
 
@@ -403,6 +399,38 @@ def validate_lifecycle_segment(label: str, value: Any) -> str:
     return value
 
 
+def validate_connection_id(value: Any) -> str:
+    value = validate_lifecycle_segment("connection_binding.connection_id", value)
+    if not SECRET_CONNECTION_ID_PATTERN.fullmatch(value):
+        raise SecretLifecycleValidationError(
+            "connection_binding.connection_id must match conn_[0-9a-f]{32}."
+        )
+    return value
+
+
+def validate_requirement_name(value: Any) -> str:
+    value = validate_lifecycle_segment("connection_binding.requirement_name", value)
+    if not SECRET_REQUIREMENT_NAME_PATTERN.fullmatch(value):
+        raise SecretLifecycleValidationError(
+            "connection_binding.requirement_name must be a lowercase dotted identifier."
+        )
+    return value
+
+
+def validate_origin_surface(value: Any) -> str:
+    value = validate_lifecycle_segment("origin.surface", value)
+    if value not in SECRET_ORIGIN_SURFACES:
+        raise SecretLifecycleValidationError("origin.surface is not supported.")
+    return value
+
+
+def validate_origin_authority(value: Any) -> str:
+    value = validate_lifecycle_segment("origin.authority", value)
+    if value not in SECRET_ORIGIN_AUTHORITIES:
+        raise SecretLifecycleValidationError("origin.authority is not supported.")
+    return value
+
+
 def validate_secret_material(value: Any) -> str:
     if not isinstance(value, str):
         raise SecretLifecycleValidationError("secret value must be a string.")
@@ -412,8 +440,14 @@ def validate_secret_material(value: Any) -> str:
 
 
 def is_secret_lifecycle_payload(value: Any) -> bool:
+    if not is_secret_lifecycle_payload_candidate(value):
+        return False
     try:
         parse_secret_lifecycle_payload(value)
     except SecretLifecycleValidationError:
         return False
     return True
+
+
+def is_secret_lifecycle_payload_candidate(value: Any) -> bool:
+    return isinstance(value, Mapping) and set(value.keys()) == SECRET_LIFECYCLE_PAYLOAD_KEYS

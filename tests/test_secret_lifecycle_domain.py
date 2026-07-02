@@ -108,7 +108,9 @@ class SecretLifecycleDomainTests(unittest.TestCase):
         malformed_builder_args = (
             {"secret_ref": "os:bad ref"},
             {"connection_id": " conn_bad"},
+            {"connection_id": "conn_nothexbutcompact"},
             {"requirement_name": ""},
+            {"requirement_name": "ApiKey"},
             {"origin": {"surface": "cli", "authority": "trusted_local_command"}},
         )
 
@@ -129,11 +131,27 @@ class SecretLifecycleDomainTests(unittest.TestCase):
             (" cli", "trusted_local_command"),
             ("cli", ""),
             ("cli", "trusted local command"),
+            ("desktop", "trusted_local_command"),
+            ("cli", "local_user"),
         ):
             with self.subTest(surface=surface, authority=authority), self.assertRaises(
                 SecretLifecycleValidationError
             ):
                 SecretOrigin(surface=surface, authority=authority)
+
+    def test_compact_but_invalid_lifecycle_metadata_is_rejected(self) -> None:
+        compact_invalid_payloads = (
+            payload_with_nested(
+                ("connection_binding", "connection_id"), "conn_nothexbutcompact"
+            ),
+            payload_with_nested(("connection_binding", "requirement_name"), "ApiKey"),
+            payload_with_nested(("origin", "surface"), "desktop"),
+            payload_with_nested(("origin", "authority"), "local_user"),
+        )
+
+        for payload in compact_invalid_payloads:
+            with self.subTest(payload=payload), self.assertRaises(SecretLifecycleValidationError):
+                parse_secret_stored_payload(payload)
 
     def test_secret_value_rejects_empty_padded_values_and_sanitizes_repr_and_str(self) -> None:
         raw_value = "sk-live-not-for-output"
