@@ -104,6 +104,9 @@ def validate_no_raw_secret_values(value: Any) -> None:
 
     if isinstance(value, Mapping):
         for nested_key, nested_value in value.items():
+            if str(nested_key) == "secret_refs":
+                require_secret_ref_mapping(nested_value)
+                continue
             if is_secret_key(str(nested_key)):
                 require_secret_ref_value(nested_value)
                 continue
@@ -122,6 +125,20 @@ def require_secret_ref_value(value: Any) -> None:
         raise SecretValueValidationError(
             "secret-like values must reference a secret, not store a raw value."
         ) from exc
+
+
+def require_secret_ref_mapping(value: Any) -> None:
+    if not isinstance(value, Mapping):
+        raise SecretValueValidationError("secret_refs must be an object of secret refs.")
+    for nested_key, nested_value in value.items():
+        if not isinstance(nested_key, str) or nested_key != nested_key.strip() or not nested_key:
+            raise SecretValueValidationError("secret_refs keys must be non-empty strings.")
+        try:
+            SecretRef.parse(nested_value)
+        except SecretRefValidationError as exc:
+            raise SecretValueValidationError(
+                "secret_refs values must reference secrets, not store raw values."
+            ) from exc
 
 
 def has_secret_ref_marker(value: Any) -> bool:
