@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
+from pathlib import Path
 
+from branespace.bootstrap.adapters.secrets.dotenv import DotenvSecretVault
+from branespace.bootstrap.adapters.secrets.env import EnvironmentSecretVault
+from branespace.bootstrap.adapters.secrets.macos_keychain import MacOSKeychainSecretVault
 from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.secrets import (
     SecretBackendUnavailable,
@@ -82,3 +87,29 @@ class UnavailableSecretVault:
 
     def _raise_unavailable(self) -> None:
         raise SecretBackendUnavailable(f"secret backend is unavailable: {self._namespace}")
+
+
+def default_secret_vault_registry(
+    *,
+    dotenv_path: Path | None = None,
+) -> NamespaceSecretVaultRegistry:
+    if sys.platform == "darwin":
+        os_vault: SecretVault = MacOSKeychainSecretVault()
+    else:
+        os_vault = UnavailableSecretVault(namespace="os")
+
+    if dotenv_path is None:
+        dotenv_vault: SecretVault = UnavailableSecretVault(namespace="dotenv")
+    else:
+        dotenv_vault = ReadOnlySecretVault(
+            namespace="dotenv",
+            vault=DotenvSecretVault(dotenv_path),
+        )
+
+    return NamespaceSecretVaultRegistry(
+        {
+            "os": os_vault,
+            "env": ReadOnlySecretVault(namespace="env", vault=EnvironmentSecretVault()),
+            "dotenv": dotenv_vault,
+        }
+    )

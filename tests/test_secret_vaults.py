@@ -279,6 +279,240 @@ class DotenvSecretVaultTests(unittest.TestCase):
             self.assertNotIn("dotenv-secret", message)
 
 
+class MacOSKeychainSecretVaultTests(unittest.TestCase):
+    def test_store_has_update_delete_with_injected_security_api(self) -> None:
+        vault, api = self._vault_with_fake_api()
+        secret_ref = SecretRef(
+            namespace="os",
+            name="conn_0123456789abcdef0123456789abcdef.api_key",
+        )
+
+        vault.store_secret(secret_ref, SecretValue("initial-keychain-secret"))
+
+        self.assertTrue(vault.has_secret(secret_ref))
+        self.assertEqual(
+            api.values[(vault.SERVICE_NAME, secret_ref.name)],
+            "initial-keychain-secret",
+        )
+
+        vault.update_secret(secret_ref, SecretValue("rotated-keychain-secret"))
+
+        self.assertEqual(
+            api.values[(vault.SERVICE_NAME, secret_ref.name)],
+            "rotated-keychain-secret",
+        )
+
+        vault.delete_secret(secret_ref)
+
+        self.assertFalse(vault.has_secret(secret_ref))
+        self.assertNotIn((vault.SERVICE_NAME, secret_ref.name), api.values)
+        self.assertEqual(
+            api.calls,
+            [
+                ("store", vault.SERVICE_NAME, secret_ref.name, "initial-keychain-secret"),
+                ("has", vault.SERVICE_NAME, secret_ref.name, None),
+                ("update", vault.SERVICE_NAME, secret_ref.name, "rotated-keychain-secret"),
+                ("delete", vault.SERVICE_NAME, secret_ref.name, None),
+                ("has", vault.SERVICE_NAME, secret_ref.name, None),
+            ],
+        )
+
+    def test_wrong_namespace_error_is_sanitized(self) -> None:
+        vault, _api = self._vault_with_fake_api()
+        secret_ref = SecretRef(
+            namespace="dotenv",
+            name="conn_0123456789abcdef0123456789abcdef.api_key",
+        )
+        raw_secret = "wrong-namespace-secret"
+
+        for operation in (
+            lambda: vault.has_secret(secret_ref),
+            lambda: vault.store_secret(secret_ref, SecretValue(raw_secret)),
+            lambda: vault.update_secret(secret_ref, SecretValue(raw_secret)),
+            lambda: vault.delete_secret(secret_ref),
+        ):
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretBackendUnavailable) as context,
+            ):
+                operation()
+
+            message = str(context.exception)
+            self.assertIn("os", message)
+            self.assertNotIn(secret_ref.name, message)
+            self.assertNotIn(raw_secret, message)
+
+    def test_duplicate_store_leaves_final_value_without_leaking(self) -> None:
+        vault, api = self._vault_with_fake_api()
+        secret_ref = SecretRef(
+            namespace="os",
+            name="conn_0123456789abcdef0123456789abcdef.api_key",
+        )
+
+        vault.store_secret(secret_ref, SecretValue("first-duplicate-secret"))
+        vault.store_secret(secret_ref, SecretValue("second-duplicate-secret"))
+
+        self.assertEqual(
+            api.values[(vault.SERVICE_NAME, secret_ref.name)],
+            "second-duplicate-secret",
+        )
+
+    def test_missing_update_and_delete_raise_sanitized_not_found(self) -> None:
+        vault, _api = self._vault_with_fake_api()
+        secret_ref = SecretRef(
+            namespace="os",
+            name="conn_0123456789abcdef0123456789abcdef.api_key",
+        )
+        raw_secret = "missing-keychain-secret"
+
+        for operation in (
+            lambda: vault.update_secret(secret_ref, SecretValue(raw_secret)),
+            lambda: vault.delete_secret(secret_ref),
+        ):
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretNotFound) as context,
+            ):
+                operation()
+
+            message = str(context.exception)
+            self.assertIn("secret ref is not configured", message)
+            self.assertNotIn(secret_ref.name, message)
+            self.assertNotIn(raw_secret, message)
+
+    def _vault_with_fake_api(self) -> tuple[object, FakeSecurityAPI]:
+        from branespace.bootstrap.adapters.secrets.macos_keychain import (
+            MacOSKeychainSecretVault,
+        )
+
+        api = FakeSecurityAPI()
+        return MacOSKeychainSecretVault(api=api), api
+
+
+class MacOSSecurityAPITests(unittest.TestCase):
+    def test_non_darwin_operations_are_sanitized_unavailable(self) -> None:
+        with patch("sys.platform", "linux"):
+            from branespace.bootstrap.adapters.secrets.macos_keychain import (
+                MacOSSecurityAPI,
+            )
+
+            api = MacOSSecurityAPI()
+
+        for operation in (
+            lambda: api.has("ai.branespace.secrets", "api_key"),
+            lambda: api.store("ai.branespace.secrets", "api_key", "stored-value"),
+            lambda: api.update("ai.branespace.secrets", "api_key", "stored-value"),
+            lambda: api.delete("ai.branespace.secrets", "api_key"),
+        ):
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretBackendUnavailable) as context,
+            ):
+                operation()
+
+            message = str(context.exception)
+            self.assertIn("os", message)
+            self.assertNotIn("api_key", message)
+            self.assertNotIn("stored-value", message)
+
+
+class DefaultSecretVaultRegistryTests(unittest.TestCase):
+    def test_default_registry_uses_macos_keychain_for_os_on_darwin(self) -> None:
+        from branespace.bootstrap.adapters.secrets import registry as registry_module
+
+        created_vaults: list[RecordingSecretVault] = []
+
+        class FakeMacOSKeychainSecretVault(RecordingSecretVault):
+            def __init__(self) -> None:
+                super().__init__(has_secret=True)
+                created_vaults.append(self)
+
+        with (
+            patch("sys.platform", "darwin"),
+            patch.object(
+                registry_module,
+                "MacOSKeychainSecretVault",
+                FakeMacOSKeychainSecretVault,
+                create=True,
+            ),
+        ):
+            registry = registry_module.default_secret_vault_registry()
+
+        self.assertEqual(len(created_vaults), 1)
+        self.assertTrue(registry.has_secret(SecretRef(namespace="os", name="api_key")))
+
+    def test_default_registry_uses_unavailable_os_backend_off_darwin(self) -> None:
+        from branespace.bootstrap.adapters.secrets import registry as registry_module
+
+        with patch("sys.platform", "linux"):
+            registry = registry_module.default_secret_vault_registry()
+
+        with self.assertRaises(SecretBackendUnavailable) as context:
+            registry.has_secret(SecretRef(namespace="os", name="api_key"))
+
+        message = str(context.exception)
+        self.assertIn("os", message)
+        self.assertNotIn("api_key", message)
+
+    def test_default_registry_wraps_env_and_configured_dotenv_as_read_only(self) -> None:
+        from branespace.bootstrap.adapters.secrets import registry as registry_module
+
+        with tempfile.TemporaryDirectory() as directory:
+            dotenv_path = Path(directory) / ".env"
+            dotenv_path.write_text("BRANESPACE_DOTENV_SECRET=dotenv-secret\n", encoding="utf-8")
+
+            with (
+                patch("sys.platform", "linux"),
+                patch.dict(
+                    os.environ,
+                    {"BRANESPACE_ENV_SECRET": "environment-secret"},
+                    clear=False,
+                ),
+            ):
+                registry = registry_module.default_secret_vault_registry(
+                    dotenv_path=dotenv_path,
+                )
+
+                self.assertTrue(
+                    registry.has_secret(SecretRef(namespace="env", name="BRANESPACE_ENV_SECRET"))
+                )
+                self.assertTrue(
+                    registry.has_secret(
+                        SecretRef(namespace="dotenv", name="BRANESPACE_DOTENV_SECRET")
+                    )
+                )
+
+                for secret_ref in (
+                    SecretRef(namespace="env", name="BRANESPACE_ENV_SECRET"),
+                    SecretRef(namespace="dotenv", name="BRANESPACE_DOTENV_SECRET"),
+                ):
+                    with (
+                        self.subTest(secret_ref=secret_ref),
+                        self.assertRaises(SecretNamespaceReadOnly) as context,
+                    ):
+                        registry.store_secret(secret_ref, SecretValue("stored-value"))
+
+                    message = str(context.exception)
+                    self.assertIn(secret_ref.namespace, message)
+                    self.assertNotIn(secret_ref.name, message)
+                    self.assertNotIn("environment-secret", message)
+                    self.assertNotIn("dotenv-secret", message)
+                    self.assertNotIn("stored-value", message)
+
+    def test_default_registry_without_dotenv_path_keeps_dotenv_unavailable(self) -> None:
+        from branespace.bootstrap.adapters.secrets import registry as registry_module
+
+        with patch("sys.platform", "linux"):
+            registry = registry_module.default_secret_vault_registry(dotenv_path=None)
+
+        with self.assertRaises(SecretBackendUnavailable) as context:
+            registry.has_secret(SecretRef(namespace="dotenv", name="API_KEY"))
+
+        message = str(context.exception)
+        self.assertIn("dotenv", message)
+        self.assertNotIn("API_KEY", message)
+
+
 class RecordingSecretVault:
     def __init__(self, *, has_secret: bool = False) -> None:
         self._has_secret = has_secret
@@ -296,6 +530,33 @@ class RecordingSecretVault:
 
     def delete_secret(self, secret_ref: SecretRef) -> None:
         self.calls.append(("delete", secret_ref, None))
+
+
+class FakeSecurityAPI:
+    def __init__(self) -> None:
+        self.values: dict[tuple[str, str], str] = {}
+        self.calls: list[tuple[str, str, str, str | None]] = []
+
+    def has(self, service: str, account: str) -> bool:
+        self.calls.append(("has", service, account, None))
+        return (service, account) in self.values
+
+    def store(self, service: str, account: str, value: str) -> None:
+        self.calls.append(("store", service, account, value))
+        self.values[(service, account)] = value
+
+    def update(self, service: str, account: str, value: str) -> None:
+        self.calls.append(("update", service, account, value))
+        if (service, account) not in self.values:
+            raise SecretNotFound("secret ref is not configured")
+        self.values[(service, account)] = value
+
+    def delete(self, service: str, account: str) -> None:
+        self.calls.append(("delete", service, account, None))
+        try:
+            del self.values[(service, account)]
+        except KeyError:
+            raise SecretNotFound("secret ref is not configured") from None
 
 
 if __name__ == "__main__":
