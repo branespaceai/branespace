@@ -151,22 +151,28 @@ class SecretLifecycleDomainTests(unittest.TestCase):
                 )
 
     def test_lifecycle_metadata_rejects_raw_secret_shaped_scalar_values(self) -> None:
-        raw_secret_ref = "os:sk-live-not-for-output"
+        raw_secret_refs = (
+            "os:sk-live-not-for-output",
+            "os:sk_live_not_for_output",
+            "os:ghp_notforoutput",
+        )
 
-        with self.assertRaises(SecretLifecycleValidationError):
-            secret_stored_payload(secret_ref=raw_secret_ref, origin=ORIGIN)
+        for raw_secret_ref in raw_secret_refs:
+            with self.subTest(raw_secret_ref=raw_secret_ref):
+                with self.assertRaises(SecretLifecycleValidationError):
+                    secret_stored_payload(secret_ref=raw_secret_ref, origin=ORIGIN)
 
-        payload = expected_unbound_payload()
-        payload["secret_ref"] = raw_secret_ref
+                payload = expected_unbound_payload()
+                payload["secret_ref"] = raw_secret_ref
 
-        with self.assertRaises(SecretLifecycleValidationError):
-            parse_secret_stored_payload(payload)
+                with self.assertRaises(SecretLifecycleValidationError):
+                    parse_secret_stored_payload(payload)
 
         with self.assertRaises(SecretLifecycleValidationError):
             SecretOrigin(
                 surface="cli",
                 authority="trusted_local_command",
-                command_id="sk-live-not-for-output",
+                command_id="xoxb-not-for-output",
             )
 
     def test_raw_secret_like_keys_are_rejected_at_each_payload_level(self) -> None:

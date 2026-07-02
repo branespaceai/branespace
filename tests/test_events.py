@@ -21,10 +21,120 @@ from branespace.data_layer.sqlite.events.store import (
     read_events_by_type,
     read_events_by_type_after,
 )
-from branespace.kernel.domain.events import EventValidationError
+from branespace.kernel.domain.events import Event, EventValidationError
+from branespace.kernel.domain.secrets import (
+    SECRET_DELETED_EVENT_TYPE,
+    SECRET_EVENT_SOURCE,
+    SECRET_STORED_EVENT_TYPE,
+    SECRET_UPDATED_EVENT_TYPE,
+    SecretOrigin,
+    secret_deleted_payload,
+    secret_stored_payload,
+    secret_updated_payload,
+)
+
+SECRET_REF = "os:conn_0123456789abcdef0123456789abcdef.api_key"
+CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"
+REQUIREMENT_NAME = "api_key"
+ORIGIN = SecretOrigin(surface="cli", authority="trusted_local_command")
 
 
 class EventRepositoryTests(unittest.TestCase):
+    def test_event_accepts_valid_secret_lifecycle_payloads_for_secret_source(self) -> None:
+        cases = (
+            (
+                SECRET_STORED_EVENT_TYPE,
+                secret_stored_payload(
+                    secret_ref=SECRET_REF,
+                    connection_id=CONNECTION_ID,
+                    requirement_name=REQUIREMENT_NAME,
+                    origin=ORIGIN,
+                ),
+            ),
+            (
+                SECRET_UPDATED_EVENT_TYPE,
+                secret_updated_payload(
+                    secret_ref=SECRET_REF,
+                    connection_id=CONNECTION_ID,
+                    requirement_name=REQUIREMENT_NAME,
+                    origin=ORIGIN,
+                ),
+            ),
+            (
+                SECRET_DELETED_EVENT_TYPE,
+                secret_deleted_payload(
+                    secret_ref=SECRET_REF,
+                    connection_id=CONNECTION_ID,
+                    requirement_name=REQUIREMENT_NAME,
+                    origin=ORIGIN,
+                ),
+            ),
+        )
+
+        for event_type, payload in cases:
+            with self.subTest(event_type=event_type):
+                event = Event(
+                    sequence=1,
+                    id=f"{event_type}.event",
+                    event_type=event_type,
+                    actor_id="system",
+                    source=SECRET_EVENT_SOURCE,
+                    payload=payload,
+                    created_at="2026-07-03T00:00:00Z",
+                )
+
+                self.assertEqual(event.payload, payload)
+
+    def test_secret_lifecycle_payload_is_rejected_for_non_secret_event_contexts(self) -> None:
+        payload = secret_stored_payload(
+            secret_ref=SECRET_REF,
+            connection_id=CONNECTION_ID,
+            requirement_name=REQUIREMENT_NAME,
+            origin=ORIGIN,
+        )
+        cases = (
+            {"event_type": SECRET_STORED_EVENT_TYPE, "source": "test"},
+            {"event_type": "kernel.unrelated", "source": SECRET_EVENT_SOURCE},
+        )
+
+        for case in cases:
+            with self.subTest(case=case), self.assertRaises(EventValidationError):
+                Event(
+                    sequence=1,
+                    id=f"{case['event_type']}.{case['source']}.event",
+                    event_type=case["event_type"],
+                    actor_id="system",
+                    source=case["source"],
+                    payload=payload,
+                    created_at="2026-07-03T00:00:00Z",
+                )
+
+    def test_append_secret_lifecycle_event_persists_and_reads_payload(self) -> None:
+        payload = secret_stored_payload(
+            secret_ref=SECRET_REF,
+            connection_id=CONNECTION_ID,
+            requirement_name=REQUIREMENT_NAME,
+            origin=ORIGIN,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+
+                event = repository.append(
+                    event_type=SECRET_STORED_EVENT_TYPE,
+                    actor_id="system",
+                    source=SECRET_EVENT_SOURCE,
+                    payload=payload,
+                )
+                events = repository.list_events()
+
+            self.assertEqual(event.event_type, SECRET_STORED_EVENT_TYPE)
+            self.assertEqual(event.source, SECRET_EVENT_SOURCE)
+            self.assertEqual(event.payload, payload)
+            self.assertEqual(events, (event,))
+
     def test_append_event_persists_and_reads_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)

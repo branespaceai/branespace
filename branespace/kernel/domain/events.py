@@ -10,13 +10,28 @@ from branespace.kernel.domain.json_values import (
     validate_json_object,
 )
 from branespace.kernel.domain.secrets import (
+    SECRET_DELETED_EVENT_TYPE,
+    SECRET_EVENT_SOURCE,
+    SECRET_STORED_EVENT_TYPE,
+    SECRET_UPDATED_EVENT_TYPE,
+    SecretLifecycleValidationError,
     SecretValueValidationError,
+    parse_secret_deleted_payload,
+    parse_secret_stored_payload,
+    parse_secret_updated_payload,
     validate_no_raw_secret_values,
 )
 
 
 class EventValidationError(ValueError):
     """Raised when an event cannot be appended to the ledger."""
+
+
+SECRET_LIFECYCLE_PAYLOAD_PARSERS = {
+    SECRET_STORED_EVENT_TYPE: parse_secret_stored_payload,
+    SECRET_UPDATED_EVENT_TYPE: parse_secret_updated_payload,
+    SECRET_DELETED_EVENT_TYPE: parse_secret_deleted_payload,
+}
 
 
 @dataclass(frozen=True)
@@ -39,7 +54,7 @@ class Event:
         object.__setattr__(self, "actor_id", validate_optional_actor_id(self.actor_id))
         object.__setattr__(self, "source", require_non_empty("source", self.source))
         object.__setattr__(self, "created_at", require_non_empty("created_at", self.created_at))
-        validate_payload(self.payload)
+        validate_event_payload(self.event_type, self.source, self.payload)
         object.__setattr__(self, "payload", freeze_json_like(self.payload))
 
 
@@ -62,10 +77,30 @@ def validate_optional_actor_id(value: str | None) -> str | None:
 
 
 def validate_payload(payload: Mapping[str, Any]) -> None:
+    validate_json_payload(payload)
+    validate_payload_contains_no_raw_secret_values(payload)
+
+
+def validate_event_payload(event_type: str, source: str, payload: Mapping[str, Any]) -> None:
+    validate_json_payload(payload)
+    parser = SECRET_LIFECYCLE_PAYLOAD_PARSERS.get(event_type)
+    if source == SECRET_EVENT_SOURCE and parser is not None:
+        try:
+            parser(payload)
+        except SecretLifecycleValidationError as exc:
+            raise EventValidationError("secret lifecycle payload is invalid.") from exc
+        return
+    validate_payload_contains_no_raw_secret_values(payload)
+
+
+def validate_json_payload(payload: Mapping[str, Any]) -> None:
     try:
         validate_json_object(payload)
     except JsonValueValidationError as exc:
         raise EventValidationError("payload must be a JSON object.") from exc
+
+
+def validate_payload_contains_no_raw_secret_values(payload: Mapping[str, Any]) -> None:
     try:
         validate_no_raw_secret_values(payload)
     except SecretValueValidationError as exc:

@@ -18,8 +18,8 @@ from branespace.kernel.domain.events import (
     EventValidationError,
     require_non_empty,
     validate_decoded_payload,
+    validate_event_payload,
     validate_optional_actor_id,
-    validate_payload,
 )
 
 
@@ -38,7 +38,7 @@ class SQLiteEventStore:
         normalized_event_type = require_non_empty("event_type", event_type)
         normalized_actor_id = validate_optional_actor_id(actor_id)
         normalized_source = require_non_empty("source", source)
-        validate_payload(payload)
+        validate_event_payload(normalized_event_type, normalized_source, payload)
         try:
             payload_json = encode_canonical_json(dict(payload))
         except JsonCodecError as exc:
