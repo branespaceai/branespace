@@ -245,6 +245,28 @@ class ConnectionCommandTests(unittest.TestCase):
                 schema,
             )
 
+    def test_connection_settings_reject_unsupported_keywords_for_omitted_optional_properties(
+        self,
+    ) -> None:
+        schema = closed_object_schema({"mode": {"type": "string", "enum": ["safe"]}})
+
+        with self.assertRaisesRegex(
+            ConnectionContractResolutionError, "unsupported schema keyword"
+        ):
+            validate_connection_settings_against_schema({}, schema)
+
+    def test_connection_settings_reject_unsupported_keywords_in_nested_optional_schema(
+        self,
+    ) -> None:
+        schema = closed_object_schema(
+            {"advanced": closed_object_schema({"mode": {"type": "string", "pattern": "^safe$"}})}
+        )
+
+        with self.assertRaisesRegex(
+            ConnectionContractResolutionError, "unsupported schema keyword"
+        ):
+            validate_connection_settings_against_schema({}, schema)
+
     def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)

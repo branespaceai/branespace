@@ -188,6 +188,7 @@ def _validate_closed_object(
         properties = {}
     if not isinstance(properties, Mapping):
         raise ConnectionContractResolutionError(f"{field_path} schema properties must be object.")
+    _validate_declared_property_schemas(properties=properties, field_path=field_path)
 
     required = _required_fields(schema, field_path=field_path)
     unknown_fields = frozenset(value) - frozenset(properties)
@@ -216,6 +217,43 @@ def _validate_closed_object(
     return normalized
 
 
+def _validate_declared_property_schemas(
+    *,
+    properties: Mapping[str, Any],
+    field_path: str,
+) -> None:
+    for name, property_schema in properties.items():
+        if not isinstance(property_schema, Mapping):
+            raise ConnectionContractResolutionError(
+                f"{field_path}.{name} schema must be an object."
+            )
+        _validate_property_schema(schema=property_schema, field_path=f"{field_path}.{name}")
+
+
+def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> None:
+    property_type = schema.get("type")
+    allowed_keywords = (
+        OBJECT_SCHEMA_KEYWORDS if property_type == "object" else PRIMITIVE_SCHEMA_KEYWORDS
+    )
+    _reject_unsupported_schema_keywords(
+        schema,
+        allowed_keywords=allowed_keywords,
+        field_path=field_path,
+    )
+    if property_type == "object":
+        nested_properties = schema.get("properties", {})
+        if nested_properties is None:
+            nested_properties = {}
+        if not isinstance(nested_properties, Mapping):
+            raise ConnectionContractResolutionError(
+                f"{field_path} schema properties must be object."
+            )
+        _validate_declared_property_schemas(
+            properties=nested_properties,
+            field_path=field_path,
+        )
+
+
 def _required_fields(schema: Mapping[str, Any], *, field_path: str) -> frozenset[str]:
     required = schema.get("required", [])
     if required is None:
@@ -238,15 +276,8 @@ def _validate_property_value(
     schema: Mapping[str, Any],
     field_path: str,
 ) -> Any:
+    _validate_property_schema(schema=schema, field_path=field_path)
     property_type = schema.get("type")
-    allowed_keywords = (
-        OBJECT_SCHEMA_KEYWORDS if property_type == "object" else PRIMITIVE_SCHEMA_KEYWORDS
-    )
-    _reject_unsupported_schema_keywords(
-        schema,
-        allowed_keywords=allowed_keywords,
-        field_path=field_path,
-    )
     if property_type == "string":
         if not isinstance(value, str):
             raise ConnectionContractResolutionError(f"{field_path} must be a string.")
