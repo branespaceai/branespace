@@ -42,7 +42,7 @@ Create:
 - `branespace/app/services/secrets/__init__.py` exports secret command APIs.
 - `branespace/app/services/secrets/commands.py` owns trusted local standalone secret commands.
 - `branespace/app/services/secrets/dtos.py` owns sanitized app-service DTOs.
-- `branespace/app/services/secrets/vault_registry.py` composes default backend registries.
+- `branespace/app/services/secrets/commands.py` composes the default backend registry directly, preserving the explicit app-services package layout.
 - `branespace/bootstrap/adapters/secrets/dotenv.py` implements host-configured read-only dotenv readiness.
 - `branespace/bootstrap/adapters/secrets/env.py` implements read-only environment readiness.
 - `branespace/bootstrap/adapters/secrets/macos_keychain.py` implements macOS Keychain `os:` backend.
@@ -701,7 +701,6 @@ git commit -m "Add macOS keychain secret backend"
 - Create: `branespace/app/services/secrets/__init__.py`
 - Create: `branespace/app/services/secrets/commands.py`
 - Create: `branespace/app/services/secrets/dtos.py`
-- Create: `branespace/app/services/secrets/vault_registry.py`
 - Test: `tests/test_secret_commands.py`
 
 - [ ] **Step 1: Write failing app-service tests**

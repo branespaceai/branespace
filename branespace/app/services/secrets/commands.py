@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
@@ -41,7 +42,6 @@ from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDeni
 from branespace.kernel.services.secrets.service import SecretService
 
 from .dtos import SecretCommandResult
-from .vault_registry import app_service_secret_vault_registry
 
 
 class SecretCommandError(RuntimeError):
@@ -165,16 +165,14 @@ def _apply_secret_command(
     require_secret_command_allowed(command_name, command_origin, actor_id)
     app_home = resolve_home(home)
     _require_initialized_database(app_home)
-    service = SecretService(
-        vault=vault if vault is not None else app_service_secret_vault_registry()
-    )
+    service = SecretService(vault=vault if vault is not None else default_secret_vault_registry())
 
     try:
         normalized_ref = operation(service)
     except SECRET_COMMAND_DOMAIN_ERRORS as exc:
         raise SecretCommandError(str(exc)) from exc
-    except SecretVaultError as exc:
-        raise SecretCommandError("secret vault operation failed.") from exc
+    except SecretVaultError:
+        raise SecretCommandError("secret vault operation failed.") from None
 
     try:
         _append_secret_lifecycle_event(
@@ -184,8 +182,8 @@ def _apply_secret_command(
             payload_builder=payload_builder,
             actor_id=actor_id,
         )
-    except SECRET_EVENT_RECORD_ERRORS as exc:
-        raise SecretCommandError("secret metadata event could not be recorded.") from exc
+    except SECRET_EVENT_RECORD_ERRORS:
+        raise SecretCommandError("secret metadata event could not be recorded.") from None
 
     return SecretCommandResult(
         app_home=app_home,
@@ -209,8 +207,8 @@ def require_secret_command_allowed(
                 actor_id=actor_id,
             )
         )
-    except (CommandValidationError, CommandPolicyDenied) as exc:
-        raise SecretCommandError(str(exc)) from exc
+    except CommandValidationError, CommandPolicyDenied:
+        raise SecretCommandError("secret command is not allowed from this origin.") from None
 
 
 def _append_secret_lifecycle_event(

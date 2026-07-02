@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import tempfile
+import traceback
 import unittest
 from collections.abc import Mapping, Sequence
 from contextlib import closing
@@ -164,8 +165,11 @@ class SecretCommandTests(unittest.TestCase):
 
                 message = str(context.exception)
                 self.assertIn("not allowed", message)
-                self.assertIn(command_name, message)
                 self.assertNotIn(INITIAL_SECRET, message)
+                self.assert_sanitized_exception(
+                    context.exception,
+                    disallowed=(INITIAL_SECRET, command_name, origin or ""),
+                )
                 self.assertEqual(vault.calls, [])
                 self.assertFalse(app_home.exists())
 
@@ -214,6 +218,10 @@ class SecretCommandTests(unittest.TestCase):
         self.assertIn("secret vault operation failed", message)
         self.assertNotIn(raw_value, message)
         self.assertNotIn("/tmp/raw-secrets.env", message)
+        self.assert_sanitized_exception(
+            context.exception,
+            disallowed=(raw_value, "/tmp/raw-secrets.env"),
+        )
 
     def test_event_append_failure_after_vault_write_maps_to_sanitized_command_error(self) -> None:
         raw_value = "event-append-secret"
@@ -248,6 +256,20 @@ class SecretCommandTests(unittest.TestCase):
         message = str(context.exception)
         self.assertIn("secret metadata event could not be recorded", message)
         self.assertNotIn(raw_value, message)
+        self.assert_sanitized_exception(context.exception, disallowed=(raw_value,))
+
+    def assert_sanitized_exception(
+        self,
+        error: SecretCommandError,
+        *,
+        disallowed: Sequence[str],
+    ) -> None:
+        self.assertIsNone(error.__cause__)
+        formatted = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+        surface = "\n".join((str(error), repr(error), formatted))
+        for value in disallowed:
+            if value:
+                self.assertNotIn(value, surface)
 
 
 class RecordingSecretVault:
