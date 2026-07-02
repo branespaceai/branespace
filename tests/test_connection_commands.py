@@ -14,6 +14,10 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
+from branespace.app.services.connections.contract_resolution import (
+    ConnectionContractResolutionError,
+    validate_connection_settings_against_schema,
+)
 from branespace.app.services.plugins.commands import (
     activate_plugin,
     enable_plugin,
@@ -88,7 +92,9 @@ class ConnectionCommandTests(unittest.TestCase):
         self.assertFalse(disabled.already_disabled)
         self.assertEqual(deleted.status, "deleted")
         self.assertFalse(deleted.already_deleted)
-        self.assertEqual([record.connection_id for record in listed.connections], [created.connection_id])
+        self.assertEqual(
+            [record.connection_id for record in listed.connections], [created.connection_id]
+        )
         self.assertEqual(inspected.connection.connection_id, created.connection_id)
         self.assertEqual(inspected.connection.status, "deleted")
         self.assertIsNotNone(inspected.connection.deleted_at)
@@ -189,6 +195,38 @@ class ConnectionCommandTests(unittest.TestCase):
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     )
 
+    def test_connection_settings_reject_explicitly_permitted_secret_like_fields(self) -> None:
+        schema = closed_object_schema(
+            {
+                "api_key": {"type": "object", "additionalProperties": False, "properties": {}},
+            }
+        )
+
+        with self.assertRaisesRegex(ConnectionContractResolutionError, "secret-like setting"):
+            validate_connection_settings_against_schema(
+                {"api_key": {}},
+                schema,
+            )
+
+    def test_connection_settings_reject_nested_secret_ref_markers(self) -> None:
+        schema = closed_object_schema(
+            {
+                "advanced": closed_object_schema(
+                    {
+                        "credential_ref": closed_object_schema(
+                            {"secret_ref": {"type": "string"}},
+                        )
+                    }
+                )
+            }
+        )
+
+        with self.assertRaisesRegex(ConnectionContractResolutionError, "secret_ref"):
+            validate_connection_settings_against_schema(
+                {"advanced": {"credential_ref": {"secret_ref": "os:openai.personal"}}},
+                schema,
+            )
+
     def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -214,7 +252,9 @@ class ConnectionCommandTests(unittest.TestCase):
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            with self.assertRaisesRegex(ConnectionCommandError, "default connection is unavailable"):
+            with self.assertRaisesRegex(
+                ConnectionCommandError, "default connection is unavailable"
+            ):
                 set_global_default_connection(
                     home=app_home,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -231,6 +271,15 @@ def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
     initialize_database(app_home)
     return app_home
+
+
+def closed_object_schema(properties: dict[str, object]) -> dict[str, object]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": [],
+    }
 
 
 def activate_openai_plugin(app_home: Path) -> None:

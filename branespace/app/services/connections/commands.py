@@ -345,14 +345,18 @@ def _validate_connection_id_for_command(connection_id: str) -> str:
 
 def _require_initialized_database(app_home: Path) -> None:
     if not database_path(app_home).is_file():
-        raise ConnectionCommandError("Branespace home is not initialized; run `branespace init` first.")
+        raise ConnectionCommandError(
+            "Branespace home is not initialized; run `branespace init` first."
+        )
 
 
 def _lifecycle_service(connection) -> ConnectionLifecycleService:
     return _lifecycle_service_with_store(connection, SQLiteConnectionStore(connection))
 
 
-def _lifecycle_service_with_store(connection, store: SQLiteConnectionStore) -> ConnectionLifecycleService:
+def _lifecycle_service_with_store(
+    connection, store: SQLiteConnectionStore
+) -> ConnectionLifecycleService:
     return ConnectionLifecycleService(
         connections=store,
         events=SQLiteEventStore(connection),

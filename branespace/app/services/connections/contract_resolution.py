@@ -34,6 +34,7 @@ from branespace.kernel.domain.plugins import (
 )
 from branespace.kernel.domain.secrets import (
     SecretValueValidationError,
+    is_secret_key,
     validate_no_raw_secret_values,
 )
 from branespace.kernel.services.plugins.activated_contracts import (
@@ -254,12 +255,35 @@ def _validate_property_value(
 
 def _validate_settings_contain_no_raw_secrets(settings: Mapping[str, Any]) -> None:
     try:
+        _validate_connection_settings_metadata_only(settings, field_path="settings")
         validate_no_raw_secret_values(settings)
         _validate_no_raw_secret_shaped_strings(settings)
     except SecretValueValidationError as exc:
         raise ConnectionContractResolutionError(
-            "settings must be a non-secret JSON object."
+            f"settings must be a non-secret JSON object: {exc}"
         ) from exc
+
+
+def _validate_connection_settings_metadata_only(value: Any, *, field_path: str) -> None:
+    if isinstance(value, Mapping):
+        if "secret_ref" in value:
+            raise SecretValueValidationError(
+                f"{field_path} must not contain secret_ref marker objects."
+            )
+        for key, nested_value in value.items():
+            nested_path = f"{field_path}.{key}"
+            if is_secret_key(str(key)):
+                raise SecretValueValidationError(
+                    f"secret-like setting field is not allowed: {nested_path}."
+                )
+            _validate_connection_settings_metadata_only(nested_value, field_path=nested_path)
+        return
+    if isinstance(value, list):
+        for index, nested_value in enumerate(value):
+            _validate_connection_settings_metadata_only(
+                nested_value,
+                field_path=f"{field_path}[{index}]",
+            )
 
 
 def _validate_no_raw_secret_shaped_strings(value: Any) -> None:
