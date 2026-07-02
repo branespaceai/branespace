@@ -77,6 +77,8 @@ class DatabaseInitializationTests(unittest.TestCase):
                 {
                     MIGRATION_TABLE,
                     "branes",
+                    "connection_defaults",
+                    "connections",
                     "events",
                     "jobs",
                     "moves",
