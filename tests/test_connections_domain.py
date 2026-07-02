@@ -17,11 +17,15 @@ from branespace.kernel.domain.connections import (
     connection_default_set_payload,
     connection_deleted_payload,
     connection_disabled_payload,
+    connection_updated_payload,
+    new_connection_id,
     parse_connection_created_payload,
     parse_connection_default_set_payload,
     parse_connection_deleted_payload,
     parse_connection_disabled_payload,
+    parse_connection_updated_payload,
     validate_connection_id,
+    validate_connection_type_digest,
     validate_secret_ref_map,
 )
 from branespace.kernel.domain.events import Event
@@ -53,6 +57,17 @@ class ConnectionDomainTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ConnectionValidationError):
                 validate_connection_id(invalid)
+
+    def test_new_connection_id_uses_host_generated_shape(self) -> None:
+        self.assertRegex(new_connection_id(), r"^conn_[0-9a-f]{32}$")
+
+    def test_connection_type_digest_requires_sha256_hex(self) -> None:
+        value = validate_connection_type_digest("sha256:" + "a" * 64)
+
+        self.assertEqual(value, "sha256:" + "a" * 64)
+        for invalid in ("", "sha256:" + "g" * 64, "sha256:" + "a" * 63, "md5:" + "a" * 64):
+            with self.subTest(invalid=invalid), self.assertRaises(ConnectionValidationError):
+                validate_connection_type_digest(invalid)
 
     def test_origin_is_bounded(self) -> None:
         origin = ConnectionOrigin(surface="cli", authority="trusted_local_command")
@@ -126,6 +141,76 @@ class ConnectionDomainTests(unittest.TestCase):
             payload=payload,
             created_at="2026-07-02T00:00:00.000Z",
         )
+
+    def test_connection_updated_payload_round_trips_full_snapshot_and_is_event_safe(self) -> None:
+        payload = connection_updated_payload(
+            connection_id="conn_0123456789abcdef0123456789abcdef",
+            display_name="OpenAI work",
+            connection_type_id="ai.branespace.provider.openai.connection.account",
+            declaring_plugin_id="ai.branespace.provider.openai",
+            connection_type_digest="sha256:" + "b" * 64,
+            settings={"organization_id": "org_456", "project_id": "proj_123"},
+            secret_refs={"api_key": "os:openai.work"},
+            origin=ConnectionOrigin(
+                surface="cli",
+                authority="trusted_local_command",
+                command_id="connection-update-001",
+            ),
+        )
+        parsed = parse_connection_updated_payload(payload)
+
+        self.assertEqual(
+            parsed,
+            {
+                "connection_id": "conn_0123456789abcdef0123456789abcdef",
+                "display_name": "OpenAI work",
+                "connection_type_id": "ai.branespace.provider.openai.connection.account",
+                "declaring_plugin_id": "ai.branespace.provider.openai",
+                "connection_type_digest": "sha256:" + "b" * 64,
+                "settings": {"organization_id": "org_456", "project_id": "proj_123"},
+                "secret_refs": {"api_key": "os:openai.work"},
+                "origin": {
+                    "surface": "cli",
+                    "authority": "trusted_local_command",
+                    "command_id": "connection-update-001",
+                },
+            },
+        )
+        Event(
+            sequence=1,
+            id="event",
+            event_type=CONNECTION_UPDATED_EVENT_TYPE,
+            actor_id="user",
+            source=CONNECTION_EVENT_SOURCE,
+            payload=payload,
+            created_at="2026-07-02T00:00:00.000Z",
+        )
+
+    def test_connection_snapshot_validation_reports_declaring_plugin_id_field(self) -> None:
+        with self.assertRaisesRegex(ConnectionValidationError, "declaring_plugin_id"):
+            connection_created_payload(
+                connection_id="conn_0123456789abcdef0123456789abcdef",
+                display_name="OpenAI personal",
+                connection_type_id="ai.branespace.provider.openai.connection.account",
+                declaring_plugin_id="Invalid.Plugin",
+                connection_type_digest="sha256:" + "a" * 64,
+                settings={},
+                secret_refs={"api_key": "os:openai.personal"},
+                origin=ConnectionOrigin(surface="cli", authority="trusted_local_command"),
+            )
+
+    def test_connection_settings_reject_raw_secret_like_values(self) -> None:
+        with self.assertRaises(ConnectionValidationError):
+            connection_created_payload(
+                connection_id="conn_0123456789abcdef0123456789abcdef",
+                display_name="OpenAI personal",
+                connection_type_id="ai.branespace.provider.openai.connection.account",
+                declaring_plugin_id="ai.branespace.provider.openai",
+                connection_type_digest="sha256:" + "a" * 64,
+                settings={"api_key": "sk-raw-value"},
+                secret_refs={"api_key": "os:openai.personal"},
+                origin=ConnectionOrigin(surface="cli", authority="trusted_local_command"),
+            )
 
     def test_lifecycle_payloads_round_trip(self) -> None:
         origin = ConnectionOrigin(surface="cli", authority="trusted_local_command")

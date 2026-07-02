@@ -135,7 +135,7 @@ class ConnectionRecord:
         object.__setattr__(
             self,
             "declaring_plugin_id",
-            validate_connection_type_id(self.declaring_plugin_id),
+            validate_declaring_plugin_id(self.declaring_plugin_id),
         )
         object.__setattr__(
             self,
@@ -186,9 +186,17 @@ def new_connection_id() -> str:
 
 
 def validate_connection_type_id(value: Any) -> str:
-    identifier = _required_text("connection_type_id", value)
+    return validate_dotted_identifier("connection_type_id", value)
+
+
+def validate_declaring_plugin_id(value: Any) -> str:
+    return validate_dotted_identifier("declaring_plugin_id", value)
+
+
+def validate_dotted_identifier(field_name: str, value: Any) -> str:
+    identifier = _required_text(field_name, value)
     if not IDENTIFIER_PATTERN.fullmatch(identifier):
-        raise ConnectionValidationError("connection_type_id must be a lowercase dotted identifier.")
+        raise ConnectionValidationError(f"{field_name} must be a lowercase dotted identifier.")
     return identifier
 
 
@@ -432,7 +440,7 @@ def _connection_snapshot_payload(
         "connection_id": validate_connection_id(connection_id),
         "display_name": _required_text("display_name", display_name),
         "connection_type_id": validate_connection_type_id(connection_type_id),
-        "declaring_plugin_id": validate_connection_type_id(declaring_plugin_id),
+        "declaring_plugin_id": validate_declaring_plugin_id(declaring_plugin_id),
         "connection_type_digest": validate_connection_type_digest(connection_type_digest),
         "settings": validate_connection_settings(settings),
         "secret_refs": validate_secret_ref_map(secret_refs),
