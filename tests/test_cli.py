@@ -3645,6 +3645,111 @@ class BranespaceCliTests(unittest.TestCase):
             _, event_types = lifecycle_records_and_event_types(app_home)
             self.assertEqual(event_types, ("kernel.plugin.activation.failed",))
 
+    def test_connections_create_list_inspect_and_default_set(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            connection_type_id = "ai.branespace.provider.openai.connection.account"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.provider.openai",
+                plugin_source_root,
+            )
+
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "connections",
+                    "create",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--connection-type-id",
+                    connection_type_id,
+                    "--display-name",
+                    "OpenAI personal",
+                    "--settings-json",
+                    '{"organization_id":"org_123"}',
+                    "--secret-refs-json",
+                    '{"api_key":"os:openai.personal"}',
+                    "--actor-id",
+                    "user",
+                ]
+            )
+
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            self.assertEqual(create_stderr, "")
+            self.assertIn("Created connection", create_stdout)
+            connection_id_line = next(
+                line for line in create_stdout.splitlines() if line.startswith("connection_id: ")
+            )
+            connection_id = connection_id_line.removeprefix("connection_id: ")
+            self.assertTrue(connection_id.startswith("conn_"))
+
+            list_code, list_stdout, list_stderr = self.run_cli(
+                ["connections", "list", "--home", str(app_home)]
+            )
+            inspect_code, inspect_stdout, inspect_stderr = self.run_cli(
+                ["connections", "inspect", connection_id, "--home", str(app_home)]
+            )
+            default_code, default_stdout, default_stderr = self.run_cli(
+                [
+                    "connections",
+                    "default-set",
+                    "--home",
+                    str(app_home),
+                    "--connection-type-id",
+                    connection_type_id,
+                    "--connection-id",
+                    connection_id,
+                    "--actor-id",
+                    "user",
+                ]
+            )
+
+        self.assertEqual(list_code, 0, list_stdout + list_stderr)
+        self.assertEqual(list_stderr, "")
+        self.assertIn(connection_id, list_stdout)
+        self.assertEqual(inspect_code, 0, inspect_stdout + inspect_stderr)
+        self.assertEqual(inspect_stderr, "")
+        self.assertIn(connection_id, inspect_stdout)
+        self.assertIn("secret_refs:", inspect_stdout)
+        self.assertIn("  api_key: os:openai.personal", inspect_stdout)
+        self.assertEqual(default_code, 0, default_stdout + default_stderr)
+        self.assertEqual(default_stderr, "")
+        self.assertIn(connection_id, default_stdout)
+
+    def test_connections_create_rejects_invalid_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "connections",
+                    "create",
+                    "--home",
+                    str(app_home),
+                    "--connection-type-id",
+                    "ai.branespace.provider.openai.connection.account",
+                    "--display-name",
+                    "OpenAI personal",
+                    "--settings-json",
+                    "{",
+                    "--secret-refs-json",
+                    "{}",
+                ]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout, "")
+        self.assertIn("settings-json must be a JSON object", stderr)
+
     def install_enable_activate(
         self,
         app_home: Path,

@@ -4,7 +4,7 @@ import argparse
 import json
 import platform
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from branespace import __version__
@@ -43,6 +43,22 @@ from branespace.app.services.capability_invocations import CapabilityProviderInv
 from branespace.app.services.capability_routes import (
     CapabilityRouteInspectionResult,
     inspect_capability_route,
+)
+from branespace.app.services.connections import (
+    ConnectionCommandError,
+    ConnectionCommandResult,
+    ConnectionDefaultResult,
+    ConnectionInspectResult,
+    ConnectionListResult,
+    ConnectionQueryError,
+    ConnectionRecordResult,
+    create_connection,
+    delete_connection,
+    disable_connection,
+    get_connection,
+    list_connections,
+    set_global_default_connection,
+    update_connection,
 )
 from branespace.app.services.permissions import (
     PermissionDecisionInspectionResult,
@@ -218,6 +234,139 @@ def build_parser() -> argparse.ArgumentParser:
     plugins_disable_parser.add_argument("plugin_id", help="Canonical plugin id to disable.")
     add_home_argument(plugins_disable_parser)
     plugins_disable_parser.set_defaults(func=run_plugins_disable)
+
+    connections_parser = subcommands.add_parser(
+        "connections",
+        help="Manage durable local connection metadata.",
+    )
+    connection_subcommands = connections_parser.add_subparsers(
+        dest="connections_command",
+        required=True,
+    )
+    connections_create_parser = connection_subcommands.add_parser(
+        "create",
+        help="Create a durable local connection from an activated connection type.",
+    )
+    add_home_argument(connections_create_parser)
+    add_plugin_source_roots_argument(connections_create_parser)
+    connections_create_parser.add_argument(
+        "--connection-type-id",
+        required=True,
+        help="Activated source connection type id.",
+    )
+    connections_create_parser.add_argument(
+        "--display-name",
+        required=True,
+        help="Local display name for the connection.",
+    )
+    connections_create_parser.add_argument(
+        "--settings-json",
+        required=True,
+        help="JSON object containing non-secret connection settings.",
+    )
+    connections_create_parser.add_argument(
+        "--secret-refs-json",
+        required=True,
+        help="JSON object mapping required secret names to compact secret refs.",
+    )
+    connections_create_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who created the connection.",
+    )
+    connections_create_parser.set_defaults(func=run_connections_create)
+
+    connections_update_parser = connection_subcommands.add_parser(
+        "update",
+        help="Replace a durable local connection settings snapshot.",
+    )
+    connections_update_parser.add_argument("connection_id", help="Connection id to update.")
+    add_home_argument(connections_update_parser)
+    add_plugin_source_roots_argument(connections_update_parser)
+    connections_update_parser.add_argument(
+        "--display-name",
+        required=True,
+        help="Replacement local display name for the connection.",
+    )
+    connections_update_parser.add_argument(
+        "--settings-json",
+        required=True,
+        help="Replacement JSON object containing non-secret settings.",
+    )
+    connections_update_parser.add_argument(
+        "--secret-refs-json",
+        required=True,
+        help="Replacement JSON object mapping secret names to compact refs.",
+    )
+    connections_update_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who updated the connection.",
+    )
+    connections_update_parser.set_defaults(func=run_connections_update)
+
+    connections_disable_parser = connection_subcommands.add_parser(
+        "disable",
+        help="Disable an active durable local connection.",
+    )
+    connections_disable_parser.add_argument("connection_id", help="Connection id to disable.")
+    add_home_argument(connections_disable_parser)
+    connections_disable_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who disabled the connection.",
+    )
+    connections_disable_parser.set_defaults(func=run_connections_disable)
+
+    connections_delete_parser = connection_subcommands.add_parser(
+        "delete",
+        help="Delete a durable local connection tombstone.",
+    )
+    connections_delete_parser.add_argument("connection_id", help="Connection id to delete.")
+    add_home_argument(connections_delete_parser)
+    connections_delete_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who deleted the connection.",
+    )
+    connections_delete_parser.set_defaults(func=run_connections_delete)
+
+    connections_default_set_parser = connection_subcommands.add_parser(
+        "default-set",
+        help="Set the global default connection for a connection type.",
+    )
+    add_home_argument(connections_default_set_parser)
+    connections_default_set_parser.add_argument(
+        "--connection-type-id",
+        required=True,
+        help="Connection type id for the default pointer.",
+    )
+    connections_default_set_parser.add_argument(
+        "--connection-id",
+        required=True,
+        help="Active connection id to make default.",
+    )
+    connections_default_set_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who set the default.",
+    )
+    connections_default_set_parser.set_defaults(func=run_connections_default_set)
+
+    connections_list_parser = connection_subcommands.add_parser(
+        "list",
+        help="List durable local connections.",
+    )
+    add_home_argument(connections_list_parser)
+    connections_list_parser.set_defaults(func=run_connections_list)
+
+    connections_inspect_parser = connection_subcommands.add_parser(
+        "inspect",
+        help="Inspect one durable local connection.",
+    )
+    connections_inspect_parser.add_argument("connection_id", help="Connection id to inspect.")
+    add_home_argument(connections_inspect_parser)
+    connections_inspect_parser.set_defaults(func=run_connections_inspect)
 
     permission_grants_parser = subcommands.add_parser(
         "permission-grants",
@@ -556,6 +705,16 @@ def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
     return tuple(args.plugin_source_roots or ())
 
 
+def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{label} must be a JSON object.") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{label} must be a JSON object.")
+    return parsed
+
+
 def run_init(args: argparse.Namespace) -> int:
     app_home = resolve_home(args.home)
     already_initialized = app_home.exists()
@@ -802,6 +961,128 @@ def run_plugins_disable(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_connections_create(args: argparse.Namespace) -> int:
+    try:
+        settings = parse_json_object_argument(args.settings_json, label="settings-json")
+        secret_refs = parse_json_object_argument(args.secret_refs_json, label="secret-refs-json")
+        result = create_connection(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            connection_type_id=args.connection_type_id,
+            display_name=args.display_name,
+            settings=settings,
+            secret_refs=secret_refs,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (ConnectionCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_connection_command_result(result, action="created")
+    return 0
+
+
+def run_connections_update(args: argparse.Namespace) -> int:
+    try:
+        settings = parse_json_object_argument(args.settings_json, label="settings-json")
+        secret_refs = parse_json_object_argument(args.secret_refs_json, label="secret-refs-json")
+        result = update_connection(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            connection_id=args.connection_id,
+            display_name=args.display_name,
+            settings=settings,
+            secret_refs=secret_refs,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (ConnectionCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_connection_command_result(result, action="updated")
+    return 0
+
+
+def run_connections_disable(args: argparse.Namespace) -> int:
+    try:
+        result = disable_connection(
+            home=args.home,
+            connection_id=args.connection_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (ConnectionCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    if result.already_deleted:
+        action = "already deleted"
+    elif result.already_disabled:
+        action = "already disabled"
+    else:
+        action = "disabled"
+    print_connection_command_result(result, action=action)
+    return 0
+
+
+def run_connections_delete(args: argparse.Namespace) -> int:
+    try:
+        result = delete_connection(
+            home=args.home,
+            connection_id=args.connection_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (ConnectionCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    action = "already deleted" if result.already_deleted else "deleted"
+    print_connection_command_result(result, action=action)
+    return 0
+
+
+def run_connections_default_set(args: argparse.Namespace) -> int:
+    try:
+        result = set_global_default_connection(
+            home=args.home,
+            connection_type_id=args.connection_type_id,
+            connection_id=args.connection_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (ConnectionCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_connection_default_result(result)
+    return 0
+
+
+def run_connections_list(args: argparse.Namespace) -> int:
+    try:
+        result = list_connections(home=args.home)
+    except (ConnectionQueryError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_connection_list_result(result)
+    return 0
+
+
+def run_connections_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = get_connection(home=args.home, connection_id=args.connection_id)
+    except (ConnectionQueryError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_connection_inspect_result(result)
+    return 0
+
+
 def run_permission_grants_list(args: argparse.Namespace) -> int:
     try:
         result = list_permission_grants(
@@ -1012,6 +1293,93 @@ def run_capability_routes_inspect(args: argparse.Namespace) -> int:
 
     print_capability_route_inspection_result(result)
     return 0
+
+
+def print_connection_command_result(result: ConnectionCommandResult, *, action: str) -> None:
+    print(f"{connection_action_heading(action)}: {result.display_name}")
+    print_connection_record_fields(result)
+
+
+def print_connection_default_result(result: ConnectionDefaultResult) -> None:
+    print("Set default connection")
+    print(f"connection_type_id: {result.connection_type_id}")
+    print(f"connection_id: {result.connection_id}")
+    print(f"set_at: {result.set_at}")
+
+
+def print_connection_list_result(result: ConnectionListResult) -> None:
+    print(f"Branespace home: {result.app_home}")
+    print(f"Connections: {len(result.connections)}")
+    if not result.connections:
+        print("No connections found.")
+        return
+
+    for connection in result.connections:
+        print(connection.connection_id)
+        print(f"  display_name: {connection.display_name}")
+        print(f"  connection_type_id: {connection.connection_type_id}")
+        print(f"  declaring_plugin_id: {connection.declaring_plugin_id}")
+        print(f"  status: {connection.status}")
+        print(f"  updated_at: {connection.updated_at}")
+
+
+def print_connection_inspect_result(result: ConnectionInspectResult) -> None:
+    print(f"Branespace home: {result.app_home}")
+    print("Connection:")
+    print_connection_record_fields(result.connection)
+
+
+def print_connection_record_fields(result: ConnectionRecordResult) -> None:
+    print(f"connection_id: {result.connection_id}")
+    print(f"connection_type_id: {result.connection_type_id}")
+    print(f"display_name: {result.display_name}")
+    print(f"declaring_plugin_id: {result.declaring_plugin_id}")
+    print(f"connection_type_digest: {result.connection_type_digest}")
+    print(f"status: {result.status}")
+    print(f"created_at: {result.created_at}")
+    print(f"updated_at: {result.updated_at}")
+    print(f"disabled_at: {result.disabled_at or 'none'}")
+    print(f"deleted_at: {result.deleted_at or 'none'}")
+    print_json_map("settings", result.settings)
+    print_json_map("secret_refs", result.secret_refs)
+
+
+def print_json_map(label: str, values: object) -> None:
+    if not isinstance(values, Mapping) or not values:
+        print(f"{label}: none")
+        return
+
+    print(f"{label}:")
+    for key in sorted(values):
+        print(f"  {key}: {format_cli_value(values[key])}")
+
+
+def format_cli_value(value: object) -> str:
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    return json.dumps(to_json_compatible(value), sort_keys=True, separators=(",", ":"))
+
+
+def connection_action_heading(action: str) -> str:
+    if action == "created":
+        return "Created connection"
+    if action == "updated":
+        return "Updated connection"
+    if action == "disabled":
+        return "Disabled connection"
+    if action == "deleted":
+        return "Deleted connection"
+    if action == "already disabled":
+        return "Connection already disabled"
+    if action == "already deleted":
+        return "Connection already deleted"
+    return "Connection"
 
 
 def print_permission_grant_list_result(result: PermissionGrantListResult) -> None:
