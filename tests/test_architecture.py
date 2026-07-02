@@ -38,6 +38,28 @@ ADR_059_WEB_SHELL_RECOVERY_FILES = frozenset(
     }
 )
 ADR_060_INTERACTION_TEST = "host/PermissionPromptabilityPanel.interaction.test.tsx"
+ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES = (
+    "openai",
+    "anthropic",
+    "google",
+    "slack_sdk",
+    "ollama",
+    "brave",
+    "importlib",
+    "runpy",
+    "subprocess",
+    "branespace.app.services.plugin_runtime",
+    "branespace.app.runtime.plugin_loader",
+)
+ADR_075_CONCRETE_VAULT_FORBIDDEN_PREFIXES = (
+    "branespace.bootstrap.adapters.secrets",
+    "branespace.kernel.ports.secrets",
+    "branespace.kernel.services.secrets",
+    "keyring",
+    "secretstorage",
+    "win32cred",
+)
+ADR_075_TOP_LEVEL_PLUGIN_FORBIDDEN_PREFIXES = ("plugins", "branespace.plugins")
 
 
 def find_function_definition(
@@ -187,6 +209,23 @@ def registered_route_paths_containing(source: str, route_path_substring: str) ->
         if (route_path := route_call_path(node)) is not None
         if route_path_substring in route_path
     )
+
+
+def connection_route_mutation_offenders(path: Path, source: str) -> list[str]:
+    mutating_methods = set(MUTATING_HTTP_METHODS)
+    offenders = []
+    for route_path in registered_route_paths_containing(source, "connections"):
+        route_mutating_methods = sorted(
+            method
+            for methods in route_method_sets(source, route_path=route_path)
+            for method in methods & mutating_methods
+        )
+        if route_mutating_methods:
+            offenders.append(
+                f"{display_path(path)} registers mutating connection route "
+                f"{route_path} with {','.join(route_mutating_methods)}"
+            )
+    return offenders
 
 
 def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
@@ -1267,6 +1306,55 @@ class TraceArchitectureGuardTests(unittest.TestCase):
 
 
 class ConnectionLifecycleArchitectureTests(unittest.TestCase):
+    def test_connection_route_mutation_guard_allows_read_only_connection_routes(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.get("/connections")',
+                "def list_connections() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            connection_route_mutation_offenders(
+                write_temporary_source(source),
+                source,
+            ),
+            [],
+        )
+
+    def test_connection_route_mutation_guard_flags_mutating_connection_routes(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.post("/connections")',
+                "def create_connection() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            connection_route_mutation_offenders(
+                write_temporary_source(source),
+                source,
+            ),
+            [
+                (
+                    "architecture_helper_fixture.py registers mutating connection route "
+                    "/connections with post"
+                ),
+            ],
+        )
+
+    def test_connection_lifecycle_guard_includes_sqlite_connection_store(self) -> None:
+        self.assertIn(
+            PACKAGE_ROOT / "data_layer" / "sqlite" / "connections" / "store.py",
+            self._connection_lifecycle_and_cli_paths(),
+        )
+
     def test_kernel_connection_lifecycle_remains_provider_runtime_and_concrete_layer_inert(
         self,
     ) -> None:
@@ -1275,19 +1363,9 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "kernel" / "ports" / "connections.py",
             PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
         )
-        forbidden_prefixes = (
-            "openai",
-            "anthropic",
-            "google",
-            "slack_sdk",
-            "ollama",
-            "brave",
-            "importlib",
-            "runpy",
-            "subprocess",
+        forbidden_prefixes = ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES + (
             "branespace.app.runtime",
             "branespace.app.server",
-            "branespace.app.services.plugin_runtime",
             "branespace.surfaces",
             "branespace.data_layer",
         )
@@ -1304,30 +1382,17 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_app_connection_services_remain_provider_runtime_loader_and_sdk_inert(
+    def test_connection_lifecycle_paths_remain_provider_runtime_loader_and_sdk_inert(
         self,
     ) -> None:
-        service_paths = tuple(
-            sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
-        )
-        forbidden_prefixes = (
-            "openai",
-            "anthropic",
-            "google",
-            "slack_sdk",
-            "ollama",
-            "brave",
-            "importlib",
-            "runpy",
-            "subprocess",
-            "branespace.app.services.plugin_runtime",
-            "branespace.app.runtime.plugin_loader",
-        )
         offenders = []
 
-        for path in service_paths:
+        for path in self._connection_lifecycle_and_cli_paths():
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
-                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                if imports_forbidden_prefix(
+                    reference.module_name,
+                    ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES,
+                ):
                     offenders.append(
                         f"{display_path(path)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
@@ -1336,50 +1401,32 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_connection_lifecycle_does_not_add_http_connection_routes(self) -> None:
+    def test_connection_lifecycle_does_not_add_mutating_http_connection_routes(
+        self,
+    ) -> None:
         http_route_paths = tuple(
             sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
         )
         server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
-        mutating_methods = set(MUTATING_HTTP_METHODS)
         offenders = []
 
         for path in (*http_route_paths, *server_paths):
             source = path.read_text(encoding="utf-8")
-            for route_path in registered_route_paths_containing(source, "connections"):
-                route_mutating_methods = sorted(
-                    method
-                    for methods in route_method_sets(source, route_path=route_path)
-                    for method in methods & mutating_methods
-                )
-                if route_mutating_methods:
-                    offenders.append(
-                        f"{display_path(path)} registers mutating connection route "
-                        f"{route_path} with {','.join(route_mutating_methods)}"
-                    )
-                else:
-                    offenders.append(
-                        f"{display_path(path)} registers connection route {route_path}"
-                    )
+            offenders.extend(connection_route_mutation_offenders(path, source))
 
         self.assertEqual(offenders, [])
 
     def test_connection_lifecycle_paths_do_not_import_concrete_vault_backends(
         self,
     ) -> None:
-        forbidden_prefixes = (
-            "branespace.bootstrap.adapters.secrets",
-            "branespace.kernel.ports.secrets",
-            "branespace.kernel.services.secrets",
-            "keyring",
-            "secretstorage",
-            "win32cred",
-        )
         offenders = []
 
         for path in self._connection_lifecycle_and_cli_paths():
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
-                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                if imports_forbidden_prefix(
+                    reference.module_name,
+                    ADR_075_CONCRETE_VAULT_FORBIDDEN_PREFIXES,
+                ):
                     offenders.append(
                         f"{display_path(path)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
@@ -1390,12 +1437,14 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
     def test_connection_lifecycle_paths_do_not_import_top_level_plugins_package(
         self,
     ) -> None:
-        forbidden_prefixes = ("plugins", "branespace.plugins")
         offenders = []
 
         for path in self._connection_lifecycle_and_cli_paths():
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
-                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                if imports_forbidden_prefix(
+                    reference.module_name,
+                    ADR_075_TOP_LEVEL_PLUGIN_FORBIDDEN_PREFIXES,
+                ):
                     offenders.append(
                         f"{display_path(path)} imports "
                         f"{reference.module_name} on line {reference.lineno}"
@@ -1413,8 +1462,11 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         app_service_paths = tuple(
             sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
         )
+        data_layer_paths = tuple(
+            sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "connections").glob("*.py"))
+        )
         cli_paths = (PACKAGE_ROOT / "app" / "cli" / "main.py",)
-        return (*kernel_paths, *app_service_paths, *cli_paths)
+        return (*kernel_paths, *app_service_paths, *data_layer_paths, *cli_paths)
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
