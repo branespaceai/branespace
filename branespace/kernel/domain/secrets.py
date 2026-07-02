@@ -401,7 +401,9 @@ def validate_secret_lifecycle_payload_keys(payload: Mapping[str, Any]) -> None:
 
 def require_exact_keys(label: str, value: Mapping[str, Any], expected_keys: frozenset[str]) -> None:
     if set(value.keys()) != expected_keys:
-        raise SecretLifecycleValidationError(f"{label} must contain exactly {sorted(expected_keys)}.")
+        raise SecretLifecycleValidationError(
+            f"{label} must contain exactly {sorted(expected_keys)}."
+        )
 
 
 def reject_raw_secret_lifecycle_keys(value: Any) -> None:

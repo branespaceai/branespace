@@ -141,8 +141,9 @@ class SecretLifecycleDomainTests(unittest.TestCase):
 
     def test_origin_rejects_invalid_command_id(self) -> None:
         for command_id in ("", " padded ", "command id", "command:id"):
-            with self.subTest(command_id=command_id), self.assertRaises(
-                SecretLifecycleValidationError
+            with (
+                self.subTest(command_id=command_id),
+                self.assertRaises(SecretLifecycleValidationError),
             ):
                 SecretOrigin(
                     surface="cli",
@@ -242,16 +243,15 @@ class SecretLifecycleDomainTests(unittest.TestCase):
             ("desktop", "trusted_local_command"),
             ("cli", "local_user"),
         ):
-            with self.subTest(surface=surface, authority=authority), self.assertRaises(
-                SecretLifecycleValidationError
+            with (
+                self.subTest(surface=surface, authority=authority),
+                self.assertRaises(SecretLifecycleValidationError),
             ):
                 SecretOrigin(surface=surface, authority=authority)
 
     def test_compact_but_invalid_lifecycle_metadata_is_rejected(self) -> None:
         compact_invalid_payloads = (
-            payload_with_nested(
-                ("connection_binding", "connection_id"), "conn_nothexbutcompact"
-            ),
+            payload_with_nested(("connection_binding", "connection_id"), "conn_nothexbutcompact"),
             payload_with_nested(("connection_binding", "requirement_name"), "ApiKey"),
             payload_with_nested(("origin", "surface"), "desktop"),
             payload_with_nested(("origin", "authority"), "local_user"),
