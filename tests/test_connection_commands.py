@@ -298,6 +298,36 @@ class ConnectionCommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ConnectionContractResolutionError, "required must be a list"):
             validate_connection_settings_against_schema({}, schema)
 
+    def test_connection_settings_reject_root_required_field_not_declared(
+        self,
+    ) -> None:
+        schema = closed_object_schema({})
+        schema["required"] = ["mode"]
+
+        with self.assertRaisesRegex(
+            ConnectionContractResolutionError, "required setting is not declared"
+        ):
+            validate_connection_settings_against_schema({}, schema)
+
+    def test_connection_settings_reject_nested_optional_required_field_not_declared(
+        self,
+    ) -> None:
+        schema = closed_object_schema(
+            {
+                "advanced": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                    "required": ["mode"],
+                }
+            }
+        )
+
+        with self.assertRaisesRegex(
+            ConnectionContractResolutionError, "required setting is not declared"
+        ):
+            validate_connection_settings_against_schema({}, schema)
+
     def test_connection_settings_reject_missing_or_unsupported_type_for_omitted_property(
         self,
     ) -> None:

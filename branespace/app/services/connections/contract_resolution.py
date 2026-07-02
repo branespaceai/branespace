@@ -192,6 +192,11 @@ def _validate_closed_object(
     _validate_declared_property_schemas(properties=properties, field_path=field_path)
 
     required = _required_fields(schema, field_path=field_path)
+    _validate_required_fields_are_declared(
+        required=required,
+        properties=properties,
+        field_path=field_path,
+    )
     unknown_fields = frozenset(value) - frozenset(properties)
     if unknown_fields:
         raise ConnectionContractResolutionError(
@@ -255,10 +260,29 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
             raise ConnectionContractResolutionError(
                 f"{field_path} schema properties must be object."
             )
-        _required_fields(schema, field_path=field_path)
+        required = _required_fields(schema, field_path=field_path)
+        _validate_required_fields_are_declared(
+            required=required,
+            properties=nested_properties,
+            field_path=field_path,
+        )
         _validate_declared_property_schemas(
             properties=nested_properties,
             field_path=field_path,
+        )
+
+
+def _validate_required_fields_are_declared(
+    *,
+    required: frozenset[str],
+    properties: Mapping[str, Any],
+    field_path: str,
+) -> None:
+    undeclared_fields = required - frozenset(properties)
+    if undeclared_fields:
+        raise ConnectionContractResolutionError(
+            f"{field_path} schema required setting is not declared: "
+            f"{_format_field_names(undeclared_fields)}"
         )
 
 
