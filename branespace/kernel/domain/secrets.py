@@ -22,6 +22,7 @@ SECRET_KEYS = frozenset(
 SECRET_REF_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 SECRET_CONNECTION_ID_PATTERN = re.compile(r"^conn_[0-9a-f]{32}$")
 SECRET_REQUIREMENT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
+RAW_SECRET_SCALAR_PATTERN = re.compile(r"^sk-[A-Za-z0-9._-]+$")
 SECRET_EVENT_SOURCE = "kernel.secrets"
 SECRET_STORED_EVENT_TYPE = "kernel.secret.stored"
 SECRET_UPDATED_EVENT_TYPE = "kernel.secret.updated"
@@ -200,9 +201,6 @@ def validate_secret_value_for_key(key: str, value: Any) -> None:
 
 
 def validate_no_raw_secret_values(value: Any) -> None:
-    if is_secret_lifecycle_payload_candidate(value) and is_secret_lifecycle_payload(value):
-        return
-
     if is_secret_ref_value(value):
         return
 
@@ -340,10 +338,12 @@ def build_secret_lifecycle_payload(
             "connection_id and requirement_name must be provided together."
         )
     if connection_id is not None and requirement_name is not None:
-        payload["connection_binding"] = {
+        binding = {
             "connection_id": validate_connection_id(connection_id),
             "requirement_name": validate_requirement_name(requirement_name),
         }
+        validate_bound_secret_ref(ref, binding)
+        payload["connection_binding"] = binding
 
     reject_raw_secret_lifecycle_keys(payload)
     return payload
@@ -361,12 +361,15 @@ def parse_secret_lifecycle_payload(payload: Mapping[str, Any]) -> dict[str, Any]
     if namespace != ref.namespace:
         raise SecretLifecycleValidationError("namespace must match the secret ref namespace.")
 
-    return {
+    parsed_payload: dict[str, Any] = {
         "secret_ref": str(ref),
         "namespace": ref.namespace,
         **parse_optional_connection_binding(payload),
         "origin": parse_origin_payload(payload["origin"]),
     }
+    if "connection_binding" in parsed_payload:
+        validate_bound_secret_ref(ref, parsed_payload["connection_binding"])
+    return parsed_payload
 
 
 def parse_connection_binding(value: Any) -> dict[str, str]:
@@ -406,10 +409,15 @@ def reject_raw_secret_lifecycle_keys(value: Any) -> None:
         for nested_key, nested_value in value.items():
             if str(nested_key).lower() in RAW_SECRET_LIFECYCLE_KEYS:
                 raise SecretLifecycleValidationError(
-                    "secret lifecycle payload must not contain raw secret fields."
+                    "secret lifecycle payload must not contain raw secret fields or values."
                 )
             reject_raw_secret_lifecycle_keys(nested_value)
         return
+
+    if isinstance(value, str) and is_raw_secret_shaped_scalar(value):
+        raise SecretLifecycleValidationError(
+            "secret lifecycle payload must not contain raw secret fields or values."
+        )
 
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
         for nested_value in value:
@@ -418,9 +426,11 @@ def reject_raw_secret_lifecycle_keys(value: Any) -> None:
 
 def parse_lifecycle_secret_ref(value: Any) -> SecretRef:
     try:
-        return SecretRef.parse(value)
+        ref = SecretRef.parse(value)
     except SecretRefValidationError as exc:
         raise SecretLifecycleValidationError("secret_ref must be a valid secret ref.") from exc
+    reject_raw_secret_scalar("secret_ref.name", ref.name)
+    return ref
 
 
 def require_lifecycle_string(label: str, value: Any) -> str:
@@ -477,9 +487,27 @@ def validate_optional_command_id(value: Any) -> str | None:
     if value is None:
         return None
     value = validate_lifecycle_segment("origin.command_id", value)
+    reject_raw_secret_scalar("origin.command_id", value)
     if len(value) > 128:
         raise SecretLifecycleValidationError("origin.command_id must be bounded.")
     return value
+
+
+def validate_bound_secret_ref(ref: SecretRef, binding: Mapping[str, str]) -> None:
+    expected_name = f"{binding['connection_id']}.{binding['requirement_name']}"
+    if ref.namespace != "os" or ref.name != expected_name:
+        raise SecretLifecycleValidationError(
+            "connection_binding requires host-generated os connection secret_ref."
+        )
+
+
+def reject_raw_secret_scalar(label: str, value: str) -> None:
+    if is_raw_secret_shaped_scalar(value):
+        raise SecretLifecycleValidationError(f"{label} must not look like raw secret material.")
+
+
+def is_raw_secret_shaped_scalar(value: str) -> bool:
+    return RAW_SECRET_SCALAR_PATTERN.fullmatch(value) is not None
 
 
 def validate_secret_material(value: Any) -> str:

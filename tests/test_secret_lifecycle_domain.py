@@ -18,7 +18,6 @@ from branespace.kernel.domain.secrets import (
     secret_deleted_payload,
     secret_stored_payload,
     secret_updated_payload,
-    validate_no_raw_secret_values,
 )
 
 SECRET_REF = "os:conn_0123456789abcdef0123456789abcdef.api_key"
@@ -45,7 +44,6 @@ class SecretLifecycleDomainTests(unittest.TestCase):
 
         self.assertEqual(payload, expected_payload())
         self.assertEqual(parse_secret_stored_payload(payload), expected_payload())
-        validate_no_raw_secret_values(payload)
         self.assert_no_secret_value_keys(payload)
 
     def test_updated_and_deleted_payloads_use_the_same_metadata_only_shape(self) -> None:
@@ -65,7 +63,6 @@ class SecretLifecycleDomainTests(unittest.TestCase):
 
                 self.assertEqual(payload, expected_payload())
                 self.assertEqual(parser(payload), expected_payload())
-                validate_no_raw_secret_values(payload)
                 self.assert_no_secret_value_keys(payload)
 
     def test_unbound_standalone_payload_round_trips_without_connection_binding(self) -> None:
@@ -73,7 +70,6 @@ class SecretLifecycleDomainTests(unittest.TestCase):
 
         self.assertEqual(payload, expected_unbound_payload())
         self.assertEqual(parse_secret_stored_payload(payload), expected_unbound_payload())
-        validate_no_raw_secret_values(payload)
         self.assert_no_secret_value_keys(payload)
 
     def test_unbound_updated_and_deleted_payloads_omit_connection_binding(self) -> None:
@@ -88,7 +84,6 @@ class SecretLifecycleDomainTests(unittest.TestCase):
 
                 self.assertEqual(payload, expected_unbound_payload())
                 self.assertEqual(parser(payload), expected_unbound_payload())
-                validate_no_raw_secret_values(payload)
                 self.assert_no_secret_value_keys(payload)
 
     def test_half_bound_payload_builders_are_rejected(self) -> None:
@@ -100,6 +95,23 @@ class SecretLifecycleDomainTests(unittest.TestCase):
         for override in cases:
             with self.subTest(override=override), self.assertRaises(SecretLifecycleValidationError):
                 secret_stored_payload(secret_ref=UNBOUND_SECRET_REF, origin=ORIGIN, **override)
+
+    def test_bound_payload_builder_requires_host_generated_ref_for_binding(self) -> None:
+        with self.assertRaises(SecretLifecycleValidationError):
+            secret_stored_payload(
+                secret_ref=UNBOUND_SECRET_REF,
+                connection_id=CONNECTION_ID,
+                requirement_name=REQUIREMENT_NAME,
+                origin=ORIGIN,
+            )
+
+    def test_bound_payload_parser_requires_host_generated_ref_for_binding(self) -> None:
+        payload = expected_payload()
+        payload["secret_ref"] = UNBOUND_SECRET_REF
+        payload["namespace"] = "os"
+
+        with self.assertRaises(SecretLifecycleValidationError):
+            parse_secret_stored_payload(payload)
 
     def test_origin_supports_bounded_surfaces_and_command_id_round_trip(self) -> None:
         for surface in ("local_http", "web_shell", "runtime"):
@@ -137,6 +149,25 @@ class SecretLifecycleDomainTests(unittest.TestCase):
                     authority="trusted_local_command",
                     command_id=command_id,
                 )
+
+    def test_lifecycle_metadata_rejects_raw_secret_shaped_scalar_values(self) -> None:
+        raw_secret_ref = "os:sk-live-not-for-output"
+
+        with self.assertRaises(SecretLifecycleValidationError):
+            secret_stored_payload(secret_ref=raw_secret_ref, origin=ORIGIN)
+
+        payload = expected_unbound_payload()
+        payload["secret_ref"] = raw_secret_ref
+
+        with self.assertRaises(SecretLifecycleValidationError):
+            parse_secret_stored_payload(payload)
+
+        with self.assertRaises(SecretLifecycleValidationError):
+            SecretOrigin(
+                surface="cli",
+                authority="trusted_local_command",
+                command_id="sk-live-not-for-output",
+            )
 
     def test_raw_secret_like_keys_are_rejected_at_each_payload_level(self) -> None:
         cases = (
