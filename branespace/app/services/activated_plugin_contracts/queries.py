@@ -23,6 +23,10 @@ from branespace.kernel.services.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
+from branespace.kernel.services.plugins.connection_type_catalog import (
+    DeclaredPluginConnectionType,
+    DeclaredPluginConnectionTypeCatalog,
+)
 from branespace.kernel.services.plugins.contract_catalog import (
     DeclaredPluginContract,
     DeclaredPluginContractCatalog,
@@ -41,6 +45,7 @@ from .dtos import (
     ActivatedCapabilityDeclarationResult,
     ActivatedContractSourceConflictResult,
     ActivatedContractSourceErrorResult,
+    ActivatedPluginConnectionTypeResult,
     ActivatedPluginContractCatalogResult,
     ActivatedPluginContractDeclarationResult,
     ActivatedPluginResult,
@@ -87,6 +92,9 @@ def list_activated_plugin_contracts(
         if declaration.direction is CapabilityDeclarationDirection.REQUIRES
     )
     settings_catalog = DeclaredPluginSettingsSchemaCatalog.from_manifests(activated_manifests)
+    connection_type_catalog = DeclaredPluginConnectionTypeCatalog.from_manifests(
+        activated_manifests
+    )
 
     return ActivatedPluginContractCatalogResult(
         source_roots=source_roots,
@@ -116,6 +124,11 @@ def list_activated_plugin_contracts(
         settings_schema_count=settings_catalog.count(),
         settings_schemas=tuple(
             plugin_settings_schema_result(schema) for schema in settings_catalog.schemas()
+        ),
+        connection_type_count=connection_type_catalog.count(),
+        connection_types=tuple(
+            plugin_connection_type_result(connection_type)
+            for connection_type in connection_type_catalog.connection_types()
         ),
     )
 
@@ -177,6 +190,25 @@ def plugin_settings_schema_result(
     return ActivatedPluginSettingsSchemaResult(
         plugin_id=schema.plugin_id,
         schema=to_settings_schema_dict(schema.schema),
+    )
+
+
+def plugin_connection_type_result(
+    connection_type: DeclaredPluginConnectionType,
+) -> ActivatedPluginConnectionTypeResult:
+    return ActivatedPluginConnectionTypeResult(
+        plugin_id=connection_type.plugin_id,
+        connection_type_id=connection_type.connection_type_id,
+        display_name=connection_type.display_name,
+        aliases=connection_type.aliases,
+        settings_schema=to_settings_schema_dict(connection_type.settings_schema),
+        secret_requirements={
+            name: dict(requirement)
+            for name, requirement in connection_type.secret_requirements.items()
+        },
+        advertised_roles=connection_type.advertised_roles,
+        default_recommended=connection_type.default_recommended,
+        digest=connection_type.digest,
     )
 
 

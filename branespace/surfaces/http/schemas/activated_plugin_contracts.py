@@ -8,6 +8,7 @@ from branespace.surfaces.http.contracts.activated_plugin_contracts import (
     ActivatedCapabilityDeclarationProjection,
     ActivatedContractSourceConflictProjection,
     ActivatedContractSourceErrorProjection,
+    ActivatedPluginConnectionTypeProjection,
     ActivatedPluginContractCatalogProjection,
     ActivatedPluginContractDeclarationProjection,
     ActivatedPluginProjection,
@@ -110,6 +111,35 @@ class ActivatedPluginSettingsSchemaResponse(BaseModel):
         return cls(plugin_id=schema.plugin_id, settings_schema=schema.schema)
 
 
+class ActivatedPluginConnectionTypeResponse(BaseModel):
+    plugin_id: str
+    connection_type_id: str
+    display_name: str
+    aliases: tuple[str, ...]
+    settings_schema: dict[str, Any]
+    secret_requirements: dict[str, dict[str, Any]]
+    advertised_roles: tuple[str, ...]
+    default_recommended: bool
+    digest: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        connection_type: ActivatedPluginConnectionTypeProjection,
+    ) -> ActivatedPluginConnectionTypeResponse:
+        return cls(
+            plugin_id=connection_type.plugin_id,
+            connection_type_id=connection_type.connection_type_id,
+            display_name=connection_type.display_name,
+            aliases=connection_type.aliases,
+            settings_schema=connection_type.settings_schema,
+            secret_requirements=connection_type.secret_requirements,
+            advertised_roles=connection_type.advertised_roles,
+            default_recommended=connection_type.default_recommended,
+            digest=connection_type.digest,
+        )
+
+
 class ActivatedPluginContractCatalogResponse(BaseModel):
     source_roots: tuple[str, ...]
     source_discovered_count: int
@@ -135,6 +165,8 @@ class ActivatedPluginContractCatalogResponse(BaseModel):
     capabilities: tuple[ActivatedCapabilityDeclarationResponse, ...]
     settings_schema_count: int
     settings_schemas: tuple[ActivatedPluginSettingsSchemaResponse, ...]
+    connection_type_count: int
+    connection_types: tuple[ActivatedPluginConnectionTypeResponse, ...]
 
     @classmethod
     def from_projection(
@@ -183,5 +215,10 @@ class ActivatedPluginContractCatalogResponse(BaseModel):
             settings_schemas=tuple(
                 ActivatedPluginSettingsSchemaResponse.from_projection(schema)
                 for schema in projection.settings_schemas
+            ),
+            connection_type_count=projection.connection_type_count,
+            connection_types=tuple(
+                ActivatedPluginConnectionTypeResponse.from_projection(connection_type)
+                for connection_type in projection.connection_types
             ),
         )

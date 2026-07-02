@@ -256,6 +256,44 @@ class ActivatedPluginContractsTests(unittest.TestCase):
             ["ai.branespace.fixture.ollama", "ai.branespace.fixture.openai"],
         )
 
+    def test_selects_enabled_plugin_with_connection_type_contracts(self) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.provider.openai",
+            connection_types=(valid_connection_type(),),
+        )
+        manifest_path = "/fixture/plugins/provider.openai/plugin.json"
+
+        records = currently_activated_plugin_manifests(
+            lifecycle_records=(
+                lifecycle_record(
+                    "ai.branespace.provider.openai",
+                    state=PluginLifecycleState.ENABLED,
+                    manifest_path=manifest_path,
+                ),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.provider.openai",
+                    manifest_path=manifest_path,
+                    manifest=manifest,
+                ),
+            ),
+            activation_statuses={
+                "ai.branespace.provider.openai": activation_status(
+                    "ai.branespace.provider.openai",
+                    manifest=manifest,
+                    manifest_path=manifest_path,
+                    activated=True,
+                )
+            },
+        )
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(
+            records[0].manifest.connection_types[0].id,
+            "ai.branespace.provider.openai.connection.account",
+        )
+
 
 def lifecycle_record(
     plugin_id: str,
@@ -300,7 +338,9 @@ def plugin_manifest(
     plugin_id: str,
     *,
     provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
     brane_types: tuple[str, ...] = (),
+    connection_types: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
     return PluginManifest.from_mapping(
         {
@@ -313,7 +353,7 @@ def plugin_manifest(
                 "provides": [
                     {"name": name, "risk_class": RiskClass.LOW.value} for name in provides
                 ],
-                "requires": [],
+                "requires": list(requires),
             },
             "brane_types": list(brane_types),
             "relation_types": [],
@@ -322,8 +362,32 @@ def plugin_manifest(
             "streams": [],
             "migrations": [],
             "settings_schema": {},
+            "connection_types": list(connection_types),
         }
     )
+
+
+def valid_connection_type() -> dict[str, object]:
+    return {
+        "id": "ai.branespace.provider.openai.connection.account",
+        "display_name": "OpenAI",
+        "aliases": ["openai"],
+        "settings_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+            "required": [],
+        },
+        "secret_requirements": {
+            "api_key": {
+                "kind": "api_key",
+                "required": True,
+                "display_name": "API key",
+            }
+        },
+        "advertised_roles": ["model.infer"],
+        "default_recommended": True,
+    }
 
 
 if __name__ == "__main__":

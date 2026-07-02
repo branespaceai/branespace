@@ -47,6 +47,19 @@ class ActivatedPluginSettingsSchemaProjection:
 
 
 @dataclass(frozen=True)
+class ActivatedPluginConnectionTypeProjection:
+    plugin_id: str
+    connection_type_id: str
+    display_name: str
+    aliases: tuple[str, ...]
+    settings_schema: dict[str, Any]
+    secret_requirements: dict[str, dict[str, Any]]
+    advertised_roles: tuple[str, ...]
+    default_recommended: bool
+    digest: str
+
+
+@dataclass(frozen=True)
 class ActivatedPluginContractCatalogProjection:
     source_roots: tuple[str, ...]
     source_discovered_count: int
@@ -72,6 +85,8 @@ class ActivatedPluginContractCatalogProjection:
     capabilities: tuple[ActivatedCapabilityDeclarationProjection, ...]
     settings_schema_count: int
     settings_schemas: tuple[ActivatedPluginSettingsSchemaProjection, ...]
+    connection_type_count: int
+    connection_types: tuple[ActivatedPluginConnectionTypeProjection, ...]
 
 
 class ActivatedPluginContractReader(Protocol):

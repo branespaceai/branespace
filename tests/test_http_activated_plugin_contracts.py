@@ -45,6 +45,7 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
                     "type": "object",
                     "properties": {"model": {"type": "string"}},
                 },
+                connection_types=(valid_connection_type(),),
             )
             write_manifest(
                 plugin_source_root / "fixture.source-only" / "plugin.json",
@@ -74,6 +75,7 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
         self.assertEqual(body["declared_contract_count"], 1)
         self.assertEqual(body["capability_declared_count"], 2)
         self.assertEqual(body["settings_schema_count"], 1)
+        self.assertEqual(body["connection_type_count"], 1)
         self.assertEqual(
             body["contracts"],
             [
@@ -84,6 +86,34 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
                 }
             ],
         )
+        self.assertEqual(
+            body["connection_types"],
+            [
+                {
+                    "plugin_id": "ai.branespace.fixture.activated",
+                    "connection_type_id": "ai.branespace.provider.openai.connection.account",
+                    "display_name": "OpenAI",
+                    "aliases": ["openai"],
+                    "settings_schema": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "properties": {},
+                        "required": [],
+                    },
+                    "secret_requirements": {
+                        "api_key": {
+                            "kind": "api_key",
+                            "required": True,
+                            "display_name": "API key",
+                        }
+                    },
+                    "advertised_roles": ["model.infer"],
+                    "default_recommended": True,
+                    "digest": body["connection_types"][0]["digest"],
+                }
+            ],
+        )
+        self.assertTrue(body["connection_types"][0]["digest"].startswith("sha256:"))
 
     def test_activated_plugin_contracts_endpoint_is_read_only_when_database_is_missing(
         self,
@@ -125,6 +155,7 @@ def write_manifest(
     requires: tuple[str, ...] = (),
     event_types: tuple[str, ...] = (),
     settings_schema: dict[str, object] | None = None,
+    connection_types: tuple[dict[str, object], ...] = (),
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -148,6 +179,7 @@ def write_manifest(
                 "streams": [],
                 "migrations": [],
                 "settings_schema": settings_schema if settings_schema is not None else {},
+                "connection_types": list(connection_types),
             }
         ),
         encoding="utf-8",
@@ -188,6 +220,29 @@ def append_activation_success(
             "manifest_digest": manifest_contract_digest(manifest),
         },
     )
+
+
+def valid_connection_type() -> dict[str, object]:
+    return {
+        "id": "ai.branespace.provider.openai.connection.account",
+        "display_name": "OpenAI",
+        "aliases": ["openai"],
+        "settings_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+            "required": [],
+        },
+        "secret_requirements": {
+            "api_key": {
+                "kind": "api_key",
+                "required": True,
+                "display_name": "API key",
+            }
+        },
+        "advertised_roles": ["model.infer"],
+        "default_recommended": True,
+    }
 
 
 if __name__ == "__main__":

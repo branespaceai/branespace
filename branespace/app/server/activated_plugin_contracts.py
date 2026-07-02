@@ -11,6 +11,7 @@ from branespace.surfaces.http.contracts.activated_plugin_contracts import (
     ActivatedCapabilityDeclarationProjection,
     ActivatedContractSourceConflictProjection,
     ActivatedContractSourceErrorProjection,
+    ActivatedPluginConnectionTypeProjection,
     ActivatedPluginContractCatalogProjection,
     ActivatedPluginContractDeclarationProjection,
     ActivatedPluginProjection,
@@ -106,5 +107,20 @@ def activated_plugin_contract_catalog_projection_from_result(
                 schema=schema.schema,
             )
             for schema in result.settings_schemas
+        ),
+        connection_type_count=result.connection_type_count,
+        connection_types=tuple(
+            ActivatedPluginConnectionTypeProjection(
+                plugin_id=connection_type.plugin_id,
+                connection_type_id=connection_type.connection_type_id,
+                display_name=connection_type.display_name,
+                aliases=connection_type.aliases,
+                settings_schema=connection_type.settings_schema,
+                secret_requirements=connection_type.secret_requirements,
+                advertised_roles=connection_type.advertised_roles,
+                default_recommended=connection_type.default_recommended,
+                digest=connection_type.digest,
+            )
+            for connection_type in result.connection_types
         ),
     )
