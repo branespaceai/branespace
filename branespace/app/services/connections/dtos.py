@@ -46,3 +46,13 @@ class ConnectionDefaultResult:
     connection_type_id: str
     connection_id: str
     set_at: str
+
+
+@dataclass(frozen=True)
+class ConnectionDefaultResolutionResult:
+    app_home: Path
+    connection_type_id: str
+    default_connection_id: str | None
+    available: bool
+    reason: str | None
+    connection: ConnectionRecordResult | None

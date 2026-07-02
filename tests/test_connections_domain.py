@@ -88,17 +88,20 @@ class ConnectionDomainTests(unittest.TestCase):
         self,
     ) -> None:
         refs = validate_secret_ref_map(
-            {"api_key": "os:openai.personal"},
+            {"api_key": "os:openai.personal", "env_key": "env:OPENAI_API_KEY"},
             required_names=frozenset({"api_key"}),
-            allowed_names=frozenset({"api_key"}),
+            allowed_names=frozenset({"api_key", "env_key"}),
         )
 
-        self.assertEqual(refs, {"api_key": "os:openai.personal"})
+        self.assertEqual(refs, {"api_key": "os:openai.personal", "env_key": "env:OPENAI_API_KEY"})
         invalid_cases = (
             ({}, "missing required secret ref: api_key"),
             ({"api_key": "not-a-ref"}, "secret ref must use"),
             ({"api_key": "os:openai", "extra": "os:extra"}, "unknown secret ref requirement"),
             ({" api_key": "os:openai"}, "secret ref requirement name must not be empty or padded"),
+            ({"api_key": "dotenv:/Users/alice/private.env"}, "secret ref name"),
+            ({"api_key": "env:https://example.test/key"}, "secret ref name"),
+            ({"api_key": r"dotenv:C:\Users\alice\private.env"}, "secret ref name"),
         )
         for value, message in invalid_cases:
             with (
@@ -114,8 +117,17 @@ class ConnectionDomainTests(unittest.TestCase):
     def test_compact_secret_refs_map_is_allowed_in_durable_payloads(self) -> None:
         validate_no_raw_secret_values({"secret_refs": {"api_key": "os:openai.personal"}})
 
-        with self.assertRaises(SecretValueValidationError):
-            validate_no_raw_secret_values({"secret_refs": {"api_key": "sk-raw-value"}})
+        for invalid_ref in (
+            "sk-raw-value",
+            "dotenv:/Users/alice/private.env",
+            "env:https://example.test/key",
+            r"dotenv:C:\Users\alice\private.env",
+        ):
+            with (
+                self.subTest(invalid_ref=invalid_ref),
+                self.assertRaises(SecretValueValidationError),
+            ):
+                validate_no_raw_secret_values({"secret_refs": {"api_key": invalid_ref}})
 
     def test_connection_created_payload_round_trips_and_is_event_safe(self) -> None:
         payload = connection_created_payload(

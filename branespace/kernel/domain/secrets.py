@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -18,6 +19,7 @@ SECRET_KEYS = frozenset(
         "credential",
     }
 )
+SECRET_REF_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 class SecretRefValidationError(ValueError):
@@ -85,6 +87,8 @@ def validate_segment(label: str, value: str) -> None:
         raise SecretRefValidationError(f"secret ref {label} must not be empty or padded.")
     if any(character.isspace() for character in value):
         raise SecretRefValidationError(f"secret ref {label} must not contain whitespace.")
+    if not SECRET_REF_SEGMENT_PATTERN.fullmatch(value):
+        raise SecretRefValidationError(f"secret ref {label} must use compact segment characters.")
 
 
 def validate_secret_value_for_key(key: str, value: Any) -> None:

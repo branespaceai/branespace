@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from contextlib import closing
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -8,13 +9,29 @@ from typing import Any
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.connections.store import (
     ConnectionReadError,
+    SQLiteConnectionStore,
     read_connection_records,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.connections import ConnectionRecord, ConnectionStatus
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.kernel.domain.connections import (
+    ConnectionRecord,
+    ConnectionStatus,
+    ConnectionValidationError,
+    validate_secret_ref_map,
+)
 from branespace.kernel.domain.json_values import to_json_compatible
 
+from .contract_resolution import (
+    ConnectionContractResolutionError,
+    resolve_activated_connection_type,
+    validate_connection_settings_against_schema,
+)
 from .dtos import (
+    ConnectionDefaultResolutionResult,
     ConnectionInspectResult,
     ConnectionListResult,
     ConnectionRecordResult,
@@ -23,6 +40,12 @@ from .dtos import (
 
 class ConnectionQueryError(RuntimeError):
     """Raised when connection records cannot be inspected."""
+
+
+CONNECTION_QUERY_OPERATION_ERRORS = (
+    ConnectionValidationError,
+    *DATABASE_OPERATION_ERRORS,
+)
 
 
 def list_connections(*, home: Path | None) -> ConnectionListResult:
@@ -46,6 +69,103 @@ def get_connection(*, home: Path | None, connection_id: str) -> ConnectionInspec
         if record.connection_id == connection_id:
             return ConnectionInspectResult(app_home=result.app_home, connection=record)
     raise ConnectionQueryError(f"connection not found: {connection_id}.")
+
+
+def resolve_global_default_connection(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+) -> ConnectionDefaultResolutionResult:
+    app_home = resolve_home(home)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        return unavailable_default_result(
+            app_home=app_home,
+            connection_type_id=connection_type_id,
+            default_connection_id=None,
+            reason="no default connection",
+        )
+
+    try:
+        with closing(connect_readonly_database(db_path)) as connection:
+            store = SQLiteConnectionStore(connection)
+            default = store.get_global_default(connection_type_id)
+            if default is None:
+                return unavailable_default_result(
+                    app_home=app_home,
+                    connection_type_id=connection_type_id,
+                    default_connection_id=None,
+                    reason="no default connection",
+                )
+            record = store.get(default.connection_id)
+    except CONNECTION_QUERY_OPERATION_ERRORS as exc:
+        raise ConnectionQueryError(str(exc)) from exc
+
+    if record is None:
+        return unavailable_default_result(
+            app_home=app_home,
+            connection_type_id=connection_type_id,
+            default_connection_id=default.connection_id,
+            reason="default connection is missing",
+        )
+    if record.status is not ConnectionStatus.ACTIVE:
+        return unavailable_default_result(
+            app_home=app_home,
+            connection_type_id=default.connection_type_id,
+            default_connection_id=default.connection_id,
+            reason="default connection is unavailable",
+        )
+
+    try:
+        resolved = resolve_activated_connection_type(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=default.connection_type_id,
+        )
+        if record.declaring_plugin_id != resolved.plugin_id:
+            raise ConnectionContractResolutionError("default connection declaring plugin mismatch.")
+        if record.connection_type_digest != resolved.digest:
+            raise ConnectionContractResolutionError("default connection digest mismatch.")
+        validate_connection_settings_against_schema(record.settings, resolved.settings_schema)
+        validate_secret_ref_map(
+            record.secret_refs,
+            required_names=resolved.required_secret_names,
+            allowed_names=resolved.allowed_secret_names,
+        )
+    except (ConnectionContractResolutionError, ConnectionValidationError) as exc:
+        return unavailable_default_result(
+            app_home=app_home,
+            connection_type_id=default.connection_type_id,
+            default_connection_id=default.connection_id,
+            reason=str(exc),
+        )
+
+    return ConnectionDefaultResolutionResult(
+        app_home=app_home,
+        connection_type_id=default.connection_type_id,
+        default_connection_id=default.connection_id,
+        available=True,
+        reason=None,
+        connection=connection_record_result(record),
+    )
+
+
+def unavailable_default_result(
+    *,
+    app_home: Path,
+    connection_type_id: str,
+    default_connection_id: str | None,
+    reason: str,
+) -> ConnectionDefaultResolutionResult:
+    return ConnectionDefaultResolutionResult(
+        app_home=app_home,
+        connection_type_id=connection_type_id,
+        default_connection_id=default_connection_id,
+        available=False,
+        reason=reason,
+        connection=None,
+    )
 
 
 def connection_record_result(record: ConnectionRecord) -> ConnectionRecordResult:

@@ -13,12 +13,18 @@ from .commands import (
 )
 from .dtos import (
     ConnectionCommandResult,
+    ConnectionDefaultResolutionResult,
     ConnectionDefaultResult,
     ConnectionInspectResult,
     ConnectionListResult,
     ConnectionRecordResult,
 )
-from .queries import ConnectionQueryError, get_connection, list_connections
+from .queries import (
+    ConnectionQueryError,
+    get_connection,
+    list_connections,
+    resolve_global_default_connection,
+)
 
 __all__ = [
     "CONNECTION_CREATE_COMMAND",
@@ -28,6 +34,7 @@ __all__ = [
     "CONNECTION_UPDATE_COMMAND",
     "ConnectionCommandError",
     "ConnectionCommandResult",
+    "ConnectionDefaultResolutionResult",
     "ConnectionDefaultResult",
     "ConnectionInspectResult",
     "ConnectionListResult",
@@ -38,6 +45,7 @@ __all__ = [
     "disable_connection",
     "get_connection",
     "list_connections",
+    "resolve_global_default_connection",
     "set_global_default_connection",
     "update_connection",
 ]

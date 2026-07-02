@@ -50,6 +50,10 @@ class ConnectionContractResolutionError(ValueError):
     """Raised when an activated connection type contract cannot be used."""
 
 
+OBJECT_SCHEMA_KEYWORDS = frozenset({"type", "additionalProperties", "properties", "required"})
+PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"})
+
+
 @dataclass(frozen=True)
 class ResolvedConnectionType:
     plugin_id: str
@@ -167,6 +171,11 @@ def _validate_closed_object(
     schema: Mapping[str, Any],
     field_path: str,
 ) -> dict[str, Any]:
+    _reject_unsupported_schema_keywords(
+        schema,
+        allowed_keywords=OBJECT_SCHEMA_KEYWORDS,
+        field_path=field_path,
+    )
     if schema.get("type") != "object":
         raise ConnectionContractResolutionError(f"{field_path} schema must have type object.")
     if schema.get("additionalProperties") is not False:
@@ -230,6 +239,14 @@ def _validate_property_value(
     field_path: str,
 ) -> Any:
     property_type = schema.get("type")
+    allowed_keywords = (
+        OBJECT_SCHEMA_KEYWORDS if property_type == "object" else PRIMITIVE_SCHEMA_KEYWORDS
+    )
+    _reject_unsupported_schema_keywords(
+        schema,
+        allowed_keywords=allowed_keywords,
+        field_path=field_path,
+    )
     if property_type == "string":
         if not isinstance(value, str):
             raise ConnectionContractResolutionError(f"{field_path} must be a string.")
@@ -251,6 +268,20 @@ def _validate_property_value(
             raise ConnectionContractResolutionError(f"{field_path} must be an object.")
         return _validate_closed_object(value=value, schema=schema, field_path=field_path)
     raise ConnectionContractResolutionError(f"{field_path} schema type is not supported.")
+
+
+def _reject_unsupported_schema_keywords(
+    schema: Mapping[str, Any],
+    *,
+    allowed_keywords: frozenset[str],
+    field_path: str,
+) -> None:
+    unsupported_keywords = frozenset(str(keyword) for keyword in schema) - allowed_keywords
+    if unsupported_keywords:
+        raise ConnectionContractResolutionError(
+            f"{field_path} schema has unsupported schema keyword: "
+            f"{_format_field_names(unsupported_keywords)}"
+        )
 
 
 def _validate_settings_contain_no_raw_secrets(settings: Mapping[str, Any]) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.connections import (
@@ -11,6 +12,7 @@ from branespace.app.services.connections import (
     disable_connection,
     get_connection,
     list_connections,
+    resolve_global_default_connection,
     set_global_default_connection,
     update_connection,
 )
@@ -24,7 +26,12 @@ from branespace.app.services.plugins.commands import (
     install_plugin,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -227,6 +234,17 @@ class ConnectionCommandTests(unittest.TestCase):
                 schema,
             )
 
+    def test_connection_settings_reject_unsupported_schema_keywords(self) -> None:
+        schema = closed_object_schema({"mode": {"type": "string", "enum": ["safe"]}})
+
+        with self.assertRaisesRegex(
+            ConnectionContractResolutionError, "unsupported schema keyword"
+        ):
+            validate_connection_settings_against_schema(
+                {"mode": "unsafe"},
+                schema,
+            )
+
     def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -265,6 +283,95 @@ class ConnectionCommandTests(unittest.TestCase):
         self.assertEqual(result.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
         self.assertEqual(result.connection_id, created.connection_id)
         self.assertIsNotNone(result.set_at)
+
+    def test_resolve_global_default_connection_returns_active_valid_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            created = create_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI personal",
+                settings={},
+                secret_refs={"api_key": "os:openai.personal"},
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            set_global_default_connection(
+                home=app_home,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = resolve_global_default_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            )
+
+        self.assertTrue(result.available)
+        self.assertIsNone(result.reason)
+        self.assertEqual(result.default_connection_id, created.connection_id)
+        self.assertIsNotNone(result.connection)
+        self.assertEqual(result.connection.connection_id, created.connection_id)
+
+    def test_resolve_global_default_connection_returns_unavailable_for_unusable_pointer(
+        self,
+    ) -> None:
+        cases = ("disabled", "deleted", "digest_mismatch")
+        for case in cases:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmpdir:
+                app_home = initialized_home(tmpdir)
+                activate_openai_plugin(app_home)
+                created = create_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    display_name="OpenAI personal",
+                    settings={},
+                    secret_refs={"api_key": "os:openai.personal"},
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                set_global_default_connection(
+                    home=app_home,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    connection_id=created.connection_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                if case == "disabled":
+                    disable_connection(
+                        home=app_home,
+                        connection_id=created.connection_id,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+                elif case == "deleted":
+                    delete_connection(
+                        home=app_home,
+                        connection_id=created.connection_id,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    )
+                else:
+                    with closing(connect_database(database_path(app_home))) as connection:
+                        SQLiteConnectionStore(connection).update(
+                            connection_id=created.connection_id,
+                            display_name=created.display_name,
+                            connection_type_id=created.connection_type_id,
+                            declaring_plugin_id=created.declaring_plugin_id,
+                            connection_type_digest="sha256:" + "b" * 64,
+                            settings=created.settings,
+                            secret_refs=created.secret_refs,
+                        )
+
+                result = resolve_global_default_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                )
+
+                self.assertFalse(result.available)
+                self.assertEqual(result.default_connection_id, created.connection_id)
+                self.assertIsNone(result.connection)
 
 
 def initialized_home(tmpdir: str) -> Path:
