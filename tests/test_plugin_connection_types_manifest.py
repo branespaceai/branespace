@@ -63,6 +63,64 @@ class PluginConnectionTypesManifestTests(unittest.TestCase):
         ):
             PluginManifest.from_source_mapping(manifest_data(connection_types=[data]))
 
+    def test_manifest_rejects_connection_settings_schema_secret_like_api_key_property(
+        self,
+    ) -> None:
+        data = valid_connection_type()
+        data["settings_schema"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"api_key": {"type": "string"}},
+            "required": [],
+        }
+
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "connection_types.settings_schema must not declare secret-like property names",
+        ):
+            PluginManifest.from_source_mapping(manifest_data(connection_types=[data]))
+
+    def test_manifest_rejects_connection_settings_schema_secret_like_token_property(
+        self,
+    ) -> None:
+        data = valid_connection_type()
+        data["settings_schema"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"token": {"type": "string"}},
+            "required": [],
+        }
+
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "connection_types.settings_schema must not declare secret-like property names",
+        ):
+            PluginManifest.from_source_mapping(manifest_data(connection_types=[data]))
+
+    def test_manifest_rejects_connection_settings_schema_nested_secret_like_property(
+        self,
+    ) -> None:
+        data = valid_connection_type()
+        data["settings_schema"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "auth": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {"password": {"type": "string"}},
+                    "required": [],
+                }
+            },
+            "required": [],
+        }
+
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "connection_types.settings_schema must not declare secret-like property names",
+        ):
+            PluginManifest.from_source_mapping(manifest_data(connection_types=[data]))
+
     def test_manifest_rejects_unknown_secret_requirement_fields(self) -> None:
         data = valid_connection_type()
         data["secret_requirements"]["api_key"]["secret_ref"] = "os:openai"
@@ -102,6 +160,23 @@ class PluginConnectionTypesManifestTests(unittest.TestCase):
     ) -> None:
         data = manifest_data(connection_types=[valid_connection_type()])
         data["brane_types"] = ["fixture.brane"]
+
+        with self.assertRaisesRegex(
+            PluginManifestValidationError,
+            "entrypoints must not be empty",
+        ):
+            PluginManifest.from_mapping(data)
+
+    def test_activation_manifest_rejects_empty_entrypoints_for_connection_types_with_settings_schema(
+        self,
+    ) -> None:
+        data = manifest_data(connection_types=[valid_connection_type()])
+        data["settings_schema"] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {"region": {"type": "string"}},
+            "required": [],
+        }
 
         with self.assertRaisesRegex(
             PluginManifestValidationError,

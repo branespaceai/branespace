@@ -14,6 +14,7 @@ from branespace.kernel.domain.json_values import (
     validate_json_object,
 )
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.secrets import is_secret_key
 
 REQUIRED_MANIFEST_FIELDS = frozenset(
     {
@@ -431,6 +432,7 @@ def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("projections")
         and not value.get("streams")
         and not value.get("migrations")
+        and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
     )
 
@@ -574,7 +576,34 @@ def validate_connection_settings_schema(value: Any) -> Mapping[str, Any]:
         raise PluginManifestValidationError(
             "connection_types.settings_schema must be a closed JSON object schema."
         )
+    if schema_contains_secret_like_property_names(value):
+        raise PluginManifestValidationError(
+            "connection_types.settings_schema must not declare secret-like property names."
+        )
     return freeze_json_like(value)
+
+
+def schema_contains_secret_like_property_names(schema: Mapping[str, Any]) -> bool:
+    required = schema.get("required")
+    if (
+        isinstance(required, Sequence)
+        and not isinstance(required, str | bytes | bytearray)
+        and any(isinstance(name, str) and is_secret_key(name) for name in required)
+    ):
+        return True
+
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return False
+
+    for property_name, property_schema in properties.items():
+        if isinstance(property_name, str) and is_secret_key(property_name):
+            return True
+        if isinstance(property_schema, Mapping) and schema_contains_secret_like_property_names(
+            property_schema
+        ):
+            return True
+    return False
 
 
 def validate_connection_secret_requirements(
