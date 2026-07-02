@@ -1,14 +1,18 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    connect_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
@@ -26,12 +30,16 @@ from branespace.kernel.domain.connections import (
     CONNECTION_DELETED_EVENT_TYPE,
     CONNECTION_DISABLED_EVENT_TYPE,
     CONNECTION_UPDATED_EVENT_TYPE,
+    ConnectionDefaultRecord,
     ConnectionOrigin,
+    ConnectionRecord,
+    ConnectionStatus,
     ConnectionValidationError,
     new_connection_id,
     validate_connection_id,
     validate_secret_ref_map,
 )
+from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.connections.service import ConnectionLifecycleService
 
@@ -43,8 +51,6 @@ from .contract_resolution import (
 from .dtos import (
     ConnectionCommandResult,
     ConnectionDefaultResult,
-    connection_command_result,
-    connection_default_result,
 )
 
 
@@ -57,6 +63,11 @@ CONNECTION_UPDATE_COMMAND = "kernel.connections.update"
 CONNECTION_DISABLE_COMMAND = "kernel.connections.disable"
 CONNECTION_DELETE_COMMAND = "kernel.connections.delete"
 CONNECTION_DEFAULT_SET_COMMAND = "kernel.connections.default_set"
+CONNECTION_COMMAND_OPERATION_ERRORS = (
+    ConnectionValidationError,
+    TransactionError,
+    *DATABASE_OPERATION_ERRORS,
+)
 
 CONNECTION_COMMAND_POLICY = CommandPolicy(
     descriptors=(
@@ -124,7 +135,7 @@ def create_connection(
                 origin=_command_origin(),
                 actor_id=actor_id,
             )
-    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+    except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
     return connection_command_result(record, event_type=CONNECTION_CREATED_EVENT_TYPE)
@@ -177,7 +188,7 @@ def update_connection(
             )
     except ConnectionCommandError:
         raise
-    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+    except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
     return connection_command_result(record, event_type=CONNECTION_UPDATED_EVENT_TYPE)
@@ -202,7 +213,7 @@ def disable_connection(
                 origin=_command_origin(),
                 actor_id=actor_id,
             )
-    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+    except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
     if result.record is None:
@@ -237,7 +248,7 @@ def delete_connection(
                 origin=_command_origin(),
                 actor_id=actor_id,
             )
-    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+    except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
     if result.record is None:
@@ -270,7 +281,7 @@ def set_global_default_connection(
                 origin=_command_origin(),
                 actor_id=actor_id,
             )
-    except (ConnectionValidationError, TransactionError, sqlite3.Error) as exc:
+    except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
     _ = CONNECTION_DEFAULT_SET_EVENT_TYPE
@@ -341,6 +352,57 @@ def _validate_connection_id_for_command(connection_id: str) -> str:
         return validate_connection_id(connection_id)
     except ConnectionValidationError as exc:
         raise ConnectionCommandError(str(exc)) from exc
+
+
+def connection_command_result(
+    record: ConnectionRecord,
+    *,
+    event_type: str | None,
+    already_disabled: bool = False,
+    already_deleted: bool = False,
+) -> ConnectionCommandResult:
+    return ConnectionCommandResult(
+        connection_id=record.connection_id,
+        display_name=record.display_name,
+        connection_type_id=record.connection_type_id,
+        declaring_plugin_id=record.declaring_plugin_id,
+        connection_type_digest=record.connection_type_digest,
+        status=connection_status_value(record.status),
+        settings=json_object_result(record.settings),
+        secret_refs=string_mapping_result(record.secret_refs),
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        disabled_at=record.disabled_at,
+        deleted_at=record.deleted_at,
+        event_type=event_type,
+        already_disabled=already_disabled,
+        already_deleted=already_deleted,
+    )
+
+
+def connection_default_result(record: ConnectionDefaultRecord) -> ConnectionDefaultResult:
+    return ConnectionDefaultResult(
+        connection_type_id=record.connection_type_id,
+        connection_id=record.connection_id,
+        set_at=record.set_at,
+    )
+
+
+def connection_status_value(status: ConnectionStatus | str) -> str:
+    if isinstance(status, ConnectionStatus):
+        return status.value
+    return str(status)
+
+
+def json_object_result(value: Mapping[str, Any]) -> Mapping[str, Any]:
+    compatible = to_json_compatible(value)
+    if not isinstance(compatible, dict):
+        return MappingProxyType({})
+    return MappingProxyType(compatible)
+
+
+def string_mapping_result(value: Mapping[str, str]) -> Mapping[str, str]:
+    return MappingProxyType({key: str(nested_value) for key, nested_value in value.items()})
 
 
 def _require_initialized_database(app_home: Path) -> None:
