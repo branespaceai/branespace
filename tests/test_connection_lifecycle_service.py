@@ -208,6 +208,99 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(len(events.appended), 1)
         self.assertEqual(transactions.calls, ["begin", "commit", "begin", "rollback"])
 
+    def test_create_in_current_transaction_appends_event_without_starting_nested_transaction(
+        self,
+    ) -> None:
+        store = FakeConnectionStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ConnectionLifecycleService(
+            connections=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with transactions.transaction():
+            record = service.create_in_current_transaction(
+                connection_id=CONNECTION_ID,
+                display_name="OpenAI personal",
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                declaring_plugin_id="ai.branespace.provider.openai",
+                connection_type_digest=DIGEST,
+                settings={"organization_id": "org_123"},
+                secret_refs={"api_key": "os:openai.personal"},
+                origin=ORIGIN,
+                actor_id="user",
+            )
+
+        self.assertEqual(record.connection_id, CONNECTION_ID)
+        self.assertIs(record.status, ConnectionStatus.ACTIVE)
+        self.assertEqual(transactions.calls, ["begin", "commit"])
+        self.assertEqual(store.records[CONNECTION_ID], record)
+        self.assertEqual(len(events.appended), 1)
+        self.assertEqual(events.appended[0]["event_type"], CONNECTION_CREATED_EVENT_TYPE)
+        self.assertEqual(events.appended[0]["source"], CONNECTION_EVENT_SOURCE)
+        self.assertEqual(events.appended[0]["payload"]["connection_id"], CONNECTION_ID)
+
+    def test_set_global_default_in_current_transaction_appends_event_without_nested_transaction(
+        self,
+    ) -> None:
+        store = FakeConnectionStore.with_active_openai()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ConnectionLifecycleService(
+            connections=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with transactions.transaction():
+            default = service.set_global_default_in_current_transaction(
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                connection_id=CONNECTION_ID,
+                origin=ORIGIN,
+                actor_id="user",
+            )
+
+        self.assertEqual(default.connection_id, CONNECTION_ID)
+        self.assertEqual(transactions.calls, ["begin", "commit"])
+        self.assertEqual(store.defaults[OPENAI_CONNECTION_TYPE_ID], default)
+        self.assertEqual(len(events.appended), 1)
+        self.assertEqual(events.appended[0]["event_type"], CONNECTION_DEFAULT_SET_EVENT_TYPE)
+        self.assertEqual(events.appended[0]["payload"]["connection_id"], CONNECTION_ID)
+
+    def test_delete_in_current_transaction_preserves_event_and_noop_without_nested_transaction(
+        self,
+    ) -> None:
+        store = FakeConnectionStore.with_active_openai()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ConnectionLifecycleService(
+            connections=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with transactions.transaction():
+            first_delete = service.delete_in_current_transaction(
+                connection_id=CONNECTION_ID,
+                origin=ORIGIN,
+                actor_id="user",
+            )
+        with transactions.transaction():
+            second_delete = service.delete_in_current_transaction(
+                connection_id=CONNECTION_ID,
+                origin=ORIGIN,
+                actor_id="user",
+            )
+
+        self.assertFalse(first_delete.already_deleted)
+        self.assertTrue(second_delete.already_deleted)
+        self.assertEqual(transactions.calls, ["begin", "commit", "begin", "commit"])
+        self.assertEqual(len(events.appended), 1)
+        self.assertEqual(events.appended[0]["event_type"], CONNECTION_DELETED_EVENT_TYPE)
+        self.assertEqual(events.appended[0]["payload"]["connection_id"], CONNECTION_ID)
+
 
 CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
