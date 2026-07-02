@@ -103,6 +103,19 @@ class DeclaredPluginContractCatalogTests(unittest.TestCase):
             with self.subTest(kind=kind):
                 self.assertEqual(catalog.count_for_kind(kind), 0)
 
+    def test_catalog_keeps_connection_types_out_of_named_contracts(self) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.provider.openai",
+            connection_types=(valid_connection_type(),),
+        )
+
+        catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+
+        self.assertEqual(catalog.declarations(), ())
+        for kind in PluginContractKind:
+            with self.subTest(kind=kind):
+                self.assertEqual(catalog.count_for_kind(kind), 0)
+
     def test_catalog_allows_multiple_plugins_to_declare_same_contract_name(self) -> None:
         first = plugin_manifest(
             "ai.branespace.fixture.first",
@@ -137,6 +150,7 @@ def plugin_manifest(
     streams: tuple[str, ...] = (),
     settings_schema: dict[str, object] | None = None,
     metadata_facet_schemas: tuple[dict[str, object], ...] = (),
+    connection_types: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
     return PluginManifest.from_source_mapping(
         {
@@ -162,8 +176,32 @@ def plugin_manifest(
             "migrations": [],
             "settings_schema": settings_schema if settings_schema is not None else {},
             "metadata_facet_schemas": list(metadata_facet_schemas),
+            "connection_types": list(connection_types),
         }
     )
+
+
+def valid_connection_type() -> dict[str, object]:
+    return {
+        "id": "ai.branespace.provider.openai.connection.account",
+        "display_name": "OpenAI",
+        "aliases": ["openai"],
+        "settings_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {},
+            "required": [],
+        },
+        "secret_requirements": {
+            "api_key": {
+                "kind": "api_key",
+                "required": True,
+                "display_name": "API key",
+            }
+        },
+        "advertised_roles": ["model.infer"],
+        "default_recommended": True,
+    }
 
 
 if __name__ == "__main__":
