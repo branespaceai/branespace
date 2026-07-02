@@ -3717,10 +3717,103 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(inspect_stderr, "")
         self.assertIn(connection_id, inspect_stdout)
         self.assertIn("secret_refs:", inspect_stdout)
-        self.assertIn("  api_key: os:openai.personal", inspect_stdout)
+        self.assertIn('  api_key: "os:openai.personal"', inspect_stdout)
         self.assertEqual(default_code, 0, default_stdout + default_stderr)
         self.assertEqual(default_stderr, "")
         self.assertIn(connection_id, default_stdout)
+
+    def test_connections_update_disable_delete_lifecycle_escapes_strings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            connection_type_id = "ai.branespace.provider.openai.connection.account"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.provider.openai",
+                plugin_source_root,
+            )
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "connections",
+                    "create",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--connection-type-id",
+                    connection_type_id,
+                    "--display-name",
+                    "OpenAI personal",
+                    "--settings-json",
+                    "{}",
+                    "--secret-refs-json",
+                    '{"api_key":"os:openai.personal"}',
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            self.assertEqual(create_stderr, "")
+            connection_id_line = next(
+                line for line in create_stdout.splitlines() if line.startswith("connection_id: ")
+            )
+            connection_id = connection_id_line.removeprefix("connection_id: ")
+
+            update_code, update_stdout, update_stderr = self.run_cli(
+                [
+                    "connections",
+                    "update",
+                    connection_id,
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--display-name",
+                    "OpenAI\nteam",
+                    "--settings-json",
+                    '{"organization_id":"org_456\\nadmin"}',
+                    "--secret-refs-json",
+                    '{"api_key":"os:openai.team"}',
+                ]
+            )
+            disable_code, disable_stdout, disable_stderr = self.run_cli(
+                ["connections", "disable", connection_id, "--home", str(app_home)]
+            )
+            delete_code, delete_stdout, delete_stderr = self.run_cli(
+                ["connections", "delete", connection_id, "--home", str(app_home)]
+            )
+            inspect_code, inspect_stdout, inspect_stderr = self.run_cli(
+                ["connections", "inspect", connection_id, "--home", str(app_home)]
+            )
+
+        self.assertEqual(update_code, 0, update_stdout + update_stderr)
+        self.assertEqual(update_stderr, "")
+        self.assertIn('Updated connection: "OpenAI\\nteam"', update_stdout)
+        self.assertIn('display_name: "OpenAI\\nteam"', update_stdout)
+        self.assertIn("status: active", update_stdout)
+        self.assertIn('  organization_id: "org_456\\nadmin"', update_stdout)
+        self.assertIn('  api_key: "os:openai.team"', update_stdout)
+        self.assertNotIn("\nteam", update_stdout)
+        self.assertNotIn("\nadmin", update_stdout)
+
+        self.assertEqual(disable_code, 0, disable_stdout + disable_stderr)
+        self.assertEqual(disable_stderr, "")
+        self.assertIn("Disabled connection", disable_stdout)
+        self.assertIn("status: disabled", disable_stdout)
+        self.assertIn('display_name: "OpenAI\\nteam"', disable_stdout)
+
+        self.assertEqual(delete_code, 0, delete_stdout + delete_stderr)
+        self.assertEqual(delete_stderr, "")
+        self.assertIn("Deleted connection", delete_stdout)
+        self.assertIn("status: deleted", delete_stdout)
+        self.assertIn('display_name: "OpenAI\\nteam"', delete_stdout)
+
+        self.assertEqual(inspect_code, 0, inspect_stdout + inspect_stderr)
+        self.assertEqual(inspect_stderr, "")
+        self.assertIn(connection_id, inspect_stdout)
+        self.assertIn("status: deleted", inspect_stdout)
+        self.assertIn('display_name: "OpenAI\\nteam"', inspect_stdout)
 
     def test_connections_create_rejects_invalid_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -707,12 +707,31 @@ def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
 
 def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
     try:
-        parsed = json.loads(value)
-    except json.JSONDecodeError as exc:
+        parsed = json.loads(
+            value,
+            object_pairs_hook=json_object_without_duplicate_keys,
+            parse_constant=reject_json_constant,
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError(f"{label} must be a JSON object.") from exc
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must be a JSON object.")
     return parsed
+
+
+def reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
+
+
+def json_object_without_duplicate_keys(
+    pairs: list[tuple[str, object]],
+) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key is not allowed: {key}")
+        result[key] = value
+    return result
 
 
 def run_init(args: argparse.Namespace) -> int:
@@ -1296,7 +1315,7 @@ def run_capability_routes_inspect(args: argparse.Namespace) -> int:
 
 
 def print_connection_command_result(result: ConnectionCommandResult, *, action: str) -> None:
-    print(f"{connection_action_heading(action)}: {result.display_name}")
+    print(f"{connection_action_heading(action)}: {format_cli_value(result.display_name)}")
     print_connection_record_fields(result)
 
 
@@ -1316,7 +1335,7 @@ def print_connection_list_result(result: ConnectionListResult) -> None:
 
     for connection in result.connections:
         print(connection.connection_id)
-        print(f"  display_name: {connection.display_name}")
+        print(f"  display_name: {format_cli_value(connection.display_name)}")
         print(f"  connection_type_id: {connection.connection_type_id}")
         print(f"  declaring_plugin_id: {connection.declaring_plugin_id}")
         print(f"  status: {connection.status}")
@@ -1332,7 +1351,7 @@ def print_connection_inspect_result(result: ConnectionInspectResult) -> None:
 def print_connection_record_fields(result: ConnectionRecordResult) -> None:
     print(f"connection_id: {result.connection_id}")
     print(f"connection_type_id: {result.connection_type_id}")
-    print(f"display_name: {result.display_name}")
+    print(f"display_name: {format_cli_value(result.display_name)}")
     print(f"declaring_plugin_id: {result.declaring_plugin_id}")
     print(f"connection_type_digest: {result.connection_type_digest}")
     print(f"status: {result.status}")
@@ -1358,7 +1377,7 @@ def format_cli_value(value: object) -> str:
     if value is None:
         return "null"
     if isinstance(value, str):
-        return value
+        return json.dumps(value)
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int | float):
