@@ -32,11 +32,23 @@ REQUIRED_MANIFEST_FIELDS = frozenset(
         "settings_schema",
     }
 )
-OPTIONAL_MANIFEST_FIELDS = frozenset({"metadata_facet_schemas"})
+OPTIONAL_MANIFEST_FIELDS = frozenset({"metadata_facet_schemas", "connection_types"})
 MANIFEST_FIELDS = REQUIRED_MANIFEST_FIELDS | OPTIONAL_MANIFEST_FIELDS
 CAPABILITY_FIELDS = frozenset({"provides", "requires"})
 PROVIDED_CAPABILITY_FIELDS = frozenset({"name", "risk_class"})
 METADATA_FACET_SCHEMA_FIELDS = frozenset({"name", "schema_id", "subject_type", "schema"})
+CONNECTION_TYPE_FIELDS = frozenset(
+    {
+        "id",
+        "display_name",
+        "aliases",
+        "settings_schema",
+        "secret_requirements",
+        "advertised_roles",
+        "default_recommended",
+    }
+)
+CONNECTION_SECRET_REQUIREMENT_FIELDS = frozenset({"kind", "required", "display_name"})
 SUPPORTED_METADATA_FACET_SUBJECT_TYPES = frozenset({"provider"})
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
@@ -215,6 +227,104 @@ class PluginMetadataFacetSchema:
 
 
 @dataclass(frozen=True)
+class PluginConnectionSecretRequirement:
+    kind: str
+    required: bool
+    display_name: str
+
+    @classmethod
+    def from_value(cls, value: Any) -> PluginConnectionSecretRequirement:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError(
+                "connection_types.secret_requirements items must be objects."
+            )
+
+        keys = set(value.keys())
+        missing_fields = CONNECTION_SECRET_REQUIREMENT_FIELDS - keys
+        if missing_fields:
+            raise PluginManifestValidationError(
+                "connection_types.secret_requirements item is missing fields: "
+                f"{format_field_names(missing_fields)}."
+            )
+
+        unknown_fields = keys - CONNECTION_SECRET_REQUIREMENT_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                "connection_types.secret_requirements item contains unknown fields: "
+                f"{format_field_names(unknown_fields)}."
+            )
+
+        required = value["required"]
+        if not isinstance(required, bool):
+            raise PluginManifestValidationError(
+                "connection_types.secret_requirements.required must be a boolean."
+            )
+
+        return cls(
+            kind=validate_identifier("connection_types.secret_requirements.kind", value["kind"]),
+            required=required,
+            display_name=validate_non_empty_string(
+                "connection_types.secret_requirements.display_name",
+                value["display_name"],
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class PluginConnectionType:
+    id: str
+    display_name: str
+    aliases: tuple[str, ...]
+    settings_schema: Mapping[str, Any]
+    secret_requirements: Mapping[str, PluginConnectionSecretRequirement]
+    advertised_roles: tuple[str, ...]
+    default_recommended: bool
+
+    @classmethod
+    def from_value(cls, value: Any) -> PluginConnectionType:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("connection_types items must be objects.")
+
+        keys = set(value.keys())
+        missing_fields = CONNECTION_TYPE_FIELDS - keys
+        if missing_fields:
+            raise PluginManifestValidationError(
+                f"connection_types item is missing fields: {format_field_names(missing_fields)}."
+            )
+
+        unknown_fields = keys - CONNECTION_TYPE_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                "connection_types item contains unknown fields: "
+                f"{format_field_names(unknown_fields)}."
+            )
+
+        default_recommended = value["default_recommended"]
+        if not isinstance(default_recommended, bool):
+            raise PluginManifestValidationError(
+                "connection_types.default_recommended must be a boolean."
+            )
+
+        return cls(
+            id=validate_identifier("connection_types.id", value["id"]),
+            display_name=validate_non_empty_string(
+                "connection_types.display_name",
+                value["display_name"],
+            ),
+            aliases=validate_identifier_sequence("connection_types.aliases", value["aliases"]),
+            settings_schema=validate_connection_settings_schema(value["settings_schema"]),
+            secret_requirements=validate_connection_secret_requirements(
+                value["secret_requirements"]
+            ),
+            advertised_roles=validate_identifier_sequence(
+                "connection_types.advertised_roles",
+                value["advertised_roles"],
+            ),
+            default_recommended=default_recommended,
+        )
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     id: str
     name: str
@@ -230,6 +340,7 @@ class PluginManifest:
     migrations: tuple[str, ...]
     settings_schema: Mapping[str, Any]
     metadata_facet_schemas: tuple[PluginMetadataFacetSchema, ...]
+    connection_types: tuple[PluginConnectionType, ...]
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> PluginManifest:
@@ -278,6 +389,7 @@ class PluginManifest:
             metadata_facet_schemas=validate_metadata_facet_schemas(
                 value.get("metadata_facet_schemas", ())
             ),
+            connection_types=validate_connection_types(value.get("connection_types", ())),
         )
 
 
@@ -408,6 +520,49 @@ def validate_metadata_facet_schema(value: Any) -> Mapping[str, Any]:
             "metadata_facet_schemas.schema must be a JSON object."
         ) from exc
     return freeze_json_like(value)
+
+
+def validate_connection_types(value: Any) -> tuple[PluginConnectionType, ...]:
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise PluginManifestValidationError("connection_types must be a list.")
+
+    connection_types = tuple(PluginConnectionType.from_value(item) for item in value)
+    duplicate_ids = duplicate_values([connection_type.id for connection_type in connection_types])
+    if duplicate_ids:
+        raise PluginManifestValidationError(
+            f"connection_types must not contain duplicate ids: {format_field_names(duplicate_ids)}."
+        )
+    return connection_types
+
+
+def validate_connection_settings_schema(value: Any) -> Mapping[str, Any]:
+    try:
+        validate_json_object(value)
+    except JsonValueValidationError as exc:
+        raise PluginManifestValidationError(
+            "connection_types.settings_schema must be a JSON object."
+        ) from exc
+
+    if value.get("type") != "object" or value.get("additionalProperties") is not False:
+        raise PluginManifestValidationError(
+            "connection_types.settings_schema must be a closed JSON object schema."
+        )
+    return freeze_json_like(value)
+
+
+def validate_connection_secret_requirements(
+    value: Any,
+) -> Mapping[str, PluginConnectionSecretRequirement]:
+    if not isinstance(value, Mapping):
+        raise PluginManifestValidationError(
+            "connection_types.secret_requirements must be an object."
+        )
+
+    requirements: dict[str, PluginConnectionSecretRequirement] = {}
+    for key, requirement in value.items():
+        requirement_name = validate_identifier("connection_types.secret_requirements key", key)
+        requirements[requirement_name] = PluginConnectionSecretRequirement.from_value(requirement)
+    return MappingProxyType(requirements)
 
 
 def validate_version(value: Any) -> str:
