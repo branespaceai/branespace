@@ -1266,6 +1266,157 @@ class TraceArchitectureGuardTests(unittest.TestCase):
         )
 
 
+class ConnectionLifecycleArchitectureTests(unittest.TestCase):
+    def test_kernel_connection_lifecycle_remains_provider_runtime_and_concrete_layer_inert(
+        self,
+    ) -> None:
+        kernel_connection_paths = (
+            PACKAGE_ROOT / "kernel" / "domain" / "connections.py",
+            PACKAGE_ROOT / "kernel" / "ports" / "connections.py",
+            PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
+        )
+        forbidden_prefixes = (
+            "openai",
+            "anthropic",
+            "google",
+            "slack_sdk",
+            "ollama",
+            "brave",
+            "importlib",
+            "runpy",
+            "subprocess",
+            "branespace.app.runtime",
+            "branespace.app.server",
+            "branespace.app.services.plugin_runtime",
+            "branespace.surfaces",
+            "branespace.data_layer",
+        )
+        offenders = []
+
+        for path in kernel_connection_paths:
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(runtime_loading_symbol_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_app_connection_services_remain_provider_runtime_loader_and_sdk_inert(
+        self,
+    ) -> None:
+        service_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
+        )
+        forbidden_prefixes = (
+            "openai",
+            "anthropic",
+            "google",
+            "slack_sdk",
+            "ollama",
+            "brave",
+            "importlib",
+            "runpy",
+            "subprocess",
+            "branespace.app.services.plugin_runtime",
+            "branespace.app.runtime.plugin_loader",
+        )
+        offenders = []
+
+        for path in service_paths:
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(runtime_loading_symbol_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_connection_lifecycle_does_not_add_http_connection_routes(self) -> None:
+        http_route_paths = tuple(
+            sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
+        )
+        server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
+        mutating_methods = set(MUTATING_HTTP_METHODS)
+        offenders = []
+
+        for path in (*http_route_paths, *server_paths):
+            source = path.read_text(encoding="utf-8")
+            for route_path in registered_route_paths_containing(source, "connections"):
+                route_mutating_methods = sorted(
+                    method
+                    for methods in route_method_sets(source, route_path=route_path)
+                    for method in methods & mutating_methods
+                )
+                if route_mutating_methods:
+                    offenders.append(
+                        f"{display_path(path)} registers mutating connection route "
+                        f"{route_path} with {','.join(route_mutating_methods)}"
+                    )
+                else:
+                    offenders.append(
+                        f"{display_path(path)} registers connection route {route_path}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_connection_lifecycle_paths_do_not_import_concrete_vault_backends(
+        self,
+    ) -> None:
+        forbidden_prefixes = (
+            "branespace.bootstrap.adapters.secrets",
+            "branespace.kernel.ports.secrets",
+            "branespace.kernel.services.secrets",
+            "keyring",
+            "secretstorage",
+            "win32cred",
+        )
+        offenders = []
+
+        for path in self._connection_lifecycle_and_cli_paths():
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_connection_lifecycle_paths_do_not_import_top_level_plugins_package(
+        self,
+    ) -> None:
+        forbidden_prefixes = ("plugins", "branespace.plugins")
+        offenders = []
+
+        for path in self._connection_lifecycle_and_cli_paths():
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    @staticmethod
+    def _connection_lifecycle_and_cli_paths() -> tuple[Path, ...]:
+        kernel_paths = (
+            PACKAGE_ROOT / "kernel" / "domain" / "connections.py",
+            PACKAGE_ROOT / "kernel" / "ports" / "connections.py",
+            PACKAGE_ROOT / "kernel" / "services" / "connections" / "service.py",
+        )
+        app_service_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
+        )
+        cli_paths = (PACKAGE_ROOT / "app" / "cli" / "main.py",)
+        return (*kernel_paths, *app_service_paths, *cli_paths)
+
+
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
         offenders = []
