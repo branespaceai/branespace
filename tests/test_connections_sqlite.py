@@ -221,17 +221,39 @@ class ConnectionSQLiteTests(unittest.TestCase):
                         None,
                         "2026-07-02T00:00:00.000Z",
                     ),
+                    (
+                        "disabled after updated",
+                        "conn_55555555555555555555555555555555",
+                        "2026-07-02T00:00:00.000Z",
+                        "2026-07-02T00:00:01.000Z",
+                        "2026-07-02T00:00:02.000Z",
+                        None,
+                    ),
+                    (
+                        "deleted after updated",
+                        "conn_66666666666666666666666666666666",
+                        "2026-07-02T00:00:00.000Z",
+                        "2026-07-02T00:00:01.000Z",
+                        None,
+                        "2026-07-02T00:00:02.000Z",
+                    ),
                 )
-                for description, connection_id, created_at, updated_at, disabled_at, deleted_at in (
-                    invalid_rows
-                ):
+                for (
+                    description,
+                    connection_id,
+                    created_at,
+                    updated_at,
+                    disabled_at,
+                    deleted_at,
+                ) in invalid_rows:
                     status = "active"
                     if disabled_at is not None:
                         status = "disabled"
                     if deleted_at is not None:
                         status = "deleted"
-                    with self.subTest(description=description), self.assertRaises(
-                        sqlite3.IntegrityError
+                    with (
+                        self.subTest(description=description),
+                        self.assertRaises(sqlite3.IntegrityError),
                     ):
                         connection.execute(
                             """
@@ -355,8 +377,9 @@ class ConnectionSQLiteTests(unittest.TestCase):
                 )
                 for case in invalid_rows:
                     description, *values = case
-                    with self.subTest(description=description), self.assertRaises(
-                        sqlite3.IntegrityError
+                    with (
+                        self.subTest(description=description),
+                        self.assertRaises(sqlite3.IntegrityError),
                     ):
                         connection.execute(
                             """

@@ -75,7 +75,9 @@ CREATE TABLE connections (
     ),
     CHECK (updated_at >= created_at),
     CHECK (disabled_at IS NULL OR disabled_at >= created_at),
-    CHECK (deleted_at IS NULL OR deleted_at >= created_at)
+    CHECK (disabled_at IS NULL OR updated_at >= disabled_at),
+    CHECK (deleted_at IS NULL OR deleted_at >= created_at),
+    CHECK (deleted_at IS NULL OR updated_at >= deleted_at)
 );
 
 CREATE INDEX connections_type_status_idx
