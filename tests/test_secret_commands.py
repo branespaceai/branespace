@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from collections.abc import Mapping, Sequence
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.services.secrets import (
+    SecretCommandError,
+    SecretCommandResult,
+    delete_secret,
+    store_secret,
+    update_secret,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.secrets import (
+    SECRET_DELETED_EVENT_TYPE,
+    SECRET_EVENT_SOURCE,
+    SECRET_STORED_EVENT_TYPE,
+    SECRET_UPDATED_EVENT_TYPE,
+    SecretRef,
+    SecretValue,
+)
+from branespace.kernel.ports.secrets import SecretBackendUnavailable
+
+HTTP_ORIGIN = "local.http"
+SECRET_REF = "os:shared.openai.team"
+INITIAL_SECRET = "initial-secret-value"
+ROTATED_SECRET = "rotated-secret-value"
+
+
+class SecretCommandTests(unittest.TestCase):
+    def test_store_update_delete_append_metadata_only_events_and_return_results(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            vault = RecordingSecretVault()
+
+            stored = store_secret(
+                home=app_home,
+                secret_ref=SECRET_REF,
+                secret_value=INITIAL_SECRET,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=vault,
+                actor_id="local-user",
+            )
+            updated = update_secret(
+                home=app_home,
+                secret_ref=SECRET_REF,
+                secret_value=SecretValue(ROTATED_SECRET),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=vault,
+                actor_id="local-user",
+            )
+            deleted = delete_secret(
+                home=app_home,
+                secret_ref=SECRET_REF,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=vault,
+                actor_id="local-user",
+            )
+            events = read_events(app_home)
+
+        self.assertEqual(
+            vault.revealed_calls(),
+            (
+                ("store", SECRET_REF, INITIAL_SECRET),
+                ("update", SECRET_REF, ROTATED_SECRET),
+                ("delete", SECRET_REF, None),
+            ),
+        )
+        self.assertEqual(
+            (stored, updated, deleted),
+            (
+                SecretCommandResult(
+                    app_home=app_home,
+                    secret_ref=SECRET_REF,
+                    namespace="os",
+                    event_type=SECRET_STORED_EVENT_TYPE,
+                ),
+                SecretCommandResult(
+                    app_home=app_home,
+                    secret_ref=SECRET_REF,
+                    namespace="os",
+                    event_type=SECRET_UPDATED_EVENT_TYPE,
+                ),
+                SecretCommandResult(
+                    app_home=app_home,
+                    secret_ref=SECRET_REF,
+                    namespace="os",
+                    event_type=SECRET_DELETED_EVENT_TYPE,
+                ),
+            ),
+        )
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                SECRET_STORED_EVENT_TYPE,
+                SECRET_UPDATED_EVENT_TYPE,
+                SECRET_DELETED_EVENT_TYPE,
+            ],
+        )
+        self.assertEqual([event.source for event in events], [SECRET_EVENT_SOURCE] * 3)
+        self.assertEqual([event.actor_id for event in events], ["local-user"] * 3)
+
+        expected_payload = {
+            "secret_ref": SECRET_REF,
+            "namespace": "os",
+            "origin": {"surface": "cli", "authority": "trusted_local_command"},
+        }
+        self.assertEqual([event.payload for event in events], [expected_payload] * 3)
+        for event in events:
+            self.assertNotIn("connection_binding", event.payload)
+
+        non_secret_surfaces = (
+            repr((stored, updated, deleted)),
+            json.dumps([plain_json(event.payload) for event in events], sort_keys=True),
+            repr(events),
+        )
+        for raw_value in (INITIAL_SECRET, ROTATED_SECRET):
+            with self.subTest(raw_value=raw_value):
+                for surface in non_secret_surfaces:
+                    self.assertNotIn(raw_value, surface)
+
+    def test_commands_require_trusted_local_origin_before_creating_home(self) -> None:
+        cases = (
+            ("store_missing_origin", store_secret, None, "kernel.secrets.store"),
+            ("store_http_origin", store_secret, HTTP_ORIGIN, "kernel.secrets.store"),
+            ("update_http_origin", update_secret, HTTP_ORIGIN, "kernel.secrets.update"),
+            ("delete_http_origin", delete_secret, HTTP_ORIGIN, "kernel.secrets.delete"),
+        )
+
+        for label, command, origin, command_name in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmpdir:
+                app_home = Path(tmpdir) / ".branespace"
+                vault = RecordingSecretVault()
+
+                with self.assertRaises(SecretCommandError) as context:
+                    if command is delete_secret:
+                        command(
+                            home=app_home,
+                            secret_ref=SECRET_REF,
+                            command_origin=origin,
+                            vault=vault,
+                        )
+                    else:
+                        command(
+                            home=app_home,
+                            secret_ref=SECRET_REF,
+                            secret_value=INITIAL_SECRET,
+                            command_origin=origin,
+                            vault=vault,
+                        )
+
+                message = str(context.exception)
+                self.assertIn("not allowed", message)
+                self.assertIn(command_name, message)
+                self.assertNotIn(INITIAL_SECRET, message)
+                self.assertEqual(vault.calls, [])
+                self.assertFalse(app_home.exists())
+
+    def test_command_rejects_uninitialized_home_before_vault_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            vault = RecordingSecretVault()
+
+            with self.assertRaisesRegex(
+                SecretCommandError,
+                "Branespace home is not initialized; run `branespace init` first.",
+            ):
+                store_secret(
+                    home=app_home,
+                    secret_ref=SECRET_REF,
+                    secret_value=INITIAL_SECRET,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=vault,
+                )
+
+            self.assertEqual(vault.calls, [])
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_vault_error_maps_to_sanitized_command_error_and_appends_no_event(self) -> None:
+        raw_value = "vault-error-secret"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            vault = FailingSecretVault(
+                SecretBackendUnavailable(
+                    f"backend failed with {raw_value} from /tmp/raw-secrets.env"
+                )
+            )
+
+            with self.assertRaises(SecretCommandError) as context:
+                store_secret(
+                    home=app_home,
+                    secret_ref=SECRET_REF,
+                    secret_value=raw_value,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=vault,
+                )
+
+            self.assertEqual(read_events(app_home), ())
+
+        message = str(context.exception)
+        self.assertIn("secret vault operation failed", message)
+        self.assertNotIn(raw_value, message)
+        self.assertNotIn("/tmp/raw-secrets.env", message)
+
+    def test_event_append_failure_after_vault_write_maps_to_sanitized_command_error(self) -> None:
+        raw_value = "event-append-secret"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            vault = RecordingSecretVault()
+
+            class FailingEventStore:
+                def __init__(self, connection: object) -> None:
+                    self.connection = connection
+
+                def append(self, **kwargs: object) -> object:
+                    raise sqlite3.OperationalError(f"append failed with {raw_value}")
+
+            with (
+                patch(
+                    "branespace.app.services.secrets.commands.SQLiteEventStore", FailingEventStore
+                ),
+                self.assertRaises(SecretCommandError) as context,
+            ):
+                store_secret(
+                    home=app_home,
+                    secret_ref=SECRET_REF,
+                    secret_value=raw_value,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=vault,
+                )
+
+            self.assertEqual(vault.revealed_calls(), (("store", SECRET_REF, raw_value),))
+            self.assertEqual(read_events(app_home), ())
+
+        message = str(context.exception)
+        self.assertIn("secret metadata event could not be recorded", message)
+        self.assertNotIn(raw_value, message)
+
+
+class RecordingSecretVault:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, SecretRef, SecretValue | None]] = []
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        return any(call_secret_ref == secret_ref for _, call_secret_ref, _ in self.calls)
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("store", secret_ref, secret_value))
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("update", secret_ref, secret_value))
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        self.calls.append(("delete", secret_ref, None))
+
+    def revealed_calls(self) -> tuple[tuple[str, str, str | None], ...]:
+        return tuple(
+            (
+                operation,
+                str(secret_ref),
+                secret_value.reveal() if secret_value is not None else None,
+            )
+            for operation, secret_ref, secret_value in self.calls
+        )
+
+
+class FailingSecretVault:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        raise self.error
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        raise self.error
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        raise self.error
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        raise self.error
+
+
+def initialized_home(root: Path) -> Path:
+    app_home = ensure_home(root / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def read_events(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).list_events()
+
+
+def plain_json(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {str(key): plain_json(nested_value) for key, nested_value in value.items()}
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        return [plain_json(nested_value) for nested_value in value]
+    return value
+
+
+if __name__ == "__main__":
+    unittest.main()
