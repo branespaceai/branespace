@@ -47,11 +47,13 @@ CREATE TABLE connections (
         typeof(created_at) = 'text'
         AND length(created_at) > 0
         AND created_at = trim(created_at)
+        AND created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
     ),
     updated_at TEXT NOT NULL CHECK (
         typeof(updated_at) = 'text'
         AND length(updated_at) > 0
         AND updated_at = trim(updated_at)
+        AND updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
     ),
     disabled_at TEXT CHECK (
         disabled_at IS NULL
@@ -59,6 +61,7 @@ CREATE TABLE connections (
             typeof(disabled_at) = 'text'
             AND length(disabled_at) > 0
             AND disabled_at = trim(disabled_at)
+            AND disabled_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
         )
     ),
     deleted_at TEXT CHECK (
@@ -67,8 +70,12 @@ CREATE TABLE connections (
             typeof(deleted_at) = 'text'
             AND length(deleted_at) > 0
             AND deleted_at = trim(deleted_at)
+            AND deleted_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
         )
-    )
+    ),
+    CHECK (updated_at >= created_at),
+    CHECK (disabled_at IS NULL OR disabled_at >= created_at),
+    CHECK (deleted_at IS NULL OR deleted_at >= created_at)
 );
 
 CREATE INDEX connections_type_status_idx
@@ -85,6 +92,7 @@ CREATE TABLE connection_defaults (
         typeof(set_at) = 'text'
         AND length(set_at) > 0
         AND set_at = trim(set_at)
+        AND set_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
     )
 );
 

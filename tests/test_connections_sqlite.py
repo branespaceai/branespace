@@ -8,6 +8,7 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.connections.store import (
+    ConnectionReadError,
     SQLiteConnectionStore,
     read_connection_records,
 )
@@ -17,7 +18,7 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
     load_migrations,
 )
-from branespace.kernel.domain.connections import ConnectionStatus
+from branespace.kernel.domain.connections import ConnectionStatus, ConnectionValidationError
 
 
 class ConnectionSQLiteTests(unittest.TestCase):
@@ -116,6 +117,155 @@ class ConnectionSQLiteTests(unittest.TestCase):
         self.assertIsNotNone(deleted.deleted_at)
         self.assertEqual(deleted.disabled_at, disabled.disabled_at)
         self.assertLessEqual(deleted.created_at, deleted.updated_at)
+
+    def test_deleted_connection_cannot_be_disabled_again(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteConnectionStore(connection)
+                store.create(
+                    connection_id=CONNECTION_ID,
+                    display_name="Personal OpenAI",
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    declaring_plugin_id="ai.branespace.provider.openai",
+                    connection_type_digest=DIGEST,
+                    settings={},
+                    secret_refs={"api_key": "os:openai.personal"},
+                )
+                deleted = store.mark_deleted(connection_id=CONNECTION_ID)
+                with self.assertRaises(ConnectionValidationError):
+                    store.mark_disabled(connection_id=CONNECTION_ID)
+                retained = store.get(CONNECTION_ID)
+
+        self.assertEqual(retained, deleted)
+        self.assertIs(retained.status, ConnectionStatus.DELETED)
+        self.assertIsNotNone(retained.deleted_at)
+
+    def test_read_rejects_sql_valid_domain_invalid_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO connections (
+                        connection_id,
+                        display_name,
+                        connection_type_id,
+                        declaring_plugin_id,
+                        connection_type_digest,
+                        status,
+                        settings_json,
+                        secret_refs_json,
+                        created_at,
+                        updated_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        CONNECTION_ID,
+                        "OpenAI",
+                        OPENAI_CONNECTION_TYPE_ID,
+                        "ai.branespace.provider.openai",
+                        DIGEST,
+                        "active",
+                        "{}",
+                        '{"api_key":"not-a-ref"}',
+                        "2026-07-02T00:00:00.000Z",
+                        "2026-07-02T00:00:00.000Z",
+                    ),
+                )
+
+            with self.assertRaises(ConnectionReadError):
+                read_connection_records(database_path(app_home))
+
+    def test_schema_rejects_invalid_timestamp_lifecycle_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                invalid_rows = (
+                    (
+                        "bad created shape",
+                        "conn_11111111111111111111111111111111",
+                        "not-a-time",
+                        "2026-07-02T00:00:00.000Z",
+                        None,
+                        None,
+                    ),
+                    (
+                        "updated before created",
+                        "conn_22222222222222222222222222222222",
+                        "2026-07-02T00:00:01.000Z",
+                        "2026-07-02T00:00:00.000Z",
+                        None,
+                        None,
+                    ),
+                    (
+                        "disabled before created",
+                        "conn_33333333333333333333333333333333",
+                        "2026-07-02T00:00:01.000Z",
+                        "2026-07-02T00:00:01.000Z",
+                        "2026-07-02T00:00:00.000Z",
+                        None,
+                    ),
+                    (
+                        "deleted before created",
+                        "conn_44444444444444444444444444444444",
+                        "2026-07-02T00:00:01.000Z",
+                        "2026-07-02T00:00:01.000Z",
+                        None,
+                        "2026-07-02T00:00:00.000Z",
+                    ),
+                )
+                for description, connection_id, created_at, updated_at, disabled_at, deleted_at in (
+                    invalid_rows
+                ):
+                    status = "active"
+                    if disabled_at is not None:
+                        status = "disabled"
+                    if deleted_at is not None:
+                        status = "deleted"
+                    with self.subTest(description=description), self.assertRaises(
+                        sqlite3.IntegrityError
+                    ):
+                        connection.execute(
+                            """
+                            INSERT INTO connections (
+                                connection_id,
+                                display_name,
+                                connection_type_id,
+                                declaring_plugin_id,
+                                connection_type_digest,
+                                status,
+                                settings_json,
+                                secret_refs_json,
+                                created_at,
+                                updated_at,
+                                disabled_at,
+                                deleted_at
+                            )
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                connection_id,
+                                "OpenAI",
+                                OPENAI_CONNECTION_TYPE_ID,
+                                "ai.branespace.provider.openai",
+                                DIGEST,
+                                status,
+                                "{}",
+                                "{}",
+                                created_at,
+                                updated_at,
+                                disabled_at,
+                                deleted_at,
+                            ),
+                        )
 
     def test_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

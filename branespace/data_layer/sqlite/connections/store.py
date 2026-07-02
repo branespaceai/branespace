@@ -139,6 +139,9 @@ class SQLiteConnectionStore:
 
     def mark_disabled(self, *, connection_id: str) -> ConnectionRecord:
         normalized_connection_id = validate_connection_id(connection_id)
+        current = self._record_by_connection_id(normalized_connection_id)
+        if current.status is ConnectionStatus.DELETED:
+            raise ConnectionValidationError("deleted connections cannot be disabled.")
         self._connection.execute(
             """
             UPDATE connections
