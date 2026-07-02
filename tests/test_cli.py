@@ -9,7 +9,7 @@ from json import dumps
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli.main import main
+from branespace.app.cli.main import main, print_json_map
 from branespace.app.services.capability_invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
@@ -3717,7 +3717,7 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(inspect_stderr, "")
         self.assertIn(connection_id, inspect_stdout)
         self.assertIn("secret_refs:", inspect_stdout)
-        self.assertIn('  api_key: "os:openai.personal"', inspect_stdout)
+        self.assertIn('  "api_key": "os:openai.personal"', inspect_stdout)
         self.assertEqual(default_code, 0, default_stdout + default_stderr)
         self.assertEqual(default_stderr, "")
         self.assertIn(connection_id, default_stdout)
@@ -3792,8 +3792,8 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn('Updated connection: "OpenAI\\nteam"', update_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', update_stdout)
         self.assertIn("status: active", update_stdout)
-        self.assertIn('  organization_id: "org_456\\nadmin"', update_stdout)
-        self.assertIn('  api_key: "os:openai.team"', update_stdout)
+        self.assertIn('  "organization_id": "org_456\\nadmin"', update_stdout)
+        self.assertIn('  "api_key": "os:openai.team"', update_stdout)
         self.assertNotIn("\nteam", update_stdout)
         self.assertNotIn("\nadmin", update_stdout)
 
@@ -3814,6 +3814,17 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn(connection_id, inspect_stdout)
         self.assertIn("status: deleted", inspect_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', inspect_stdout)
+
+    def test_connection_json_map_output_escapes_keys_and_values(self) -> None:
+        stdout = io.StringIO()
+
+        with patch("sys.stdout", stdout):
+            print_json_map("settings", {"organization\nid": "org_456\nadmin"})
+
+        output = stdout.getvalue()
+        self.assertIn('  "organization\\nid": "org_456\\nadmin"', output)
+        self.assertNotIn("\nid", output)
+        self.assertNotIn("\nadmin", output)
 
     def test_connections_create_rejects_invalid_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

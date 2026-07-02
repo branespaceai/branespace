@@ -1369,8 +1369,8 @@ def print_json_map(label: str, values: object) -> None:
         return
 
     print(f"{label}:")
-    for key in sorted(values):
-        print(f"  {key}: {format_cli_value(values[key])}")
+    for key in sorted(values, key=lambda item: str(item)):
+        print(f"  {format_cli_value(str(key))}: {format_cli_value(values[key])}")
 
 
 def format_cli_value(value: object) -> str:
