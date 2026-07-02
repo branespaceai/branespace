@@ -1,0 +1,40 @@
+{
+  "id": "ai.branespace.search.brave",
+  "name": "Brave Search",
+  "version": "0.1.0",
+  "type": "provider",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {},
+  "connection_types": [
+    {
+      "id": "ai.branespace.search.brave.connection.account",
+      "display_name": "Brave Search",
+      "aliases": ["brave"],
+      "settings_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {},
+        "required": []
+      },
+      "secret_requirements": {
+        "api_key": {
+          "kind": "api_key",
+          "required": true,
+          "display_name": "API key"
+        }
+      },
+      "advertised_roles": ["web.search"],
+      "default_recommended": true
+    }
+  ]
+}

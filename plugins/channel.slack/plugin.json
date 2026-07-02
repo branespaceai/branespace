@@ -1,0 +1,42 @@
+{
+  "id": "ai.branespace.channel.slack",
+  "name": "Slack Channel",
+  "version": "0.1.0",
+  "type": "channel",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {},
+  "connection_types": [
+    {
+      "id": "ai.branespace.channel.slack.connection.workspace",
+      "display_name": "Slack Workspace",
+      "aliases": ["slack"],
+      "settings_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "workspace_id": {"type": "string"}
+        },
+        "required": []
+      },
+      "secret_requirements": {
+        "bot_token": {
+          "kind": "bearer_token",
+          "required": true,
+          "display_name": "Bot token"
+        }
+      },
+      "advertised_roles": ["channel.send_message"],
+      "default_recommended": false
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "id": "ai.branespace.provider.ollama",
+  "name": "Ollama Provider",
+  "version": "0.1.0",
+  "type": "provider",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {},
+  "connection_types": [
+    {
+      "id": "ai.branespace.provider.ollama.connection.runtime",
+      "display_name": "Ollama",
+      "aliases": ["ollama"],
+      "settings_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "base_url": {"type": "string"}
+        },
+        "required": []
+      },
+      "secret_requirements": {},
+      "advertised_roles": ["model.infer"],
+      "default_recommended": true
+    }
+  ]
+}

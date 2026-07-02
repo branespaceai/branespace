@@ -1538,6 +1538,61 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
 
+    def test_first_party_connection_type_manifests_remain_source_only(self) -> None:
+        expected = {
+            "provider.openai": {
+                "id": "ai.branespace.provider.openai",
+                "connection_type_id": "ai.branespace.provider.openai.connection.account",
+            },
+            "provider.anthropic": {
+                "id": "ai.branespace.provider.anthropic",
+                "connection_type_id": "ai.branespace.provider.anthropic.connection.account",
+            },
+            "provider.gemini": {
+                "id": "ai.branespace.provider.gemini",
+                "connection_type_id": "ai.branespace.provider.gemini.connection.account",
+            },
+            "provider.ollama": {
+                "id": "ai.branespace.provider.ollama",
+                "connection_type_id": "ai.branespace.provider.ollama.connection.runtime",
+            },
+            "search.brave": {
+                "id": "ai.branespace.search.brave",
+                "connection_type_id": "ai.branespace.search.brave.connection.account",
+            },
+            "channel.slack": {
+                "id": "ai.branespace.channel.slack",
+                "connection_type_id": "ai.branespace.channel.slack.connection.workspace",
+            },
+        }
+
+        for plugin_dir, expectation in expected.items():
+            with self.subTest(plugin_dir=plugin_dir):
+                manifest_path = PROJECT_ROOT / "plugins" / plugin_dir / "plugin.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                plugin_files = sorted(
+                    str(path.relative_to(manifest_path.parent))
+                    for path in manifest_path.parent.rglob("*")
+                    if path.is_file()
+                )
+
+                self.assertEqual(plugin_files, ["plugin.json"])
+                self.assertEqual(manifest["id"], expectation["id"])
+                self.assertEqual(manifest["entrypoints"], {})
+                self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
+                self.assertEqual(manifest["brane_types"], [])
+                self.assertEqual(manifest["relation_types"], [])
+                self.assertEqual(manifest["event_types"], [])
+                self.assertEqual(manifest["projections"], [])
+                self.assertEqual(manifest["streams"], [])
+                self.assertEqual(manifest["migrations"], [])
+                self.assertEqual(manifest["settings_schema"], {})
+                self.assertEqual(len(manifest["connection_types"]), 1)
+                self.assertEqual(
+                    manifest["connection_types"][0]["id"],
+                    expectation["connection_type_id"],
+                )
+
     def test_activation_paths_do_not_populate_active_capability_registry_or_load_runtime(
         self,
     ) -> None:
