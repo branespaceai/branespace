@@ -267,6 +267,52 @@ class ConnectionCommandTests(unittest.TestCase):
         ):
             validate_connection_settings_against_schema({}, schema)
 
+    def test_connection_settings_reject_omitted_optional_object_missing_closed_schema(
+        self,
+    ) -> None:
+        schema = closed_object_schema({"advanced": {"type": "object", "properties": {}}})
+
+        with self.assertRaisesRegex(
+            ConnectionContractResolutionError, "additionalProperties false"
+        ):
+            validate_connection_settings_against_schema({}, schema)
+
+    def test_connection_settings_reject_malformed_required_in_nested_optional_schema(
+        self,
+    ) -> None:
+        schema = closed_object_schema(
+            {
+                "advanced": closed_object_schema(
+                    {
+                        "nested": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "properties": {},
+                            "required": "mode",
+                        }
+                    }
+                )
+            }
+        )
+
+        with self.assertRaisesRegex(ConnectionContractResolutionError, "required must be a list"):
+            validate_connection_settings_against_schema({}, schema)
+
+    def test_connection_settings_reject_missing_or_unsupported_type_for_omitted_property(
+        self,
+    ) -> None:
+        invalid_properties = (
+            ({"mode": {}}, "schema type is not supported"),
+            ({"mode": {"type": "array"}}, "schema type is not supported"),
+        )
+
+        for properties, message in invalid_properties:
+            with self.subTest(properties=properties):
+                schema = closed_object_schema(properties)
+
+                with self.assertRaisesRegex(ConnectionContractResolutionError, message):
+                    validate_connection_settings_against_schema({}, schema)
+
     def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)

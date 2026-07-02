@@ -52,6 +52,7 @@ class ConnectionContractResolutionError(ValueError):
 
 OBJECT_SCHEMA_KEYWORDS = frozenset({"type", "additionalProperties", "properties", "required"})
 PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"})
+SUPPORTED_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "object"})
 
 
 @dataclass(frozen=True)
@@ -240,7 +241,13 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
         allowed_keywords=allowed_keywords,
         field_path=field_path,
     )
+    if property_type not in SUPPORTED_SCHEMA_TYPES:
+        raise ConnectionContractResolutionError(f"{field_path} schema type is not supported.")
     if property_type == "object":
+        if schema.get("additionalProperties") is not False:
+            raise ConnectionContractResolutionError(
+                f"{field_path} schema must set additionalProperties false."
+            )
         nested_properties = schema.get("properties", {})
         if nested_properties is None:
             nested_properties = {}
@@ -248,6 +255,7 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
             raise ConnectionContractResolutionError(
                 f"{field_path} schema properties must be object."
             )
+        _required_fields(schema, field_path=field_path)
         _validate_declared_property_schemas(
             properties=nested_properties,
             field_path=field_path,
