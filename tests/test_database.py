@@ -88,6 +88,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "relation_participants",
                     "relations",
                     "runs",
+                    "scoped_permission_grants",
                     "settings",
                 },
             )
