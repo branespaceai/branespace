@@ -4,7 +4,7 @@ Date: 2026-07-03
 
 ## Status
 
-Proposed. Companion to ADR-077.
+Accepted. Companion to ADR-077.
 
 ## Target ADR
 
