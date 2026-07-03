@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 
@@ -23,6 +24,9 @@ MODEL_INVOCATION_COMPLETED_EVENT_TYPE = "kernel.model.invocation.completed"
 MODEL_INVOCATION_FAILED_EVENT_TYPE = "kernel.model.invocation.failed"
 MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE = "kernel.model.invocation.response_invalid"
 MODEL_INVOCATION_TERMINAL_STATES = frozenset(("completed", "failed", "response_invalid"))
+_AUTHORITY_SCOPE_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_TERMINAL_CODE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:[._-][a-z0-9_]+)*$")
+_SECRET_REF_NAMESPACES = frozenset(("os", "env", "dotenv", "local"))
 
 MODEL_INVOCATION_STARTED_PAYLOAD_FIELDS = frozenset(
     {
@@ -164,6 +168,7 @@ def model_invocation_terminal_payload(
     validated_state = _required_text("terminal_state", terminal_state)
     if validated_state not in MODEL_INVOCATION_TERMINAL_STATES:
         raise ModelInvocationValidationError("terminal_state is unsupported.")
+    validated_reason = _required_terminal_code("terminal_reason", terminal_reason)
     _require_empty_summary("usage_summary", usage_summary)
     _require_empty_summary("provider_trace_summary", provider_trace_summary)
     _require_not_persisted("payload_persisted", payload_persisted)
@@ -193,13 +198,16 @@ def model_invocation_terminal_payload(
             authority_scope_digest,
         ),
         "terminal_state": validated_state,
-        "terminal_reason": _required_text("terminal_reason", terminal_reason),
-        "provider_error_type": _optional_text("provider_error_type", provider_error_type),
-        "provider_error_reason": _optional_text(
+        "terminal_reason": validated_reason,
+        "provider_error_type": _optional_terminal_code(
+            "provider_error_type",
+            provider_error_type,
+        ),
+        "provider_error_reason": _optional_terminal_code(
             "provider_error_reason",
             provider_error_reason,
         ),
-        "response_error": _optional_text("response_error", response_error),
+        "response_error": _optional_terminal_code("response_error", response_error),
         "usage_summary": {},
         "provider_trace_summary": {},
         "payload_persisted": False,
@@ -293,6 +301,21 @@ def _optional_text(field_name: str, value: Any) -> str | None:
     return _required_text(field_name, value)
 
 
+def _required_terminal_code(field_name: str, value: Any) -> str:
+    text = _required_text(field_name, value)
+    if _TERMINAL_CODE_PATTERN.fullmatch(text) is None:
+        raise ModelInvocationValidationError(f"{field_name} must be a sanitized code.")
+    return text
+
+
+def _optional_terminal_code(field_name: str, value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ModelInvocationValidationError(f"{field_name} must be a string or None.")
+    return _required_terminal_code(field_name, value)
+
+
 def _require_not_persisted(field_name: str, value: Any) -> None:
     if value is not False:
         raise ModelInvocationValidationError(f"{field_name} must be false.")
@@ -310,30 +333,23 @@ def _validate_model_contract_fields(payload: Mapping[str, Any]) -> None:
         raise ModelInvocationValidationError("request_schema_id is unsupported.")
     if payload["response_schema_id"] != MODEL_INFER_RESPONSE_SCHEMA_ID:
         raise ModelInvocationValidationError("response_schema_id is unsupported.")
+    if _AUTHORITY_SCOPE_DIGEST_PATTERN.fullmatch(payload["authority_scope_digest"]) is None:
+        raise ModelInvocationValidationError("authority_scope_digest is unsupported.")
 
 
 def _validate_no_secret_shaped_metadata(payload: Mapping[str, Any]) -> None:
     for value in payload.values():
         if not isinstance(value, str):
             continue
-        if is_raw_secret_shaped_scalar(value) or _is_host_connection_secret_ref_shaped(value):
+        if is_raw_secret_shaped_scalar(value) or _is_known_secret_ref_shaped(value):
             raise ModelInvocationValidationError(
                 "model invocation metadata must not contain secret-shaped values."
             )
 
 
-def _is_host_connection_secret_ref_shaped(value: str) -> bool:
-    prefix = "os:conn_"
-    if not value.startswith(prefix):
-        return False
-    connection_id, separator, requirement_name = value.removeprefix("os:").partition(".")
-    return (
-        separator == "."
-        and len(connection_id) == 37
-        and connection_id.startswith("conn_")
-        and all(character in "0123456789abcdef" for character in connection_id[5:])
-        and bool(requirement_name)
-    )
+def _is_known_secret_ref_shaped(value: str) -> bool:
+    namespace, separator, name = value.partition(":")
+    return separator == ":" and namespace in _SECRET_REF_NAMESPACES and bool(name)
 
 
 def _validate_event_payload(payload: Mapping[str, Any]) -> None:

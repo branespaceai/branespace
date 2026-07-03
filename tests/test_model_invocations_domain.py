@@ -63,6 +63,28 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
         with self.assertRaises(ModelInvocationValidationError):
             terminal_payload("timed_out")
 
+    def test_allows_colon_model_ids_and_sha256_authority_digest(self) -> None:
+        payload = model_invocation_started_payload(
+            **{**started_kwargs(), "selected_model_id": "qwen3:8b"}
+        )
+
+        self.assertEqual(payload["selected_model_id"], "qwen3:8b")
+        self.assertEqual(payload["authority_scope_digest"], "sha256:" + ("a" * 64))
+
+    def test_rejects_invalid_authority_scope_digest(self) -> None:
+        for digest in (
+            "sha256:" + ("A" * 64),
+            "sha256:" + ("a" * 63),
+            "md5:" + ("a" * 32),
+        ):
+            with (
+                self.subTest(digest=digest),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                model_invocation_started_payload(
+                    **{**started_kwargs(), "authority_scope_digest": digest}
+                )
+
     def test_builders_reject_wrong_capability_and_schema_contracts(self) -> None:
         for override in (
             {"capability_name": "model.embed"},
@@ -84,6 +106,10 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
         for value in (
             "sk-live-not-for-ledger",
             "os:conn_0123456789abcdef0123456789abcdef.api_key",
+            "env:OPENAI_API_KEY",
+            "dotenv:BRANESPACE_DOTENV_SECRET",
+            "os:shared.openai",
+            "local:openai-api-key",
         ):
             with (
                 self.subTest(builder="started", value=value),
@@ -99,6 +125,26 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
                 model_invocation_terminal_payload(
                     **{**terminal_kwargs("completed"), "provider_error_reason": value}
                 )
+
+    def test_terminal_payload_rejects_free_form_reason_and_error_text(self) -> None:
+        for field_name in (
+            "terminal_reason",
+            "provider_error_type",
+            "provider_error_reason",
+            "response_error",
+        ):
+            for value in (
+                "raw provider response: hello user",
+                "prompt was hello",
+                "secret output text",
+            ):
+                with (
+                    self.subTest(field_name=field_name, value=value),
+                    self.assertRaises(ModelInvocationValidationError),
+                ):
+                    model_invocation_terminal_payload(
+                        **{**terminal_kwargs("failed"), field_name: value}
+                    )
 
     def test_parsers_reject_unknown_content_or_secret_reference_fields(self) -> None:
         for extra in (
