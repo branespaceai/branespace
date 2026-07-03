@@ -58,6 +58,6 @@ class ProviderInvocationContext:
             connection_type_id=connection.connection_type_id,
             declaring_plugin_id=connection.declaring_plugin_id,
             settings=connection.settings,
-            secret_refs=connection.secret_refs,
-            vault=self._vault,
+            _secret_refs=connection.secret_refs,
+            _vault=self._vault,
         )

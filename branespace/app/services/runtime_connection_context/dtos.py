@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any
 
-from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.json_values import freeze_json_like, to_json_compatible
+from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError, SecretValue
 from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
 
 
@@ -19,21 +20,25 @@ class RuntimeConnection:
     connection_type_id: str
     declaring_plugin_id: str
     settings: Mapping[str, Any]
-    secret_refs: Mapping[str, str]
-    vault: SecretVault
+    _secret_refs: Mapping[str, str] = field(repr=False)
+    _vault: SecretVault = field(repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "settings", MappingProxyType(dict(self.settings)))
-        object.__setattr__(self, "secret_refs", MappingProxyType(dict(self.secret_refs)))
+        object.__setattr__(self, "settings", freeze_json_like(to_json_compatible(self.settings)))
+        object.__setattr__(self, "_secret_refs", MappingProxyType(dict(self._secret_refs)))
 
     def require_secret(self, requirement_name: str) -> SecretValue:
         try:
-            raw_ref = self.secret_refs[requirement_name]
-        except KeyError as exc:
-            raise RuntimeConnectionResolutionError("secret requirement missing") from exc
+            raw_ref = self._secret_refs[requirement_name]
+        except KeyError:
+            raise RuntimeConnectionResolutionError("secret requirement missing") from None
         try:
-            return self.vault.read_secret(SecretRef.parse(raw_ref))
-        except SecretNotFound as exc:
-            raise RuntimeConnectionResolutionError("secret value not found") from exc
-        except SecretVaultError as exc:
-            raise RuntimeConnectionResolutionError("secret backend unavailable") from exc
+            secret_ref = SecretRef.parse(raw_ref)
+        except SecretRefValidationError:
+            raise RuntimeConnectionResolutionError("secret ref unavailable") from None
+        try:
+            return self._vault.read_secret(secret_ref)
+        except SecretNotFound:
+            raise RuntimeConnectionResolutionError("secret value not found") from None
+        except SecretVaultError:
+            raise RuntimeConnectionResolutionError("secret backend unavailable") from None

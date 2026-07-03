@@ -12,11 +12,12 @@ from branespace.app.services.connections import (
 )
 from branespace.app.services.runtime_connection_context import (
     ProviderInvocationContext,
+    RuntimeConnection,
     RuntimeConnectionResolutionError,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.secrets import SecretRef, SecretValue
-from branespace.kernel.ports.secrets import SecretNotFound
+from branespace.kernel.ports.secrets import SecretNotFound, SecretVaultError
 from tests.test_connection_commands import (
     OPENAI_CONNECTION_TYPE_ID,
     OPENAI_PLUGIN_ID,
@@ -64,6 +65,13 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
         self.assertNotIn("runtime-secret", str(secret))
         self.assertNotIn("runtime-secret", repr(secret))
+        self.assertFalse(hasattr(connection, "vault"))
+        self.assertFalse(hasattr(connection, "secret_refs"))
+
+        connection_repr = repr(connection)
+        self.assertNotIn("OPENAI_API_KEY", connection_repr)
+        self.assertNotIn("env:", connection_repr)
+        self.assertNotIn("RecordingReadableVault", connection_repr)
 
     def test_provider_context_rejects_connection_type_declared_by_other_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -146,6 +154,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 connection.require_secret("missing")
 
         self.assertIn("secret requirement missing", str(error.exception))
+        self.assertIsNone(error.exception.__cause__)
 
     def test_runtime_connection_rejects_missing_secret_value_without_leaking_ref(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -162,6 +171,66 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         message = str(error.exception)
         self.assertIn("secret value not found", message)
         self.assertNotIn("OPENAI_API_KEY", message)
+        self.assertIsNone(error.exception.__cause__)
+
+    def test_runtime_connection_sanitizes_leaky_vault_errors(self) -> None:
+        connection = RuntimeConnection(
+            connection_id="conn_0123456789abcdef0123456789abcdef",
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            declaring_plugin_id=OPENAI_PLUGIN_ID,
+            settings={},
+            _secret_refs={"api_key": "env:OPENAI_API_KEY"},
+            _vault=LeakyReadableVault(),
+        )
+
+        with self.assertRaises(RuntimeConnectionResolutionError) as error:
+            connection.require_secret("api_key")
+
+        message = str(error.exception)
+        error_repr = repr(error.exception)
+        self.assertIn("secret backend unavailable", message)
+        self.assertIsNone(error.exception.__cause__)
+        self.assertNotIn("OPENAI_API_KEY", message)
+        self.assertNotIn("raw-secret-value", message)
+        self.assertNotIn("OPENAI_API_KEY", error_repr)
+        self.assertNotIn("raw-secret-value", error_repr)
+
+    def test_runtime_connection_sanitizes_malformed_secret_refs(self) -> None:
+        connection = RuntimeConnection(
+            connection_id="conn_0123456789abcdef0123456789abcdef",
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            declaring_plugin_id=OPENAI_PLUGIN_ID,
+            settings={},
+            _secret_refs={"api_key": "bad ref OPENAI_API_KEY"},
+            _vault=RecordingReadableVault({}),
+        )
+
+        with self.assertRaises(RuntimeConnectionResolutionError) as error:
+            connection.require_secret("api_key")
+
+        self.assertIn("secret ref unavailable", str(error.exception))
+        self.assertIsNone(error.exception.__cause__)
+        self.assertNotIn("OPENAI_API_KEY", str(error.exception))
+        self.assertNotIn("OPENAI_API_KEY", repr(error.exception))
+
+    def test_runtime_connection_deep_freezes_settings(self) -> None:
+        nested_settings = {"nested": {"items": ["a"]}}
+        connection = RuntimeConnection(
+            connection_id="conn_0123456789abcdef0123456789abcdef",
+            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+            declaring_plugin_id=OPENAI_PLUGIN_ID,
+            settings=nested_settings,
+            _secret_refs={},
+            _vault=RecordingReadableVault({}),
+        )
+
+        nested_settings["nested"]["items"].append("mutated")
+
+        self.assertEqual(connection.settings, {"nested": {"items": ["a"]}})
+        with self.assertRaises(TypeError):
+            connection.settings["nested"] = {}
+        with self.assertRaises(TypeError):
+            connection.settings["nested"]["items"][0] = "blocked"
 
 
 class RecordingReadableVault:
@@ -187,6 +256,14 @@ class RecordingReadableVault:
 
     def delete_secret(self, secret_ref: SecretRef) -> None:
         raise AssertionError("runtime context must not delete secrets")
+
+
+class LeakyReadableVault(RecordingReadableVault):
+    def __init__(self) -> None:
+        super().__init__({})
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        raise SecretVaultError(f"backend leaked {secret_ref} raw-secret-value")
 
 
 def create_openai_default_connection(app_home: Path):
