@@ -16,6 +16,24 @@ from branespace.kernel.domain.http_command_authority import (
 )
 
 
+def _http_route_entries(app: object) -> list[tuple[str, set[str]]]:
+    entries: list[tuple[str, set[str]]] = []
+    routes = getattr(app, "routes", ())
+    for route in routes:
+        route_path = getattr(route, "path", None)
+        route_methods = getattr(route, "methods", None)
+        if isinstance(route_path, str) and route_methods is not None:
+            entries.append((route_path, set(route_methods)))
+            continue
+        included_router = getattr(route, "original_router", None)
+        for included_route in getattr(included_router, "routes", ()):
+            included_path = getattr(included_route, "path", None)
+            included_methods = getattr(included_route, "methods", None)
+            if isinstance(included_path, str) and included_methods is not None:
+                entries.append((included_path, set(included_methods)))
+    return entries
+
+
 class LocalHttpCommandAuthorityTests(unittest.TestCase):
     def test_bearer_token_parser_accepts_only_authorization_header(self) -> None:
         self.assertEqual(
@@ -97,9 +115,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertEqual(decision.authority_scope, f"app_home:{app_home}")
         self.assertEqual(status_response.status_code, 200)
         self.assertNotIn("local-secret", status_response.text)
-        route_entries = [
-            (getattr(route, "path", ""), getattr(route, "methods", set())) for route in app.routes
-        ]
+        route_entries = _http_route_entries(app)
         invocation_path = "/api/v1/capability-invocations"
         invocation_entries = [
             (path, methods) for path, methods in route_entries if path == invocation_path
