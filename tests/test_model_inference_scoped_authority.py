@@ -86,6 +86,36 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             )
             self.assertFalse(call_log_path.exists())
 
+    def test_missing_or_blank_model_id_is_denied_before_declared_model_provider(
+        self,
+    ) -> None:
+        cases = (
+            ("missing", {}),
+            ("blank", {"requested_model_id": " "}),
+        )
+        for name, model_payload in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home, plugin_source_root, call_log_path = scoped_fixture(root)
+                payload = model_request("blocked")
+                payload["model"] = model_payload
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=payload,
+                    provider_id=SCOPED_MODEL_PROVIDER_ID,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+
+                self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
+                self.assertEqual(
+                    traced.invocation_result.invocation_reason,
+                    "selected model id is required",
+                )
+                self.assertFalse(call_log_path.exists())
+
     def test_exact_scoped_grant_authorizes_declared_model_provider_without_generic_grant(
         self,
     ) -> None:

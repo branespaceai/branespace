@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import replace
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -22,14 +22,34 @@ from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
 )
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.permissions.scoped_store import (
+    ScopedPermissionGrantReadError,
+    read_scoped_permission_grants,
+)
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
     ModelInferenceResponse,
 )
+from branespace.kernel.domain.model_inference_authority import (
+    ModelInferenceAuthorityScope,
+    ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
 
-from .authority import decide_model_inference_authority
+SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
+MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
+SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
+
+
+@dataclass(frozen=True)
+class ModelInferenceAuthorityDecision:
+    allowed: bool
+    reason: str
+    scope: ModelInferenceAuthorityScope | None = None
 
 
 def invoke_model_inference_with_trace(
@@ -78,18 +98,14 @@ def invoke_model_inference(
     if authority is not None:
         if not scoped_model_authority_route_eligible(prepared):
             return invoke_prepared_capability_provider(prepared)
-        try:
-            request = ModelInferenceRequest.from_payload(model_request_payload(prepared, payload))
-        except ModelInferenceContractValidationError as exc:
-            return _model_request_invalid_result(prepared=prepared, reason=str(exc))
-
+        request_payload = model_request_payload(prepared, payload)
         decision = decide_model_inference_authority(
             app_home=prepared.preparation.app_home,
             caller_plugin_id=prepared.preparation.caller_plugin_id,
             selected_provider_id=prepared.preparation.preflight.selected_provider_id,
             selected_provider_plugin_id=prepared.preparation.preflight.selected_provider_plugin_id,
             selected_risk_class=prepared.preparation.preflight.selected_risk_class,
-            request=request,
+            request_payload=request_payload,
             authority=authority,
         )
         if not decision.allowed:
@@ -97,6 +113,11 @@ def invoke_model_inference(
                 prepared=prepared,
                 reason=decision.reason,
             )
+        try:
+            request = ModelInferenceRequest.from_payload(request_payload)
+        except ModelInferenceContractValidationError as exc:
+            return _model_request_invalid_result(prepared=prepared, reason=str(exc))
+
         prepared = prepared_with_scoped_model_authority(
             prepared=prepared,
             request=request,
@@ -134,6 +155,89 @@ def model_request_payload(
     if prepared.request_envelope is not None:
         return prepared.request_envelope.payload
     return original_payload
+
+
+def decide_model_inference_authority(
+    *,
+    app_home: Path,
+    caller_plugin_id: str,
+    selected_provider_id: str,
+    selected_provider_plugin_id: str,
+    selected_risk_class: str,
+    request_payload: Any,
+    authority: ModelInferenceProviderAuthorityDescriptor | None,
+) -> ModelInferenceAuthorityDecision:
+    if authority is None:
+        return ModelInferenceAuthorityDecision(
+            allowed=True,
+            reason="provider has no scoped model authority declaration.",
+        )
+
+    model_id = selected_model_id(request_payload)
+    if model_id is None:
+        return ModelInferenceAuthorityDecision(
+            allowed=False,
+            reason=SELECTED_MODEL_ID_REQUIRED_REASON,
+        )
+
+    try:
+        scope = ModelInferenceAuthorityScope.from_parts(
+            provider_id=selected_provider_id,
+            provider_plugin_id=selected_provider_plugin_id,
+            provider_class=authority.provider_class,
+            model_id=model_id,
+            data_egress_class=authority.data_egress_class,
+            connection_type_id=authority.connection_type_id,
+        )
+        risk_class = RiskClass(selected_risk_class)
+    except ModelInferenceAuthorityValidationError, ValueError:
+        return ModelInferenceAuthorityDecision(
+            allowed=False,
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+        )
+
+    try:
+        records = read_scoped_permission_grants(
+            database_path(app_home),
+            caller_plugin_id=caller_plugin_id,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            authority_scope_schema_id=scope.schema_id,
+            authority_scope_digest=scope.digest,
+            status=ScopedPermissionGrantStatus.ACTIVE,
+        )
+    except ScopedPermissionGrantReadError:
+        return ModelInferenceAuthorityDecision(
+            allowed=False,
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+            scope=scope,
+        )
+
+    if any(record.risk_class is risk_class for record in records):
+        return ModelInferenceAuthorityDecision(
+            allowed=True,
+            reason="scoped model authority grant matched.",
+            scope=scope,
+        )
+
+    return ModelInferenceAuthorityDecision(
+        allowed=False,
+        reason=SCOPED_MODEL_AUTHORITY_REQUIRED_REASON,
+        scope=scope,
+    )
+
+
+def selected_model_id(payload: Any) -> str | None:
+    if not isinstance(payload, Mapping):
+        return None
+    model = payload.get("model", {})
+    if not isinstance(model, Mapping):
+        return None
+    model_id = model.get("requested_model_id")
+    if not isinstance(model_id, str):
+        return None
+    if not model_id or model_id != model_id.strip():
+        return None
+    return model_id
 
 
 def selected_model_inference_authority(
