@@ -69,8 +69,8 @@ class ProviderInvocationContext:
                 plugin_source_roots=self._plugin_source_roots,
                 connection_type_id=connection_type_id,
             )
-        except ConnectionContractResolutionError as exc:
-            raise RuntimeConnectionResolutionError("connection unavailable") from exc
+        except ConnectionContractResolutionError:
+            raise RuntimeConnectionResolutionError("connection unavailable") from None
 
         if resolved_type.plugin_id != self._selected_provider_plugin_id:
             raise RuntimeConnectionResolutionError(

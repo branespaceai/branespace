@@ -91,6 +91,22 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIn("connection type not owned by selected provider plugin", message)
         self.assertNotIn("runtime-secret", message)
 
+    def test_provider_context_sanitizes_connection_contract_resolution_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+            )
+
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+
+        self.assertEqual(str(error.exception), "connection unavailable")
+        self.assertIsNone(error.exception.__cause__)
+
     def test_provider_context_rejects_missing_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
