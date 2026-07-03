@@ -880,10 +880,7 @@ def typed_model_inference_authorities_from_context(
                 f"{authority.provider_id}."
             )
         if authority.provider_id in seen_provider_ids:
-            return (), (
-                "model inference authority is already declared: "
-                f"{authority.provider_id}."
-            )
+            return (), (f"model inference authority is already declared: {authority.provider_id}.")
         seen_provider_ids.add(authority.provider_id)
         authorities.append(authority)
     return tuple(authorities), None
