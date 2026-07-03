@@ -1846,7 +1846,7 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
 
         self.assertIn("## Status\n\nAccepted", adr_path.read_text(encoding="utf-8"))
 
-    def test_no_runtime_secret_reads_or_provider_sdks_were_added(self) -> None:
+    def test_no_provider_sdks_or_generic_secret_read_api_were_added(self) -> None:
         offenders = []
 
         for path in python_source_files():
@@ -1970,6 +1970,65 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
                 if root.name != "server" or path.name in {"connections.py", "secrets.py"}
             )
         )
+
+
+class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
+    def test_adr_078_is_accepted_before_runtime_context_exists(self) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-078-operation-scoped-runtime-connection-secret-resolution-boundary.md"
+        )
+
+        self.assertIn("## Status\n\nAccepted", adr_path.read_text(encoding="utf-8"))
+
+    def test_http_routes_do_not_expose_secret_read_routes(self) -> None:
+        forbidden_route_paths = (
+            "/api/v1/secrets/read",
+            "/api/v1/connection-secret-read",
+        )
+        offenders = []
+
+        for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").glob("*.py")):
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                if any(
+                    route_path == forbidden_route_path
+                    or route_path.startswith(f"{forbidden_route_path}/")
+                    for forbidden_route_path in forbidden_route_paths
+                ) or (
+                    route_path.startswith("/api/v1/connections/")
+                    and "secrets/read" in route_path
+                ):
+                    offenders.append(
+                        f"{display_path(path)} registers {method} secret read route {route_path}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_runtime_connection_context_stays_out_of_kernel_and_http_surfaces(
+        self,
+    ) -> None:
+        forbidden_prefixes = (
+            "branespace.surfaces",
+            "branespace.app.server",
+            "plugins",
+            "branespace.plugins",
+            "branespace.data_layer",
+        )
+        offenders = []
+
+        for path in sorted(
+            (PACKAGE_ROOT / "app" / "services" / "runtime_connection_context").glob("*.py")
+        ):
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+
+        self.assertEqual(offenders, [])
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
