@@ -49,6 +49,7 @@ class ProviderInvocationContext:
         plugin_source_roots: Iterable[Path],
         selected_provider_plugin_id: str,
         vault: SecretVault,
+        secret_value_recorder: Callable[[str], None] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -60,6 +61,7 @@ class ProviderInvocationContext:
                 selected_provider_plugin_id=selected_provider_plugin_id,
                 vault=vault,
                 connection_type_id=connection_type_id,
+                secret_value_recorder=secret_value_recorder,
             )
 
         self._require_default_connection_by_type = require_default_connection_by_type
@@ -75,6 +77,7 @@ def _resolve_default_connection(
     selected_provider_plugin_id: str,
     vault: SecretVault,
     connection_type_id: str,
+    secret_value_recorder: Callable[[str], None] | None,
 ) -> RuntimeConnection:
     try:
         resolved_type = resolve_activated_connection_type(
@@ -111,6 +114,7 @@ def _resolve_default_connection(
             secret_refs=secret_refs,
             vault=vault,
             requirement_name=requirement_name,
+            secret_value_recorder=secret_value_recorder,
         )
 
     return RuntimeConnection(
@@ -127,6 +131,7 @@ def _resolve_secret_by_requirement_name(
     secret_refs: Mapping[str, str],
     vault: SecretVault,
     requirement_name: str,
+    secret_value_recorder: Callable[[str], None] | None = None,
 ) -> SecretValue:
     try:
         raw_ref = secret_refs[requirement_name]
@@ -137,8 +142,11 @@ def _resolve_secret_by_requirement_name(
     except SecretRefValidationError:
         raise RuntimeConnectionResolutionError("secret ref unavailable") from None
     try:
-        return vault.read_secret(secret_ref)
+        secret_value = vault.read_secret(secret_ref)
     except SecretNotFound:
         raise RuntimeConnectionResolutionError("secret value not found") from None
     except SecretVaultError:
         raise RuntimeConnectionResolutionError("secret backend unavailable") from None
+    if secret_value_recorder is not None:
+        secret_value_recorder(secret_value.reveal())
+    return secret_value

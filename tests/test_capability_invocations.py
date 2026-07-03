@@ -187,6 +187,50 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self.assertIs(result.response_envelope.data["secret_seen"], True)
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
 
+    def test_context_aware_provider_cannot_return_revealed_runtime_secret(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_context_aware_provider_fixture(
+                plugin_source_root,
+                returns_revealed_secret=True,
+            )
+            write_context_aware_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            create_context_default_connection(app_home, plugin_source_root)
+            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
+
+            result = invoke_capability_provider(
+                home=app_home,
+                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+                capability_name=CONTEXT_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+                vault=vault,
+            )
+
+        self.assertEqual(result.invocation_state, "response_invalid")
+        self.assertEqual(result.invocation_reason, "provider response was not a valid JSON object.")
+        self.assertEqual(result.response_error, "provider response was not a valid JSON object.")
+        self.assertIsNone(result.response_envelope)
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        self.assertNotIn("runtime-secret", result.invocation_reason)
+        self.assertNotIn("runtime-secret", result.response_error or "")
+        self.assertNotIn("runtime-secret", repr(result.response_envelope))
+
     def test_context_connection_failure_maps_to_provider_failed_without_secret_ref_leakage(
         self,
     ) -> None:
@@ -631,7 +675,11 @@ def write_capturing_caller_fixture(source_root: Path) -> Path:
     )
 
 
-def write_context_aware_provider_fixture(source_root: Path) -> Path:
+def write_context_aware_provider_fixture(
+    source_root: Path,
+    *,
+    returns_revealed_secret: bool = False,
+) -> Path:
     plugin_dir = source_root / "openai_context_provider"
     module_name = "openai_context_provider"
     manifest = {
@@ -679,6 +727,13 @@ def write_context_aware_provider_fixture(source_root: Path) -> Path:
         json.dumps(manifest, indent=2) + "\n",
         encoding="utf-8",
     )
+    response_lines = [
+        "        'connection_id': connection.connection_id,",
+        "        'connection_type_id': connection.connection_type_id,",
+        "        'secret_seen': bool(secret.reveal()),",
+    ]
+    if returns_revealed_secret:
+        response_lines.append("        'raw_secret': secret.reveal(),")
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
@@ -691,9 +746,7 @@ def write_context_aware_provider_fixture(source_root: Path) -> Path:
                 "    connection = context.require_default_connection(CONNECTION_TYPE_ID)",
                 "    secret = connection.require_secret('api_key')",
                 "    return {",
-                "        'connection_id': connection.connection_id,",
-                "        'connection_type_id': connection.connection_type_id,",
-                "        'secret_seen': bool(secret.reveal()),",
+                *response_lines,
                 "    }",
                 "",
                 "",

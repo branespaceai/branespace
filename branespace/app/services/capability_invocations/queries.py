@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -126,6 +126,11 @@ def invoke_provider_handler(
     plugin_source_roots: tuple[Path, ...],
     vault: SecretVault | None,
 ) -> CapabilityProviderInvocationResult:
+    revealed_secret_values: set[str] = set()
+
+    def record_revealed_secret(raw_value: str) -> None:
+        revealed_secret_values.add(raw_value)
+
     try:
         if handler_ref.accepts_context:
             context = ProviderInvocationContext(
@@ -133,6 +138,7 @@ def invoke_provider_handler(
                 plugin_source_roots=plugin_source_roots,
                 selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
                 vault=vault if vault is not None else default_secret_vault_registry(),
+                secret_value_recorder=record_revealed_secret,
             )
             provider_return = handler_ref.handler(request_envelope, context)
         else:
@@ -161,6 +167,7 @@ def invoke_provider_handler(
         preparation=preparation,
         request_envelope=request_envelope,
         provider_return=provider_return,
+        revealed_secret_values=frozenset(revealed_secret_values),
     )
 
 
@@ -169,7 +176,31 @@ def result_from_provider_return(
     preparation: Any,
     request_envelope: CapabilityInvocationRequestEnvelope,
     provider_return: Any,
+    revealed_secret_values: frozenset[str] = frozenset(),
 ) -> CapabilityProviderInvocationResult:
+    if provider_payload_contains_revealed_secret(
+        provider_return,
+        revealed_secret_values=revealed_secret_values,
+    ):
+        return CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state="response_invalid",
+            invocation_reason=RESPONSE_INVALID_REASON,
+            preparation=preparation,
+            request_envelope=request_envelope,
+            response_envelope=None,
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=RESPONSE_INVALID_REASON,
+        )
+
     try:
         response_envelope = CapabilityInvocationResponseEnvelope(
             invocation_id=request_envelope.invocation_id,
@@ -235,6 +266,38 @@ def result_from_provider_return(
         provider_error_reason=None,
         response_error=None,
     )
+
+
+def provider_payload_contains_revealed_secret(
+    value: Any,
+    *,
+    revealed_secret_values: frozenset[str],
+) -> bool:
+    if not revealed_secret_values:
+        return False
+    if isinstance(value, str):
+        return any(secret_value in value for secret_value in revealed_secret_values)
+    if isinstance(value, Mapping):
+        return any(
+            provider_payload_contains_revealed_secret(
+                key,
+                revealed_secret_values=revealed_secret_values,
+            )
+            or provider_payload_contains_revealed_secret(
+                nested_value,
+                revealed_secret_values=revealed_secret_values,
+            )
+            for key, nested_value in value.items()
+        )
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        return any(
+            provider_payload_contains_revealed_secret(
+                nested_value,
+                revealed_secret_values=revealed_secret_values,
+            )
+            for nested_value in value
+        )
+    return False
 
 
 def selected_provider_handler(
