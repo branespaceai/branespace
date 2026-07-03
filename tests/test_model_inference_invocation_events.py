@@ -189,6 +189,73 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertNotIn("contract_failed_secret_token_123", str(payload))
 
 
+class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
+    def test_scoped_model_success_records_started_and_completed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "succeeded")
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+            self.assert_model_event_types(
+                app_home,
+                [MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_COMPLETED_EVENT_TYPE],
+            )
+
+    def test_scoped_model_provider_failure_records_started_and_failed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), provider_raises=True)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
+            self.assert_model_event_types(
+                app_home,
+                [MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_FAILED_EVENT_TYPE],
+            )
+
+    def test_scoped_model_response_invalid_records_started_and_response_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), invalid_response=True)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "response_invalid")
+            self.assert_model_event_types(
+                app_home,
+                [
+                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+                ],
+            )
+
+    def test_denied_scoped_model_records_no_model_invocation_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
+
+            result = invoke_scoped_model(app_home, plugin_source_root, "blocked")
+
+            self.assertEqual(result.invocation_result.invocation_state, "admission_denied")
+            self.assertFalse(call_log_path.exists())
+            self.assert_model_event_types(app_home, [])
+
+    def assert_model_event_types(self, app_home: Path, expected: list[str]) -> None:
+        events = read_events_by_type(
+            database_path(app_home),
+            event_types=(
+                MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+                MODEL_INVOCATION_FAILED_EVENT_TYPE,
+                MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+            ),
+        )
+        self.assertEqual([event.event_type for event in events], expected)
+
+
 def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):
     from branespace.app.services.model_inference import prepare_model_inference_provider_invocation
 
@@ -197,6 +264,19 @@ def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):
         caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         payload=model_request("hello"),
+        provider_id=SCOPED_MODEL_PROVIDER_ID,
+        plugin_source_roots=(plugin_source_root,),
+    )
+
+
+def invoke_scoped_model(app_home: Path, plugin_source_root: Path, text: str):
+    from branespace.app.services.model_inference import invoke_model_inference_with_trace
+
+    return invoke_model_inference_with_trace(
+        home=app_home,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        payload=model_request(text),
         provider_id=SCOPED_MODEL_PROVIDER_ID,
         plugin_source_roots=(plugin_source_root,),
     )

@@ -20,6 +20,12 @@ from branespace.app.services.capability_invocations.queries import (
     _invoke_untyped_prepared_capability_provider,
     _prepare_untyped_capability_provider_invocation,
 )
+from branespace.app.services.model_inference.invocation_events import (
+    MODEL_INVOCATION_RECORD_FAILED_REASON,
+    model_invocation_context_from_prepared,
+    record_model_invocation_started_event,
+    record_terminal_event_best_effort,
+)
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
@@ -113,16 +119,69 @@ def invoke_prepared_model_inference_provider(
     if prepared.preparation.preparation_state != "ready":
         return _invoke_untyped_prepared_capability_provider(prepared)
 
+    model_event_context = model_invocation_context_from_prepared(prepared)
+    if model_event_context is not None:
+        try:
+            record_model_invocation_started_event(
+                app_home=prepared.preparation.app_home,
+                context=model_event_context,
+            )
+        except Exception:
+            return model_invocation_record_failed_result(prepared)
+
     result = _invoke_untyped_prepared_capability_provider(prepared)
     if result.invocation_state != "succeeded" or result.response_envelope is None:
+        if model_event_context is not None:
+            record_terminal_event_best_effort(
+                app_home=prepared.preparation.app_home,
+                context=model_event_context,
+                result=result,
+            )
         return result
 
     try:
         ModelInferenceResponse.from_payload(result.response_envelope.data)
     except ModelInferenceContractValidationError as exc:
-        return _model_response_invalid_result(result=result, reason=str(exc))
+        invalid_result = _model_response_invalid_result(result=result, reason=str(exc))
+        if model_event_context is not None:
+            record_terminal_event_best_effort(
+                app_home=prepared.preparation.app_home,
+                context=model_event_context,
+                result=invalid_result,
+            )
+        return invalid_result
 
+    if model_event_context is not None:
+        record_terminal_event_best_effort(
+            app_home=prepared.preparation.app_home,
+            context=model_event_context,
+            result=result,
+        )
     return result
+
+
+def model_invocation_record_failed_result(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> CapabilityProviderInvocationResult:
+    preparation = prepared.preparation
+    return CapabilityProviderInvocationResult(
+        app_home=preparation.app_home,
+        command_name=preparation.command_name,
+        command_origin=preparation.command_origin,
+        command_allowed=preparation.command_allowed,
+        command_reason=preparation.command_reason,
+        caller_plugin_id=preparation.caller_plugin_id,
+        capability_name=preparation.capability_name,
+        requested_provider_id=preparation.requested_provider_id,
+        invocation_state="unavailable",
+        invocation_reason=MODEL_INVOCATION_RECORD_FAILED_REASON,
+        preparation=preparation,
+        request_envelope=prepared.request_envelope,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
 
 
 def prepare_model_inference_provider_invocation(

@@ -234,7 +234,12 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             self.assertFalse(call_log_path.exists())
 
 
-def scoped_fixture(root: Path, *, invalid_response: bool = False) -> tuple[Path, Path, Path]:
+def scoped_fixture(
+    root: Path,
+    *,
+    invalid_response: bool = False,
+    provider_raises: bool = False,
+) -> tuple[Path, Path, Path]:
     app_home = initialized_home(root)
     plugin_source_root = root / "plugins"
     call_log_path = root / "scoped-model-provider-calls.log"
@@ -242,6 +247,7 @@ def scoped_fixture(root: Path, *, invalid_response: bool = False) -> tuple[Path,
         plugin_source_root,
         call_log_path=call_log_path,
         invalid_response=invalid_response,
+        provider_raises=provider_raises,
     )
     write_scoped_model_caller_fixture(plugin_source_root)
     install_enable_activate_plugin(app_home, SCOPED_MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
@@ -303,6 +309,7 @@ def write_scoped_model_provider_fixture(
     *,
     call_log_path: Path,
     invalid_response: bool = False,
+    provider_raises: bool = False,
 ) -> Path:
     plugin_dir = source_root / "scoped_model_provider"
     module_name = "scoped_model_provider"
@@ -329,6 +336,10 @@ def write_scoped_model_provider_fixture(
             "        'output': [{'type': 'text', 'text': f'scoped: {input_text}'}],",
             "        'stop_reason': 'complete',",
             "    }",
+        )
+    if provider_raises:
+        response_lines = (
+            "    raise RuntimeError('deterministic provider failure')",
         )
 
     (plugin_dir / f"{module_name}.py").write_text(
