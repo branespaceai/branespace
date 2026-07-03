@@ -8706,6 +8706,12 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         )
         forbidden_terms = (
             "prompt",
+            "output",
+            "output_text",
+            "model_output",
+            "completion",
+            "input_blocks",
+            "output_blocks",
             "secret_ref",
             "api_key",
             "raw_secret",
@@ -8715,9 +8721,14 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
             "request_body",
             "headers",
             "credential_path",
+            "file_path",
+            "object_payload",
+            "object_path",
+            "object_location",
         )
         offenders = []
         for path in checked_paths:
+            # Scan string literals only so defensive validator identifiers stay allowed.
             literal_values = self._string_literal_values(path)
             for term in forbidden_terms:
                 if any(term in literal_value for literal_value in literal_values):
