@@ -1988,6 +1988,7 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
             "/api/v1/secrets/read",
             "/api/v1/connection-secret-read",
         )
+        secret_ref_read_route_pattern = re.compile(r"^/api/v1/secrets/\{[^}/]+\}$")
         offenders = []
 
         for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").glob("*.py")):
@@ -1999,6 +2000,8 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
                 ) or (
                     route_path.startswith("/api/v1/connections/")
                     and "secrets/read" in route_path
+                ) or (
+                    method == "get" and secret_ref_read_route_pattern.fullmatch(route_path)
                 ):
                     offenders.append(
                         f"{display_path(path)} registers {method} secret read route {route_path}"
