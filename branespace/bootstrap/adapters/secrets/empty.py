@@ -10,6 +10,9 @@ class EmptySecretVault:
     def has_secret(self, secret_ref: SecretRef) -> bool:
         return False
 
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        raise_unavailable(secret_ref)
+
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
         raise_unavailable(secret_ref)
 

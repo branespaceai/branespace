@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import os
 import tempfile
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.bootstrap.adapters.secrets.dotenv import DotenvSecretVault
+from branespace.bootstrap.adapters.secrets.empty import EmptySecretVault
 from branespace.bootstrap.adapters.secrets.env import EnvironmentSecretVault
 from branespace.bootstrap.adapters.secrets.registry import (
     NamespaceSecretVaultRegistry,
@@ -178,6 +180,19 @@ class UnavailableSecretVaultTests(unittest.TestCase):
             self.assertNotIn("stored-value", message)
 
 
+class EmptySecretVaultTests(unittest.TestCase):
+    def test_empty_vault_read_secret_is_sanitized_unavailable(self) -> None:
+        vault = EmptySecretVault()
+        secret_ref = SecretRef(namespace="os", name="api_key")
+
+        with self.assertRaises(SecretBackendUnavailable) as context:
+            vault.read_secret(secret_ref)
+
+        message = str(context.exception)
+        self.assertIn("os", message)
+        self.assertNotIn("api_key", message)
+
+
 class EnvironmentSecretVaultTests(unittest.TestCase):
     def test_environment_vault_checks_presence_without_exposing_values(self) -> None:
         vault = EnvironmentSecretVault()
@@ -328,6 +343,21 @@ class DotenvSecretVaultTests(unittest.TestCase):
             self.assertNotIn(str(dotenv_path), message)
             self.assertNotIn("missing.env", message)
             self.assertNotIn("API_KEY", message)
+
+    def test_dotenv_invalid_utf8_read_error_is_sanitized(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            dotenv_path = Path(directory) / ".env"
+            dotenv_path.write_bytes(b"API_KEY=\xff")
+            vault = DotenvSecretVault(path=dotenv_path)
+
+            with self.assertRaises(SecretNotFound) as context:
+                vault.read_secret(SecretRef(namespace="dotenv", name="API_KEY"))
+
+            message = str(context.exception)
+            self.assertEqual(message, "secret ref is not configured")
+            self.assertNotIn(str(dotenv_path), message)
+            self.assertNotIn("API_KEY", message)
+            self.assertNotIn("\\xff", message)
 
     def test_dotenv_wrong_namespace_error_is_sanitized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -485,6 +515,24 @@ class MacOSSecurityAPITests(unittest.TestCase):
             self.assertIn("os", message)
             self.assertNotIn("api_key", message)
             self.assertNotIn("stored-value", message)
+
+    def test_read_invalid_utf8_is_sanitized_and_frees_content(self) -> None:
+        from branespace.bootstrap.adapters.secrets.macos_keychain import (
+            MacOSSecurityAPI,
+        )
+
+        security = FakeMacOSSecurityForRead(b"\xff")
+        api = MacOSSecurityAPI()
+        api._security = security
+
+        with self.assertRaises(SecretBackendUnavailable) as context:
+            api.read("ai.branespace.secrets", "api_key")
+
+        message = str(context.exception)
+        self.assertEqual(message, "secret backend is unavailable: os")
+        self.assertNotIn("api_key", message)
+        self.assertNotIn("\\xff", message)
+        self.assertEqual(security.free_calls, 1)
 
 
 class DefaultSecretVaultRegistryTests(unittest.TestCase):
@@ -645,6 +693,31 @@ class FakeSecurityAPI:
             del self.values[(service, account)]
         except KeyError:
             raise SecretNotFound("secret ref is not configured") from None
+
+
+class FakeMacOSSecurityForRead:
+    def __init__(self, data: bytes) -> None:
+        self._data = ctypes.create_string_buffer(data)
+        self.free_calls = 0
+
+    def SecKeychainFindGenericPassword(
+        self,
+        _keychain: object,
+        _service_length: int,
+        _service_name: bytes,
+        _account_length: int,
+        _account_name: bytes,
+        password_length: object,
+        password_data: object,
+        _item_ref: object,
+    ) -> int:
+        password_length._obj.value = len(self._data.raw) - 1
+        password_data._obj.value = ctypes.addressof(self._data)
+        return 0
+
+    def SecKeychainItemFreeContent(self, _attr_list: object, _data: object) -> int:
+        self.free_calls += 1
+        return 0
 
 
 if __name__ == "__main__":

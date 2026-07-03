@@ -95,7 +95,10 @@ class MacOSSecurityAPI:
         if not password_data.value:
             raise SecretBackendUnavailable("secret backend is unavailable: os")
         try:
-            return ctypes.string_at(password_data, password_length.value).decode("utf-8")
+            try:
+                return ctypes.string_at(password_data, password_length.value).decode("utf-8")
+            except UnicodeDecodeError:
+                raise SecretBackendUnavailable("secret backend is unavailable: os") from None
         finally:
             security.SecKeychainItemFreeContent(None, password_data)
 

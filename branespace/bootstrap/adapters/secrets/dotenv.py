@@ -47,7 +47,7 @@ class DotenvSecretVault:
     def _load_values(self) -> dict[str, str]:
         try:
             lines = self._path.read_text(encoding="utf-8").splitlines()
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             raise SecretNotFound("dotenv backend is not configured") from None
 
         values: dict[str, str] = {}
