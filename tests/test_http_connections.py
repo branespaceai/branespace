@@ -3,16 +3,24 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
+from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from branespace.app.server.connections import AppConnectionCommand
 from branespace.kernel.domain.connections import CONNECTION_CREATED_EVENT_TYPE
+from branespace.kernel.domain.http_command_authority import (
+    LocalHttpCommandAuthorityDecision,
+)
+from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
+from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.connections import (
     ConnectionCommandProjection,
     ConnectionDefaultCommandProjection,
     ConnectionRecordProjection,
 )
+from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.schemas.connections import (
     ConnectionCommandResponse,
     ConnectionCreateRequest,
@@ -26,6 +34,12 @@ from tests.test_connection_commands import (
     activate_openai_plugin,
     initialized_home,
 )
+from tests.test_http_status import StaticStatusService
+
+AUTHORIZATION = {"Authorization": "Bearer local-secret"}
+IDEMPOTENCY = {"Idempotency-Key": "request-1"}
+DEFAULT_CONNECTION = object()
+DEFAULT_VERIFIER = object()
 
 
 class HttpConnectionContractSchemaTests(unittest.TestCase):
@@ -158,6 +172,177 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
                 self.assert_no_field_named_secret_value(nested)
 
 
+class HttpConnectionRouteTests(unittest.TestCase):
+    def test_post_connection_requires_authority_before_body_parse(self) -> None:
+        response = TestClient(create_connection_route_app(command=None, verifier=None)).post(
+            "/api/v1/connections",
+            headers=IDEMPOTENCY,
+            content="raw-secret-sentinel-not-json",
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("raw-secret-sentinel-not-json", response.text)
+
+    def test_post_connection_rejects_invalid_authority_before_body_parse(self) -> None:
+        command = FakeConnectionCommand()
+
+        response = TestClient(
+            create_connection_route_app(
+                command=command,
+                verifier=FakeAuthorityVerifier(allowed=False),
+            )
+        ).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            content="raw-secret-sentinel-not-json",
+        )
+
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(command.calls, [])
+        self.assertNotIn("raw-secret-sentinel-not-json", response.text)
+
+    def test_post_connection_requires_idempotency_key_before_body_parse(self) -> None:
+        command = FakeConnectionCommand()
+
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers=AUTHORIZATION,
+            content="raw-secret-sentinel-not-json",
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(command.calls, [])
+        self.assertNotIn("raw-secret-sentinel-not-json", response.text)
+
+    def test_post_connection_success_returns_201_and_calls_command(self) -> None:
+        command = FakeConnectionCommand()
+
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=valid_connection_create_body(),
+        )
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        self.assertEqual(body["result_state"], "completed")
+        self.assertEqual(body["connection"]["connection_type_id"], OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(
+            command.calls,
+            [
+                (
+                    "create",
+                    {
+                        "authority_scope": "local-node:test",
+                        "idempotency_key": "request-1",
+                        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+                        "display_name": "OpenAI",
+                        "settings": {},
+                        "secret_refs": {"api_key": "env:OPENAI_API_KEY"},
+                    },
+                )
+            ],
+        )
+
+    def test_post_connection_duplicate_completed_returns_200_without_connection_body(
+        self,
+    ) -> None:
+        command = FakeConnectionCommand(
+            create_projection=connection_command_projection(
+                result_state="duplicate_completed",
+                connection=None,
+            )
+        )
+
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=valid_connection_create_body(),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["result_state"], "duplicate_completed")
+        self.assertIsNone(body["connection"])
+
+    def test_post_connection_conflict_returns_409(self) -> None:
+        command = FakeConnectionCommand(
+            create_projection=connection_command_projection(
+                result_state="idempotency_conflict",
+                connection=None,
+            )
+        )
+
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=valid_connection_create_body(),
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["result_state"], "idempotency_conflict")
+
+    def test_update_disable_delete_and_default_routes_call_expected_methods(self) -> None:
+        command = FakeConnectionCommand()
+        client = TestClient(create_connection_route_app(command=command))
+        connection_id = "conn_0123456789abcdef0123456789abcdef"
+
+        update = client.put(
+            f"/api/v1/connections/{connection_id}",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=valid_connection_update_body(),
+        )
+        disable = client.post(
+            f"/api/v1/connections/{connection_id}/disable",
+            headers={**AUTHORIZATION, "Idempotency-Key": "request-2"},
+        )
+        delete = client.delete(
+            f"/api/v1/connections/{connection_id}",
+            headers={**AUTHORIZATION, "Idempotency-Key": "request-3"},
+        )
+        default = client.put(
+            "/api/v1/connection-defaults/global",
+            headers={**AUTHORIZATION, "Idempotency-Key": "request-4"},
+            json={
+                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+                "connection_id": connection_id,
+            },
+        )
+
+        self.assertEqual(update.status_code, 200)
+        self.assertEqual(disable.status_code, 200)
+        self.assertEqual(delete.status_code, 200)
+        self.assertEqual(default.status_code, 200)
+        self.assertEqual(
+            [call[0] for call in command.calls],
+            ["update", "disable", "delete", "set_global_default"],
+        )
+        self.assertEqual(command.calls[0][1]["connection_id"], connection_id)
+        self.assertEqual(command.calls[1][1]["connection_id"], connection_id)
+        self.assertEqual(command.calls[2][1]["connection_id"], connection_id)
+        self.assertEqual(command.calls[3][1]["connection_id"], connection_id)
+        self.assertEqual(
+            command.calls[3][1]["connection_type_id"],
+            OPENAI_CONNECTION_TYPE_ID,
+        )
+
+    def test_connection_route_extra_fields_are_sanitized(self) -> None:
+        command = FakeConnectionCommand()
+        body = valid_connection_create_body()
+        body["secret_value"] = "raw-secret-sentinel"
+
+        response = TestClient(create_connection_route_app(command=command)).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=body,
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(command.calls, [])
+        self.assertNotIn("raw-secret-sentinel", response.text)
+        self.assertNotIn("secret_value", response.text)
+
+
 def connection_record_projection(
     *,
     settings: dict[str, object],
@@ -177,6 +362,150 @@ def connection_record_projection(
         disabled_at=None,
         deleted_at=None,
     )
+
+
+def valid_connection_create_body() -> dict[str, object]:
+    return {
+        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+        "display_name": "OpenAI",
+        "settings": {},
+        "secret_refs": {"api_key": "env:OPENAI_API_KEY"},
+    }
+
+
+def valid_connection_update_body() -> dict[str, object]:
+    return {
+        "display_name": "OpenAI updated",
+        "settings": {"base_url": "https://api.openai.com/v1"},
+        "secret_refs": {"api_key": "env:OPENAI_API_KEY"},
+    }
+
+
+def connection_command_projection(
+    *,
+    result_state: str = "completed",
+    connection: ConnectionRecordProjection | None | object = DEFAULT_CONNECTION,
+) -> ConnectionCommandProjection:
+    return ConnectionCommandProjection(
+        command_name="kernel.connections.create",
+        command_origin="local.http",
+        result_state=result_state,
+        result_reason="connection command completed.",
+        idempotency_state="reserved",
+        idempotency_reason="reserved idempotency key.",
+        idempotency_record_state="completed",
+        idempotency_failure_category=None,
+        idempotency_failure_reason=None,
+        event_type=CONNECTION_CREATED_EVENT_TYPE if result_state == "completed" else None,
+        already_disabled=False,
+        already_deleted=False,
+        connection=connection
+        if isinstance(connection, ConnectionRecordProjection) or connection is None
+        else connection_record_projection(
+            settings={},
+            secret_refs={"api_key": "env:OPENAI_API_KEY"},
+        ),
+    )
+
+
+def connection_default_command_projection(
+    *,
+    result_state: str = "completed",
+) -> ConnectionDefaultCommandProjection:
+    return ConnectionDefaultCommandProjection(
+        command_name="kernel.connections.default_set",
+        command_origin="local.http",
+        result_state=result_state,
+        result_reason="connection command completed.",
+        idempotency_state="reserved",
+        idempotency_reason="reserved idempotency key.",
+        idempotency_record_state="completed",
+        idempotency_failure_category=None,
+        idempotency_failure_reason=None,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        connection_id="conn_0123456789abcdef0123456789abcdef",
+        set_at="2026-07-03T00:00:00Z",
+    )
+
+
+def create_connection_route_app(
+    *,
+    command: object | None,
+    verifier: object | None = DEFAULT_VERIFIER,
+) -> object:
+    status = KernelStatus(
+        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+    )
+    return create_asgi_app(
+        services=HttpServices(
+            status_service=StaticStatusService(status),
+            local_http_command_authority_verifier=(
+                FakeAuthorityVerifier() if verifier is DEFAULT_VERIFIER else verifier
+            ),
+            connection_command=command,
+        )
+    )
+
+
+class FakeAuthorityVerifier:
+    def __init__(
+        self,
+        *,
+        allowed: bool = True,
+        authority_scope: str | None = "local-node:test",
+    ) -> None:
+        self.allowed = allowed
+        self._authority_scope = authority_scope
+
+    @property
+    def authority_scope(self) -> str:
+        return "local-node:test"
+
+    def verify(
+        self,
+        *,
+        authorization_header: str | None,
+    ) -> LocalHttpCommandAuthorityDecision:
+        return LocalHttpCommandAuthorityDecision(
+            allowed=self.allowed,
+            reason="allowed" if self.allowed else "invalid authority",
+            authority_scope=self._authority_scope,
+        )
+
+
+class FakeConnectionCommand:
+    def __init__(
+        self,
+        *,
+        create_projection: ConnectionCommandProjection | None = None,
+    ) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.create_projection = create_projection
+
+    def create(self, **kwargs: Any) -> ConnectionCommandProjection:
+        self.calls.append(("create", dict(kwargs)))
+        return self.create_projection or connection_command_projection()
+
+    def update(self, **kwargs: Any) -> ConnectionCommandProjection:
+        self.calls.append(("update", dict(kwargs)))
+        return connection_command_projection(
+            connection=connection_record_projection(
+                settings={"base_url": "https://api.openai.com/v1"},
+                secret_refs={"api_key": "env:OPENAI_API_KEY"},
+            )
+        )
+
+    def disable(self, **kwargs: Any) -> ConnectionCommandProjection:
+        self.calls.append(("disable", dict(kwargs)))
+        return connection_command_projection()
+
+    def delete(self, **kwargs: Any) -> ConnectionCommandProjection:
+        self.calls.append(("delete", dict(kwargs)))
+        return connection_command_projection()
+
+    def set_global_default(self, **kwargs: Any) -> ConnectionDefaultCommandProjection:
+        self.calls.append(("set_global_default", dict(kwargs)))
+        return connection_default_command_projection()
 
 
 if __name__ == "__main__":
