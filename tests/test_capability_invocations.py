@@ -276,6 +276,57 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self.assertNotIn("runtime-secret", result.provider_error_reason or "")
         self.assertNotIn("runtime-secret", repr(result))
 
+    def test_context_aware_provider_exception_type_name_cannot_leak_revealed_secret(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_context_aware_provider_fixture(
+                plugin_source_root,
+                raises_exception_type_named_revealed_secret=True,
+            )
+            write_context_aware_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            create_context_default_connection(app_home, plugin_source_root)
+            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
+
+            result = invoke_capability_provider(
+                home=app_home,
+                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+                capability_name=CONTEXT_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+                vault=vault,
+            )
+
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        self.assertNotIn("runtime-secret", result.provider_error_type or "")
+        self.assertEqual(result.provider_error_type, "ProviderError")
+        self.assertEqual(
+            result.provider_error_reason,
+            "provider handler raised an exception.",
+        )
+        self.assertEqual(
+            result.invocation_reason,
+            "provider handler raised an exception.",
+        )
+        self.assertNotIn("runtime-secret", result.provider_error_reason or "")
+        self.assertNotIn("runtime-secret", result.invocation_reason)
+        self.assertNotIn("runtime-secret", repr(result))
+
     def test_context_connection_failure_maps_to_provider_failed_without_secret_ref_leakage(
         self,
     ) -> None:
@@ -540,7 +591,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             self.assertEqual(result.invocation_state, "provider_failed")
-            self.assertEqual(result.provider_error_type, "RuntimeError")
+            self.assertEqual(result.provider_error_type, "ProviderError")
             self.assertEqual(
                 result.provider_error_reason,
                 "provider handler raised an exception.",
@@ -725,6 +776,7 @@ def write_context_aware_provider_fixture(
     *,
     returns_revealed_secret: bool = False,
     returns_hostile_mapping_with_revealed_secret: bool = False,
+    raises_exception_type_named_revealed_secret: bool = False,
 ) -> Path:
     plugin_dir = source_root / "openai_context_provider"
     module_name = "openai_context_provider"
@@ -778,7 +830,11 @@ def write_context_aware_provider_fixture(
         "        'connection_type_id': connection.connection_type_id,",
         "        'secret_seen': bool(secret.reveal()),",
     ]
-    if returns_revealed_secret:
+    if raises_exception_type_named_revealed_secret:
+        response_lines = [
+            "    raise type(secret.reveal(), (RuntimeError,), {})()",
+        ]
+    elif returns_revealed_secret:
         response_lines.append("        'raw_secret': secret.reveal(),")
     hostile_mapping_lines = ()
     if returns_hostile_mapping_with_revealed_secret:
@@ -805,7 +861,7 @@ def write_context_aware_provider_fixture(
             "",
         )
         response_lines = ["    return HostileMapping(secret)"]
-    else:
+    elif not raises_exception_type_named_revealed_secret:
         response_lines = [
             "    return {",
             *response_lines,

@@ -26,6 +26,7 @@ from .dtos import (
 )
 
 PROVIDER_FAILED_REASON = "provider handler raised an exception."
+PROVIDER_FAILED_ERROR_TYPE = "ProviderError"
 PROVIDER_SUCCEEDED_REASON = "provider handler returned a JSON object."
 RESPONSE_INVALID_REASON = "provider response was not a valid JSON object."
 HANDLER_MISSING_AT_INVOCATION_REASON = (
@@ -143,7 +144,7 @@ def invoke_provider_handler(
             provider_return = handler_ref.handler(request_envelope, context)
         else:
             provider_return = handler_ref.handler(request_envelope)
-    except Exception as exc:
+    except Exception:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,
             command_name=preparation.command_name,
@@ -158,7 +159,7 @@ def invoke_provider_handler(
             preparation=preparation,
             request_envelope=request_envelope,
             response_envelope=None,
-            provider_error_type=type(exc).__name__,
+            provider_error_type=PROVIDER_FAILED_ERROR_TYPE,
             provider_error_reason=PROVIDER_FAILED_REASON,
             response_error=None,
         )

@@ -515,7 +515,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
             self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
             self.assertEqual(trace_event.payload["invocation_state"], "provider_failed")
-            self.assertEqual(trace_event.payload["provider_error_type"], "RuntimeError")
+            self.assertEqual(trace_event.payload["provider_error_type"], "ProviderError")
             self.assertEqual(
                 trace_event.payload["provider_error_reason"],
                 "provider handler raised an exception.",
@@ -559,6 +559,51 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
         self.assertEqual(trace_event.payload["invocation_state"], "provider_failed")
         self.assertNotIn("OPENAI_API_KEY", str(trace_event.payload))
         self.assertNotIn("runtime-secret", str(trace_event.payload))
+
+    def test_provider_exception_type_name_trace_is_secret_free(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_context_aware_provider_fixture(
+                plugin_source_root,
+                raises_exception_type_named_revealed_secret=True,
+            )
+            write_context_aware_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            create_context_default_connection(app_home, plugin_source_root)
+            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
+
+            result = invoke_capability_provider_with_trace(
+                home=app_home,
+                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+                capability_name=CONTEXT_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+                vault=vault,
+            )
+            trace_event = read_events(app_home)[-1]
+            traces = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
+        self.assertEqual(result.trace_state, TRACE_RECORDED_STATE)
+        self.assertEqual(trace_event.payload["invocation_state"], "provider_failed")
+        self.assertNotIn("runtime-secret", trace_event.payload["provider_error_type"] or "")
+        self.assertEqual(trace_event.payload["provider_error_type"], "ProviderError")
+        self.assertEqual(traces.traces[0].provider_error_type, "ProviderError")
+        self.assertNotIn("runtime-secret", repr(result))
+        self.assertNotIn("runtime-secret", str(trace_event.payload))
+        self.assertNotIn("runtime-secret", repr(traces))
 
     def test_hostile_response_invalid_trace_excludes_provider_controlled_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -927,7 +972,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             result = list_capability_invocation_traces(home=app_home)
 
         self.assertEqual(result.traces[0].invocation_state, "provider_failed")
-        self.assertEqual(result.traces[0].provider_error_type, "RuntimeError")
+        self.assertEqual(result.traces[0].provider_error_type, "ProviderError")
         self.assertNotIn("provider exploded", repr(result))
         self.assertNotIn("secret-token-123", repr(result))
 
