@@ -36,6 +36,12 @@ ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS = frozenset(
         ("/connections/onboard", "post"),
     }
 )
+ADR_077_LOCAL_HTTP_MUTATION_ROUTE_METHODS = frozenset(
+    (f"/api/v1{route_path}", method)
+    for route_path, method in (
+        ADR_077_CONNECTION_MUTATION_ROUTE_METHODS | ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
+    )
+)
 ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
         "bridge/permissionPromptabilityClient.ts",
@@ -67,6 +73,18 @@ ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES = (
     "subprocess",
     "branespace.app.services.plugin_runtime",
     "branespace.app.runtime.plugin_loader",
+)
+ADR_077_PROVIDER_SDK_FORBIDDEN_PREFIXES = tuple(
+    prefix
+    for prefix in ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES
+    if prefix
+    not in {
+        "importlib",
+        "runpy",
+        "subprocess",
+        "branespace.app.services.plugin_runtime",
+        "branespace.app.runtime.plugin_loader",
+    }
 )
 ADR_075_CONCRETE_VAULT_FORBIDDEN_PREFIXES = (
     "branespace.bootstrap.adapters.secrets",
@@ -596,6 +614,63 @@ def call_names(node: ast.AST) -> frozenset[str]:
         if isinstance(child, ast.Call)
         if (function_name := called_function_name(child)) is not None
     )
+
+
+def http_router_prefix(tree: ast.AST) -> str:
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(
+            isinstance(target, ast.Name) and target.id == "router" for target in node.targets
+        ):
+            continue
+        if not isinstance(node.value, ast.Call):
+            continue
+        if called_function_name(node.value) != "APIRouter":
+            continue
+        for keyword in node.value.keywords:
+            if keyword.arg == "prefix" and (prefix := literal_string(keyword.value)) is not None:
+                return prefix
+    return ""
+
+
+def registered_http_route_path_methods(path: Path) -> frozenset[tuple[str, str]]:
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    prefix = http_router_prefix(tree)
+    route_methods: set[tuple[str, str]] = set()
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        route_path = route_call_path(node)
+        methods = router_call_methods(node)
+        if route_path is None or not methods:
+            continue
+        full_route_path = f"{prefix}{route_path}"
+        route_methods.update((full_route_path, method) for method in methods)
+
+    return frozenset(route_methods)
+
+
+def registered_http_mutating_route_path_methods(path: Path) -> frozenset[tuple[str, str]]:
+    return frozenset(
+        (route_path, method)
+        for route_path, method in registered_http_route_path_methods(path)
+        if method in MUTATING_HTTP_METHODS
+    )
+
+
+def response_class_blocks(source: str) -> tuple[tuple[str, str], ...]:
+    tree = ast.parse(source)
+    blocks = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ClassDef) or not node.name.endswith("Response"):
+            continue
+        class_source = ast.get_source_segment(source, node)
+        if class_source is not None:
+            blocks.append((node.name, class_source))
+    return tuple(blocks)
 
 
 class FastApiRouteGuardPatternTests(unittest.TestCase):
@@ -1757,6 +1832,143 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
             *app_secret_paths,
             *bootstrap_secret_paths,
             *cli_paths,
+        )
+
+
+class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
+    def test_adr_077_is_accepted_before_routes_exist(self) -> None:
+        adr_path = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-077-trusted-local-http-connection-onboarding-boundary.md"
+        )
+
+        self.assertIn("## Status\n\nAccepted", adr_path.read_text(encoding="utf-8"))
+
+    def test_no_runtime_secret_reads_or_provider_sdks_were_added(self) -> None:
+        offenders = []
+
+        for path in python_source_files():
+            offenders.extend(text_symbol_references(path, ("context.get_secret",)))
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(
+                    reference.module_name,
+                    ADR_077_PROVIDER_SDK_FORBIDDEN_PREFIXES,
+                ):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+
+        for path in self._local_http_onboarding_boundary_paths():
+            offenders.extend(runtime_loading_symbol_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_connection_and_secret_routes_do_not_import_forbidden_concrete_layers(
+        self,
+    ) -> None:
+        forbidden_prefixes = (
+            "branespace.data_layer",
+            "branespace.bootstrap",
+            "branespace.app",
+            "plugins",
+            "branespace.plugins",
+            *ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES,
+        )
+        offenders = []
+
+        for path in self._connection_and_secret_route_paths():
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(runtime_loading_symbol_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_adr_077_mutating_route_inventory_is_exact(self) -> None:
+        actual_route_methods = frozenset(
+            route_method
+            for path in self._connection_and_secret_route_paths()
+            for route_method in registered_http_mutating_route_path_methods(path)
+        )
+
+        self.assertEqual(
+            actual_route_methods,
+            ADR_077_LOCAL_HTTP_MUTATION_ROUTE_METHODS,
+        )
+
+    def test_http_routes_do_not_expose_generic_command_provider_or_secret_read_routes(
+        self,
+    ) -> None:
+        forbidden_route_paths = (
+            "/api/v1/commands",
+            "/api/v1/provider-calls",
+            "/api/v1/connection-secret-read",
+        )
+        all_route_paths = frozenset(
+            route_path
+            for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").glob("*.py"))
+            for route_path, _method in registered_http_route_path_methods(path)
+        )
+        offenders = sorted(
+            route_path
+            for route_path in all_route_paths
+            for forbidden_route_path in forbidden_route_paths
+            if route_path == forbidden_route_path
+            or route_path.startswith(f"{forbidden_route_path}/")
+        )
+
+        self.assertEqual(offenders, [])
+
+    def test_secret_value_fields_are_request_only_in_http_response_schemas(self) -> None:
+        response_schema_paths = (
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "connections.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas" / "secrets.py",
+        )
+        forbidden_fields = ("secret_value", "secret_values")
+        offenders = []
+
+        for path in response_schema_paths:
+            source = path.read_text(encoding="utf-8")
+            for class_name, class_block in response_class_blocks(source):
+                for forbidden_field in forbidden_fields:
+                    if forbidden_field in class_block:
+                        offenders.append(
+                            f"{display_path(path)} {class_name} exposes {forbidden_field}"
+                        )
+
+        self.assertEqual(offenders, [])
+
+    @staticmethod
+    def _connection_and_secret_route_paths() -> tuple[Path, ...]:
+        return (
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "connections.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "secrets.py",
+        )
+
+    @staticmethod
+    def _local_http_onboarding_boundary_paths() -> tuple[Path, ...]:
+        boundary_roots = (
+            PACKAGE_ROOT / "app" / "services" / "local_http_connections",
+            PACKAGE_ROOT / "app" / "services" / "local_http_secrets",
+            PACKAGE_ROOT / "app" / "services" / "local_http_setup",
+            PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "surfaces" / "http" / "contracts",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes",
+            PACKAGE_ROOT / "surfaces" / "http" / "schemas",
+        )
+        return tuple(
+            sorted(
+                path
+                for root in boundary_roots
+                for path in root.rglob("*.py")
+                if root.name != "server" or path.name in {"connections.py", "secrets.py"}
+            )
         )
 
 
