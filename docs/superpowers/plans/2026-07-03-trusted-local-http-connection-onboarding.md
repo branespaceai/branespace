@@ -16,7 +16,8 @@ Expected new files:
 
 ```text
 branespace/app/services/local_http_setup/__init__.py
-branespace/app/services/local_http_setup/idempotency.py
+branespace/app/services/local_http_setup/commands.py
+branespace/app/services/local_http_setup/dtos.py
 
 branespace/app/services/local_http_connections/__init__.py
 branespace/app/services/local_http_connections/commands.py
@@ -301,7 +302,8 @@ git commit -m "Admit local HTTP setup command origin"
 
 **Files:**
 - Create: `branespace/app/services/local_http_setup/__init__.py`
-- Create: `branespace/app/services/local_http_setup/idempotency.py`
+- Create: `branespace/app/services/local_http_setup/commands.py`
+- Create: `branespace/app/services/local_http_setup/dtos.py`
 - Test: `tests/test_local_http_setup_idempotency.py`
 
 - [ ] **Step 1: Write failing redaction tests**
@@ -313,7 +315,7 @@ from __future__ import annotations
 
 import unittest
 
-from branespace.app.services.local_http_setup.idempotency import (
+from branespace.app.services.local_http_setup import (
     redacted_setup_payload,
     setup_request_digest,
 )
@@ -390,7 +392,7 @@ Expected: import failure for `branespace.app.services.local_http_setup`.
 Create `branespace/app/services/local_http_setup/__init__.py`:
 
 ```python
-from branespace.app.services.local_http_setup.idempotency import (
+from branespace.app.services.local_http_setup.commands import (
     IDEMPOTENCY_TTL,
     redacted_setup_payload,
     setup_request_digest,
@@ -407,7 +409,15 @@ __all__ = [
 ]
 ```
 
-Create `branespace/app/services/local_http_setup/idempotency.py`:
+Create `branespace/app/services/local_http_setup/dtos.py`:
+
+```python
+"""Local HTTP setup app-service DTO module."""
+
+__all__: list[str] = []
+```
+
+Create `branespace/app/services/local_http_setup/commands.py`:
 
 ```python
 from __future__ import annotations
@@ -487,7 +497,10 @@ Expected: OK.
 Run:
 
 ```bash
-git add branespace/app/services/local_http_setup tests/test_local_http_setup_idempotency.py
+git add branespace/app/services/local_http_setup/__init__.py \
+  branespace/app/services/local_http_setup/commands.py \
+  branespace/app/services/local_http_setup/dtos.py \
+  tests/test_local_http_setup_idempotency.py
 git commit -m "Add redacted setup idempotency helpers"
 ```
 
