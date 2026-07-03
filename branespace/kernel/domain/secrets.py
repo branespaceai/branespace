@@ -180,6 +180,8 @@ def validate_name(name: str) -> None:
     validate_segment("name", name)
     if ":" in name:
         raise SecretRefValidationError("secret ref name must not contain ':'.")
+    if is_raw_secret_shaped_scalar(name):
+        raise SecretRefValidationError("secret ref name must not look like raw secret material.")
 
 
 def validate_segment(label: str, value: str) -> None:

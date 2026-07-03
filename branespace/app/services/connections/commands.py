@@ -40,7 +40,9 @@ from branespace.kernel.domain.connections import (
     validate_connection_id,
     validate_secret_ref_map,
 )
+from branespace.kernel.domain.events import EventValidationError
 from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.secrets import SecretLifecycleValidationError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.connections.service import ConnectionLifecycleService
 
@@ -75,6 +77,11 @@ CONNECTION_COMMAND_OPERATION_ERRORS = (
     ConnectionValidationError,
     TransactionError,
     *DATABASE_OPERATION_ERRORS,
+)
+CONNECTION_SECRET_DELETE_METADATA_ERRORS = (
+    EventValidationError,
+    SecretLifecycleValidationError,
+    *CONNECTION_COMMAND_OPERATION_ERRORS,
 )
 
 CONNECTION_COMMAND_POLICY = CommandPolicy(
@@ -273,13 +280,18 @@ def delete_connection(
                     vault=resolve_secret_cleanup_vault(vault),
                 )
                 service = _lifecycle_service_with_store(connection, store)
-                result = delete_connection_with_secret_events(
-                    connection=connection,
-                    service=service,
-                    owned_secret_refs=owned_secret_refs,
-                    connection_id=normalized_connection_id,
-                    actor_id=actor_id,
-                )
+                try:
+                    result = delete_connection_with_secret_events(
+                        connection=connection,
+                        service=service,
+                        owned_secret_refs=owned_secret_refs,
+                        connection_id=normalized_connection_id,
+                        actor_id=actor_id,
+                    )
+                except CONNECTION_SECRET_DELETE_METADATA_ERRORS:
+                    raise ConnectionCommandError(
+                        "connection delete metadata could not be recorded."
+                    ) from None
             else:
                 service = _lifecycle_service_with_store(connection, store)
                 result = service.delete(

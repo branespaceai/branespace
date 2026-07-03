@@ -276,6 +276,62 @@ class ConnectionOnboardingTests(unittest.TestCase):
             disallowed=(raw_failure_detail, RAW_SECRET, f"os:{onboarded.connection_id}.api_key"),
         )
 
+    def test_generated_secret_delete_metadata_failure_is_sanitized_after_vault_delete(
+        self,
+    ) -> None:
+        raw_failure_detail = "delete metadata failed for sk-delete-metadata"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            vault = RecordingSecretVault()
+
+            onboarded = onboard_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI personal",
+                settings={},
+                secret_values={"api_key": RAW_SECRET},
+                explicit_secret_refs={},
+                set_default=False,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=vault,
+            )
+            before_delete_sequence = last_event_sequence(app_home)
+
+            class FailingEventStore:
+                def __init__(self, connection: object) -> None:
+                    self.connection = connection
+
+                def append(self, **kwargs: object) -> object:
+                    raise sqlite3.OperationalError(raw_failure_detail)
+
+            with (
+                patch(
+                    "branespace.app.services.connections.secret_cleanup.SQLiteEventStore",
+                    FailingEventStore,
+                ),
+                self.assertRaises(ConnectionCommandError) as context,
+            ):
+                delete_connection(
+                    home=app_home,
+                    connection_id=onboarded.connection_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=vault,
+                )
+
+            inspected = get_connection(home=app_home, connection_id=onboarded.connection_id)
+            events = read_events_after(app_home, before_delete_sequence)
+
+        generated_ref = f"os:{onboarded.connection_id}.api_key"
+        self.assertEqual(vault.revealed_calls()[-1], ("delete", generated_ref, None))
+        self.assertEqual(inspected.connection.status, "active")
+        self.assertEqual(events, ())
+        self.assert_sanitized_exception(
+            context.exception,
+            disallowed=(raw_failure_detail, RAW_SECRET, generated_ref),
+        )
+
     def test_generated_connection_secret_ref_shape_only_matches_bound_os_refs(
         self,
     ) -> None:
@@ -460,6 +516,35 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
                 self.assertEqual(vault.calls, [])
                 self.assertEqual(read_events_after(app_home, before_sequence), ())
+
+    def test_raw_shaped_explicit_secret_ref_rejects_before_vault_access(
+        self,
+    ) -> None:
+        raw_ref = "os:sk-live-not-for-output"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            before_sequence = last_event_sequence(app_home)
+            vault = RecordingSecretVault()
+
+            with self.assertRaises(ConnectionCommandError) as context:
+                onboard_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    display_name="OpenAI invalid",
+                    settings={},
+                    secret_values={},
+                    explicit_secret_refs={"api_key": raw_ref},
+                    set_default=False,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=vault,
+                )
+
+            self.assertEqual(vault.calls, [])
+            self.assertEqual(read_events_after(app_home, before_sequence), ())
+
+        self.assert_sanitized_exception(context.exception, disallowed=(raw_ref,))
 
     def test_event_failure_after_generated_vault_write_cleans_generated_ref_safely(
         self,

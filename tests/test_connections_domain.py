@@ -99,6 +99,7 @@ class ConnectionDomainTests(unittest.TestCase):
             ({"api_key": "not-a-ref"}, "secret ref must use"),
             ({"api_key": "os:openai", "extra": "os:extra"}, "unknown secret ref requirement"),
             ({" api_key": "os:openai"}, "secret ref requirement name must not be empty or padded"),
+            ({"api_key": "os:sk-live-not-for-output"}, "secret ref name"),
             ({"api_key": "dotenv:/Users/alice/private.env"}, "secret ref name"),
             ({"api_key": "env:https://example.test/key"}, "secret ref name"),
             ({"api_key": r"dotenv:C:\Users\alice\private.env"}, "secret ref name"),
