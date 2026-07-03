@@ -275,9 +275,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             varargs_with_keyword_only,
         ):
             with self.subTest(handler=handler.__name__):
-                context = RuntimeRegistrationContext(
-                    plugin_id="ai.branespace.models.openai"
-                )
+                context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
 
                 with self.assertRaises(TypeError):
                     context.provide_capability(

@@ -1993,15 +1993,17 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
 
         for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").glob("*.py")):
             for route_path, method in sorted(registered_http_route_path_methods(path)):
-                if any(
-                    route_path == forbidden_route_path
-                    or route_path.startswith(f"{forbidden_route_path}/")
-                    for forbidden_route_path in forbidden_route_paths
-                ) or (
-                    route_path.startswith("/api/v1/connections/")
-                    and "secrets/read" in route_path
-                ) or (
-                    method == "get" and secret_ref_read_route_pattern.fullmatch(route_path)
+                if (
+                    any(
+                        route_path == forbidden_route_path
+                        or route_path.startswith(f"{forbidden_route_path}/")
+                        for forbidden_route_path in forbidden_route_paths
+                    )
+                    or (
+                        route_path.startswith("/api/v1/connections/")
+                        and "secrets/read" in route_path
+                    )
+                    or (method == "get" and secret_ref_read_route_pattern.fullmatch(route_path))
                 ):
                     offenders.append(
                         f"{display_path(path)} registers {method} secret read route {route_path}"
