@@ -18,6 +18,7 @@ from branespace.app.server.capability_invocation_traces import (
     AppCapabilityInvocationTraceReader,
 )
 from branespace.app.server.capability_invocations import AppCapabilityInvocationCommand
+from branespace.app.server.connections import AppConnectionCommand
 from branespace.app.server.events import AppEventLedgerReader
 from branespace.app.server.objects import AppObjectStoreReader
 from branespace.app.server.permissions import (
@@ -39,6 +40,7 @@ from branespace.app.server.plugin_settings_schemas import (
 )
 from branespace.app.server.relations import AppRelationRegistryReader
 from branespace.app.server.runtime import AppRuntimeReader
+from branespace.app.server.secrets import AppSecretCommand
 from branespace.app.server.settings import AppSettingRegistryReader
 from branespace.app.server.shell_authority_handoff import AppShellAuthorityHandoffCommand
 from branespace.app.services.http_command_authority import (
@@ -161,6 +163,10 @@ def create_server_app(
         capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
             app_home=app_home,
         ),
+        connection_command=AppConnectionCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
         permission_decision_reader=AppPermissionDecisionReader(
@@ -199,6 +205,10 @@ def create_server_app(
         runtime_job_reader=runtime_reader,
         runtime_move_reader=runtime_reader,
         runtime_run_reader=runtime_reader,
+        secret_command=AppSecretCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+        ),
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
     )
     app = create_asgi_app(services=services)

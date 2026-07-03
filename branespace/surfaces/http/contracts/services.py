@@ -21,6 +21,7 @@ from branespace.surfaces.http.contracts.capability_invocation_traces import (
 from branespace.surfaces.http.contracts.capability_invocations import (
     CapabilityInvocationCommand,
 )
+from branespace.surfaces.http.contracts.connections import ConnectionCommand
 from branespace.surfaces.http.contracts.events import EventLedgerReader
 from branespace.surfaces.http.contracts.objects import ObjectStoreReader
 from branespace.surfaces.http.contracts.permissions import (
@@ -45,6 +46,7 @@ from branespace.surfaces.http.contracts.runtime import (
     RuntimeMoveReader,
     RuntimeRunReader,
 )
+from branespace.surfaces.http.contracts.secrets import SecretCommand
 from branespace.surfaces.http.contracts.settings import SettingRegistryReader
 from branespace.surfaces.http.contracts.shell_authority_handoff import (
     ShellAuthorityHandoffCommand,
@@ -84,6 +86,7 @@ class HttpServices:
         CapabilityInvocationPreflightReader | None
     ) = None
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
+    connection_command: ConnectionCommand | None = None
     event_ledger_reader: EventLedgerReader | None = None
     object_store_reader: ObjectStoreReader | None = None
     permission_decision_reader: PermissionDecisionReader | None = None
@@ -100,5 +103,6 @@ class HttpServices:
     runtime_job_reader: RuntimeJobReader | None = None
     runtime_move_reader: RuntimeMoveReader | None = None
     runtime_run_reader: RuntimeRunReader | None = None
+    secret_command: SecretCommand | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     shell_authority_handoff_command: ShellAuthorityHandoffCommand | None = None

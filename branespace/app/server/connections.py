@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from branespace.app.services.connections import (
+    CONNECTION_DEFAULT_SET_COMMAND,
+    ConnectionCommandResult,
+    ConnectionDefaultResult,
+    ConnectionRecordResult,
+)
+from branespace.app.services.local_http_connections import (
+    LocalHttpConnectionCommandResult,
+    create_connection_from_local_http,
+    delete_connection_from_local_http,
+    disable_connection_from_local_http,
+    set_global_default_connection_from_local_http,
+    update_connection_from_local_http,
+)
+from branespace.surfaces.http.contracts.connections import (
+    ConnectionCommandProjection,
+    ConnectionDefaultCommandProjection,
+    ConnectionRecordProjection,
+)
+
+
+class AppConnectionCommand:
+    def __init__(
+        self,
+        *,
+        app_home: Path | None,
+        plugin_source_roots: Iterable[Path],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def create(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        connection_type_id: str,
+        display_name: str,
+        settings: Mapping[str, Any],
+        secret_refs: Mapping[str, str],
+    ) -> ConnectionCommandProjection:
+        projection = connection_command_projection_from_result(
+            create_connection_from_local_http(
+                home=self._app_home,
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+                plugin_source_roots=self._plugin_source_roots,
+                connection_type_id=connection_type_id,
+                display_name=display_name,
+                settings=settings,
+                secret_refs=secret_refs,
+            )
+        )
+        return require_connection_command_projection(projection)
+
+    def update(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        connection_id: str,
+        display_name: str,
+        settings: Mapping[str, Any],
+        secret_refs: Mapping[str, str],
+    ) -> ConnectionCommandProjection:
+        projection = connection_command_projection_from_result(
+            update_connection_from_local_http(
+                home=self._app_home,
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+                plugin_source_roots=self._plugin_source_roots,
+                connection_id=connection_id,
+                display_name=display_name,
+                settings=settings,
+                secret_refs=secret_refs,
+            )
+        )
+        return require_connection_command_projection(projection)
+
+    def disable(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        connection_id: str,
+    ) -> ConnectionCommandProjection:
+        projection = connection_command_projection_from_result(
+            disable_connection_from_local_http(
+                home=self._app_home,
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+                connection_id=connection_id,
+            )
+        )
+        return require_connection_command_projection(projection)
+
+    def delete(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        connection_id: str,
+    ) -> ConnectionCommandProjection:
+        projection = connection_command_projection_from_result(
+            delete_connection_from_local_http(
+                home=self._app_home,
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+                connection_id=connection_id,
+            )
+        )
+        return require_connection_command_projection(projection)
+
+    def set_global_default(
+        self,
+        *,
+        authority_scope: str,
+        idempotency_key: str,
+        connection_type_id: str,
+        connection_id: str,
+    ) -> ConnectionDefaultCommandProjection:
+        projection = connection_command_projection_from_result(
+            set_global_default_connection_from_local_http(
+                home=self._app_home,
+                authority_scope=authority_scope,
+                idempotency_key=idempotency_key,
+                connection_type_id=connection_type_id,
+                connection_id=connection_id,
+            )
+        )
+        return require_connection_default_command_projection(projection)
+
+
+def connection_command_projection_from_result(
+    result: LocalHttpConnectionCommandResult,
+) -> ConnectionCommandProjection | ConnectionDefaultCommandProjection:
+    if result.command_name == CONNECTION_DEFAULT_SET_COMMAND:
+        default = result.default if isinstance(result.default, ConnectionDefaultResult) else None
+        return ConnectionDefaultCommandProjection(
+            command_name=result.command_name,
+            command_origin=result.command_origin,
+            result_state=result.result_state,
+            result_reason=result.result_reason,
+            idempotency_state=result.idempotency_state,
+            idempotency_reason=result.idempotency_reason,
+            idempotency_record_state=result.idempotency_record_state,
+            idempotency_failure_category=result.idempotency_failure_category,
+            idempotency_failure_reason=result.idempotency_failure_reason,
+            connection_type_id=default.connection_type_id if default is not None else None,
+            connection_id=default.connection_id if default is not None else None,
+            set_at=default.set_at if default is not None else None,
+        )
+
+    connection = (
+        result.connection if isinstance(result.connection, ConnectionCommandResult) else None
+    )
+    return ConnectionCommandProjection(
+        command_name=result.command_name,
+        command_origin=result.command_origin,
+        result_state=result.result_state,
+        result_reason=result.result_reason,
+        idempotency_state=result.idempotency_state,
+        idempotency_reason=result.idempotency_reason,
+        idempotency_record_state=result.idempotency_record_state,
+        idempotency_failure_category=result.idempotency_failure_category,
+        idempotency_failure_reason=result.idempotency_failure_reason,
+        event_type=connection.event_type if connection is not None else None,
+        already_disabled=connection.already_disabled if connection is not None else None,
+        already_deleted=connection.already_deleted if connection is not None else None,
+        connection=(
+            connection_record_projection_from_result(connection) if connection is not None else None
+        ),
+    )
+
+
+def connection_record_projection_from_result(
+    result: ConnectionRecordResult,
+) -> ConnectionRecordProjection:
+    return ConnectionRecordProjection(
+        connection_id=result.connection_id,
+        display_name=result.display_name,
+        connection_type_id=result.connection_type_id,
+        declaring_plugin_id=result.declaring_plugin_id,
+        connection_type_digest=result.connection_type_digest,
+        status=result.status,
+        settings=result.settings,
+        secret_refs=result.secret_refs,
+        created_at=result.created_at,
+        updated_at=result.updated_at,
+        disabled_at=result.disabled_at,
+        deleted_at=result.deleted_at,
+    )
+
+
+def require_connection_command_projection(
+    projection: ConnectionCommandProjection | ConnectionDefaultCommandProjection,
+) -> ConnectionCommandProjection:
+    if not isinstance(projection, ConnectionCommandProjection):
+        raise TypeError("expected connection command projection.")
+    return projection
+
+
+def require_connection_default_command_projection(
+    projection: ConnectionCommandProjection | ConnectionDefaultCommandProjection,
+) -> ConnectionDefaultCommandProjection:
+    if not isinstance(projection, ConnectionDefaultCommandProjection):
+        raise TypeError("expected connection default command projection.")
+    return projection
