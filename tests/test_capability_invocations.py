@@ -187,6 +187,45 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self.assertIs(result.response_envelope.data["secret_seen"], True)
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
 
+    def test_context_connection_failure_maps_to_provider_failed_without_secret_ref_leakage(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_context_aware_provider_fixture(plugin_source_root)
+            write_context_aware_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            create_context_default_connection(app_home, plugin_source_root)
+
+            result = invoke_capability_provider(
+                home=app_home,
+                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+                capability_name=CONTEXT_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+                vault=InvocationRecordingVault({}),
+            )
+
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertEqual(
+            result.provider_error_reason,
+            "provider handler raised an exception.",
+        )
+        self.assertNotIn("OPENAI_API_KEY", result.invocation_reason)
+        self.assertNotIn("OPENAI_API_KEY", result.provider_error_reason or "")
+
     def test_prepared_invocation_does_not_call_provider_until_invoked(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

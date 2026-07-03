@@ -21,6 +21,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.events import Event
+from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import (
     TRACE_FAILED_REASON,
@@ -44,6 +45,7 @@ def invoke_capability_provider_with_trace(
     payload: Any,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
     invocation_result = invoke_capability_provider(
         home=home,
@@ -53,6 +55,7 @@ def invoke_capability_provider_with_trace(
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
+        vault=vault,
     )
 
     return trace_capability_provider_invocation_result(invocation_result)
