@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,7 @@ from branespace.kernel.domain.model_inference import (
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
     ModelInferenceResponse,
+    selected_model_id,
 )
 from branespace.kernel.domain.model_inference_authority import (
     ModelInferenceAuthorityScope,
@@ -296,20 +297,6 @@ def decide_model_inference_authority(
         reason=SCOPED_MODEL_AUTHORITY_REQUIRED_REASON,
         scope=scope,
     )
-
-
-def selected_model_id(payload: Any) -> str | None:
-    if not isinstance(payload, Mapping):
-        return None
-    model = payload.get("model", {})
-    if not isinstance(model, Mapping):
-        return None
-    model_id = model.get("requested_model_id")
-    if not isinstance(model_id, str):
-        return None
-    if not model_id or model_id != model_id.strip():
-        return None
-    return model_id
 
 
 def selected_model_inference_authority(

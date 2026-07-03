@@ -9,6 +9,7 @@ from branespace.kernel.domain.model_inference import (
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
     ModelInferenceResponse,
+    selected_model_id,
 )
 
 
@@ -38,6 +39,26 @@ def text_response_payload(text: str = "deterministic: hello") -> dict[str, objec
 
 
 class ModelInferenceContractTests(unittest.TestCase):
+    def test_selected_model_id_extracts_requested_model_id(self) -> None:
+        payload = text_request_payload()
+        payload["model"] = {"requested_model_id": "deterministic.echo"}
+
+        self.assertEqual(selected_model_id(payload), "deterministic.echo")
+
+    def test_selected_model_id_returns_none_for_missing_or_invalid_model_id(self) -> None:
+        cases = (
+            {},
+            {"model": {}},
+            {"model": {"requested_model_id": ""}},
+            {"model": {"requested_model_id": " padded "}},
+            {"model": {"requested_model_id": 123}},
+            {"model": []},
+            [],
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                self.assertIsNone(selected_model_id(payload))
+
     def test_request_accepts_text_first_payload_and_freezes_it(self) -> None:
         payload = text_request_payload("hello model")
         payload["generation"] = {"max_output_tokens": 128}

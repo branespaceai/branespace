@@ -111,6 +111,20 @@ def validate_model_infer_response_payload(payload: Any) -> Mapping[str, Any]:
     return freeze_json_like(contract_payload)
 
 
+def selected_model_id(payload: Any) -> str | None:
+    if not isinstance(payload, Mapping):
+        return None
+    model = payload.get("model", {})
+    if not isinstance(model, Mapping):
+        return None
+    model_id = model.get("requested_model_id")
+    if not isinstance(model_id, str):
+        return None
+    if not model_id or model_id != model_id.strip():
+        return None
+    return model_id
+
+
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
     if not isinstance(value, Mapping):
         raise ModelInferenceContractValidationError(f"{field_name} must be a JSON object.")
