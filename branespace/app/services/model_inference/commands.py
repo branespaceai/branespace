@@ -74,15 +74,15 @@ def invoke_model_inference(
     if prepared.preparation.preparation_state in {"command_denied", "payload_invalid"}:
         return invoke_prepared_capability_provider(prepared)
 
-    try:
-        request = ModelInferenceRequest.from_payload(model_request_payload(prepared, payload))
-    except ModelInferenceContractValidationError as exc:
-        return _model_request_invalid_result(prepared=prepared, reason=str(exc))
-
     authority = selected_model_inference_authority(prepared)
     if authority is not None:
         if not scoped_model_authority_route_eligible(prepared):
             return invoke_prepared_capability_provider(prepared)
+        try:
+            request = ModelInferenceRequest.from_payload(model_request_payload(prepared, payload))
+        except ModelInferenceContractValidationError as exc:
+            return _model_request_invalid_result(prepared=prepared, reason=str(exc))
+
         decision = decide_model_inference_authority(
             app_home=prepared.preparation.app_home,
             caller_plugin_id=prepared.preparation.caller_plugin_id,
@@ -108,6 +108,12 @@ def invoke_model_inference(
     request_envelope = prepared.request_envelope
     if request_envelope is None:
         return invoke_prepared_capability_provider(prepared)
+
+    if authority is None:
+        try:
+            ModelInferenceRequest.from_payload(request_envelope.payload)
+        except ModelInferenceContractValidationError as exc:
+            return _model_request_invalid_result(prepared=prepared, reason=str(exc))
 
     result = invoke_prepared_capability_provider(prepared)
     if result.invocation_state != "succeeded" or result.response_envelope is None:

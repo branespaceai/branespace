@@ -70,6 +70,47 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertEqual(traced.trace_state, "recorded")
             self.assertFalse(call_log_path.exists())
 
+    def test_invalid_model_infer_payload_without_grant_keeps_generic_admission_denial(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            payload = {
+                "schema_version": 1,
+                "input": [
+                    {
+                        "type": "image",
+                        "text": "secret-token-123",
+                    },
+                ],
+            }
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=payload,
+                provider_id=MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            invocation = traced.invocation_result
+            self.assertEqual(invocation.invocation_state, "admission_denied")
+            self.assertNotEqual(invocation.invocation_state, "payload_invalid")
+            self.assertEqual(
+                invocation.invocation_reason,
+                "risk class high requires an explicit grant.",
+            )
+            self.assertEqual(traced.trace_state, "recorded")
+            self.assertFalse(call_log_path.exists())
+
     def test_valid_model_infer_request_invokes_provider_and_records_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
