@@ -8664,6 +8664,68 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
+    def _string_literal_values(self, path: Path) -> tuple[str, ...]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        return tuple(
+            node.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        )
+
+    def test_adr_080_adds_no_model_invocation_projection_or_migration(self) -> None:
+        offenders = []
+        for path in sorted((PACKAGE_ROOT / "data_layer" / "sqlite").rglob("*")):
+            if "__pycache__" in path.parts or not path.is_file():
+                continue
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            text = path.read_text(encoding="utf-8", errors="ignore").lower()
+            if "model_invocation" in text or "model invocation" in text:
+                offenders.append(str(relative_path))
+
+        self.assertEqual(offenders, [])
+
+    def test_adr_080_adds_no_http_model_invocation_routes(self) -> None:
+        route_terms = ("model-invocation", "model_invocation", "model/invocation")
+        offenders = []
+        for path in sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")):
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                if any(term in route_path for term in route_terms):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} registers {method} {route_path}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_adr_080_model_invocation_event_code_has_no_content_persistence_terms(
+        self,
+    ) -> None:
+        checked_paths = (
+            PACKAGE_ROOT / "kernel" / "domain" / "model_invocations.py",
+            PACKAGE_ROOT / "app" / "services" / "model_inference" / "invocation_events.py",
+        )
+        forbidden_terms = (
+            "prompt",
+            "secret_ref",
+            "api_key",
+            "raw_secret",
+            "provider_request",
+            "provider_response",
+            "response_body",
+            "request_body",
+            "headers",
+            "credential_path",
+        )
+        offenders = []
+        for path in checked_paths:
+            literal_values = self._string_literal_values(path)
+            for term in forbidden_terms:
+                if any(term in literal_value for literal_value in literal_values):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
 
