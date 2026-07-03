@@ -46,19 +46,6 @@ def invoke_capability_provider(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderInvocationResult:
-    if capability_name == MODEL_INFER_CAPABILITY_NAME:
-        from branespace.app.services.model_inference import invoke_model_inference
-
-        return invoke_model_inference(
-            home=home,
-            caller_plugin_id=caller_plugin_id,
-            command_origin=command_origin,
-            payload=payload,
-            provider_id=provider_id,
-            plugin_source_roots=plugin_source_roots,
-            vault=vault,
-        )
-
     prepared = prepare_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
@@ -73,6 +60,44 @@ def invoke_capability_provider(
 
 
 def prepare_capability_provider_invocation(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    payload: Any,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+) -> PreparedCapabilityProviderInvocation:
+    if capability_name == MODEL_INFER_CAPABILITY_NAME:
+        from branespace.app.services.model_inference import (
+            prepare_model_inference_provider_invocation,
+        )
+
+        return prepare_model_inference_provider_invocation(
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            payload=payload,
+            provider_id=provider_id,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+        )
+
+    return _prepare_untyped_capability_provider_invocation(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=command_origin,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+    )
+
+
+def _prepare_untyped_capability_provider_invocation(
     *,
     home: Path | None,
     caller_plugin_id: str,
@@ -105,6 +130,19 @@ def prepare_capability_provider_invocation(
 def invoke_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> CapabilityProviderInvocationResult:
+    if prepared_capability_name(prepared) == MODEL_INFER_CAPABILITY_NAME:
+        from branespace.app.services.model_inference import (
+            invoke_prepared_model_inference_provider,
+        )
+
+        return invoke_prepared_model_inference_provider(prepared)
+
+    return _invoke_untyped_prepared_capability_provider(prepared)
+
+
+def _invoke_untyped_prepared_capability_provider(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
     if preparation.preparation_state != "ready":
         return result_from_preparation(preparation=preparation)
@@ -131,6 +169,13 @@ def invoke_prepared_capability_provider(
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
     )
+
+
+def prepared_capability_name(prepared: PreparedCapabilityProviderInvocation) -> str | None:
+    request_envelope = prepared.request_envelope
+    if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        return request_envelope.selected_capability_name
+    return getattr(prepared.preparation, "capability_name", None)
 
 
 def invoke_provider_handler(

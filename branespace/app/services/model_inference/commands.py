@@ -15,8 +15,10 @@ from branespace.app.services.capability_invocation_traces import (
 from branespace.app.services.capability_invocations import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
-    invoke_prepared_capability_provider,
-    prepare_capability_provider_invocation,
+)
+from branespace.app.services.capability_invocations.queries import (
+    _invoke_untyped_prepared_capability_provider,
+    _prepare_untyped_capability_provider_invocation,
 )
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
@@ -44,6 +46,7 @@ from branespace.kernel.ports.secrets import SecretVault
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
+GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON = "risk class high requires an explicit grant."
 
 
 @dataclass(frozen=True)
@@ -95,10 +98,21 @@ def invoke_model_inference(
         vault=vault,
     )
 
-    if prepared.preparation.preparation_state != "ready":
-        return invoke_prepared_capability_provider(prepared)
+    return invoke_prepared_model_inference_provider(prepared)
 
-    result = invoke_prepared_capability_provider(prepared)
+
+def invoke_prepared_model_inference_provider(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> CapabilityProviderInvocationResult:
+    prepared = prepare_model_inference_provider_invocation_result(
+        prepared=prepared,
+        original_payload=model_request_payload(prepared, {}),
+    )
+
+    if prepared.preparation.preparation_state != "ready":
+        return _invoke_untyped_prepared_capability_provider(prepared)
+
+    result = _invoke_untyped_prepared_capability_provider(prepared)
     if result.invocation_state != "succeeded" or result.response_envelope is None:
         return result
 
@@ -120,7 +134,7 @@ def prepare_model_inference_provider_invocation(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> PreparedCapabilityProviderInvocation:
-    prepared = prepare_capability_provider_invocation(
+    prepared = _prepare_untyped_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -143,6 +157,11 @@ def prepare_model_inference_provider_invocation_result(
     original_payload: Any,
 ) -> PreparedCapabilityProviderInvocation:
     if prepared.preparation.preparation_state in {"command_denied", "payload_invalid"}:
+        return prepared
+    if (
+        prepared.preparation.preparation_state != "ready"
+        and prepared.preparation.preparation_reason != GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON
+    ):
         return prepared
 
     authority = selected_model_inference_authority(prepared)

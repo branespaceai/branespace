@@ -51,10 +51,18 @@ from tests.test_capability_invocations import (
     write_failing_provider_fixture,
 )
 from tests.test_http_status import StaticStatusService
-from tests.test_model_inference_invocation import model_request
+from tests.test_model_inference_invocation import (
+    MODEL_CALLER_PLUGIN_ID,
+    MODEL_PROVIDER_ID,
+    MODEL_PROVIDER_PLUGIN_ID,
+    model_request,
+    write_model_caller_fixture,
+    write_model_provider_fixture,
+)
 from tests.test_model_inference_scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_PROVIDER_ID,
+    grant_scoped_model_infer,
     scoped_fixture,
 )
 
@@ -304,6 +312,107 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertFalse(call_log_path.exists())
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
+
+    def test_post_model_infer_invalid_response_fails_without_projecting_response_data(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                invalid_response=True,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json={
+                    "caller_plugin_id": MODEL_CALLER_PLUGIN_ID,
+                    "capability_name": MODEL_INFER_CAPABILITY_NAME,
+                    "provider_id": MODEL_PROVIDER_ID,
+                    "payload": model_request("invalid response"),
+                },
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["result_state"], "failed")
+            self.assertEqual(body["invocation_state"], "response_invalid")
+            self.assertIsNone(body["response_envelope"])
+            self.assertNotIn("secret-token-123", response.text)
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+            rows = command_idempotency_rows(app_home)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["state"], "failed")
+            self.assertEqual(rows[0]["failure_reason"], "response_invalid")
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
+
+    def test_post_scoped_model_infer_invalid_response_fails_after_scoped_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, call_log_path = scoped_fixture(
+                root,
+                invalid_response=True,
+            )
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json={
+                    "caller_plugin_id": SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "capability_name": MODEL_INFER_CAPABILITY_NAME,
+                    "provider_id": SCOPED_MODEL_PROVIDER_ID,
+                    "payload": model_request("invalid scoped response"),
+                },
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["result_state"], "failed")
+            self.assertEqual(body["invocation_state"], "response_invalid")
+            self.assertIsNone(body["response_envelope"])
+            self.assertNotIn("secret-token-123", response.text)
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+            rows = command_idempotency_rows(app_home)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["state"], "failed")
+            self.assertEqual(rows[0]["failure_reason"], "response_invalid")
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
 
     def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

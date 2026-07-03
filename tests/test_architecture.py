@@ -2115,6 +2115,26 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_adr_079_untyped_capability_invocation_helpers_are_confined(self) -> None:
+        helper_names = (
+            "_invoke_untyped_prepared_capability_provider",
+            "_prepare_untyped_capability_provider_invocation",
+        )
+        allowed_paths = {
+            PACKAGE_ROOT / "app" / "services" / "capability_invocations" / "queries.py",
+            PACKAGE_ROOT / "app" / "services" / "model_inference" / "commands.py",
+        }
+        offenders = []
+
+        for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+            if path in allowed_paths:
+                continue
+            source = path.read_text(encoding="utf-8")
+            if any(helper_name in source for helper_name in helper_names):
+                offenders.append(display_path(path))
+
+        self.assertEqual(offenders, [])
+
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
