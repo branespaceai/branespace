@@ -182,15 +182,25 @@ def provider_handler_accepts_context(handler: ProviderHandler) -> bool:
     required_positional = [
         parameter for parameter in positional if parameter.default is inspect.Parameter.empty
     ]
+    required_keyword_only = [
+        parameter
+        for parameter in signature.parameters.values()
+        if parameter.kind is inspect.Parameter.KEYWORD_ONLY
+        and parameter.default is inspect.Parameter.empty
+    ]
     has_varargs = any(
         parameter.kind is inspect.Parameter.VAR_POSITIONAL
         for parameter in signature.parameters.values()
     )
 
-    if has_varargs:
+    if required_keyword_only:
+        raise TypeError("provider handler must not require keyword-only arguments.")
+    if len(required_positional) > 2:
+        raise TypeError("provider handler must accept request or request and context.")
+    if has_varargs and len(required_positional) == 0:
         return False
-    if len(required_positional) == 1 and len(positional) >= 1:
+    if len(required_positional) == 1:
         return False
-    if len(required_positional) == 2 and len(positional) >= 2:
+    if len(required_positional) == 2:
         return True
     raise TypeError("provider handler must accept request or request and context.")
