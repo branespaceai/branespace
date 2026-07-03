@@ -4,7 +4,7 @@ Date: 2026-07-03
 
 ## Status
 
-Draft for review. Companion to proposed ADR-078.
+Accepted. Companion to ADR-078.
 
 ## Target ADR
 
@@ -320,5 +320,4 @@ The later implementation plan should prove:
 
 ## Recommended Next Step
 
-If this design is approved, write the implementation plan for ADR-078 before
-touching runtime code.
+Write the implementation plan for ADR-078 before touching runtime code.
