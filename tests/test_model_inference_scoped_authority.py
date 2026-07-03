@@ -239,6 +239,7 @@ def scoped_fixture(
     *,
     invalid_response: bool = False,
     provider_raises: bool = False,
+    generic_invalid_response: bool = False,
 ) -> tuple[Path, Path, Path]:
     app_home = initialized_home(root)
     plugin_source_root = root / "plugins"
@@ -248,6 +249,7 @@ def scoped_fixture(
         call_log_path=call_log_path,
         invalid_response=invalid_response,
         provider_raises=provider_raises,
+        generic_invalid_response=generic_invalid_response,
     )
     write_scoped_model_caller_fixture(plugin_source_root)
     install_enable_activate_plugin(app_home, SCOPED_MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
@@ -310,6 +312,7 @@ def write_scoped_model_provider_fixture(
     call_log_path: Path,
     invalid_response: bool = False,
     provider_raises: bool = False,
+    generic_invalid_response: bool = False,
 ) -> Path:
     plugin_dir = source_root / "scoped_model_provider"
     module_name = "scoped_model_provider"
@@ -338,9 +341,9 @@ def write_scoped_model_provider_fixture(
             "    }",
         )
     if provider_raises:
-        response_lines = (
-            "    raise RuntimeError('deterministic provider failure')",
-        )
+        response_lines = ("    raise RuntimeError('deterministic provider failure')",)
+    if generic_invalid_response:
+        response_lines = ("    return ['not', 'a', 'json-object']",)
 
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(

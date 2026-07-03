@@ -6,6 +6,7 @@ from pathlib import Path
 
 from branespace.app.services.capability_invocations import CapabilityProviderInvocationResult
 from branespace.app.services.model_inference.invocation_events import (
+    MODEL_GENERIC_RESPONSE_INVALID_REASON,
     MODEL_PROVIDER_ERROR_TYPE,
     MODEL_PROVIDER_FAILED_REASON,
     MODEL_RESPONSE_CONTRACT_INVALID_REASON,
@@ -188,6 +189,47 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertNotIn("raw_provider_response", str(payload))
             self.assertNotIn("contract_failed_secret_token_123", str(payload))
 
+    def test_best_effort_generic_response_invalid_terminal_reasons_are_sanitized(
+        self,
+    ) -> None:
+        cases = (
+            "provider response was not a valid JSON object.",
+            "data must be a JSON object.",
+            "data must be JSON-compatible: unsupported value",
+        )
+        for reason in cases:
+            with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmpdir:
+                app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+                grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+                prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+                context = model_invocation_context_from_prepared(prepared)
+                assert context is not None
+                result = result_for_context(
+                    app_home=app_home,
+                    context=context,
+                    invocation_state="response_invalid",
+                    invocation_reason=reason,
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=reason,
+                )
+
+                record_terminal_event_best_effort(
+                    app_home=app_home,
+                    context=context,
+                    result=result,
+                )
+
+                events = read_events_by_type(
+                    database_path(app_home),
+                    event_types=(MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,),
+                )
+                self.assertEqual(len(events), 1)
+                payload = events[0].payload
+                self.assertEqual(payload["terminal_reason"], MODEL_GENERIC_RESPONSE_INVALID_REASON)
+                self.assertEqual(payload["response_error"], MODEL_RESPONSE_ERROR_TYPE)
+                self.assertNotIn(reason, str(payload))
+
 
 class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
     def test_scoped_model_success_records_started_and_completed(self) -> None:
@@ -233,6 +275,32 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
                 ],
             )
 
+    def test_scoped_model_generic_response_invalid_records_generic_terminal_reason(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(
+                Path(tmpdir),
+                generic_invalid_response=True,
+            )
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "response_invalid")
+            events = self.read_model_events(app_home)
+            self.assertEqual(
+                [event.event_type for event in events],
+                [
+                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+                ],
+            )
+            self.assertEqual(
+                events[1].payload["terminal_reason"],
+                MODEL_GENERIC_RESPONSE_INVALID_REASON,
+            )
+
     def test_denied_scoped_model_records_no_model_invocation_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
@@ -244,7 +312,11 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
             self.assert_model_event_types(app_home, [])
 
     def assert_model_event_types(self, app_home: Path, expected: list[str]) -> None:
-        events = read_events_by_type(
+        events = self.read_model_events(app_home)
+        self.assertEqual([event.event_type for event in events], expected)
+
+    def read_model_events(self, app_home: Path):
+        return read_events_by_type(
             database_path(app_home),
             event_types=(
                 MODEL_INVOCATION_STARTED_EVENT_TYPE,
@@ -253,7 +325,6 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
                 MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
             ),
         )
-        self.assertEqual([event.event_type for event in events], expected)
 
 
 def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):

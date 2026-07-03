@@ -62,7 +62,13 @@ _TERMINAL_REASONS = frozenset(
         MODEL_GENERIC_RESPONSE_INVALID_REASON,
     }
 )
-_GENERIC_RESPONSE_INVALID_REASONS = frozenset((RESPONSE_INVALID_REASON,))
+_GENERIC_RESPONSE_INVALID_EXACT_REASONS = frozenset(
+    (
+        RESPONSE_INVALID_REASON,
+        "data must be a JSON object.",
+    )
+)
+_GENERIC_RESPONSE_INVALID_REASON_PREFIXES = ("data must be JSON-compatible:",)
 
 
 @dataclass(frozen=True)
@@ -292,10 +298,16 @@ def _terminal_reason_from_result(result: CapabilityProviderInvocationResult) -> 
     if result.invocation_state == "succeeded":
         return MODEL_RESPONSE_VALID_REASON
     if result.invocation_state == "response_invalid":
-        if result.invocation_reason in _GENERIC_RESPONSE_INVALID_REASONS:
+        if _is_generic_response_invalid_reason(result.invocation_reason):
             return MODEL_GENERIC_RESPONSE_INVALID_REASON
         return MODEL_RESPONSE_CONTRACT_INVALID_REASON
     return MODEL_PROVIDER_FAILED_REASON
+
+
+def _is_generic_response_invalid_reason(reason: str) -> bool:
+    if reason in _GENERIC_RESPONSE_INVALID_EXACT_REASONS:
+        return True
+    return reason.startswith(_GENERIC_RESPONSE_INVALID_REASON_PREFIXES)
 
 
 def _provider_error_type_from_result(result: CapabilityProviderInvocationResult) -> str | None:

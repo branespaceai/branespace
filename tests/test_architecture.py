@@ -3131,6 +3131,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "secret_cleanup.py",
             },
             Path("app/services/http_command_authority"): {"service.py"},
+            Path("app/services/model_inference"): {"invocation_events.py"},
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
