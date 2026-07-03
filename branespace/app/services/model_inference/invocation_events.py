@@ -1,0 +1,287 @@
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+from branespace.app.services.capability_invocations.dtos import (
+    CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.plugin_runtime import (
+    ModelInferenceProviderAuthorityDescriptor,
+    load_plugin_runtime_providers,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
+from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_REQUEST_SCHEMA_ID,
+    MODEL_INFER_RESPONSE_SCHEMA_ID,
+    selected_model_id,
+)
+from branespace.kernel.domain.model_inference_authority import (
+    ModelInferenceAuthorityScope,
+    ModelInferenceAuthorityValidationError,
+)
+from branespace.kernel.domain.model_invocations import (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    MODEL_INVOCATION_EVENT_SOURCE,
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+    model_invocation_started_payload,
+    model_invocation_terminal_payload,
+)
+
+MODEL_INVOCATION_RECORD_FAILED_REASON = "model_invocation_record_failed"
+MODEL_RESPONSE_VALID_REASON = "model_response_valid"
+MODEL_PROVIDER_FAILED_REASON = "model_provider_failed"
+MODEL_RESPONSE_CONTRACT_INVALID_REASON = "model_response_contract_invalid"
+MODEL_GENERIC_RESPONSE_INVALID_REASON = "model_generic_response_invalid"
+MODEL_PROVIDER_ERROR_TYPE = "provider_error"
+MODEL_RESPONSE_ERROR_TYPE = "response_error"
+
+_TERMINAL_EVENT_TYPES = {
+    "completed": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    "failed": MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    "response_invalid": MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+}
+_GENERIC_RESPONSE_INVALID_REASONS = frozenset(
+    {
+        "provider response was not a valid JSON object.",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ModelInvocationEventContext:
+    invocation_id: str
+    command_name: str
+    command_origin: str
+    caller_plugin_id: str
+    capability_name: str
+    selected_provider_id: str
+    selected_provider_plugin_id: str
+    selected_model_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+
+
+def model_invocation_context_from_prepared(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> ModelInvocationEventContext | None:
+    preparation = prepared.preparation
+    if getattr(preparation, "preparation_state", None) != "ready":
+        return None
+    app_home = getattr(preparation, "app_home", None)
+    if app_home is None:
+        return None
+    request_envelope = prepared.request_envelope
+    if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        return None
+    if request_envelope.selected_capability_name != MODEL_INFER_CAPABILITY_NAME:
+        return None
+
+    model_id = selected_model_id(request_envelope.payload)
+    if model_id is None:
+        return None
+
+    authority = _selected_model_inference_authority(
+        app_home=app_home,
+        plugin_source_roots=prepared.plugin_source_roots,
+        selected_provider_id=request_envelope.selected_provider_id,
+        selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
+    )
+    if authority is None:
+        return None
+
+    try:
+        scope = ModelInferenceAuthorityScope.from_parts(
+            provider_id=request_envelope.selected_provider_id,
+            provider_plugin_id=request_envelope.selected_provider_plugin_id,
+            provider_class=authority.provider_class,
+            model_id=model_id,
+            data_egress_class=authority.data_egress_class,
+            connection_type_id=authority.connection_type_id,
+        )
+    except ModelInferenceAuthorityValidationError:
+        return None
+
+    return ModelInvocationEventContext(
+        invocation_id=request_envelope.invocation_id,
+        command_name=request_envelope.command_name,
+        command_origin=request_envelope.command_origin,
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        capability_name=request_envelope.selected_capability_name,
+        selected_provider_id=request_envelope.selected_provider_id,
+        selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
+        selected_model_id=model_id,
+        provider_class=authority.provider_class,
+        data_egress_class=authority.data_egress_class,
+        connection_type_id=authority.connection_type_id,
+        authority_scope_schema_id=scope.schema_id,
+        authority_scope_digest=scope.digest,
+    )
+
+
+def record_model_invocation_started_event(
+    *,
+    app_home: Path,
+    context: ModelInvocationEventContext,
+) -> Event:
+    payload = model_invocation_started_payload(
+        invocation_id=context.invocation_id,
+        command_name=context.command_name,
+        command_origin=context.command_origin,
+        caller_plugin_id=context.caller_plugin_id,
+        capability_name=context.capability_name,
+        selected_provider_id=context.selected_provider_id,
+        selected_provider_plugin_id=context.selected_provider_plugin_id,
+        selected_model_id=context.selected_model_id,
+        request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+        response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
+        provider_class=context.provider_class,
+        data_egress_class=context.data_egress_class,
+        connection_type_id=context.connection_type_id,
+        authority_scope_schema_id=context.authority_scope_schema_id,
+        authority_scope_digest=context.authority_scope_digest,
+        payload_persisted=False,
+        response_data_persisted=False,
+    )
+    with closing(connect_existing_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+            actor_id=context.caller_plugin_id,
+            source=MODEL_INVOCATION_EVENT_SOURCE,
+            payload=payload,
+        )
+
+
+def record_model_invocation_terminal_event(
+    *,
+    app_home: Path,
+    context: ModelInvocationEventContext,
+    terminal_state: str,
+    terminal_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+) -> Event:
+    payload = model_invocation_terminal_payload(
+        invocation_id=context.invocation_id,
+        caller_plugin_id=context.caller_plugin_id,
+        capability_name=context.capability_name,
+        selected_provider_id=context.selected_provider_id,
+        selected_provider_plugin_id=context.selected_provider_plugin_id,
+        selected_model_id=context.selected_model_id,
+        request_schema_id=MODEL_INFER_REQUEST_SCHEMA_ID,
+        response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
+        provider_class=context.provider_class,
+        data_egress_class=context.data_egress_class,
+        connection_type_id=context.connection_type_id,
+        authority_scope_schema_id=context.authority_scope_schema_id,
+        authority_scope_digest=context.authority_scope_digest,
+        terminal_state=terminal_state,
+        terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
+        response_error=response_error,
+        usage_summary={},
+        provider_trace_summary={},
+        payload_persisted=False,
+        response_data_persisted=False,
+    )
+    with closing(connect_existing_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=_TERMINAL_EVENT_TYPES[terminal_state],
+            actor_id=context.caller_plugin_id,
+            source=MODEL_INVOCATION_EVENT_SOURCE,
+            payload=payload,
+        )
+
+
+def record_terminal_event_best_effort(
+    *,
+    app_home: Path,
+    context: ModelInvocationEventContext,
+    result: CapabilityProviderInvocationResult,
+    terminal_reason: str | None = None,
+) -> None:
+    terminal_state = terminal_state_from_result(result)
+    try:
+        record_model_invocation_terminal_event(
+            app_home=app_home,
+            context=context,
+            terminal_state=terminal_state,
+            terminal_reason=terminal_reason or _terminal_reason_from_result(result),
+            provider_error_type=_provider_error_type_from_result(result),
+            provider_error_reason=_provider_error_reason_from_result(result),
+            response_error=_response_error_from_result(result),
+        )
+    except Exception:
+        return None
+
+
+def terminal_state_from_result(result: CapabilityProviderInvocationResult) -> str:
+    if result.invocation_state == "succeeded":
+        return "completed"
+    if result.invocation_state == "response_invalid":
+        return "response_invalid"
+    return "failed"
+
+
+def _selected_model_inference_authority(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    selected_provider_id: str,
+    selected_provider_plugin_id: str,
+) -> ModelInferenceProviderAuthorityDescriptor | None:
+    runtime = load_plugin_runtime_providers(
+        home=app_home,
+        plugin_source_roots=plugin_source_roots,
+    )
+    for authority in runtime.model_inference_authorities:
+        if (
+            authority.provider_id == selected_provider_id
+            and authority.provider_plugin_id == selected_provider_plugin_id
+        ):
+            return authority
+    return None
+
+
+def _terminal_reason_from_result(result: CapabilityProviderInvocationResult) -> str:
+    if result.invocation_state == "succeeded":
+        return MODEL_RESPONSE_VALID_REASON
+    if result.invocation_state == "response_invalid":
+        if result.invocation_reason in _GENERIC_RESPONSE_INVALID_REASONS:
+            return MODEL_GENERIC_RESPONSE_INVALID_REASON
+        return MODEL_RESPONSE_CONTRACT_INVALID_REASON
+    return MODEL_PROVIDER_FAILED_REASON
+
+
+def _provider_error_type_from_result(result: CapabilityProviderInvocationResult) -> str | None:
+    if terminal_state_from_result(result) != "failed":
+        return None
+    return MODEL_PROVIDER_ERROR_TYPE
+
+
+def _provider_error_reason_from_result(result: CapabilityProviderInvocationResult) -> str | None:
+    if terminal_state_from_result(result) != "failed":
+        return None
+    return MODEL_PROVIDER_FAILED_REASON
+
+
+def _response_error_from_result(result: CapabilityProviderInvocationResult) -> str | None:
+    if terminal_state_from_result(result) != "response_invalid":
+        return None
+    return MODEL_RESPONSE_ERROR_TYPE
