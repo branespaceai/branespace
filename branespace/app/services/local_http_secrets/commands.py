@@ -41,7 +41,6 @@ from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyScope,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.domain.secrets import SecretValue
 from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import LocalHttpSecretCommandResult
@@ -57,7 +56,7 @@ def store_secret_from_local_http(
     authority_scope: str,
     idempotency_key: str,
     secret_ref: str,
-    secret_value: SecretValue | str,
+    secret_value: str,
     vault: SecretVault | None = None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
@@ -87,7 +86,7 @@ def update_secret_from_local_http(
     authority_scope: str,
     idempotency_key: str,
     secret_ref: str,
-    secret_value: SecretValue | str,
+    secret_value: str,
     vault: SecretVault | None = None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,

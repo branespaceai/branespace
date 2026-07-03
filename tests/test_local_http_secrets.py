@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 import tempfile
 import unittest
 from contextlib import closing
@@ -45,6 +46,13 @@ from tests.test_secret_commands import LOCAL_HTTP_EVENT_ORIGIN
 
 
 class LocalHttpSecretCommandTests(unittest.TestCase):
+    def test_secret_value_inputs_are_local_http_strings(self) -> None:
+        store_annotations = inspect.get_annotations(store_secret_from_local_http, eval_str=True)
+        update_annotations = inspect.get_annotations(update_secret_from_local_http, eval_str=True)
+
+        self.assertIs(store_annotations["secret_value"], str)
+        self.assertIs(update_annotations["secret_value"], str)
+
     def test_store_secret_from_local_http_redacts_digest_and_records_local_http_origin(
         self,
     ) -> None:

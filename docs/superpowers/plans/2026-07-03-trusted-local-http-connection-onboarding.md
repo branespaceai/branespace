@@ -920,9 +920,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.app.services.connections import ConnectionOnboardingResult
-from branespace.app.services.secrets import SecretCommandResult
-
 
 @dataclass(frozen=True)
 class LocalHttpSecretCommandResult:
@@ -935,8 +932,8 @@ class LocalHttpSecretCommandResult:
     idempotency_record_state: str | None
     idempotency_failure_category: str | None
     idempotency_failure_reason: str | None
-    secret: SecretCommandResult | None
-    onboarding: ConnectionOnboardingResult | None = None
+    secret: object | None
+    onboarding: object | None = None
 ```
 
 - [ ] **Step 4: Implement secret and onboarding local HTTP wrappers**
@@ -946,8 +943,8 @@ Create `branespace/app/services/local_http_secrets/commands.py`.
 Export functions:
 
 ```python
-store_secret_from_local_http(...)
-update_secret_from_local_http(...)
+store_secret_from_local_http(..., secret_value: str, ...)
+update_secret_from_local_http(..., secret_value: str, ...)
 delete_secret_from_local_http(...)
 onboard_connection_from_local_http(...)
 ```
