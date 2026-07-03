@@ -34,6 +34,7 @@ from branespace.surfaces.http.routes.plugin_settings_schemas import (
 from branespace.surfaces.http.routes.plugins import router as plugins_router
 from branespace.surfaces.http.routes.relations import router as relations_router
 from branespace.surfaces.http.routes.runtime import router as runtime_router
+from branespace.surfaces.http.routes.secrets import router as secrets_router
 from branespace.surfaces.http.routes.settings import router as settings_router
 from branespace.surfaces.http.routes.shell_authority_handoff import (
     router as shell_authority_handoff_router,
@@ -56,6 +57,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(capability_invocation_local_http_preflights_router)
     app.include_router(capability_invocation_preflights_router)
     app.include_router(capability_invocation_traces_router)
+    app.include_router(secrets_router)
     app.include_router(connections_router)
     app.include_router(events_router)
     app.include_router(objects_router)

@@ -28,6 +28,14 @@ ADR_077_CONNECTION_MUTATION_ROUTE_METHODS = frozenset(
         ("/connection-defaults/global", "put"),
     }
 )
+ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS = frozenset(
+    {
+        ("/secrets/store", "post"),
+        ("/secrets/update", "post"),
+        ("/secrets/delete", "post"),
+        ("/connections/onboard", "post"),
+    }
+)
 ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
         "bridge/permissionPromptabilityClient.ts",
@@ -250,8 +258,10 @@ def mutating_route_path_offenders(
     *,
     route_prefixes: Iterable[str],
     label: str,
+    allowed_routes: Iterable[tuple[str, str]] = (),
 ) -> list[str]:
     mutating_methods = set(MUTATING_HTTP_METHODS)
+    allowed_route_methods = frozenset(allowed_routes)
     offenders = []
     matched_route_paths = tuple(
         dict.fromkeys(
@@ -266,6 +276,7 @@ def mutating_route_path_offenders(
             method
             for methods in route_method_sets(source, route_path=route_path)
             for method in methods & mutating_methods
+            if (route_path, method) not in allowed_route_methods
         )
         if route_mutating_methods:
             offenders.append(
@@ -1579,7 +1590,10 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
                 connection_route_mutation_offenders(
                     path,
                     source,
-                    allowed_routes=ADR_077_CONNECTION_MUTATION_ROUTE_METHODS,
+                    allowed_routes=(
+                        ADR_077_CONNECTION_MUTATION_ROUTE_METHODS
+                        | ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
+                    ),
                 )
             )
 
@@ -1690,6 +1704,7 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
                     path.read_text(encoding="utf-8"),
                     route_prefixes=http_secret_route_paths,
                     label="secret lifecycle",
+                    allowed_routes=ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS,
                 )
             )
 
@@ -5544,6 +5559,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ("routes/connections.py", "/connections/{connection_id}", "put"): 1,
             ("routes/connections.py", "/connections/{connection_id}/disable", "post"): 1,
             ("routes/connections.py", "/connection-defaults/global", "put"): 1,
+            ("routes/secrets.py", "/connections/onboard", "post"): 1,
+            ("routes/secrets.py", "/secrets/delete", "post"): 1,
+            ("routes/secrets.py", "/secrets/store", "post"): 1,
+            ("routes/secrets.py", "/secrets/update", "post"): 1,
             ("routes/shell_authority_handoff.py", "/shell/authority-handoff", "post"): 1,
         }
         optional_allowed_routes = {
