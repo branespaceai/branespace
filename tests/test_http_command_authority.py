@@ -116,14 +116,22 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
         expected_mutating_routes = {
             "/api/v1/capability-invocations": {"POST"},
+            "/api/v1/connection-defaults/global": {"PUT"},
+            "/api/v1/connections": {"POST"},
+            "/api/v1/connections/onboard": {"POST"},
+            "/api/v1/connections/{connection_id}": {"DELETE", "PUT"},
+            "/api/v1/connections/{connection_id}/disable": {"POST"},
             "/api/v1/permission-recovery/system-gate": {"POST"},
+            "/api/v1/secrets/delete": {"POST"},
+            "/api/v1/secrets/store": {"POST"},
+            "/api/v1/secrets/update": {"POST"},
             handoff_path: {"POST"},
         }
-        observed_mutating_routes = {
-            path: methods & mutating_methods
-            for path, methods in route_entries
-            if methods & mutating_methods
-        }
+        observed_mutating_routes: dict[str, set[str]] = {}
+        for path, methods in route_entries:
+            path_mutating_methods = methods & mutating_methods
+            if path_mutating_methods:
+                observed_mutating_routes.setdefault(path, set()).update(path_mutating_methods)
         self.assertEqual(observed_mutating_routes, expected_mutating_routes)
 
 
