@@ -62,10 +62,22 @@ class ModelInferenceAuthorityScopeTests(unittest.TestCase):
         )
 
         for payload in invalid_payloads:
-            with self.subTest(payload=payload), self.assertRaises(
-                ModelInferenceAuthorityValidationError
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(ModelInferenceAuthorityValidationError),
             ):
                 ModelInferenceAuthorityScope.from_payload(payload)
+
+    def test_cloud_api_scope_requires_external_provider_data_egress(self) -> None:
+        with self.assertRaises(ModelInferenceAuthorityValidationError):
+            ModelInferenceAuthorityScope.from_parts(
+                provider_id="provider.default",
+                provider_plugin_id="provider.plugin",
+                provider_class="cloud_api",
+                model_id="model-1",
+                data_egress_class="none",
+                connection_type_id=None,
+            )
 
 
 if __name__ == "__main__":

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -11,6 +9,7 @@ from branespace.kernel.domain.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
+from branespace.kernel.domain.scoped_permissions import scoped_authority_scope_digest
 
 MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID = "model.infer.authority_scope.v1"
 MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_VERSION = 1
@@ -107,9 +106,10 @@ def validate_model_inference_authority_scope(payload: Any) -> Mapping[str, Any]:
     _require_exact_fields(scope_payload, _SCOPE_FIELDS, "authority scope")
     _require_schema_version(scope_payload)
 
-    _validate_provider(scope_payload["provider"])
+    provider_class = _validate_provider(scope_payload["provider"])
     _validate_model(scope_payload["model"])
-    _validate_data_egress(scope_payload["data_egress"])
+    data_egress_class = _validate_data_egress(scope_payload["data_egress"])
+    _validate_provider_data_egress(provider_class, data_egress_class)
     _validate_connection(scope_payload["connection"])
 
     return freeze_json_like(scope_payload)
@@ -124,13 +124,7 @@ def model_inference_authority_scope_digest(scope: ModelInferenceAuthorityScope) 
         raise ModelInferenceAuthorityValidationError(
             "scope must be a ModelInferenceAuthorityScope."
         )
-    payload_json = json.dumps(
-        to_json_compatible(scope.payload),
-        allow_nan=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    )
-    return f"sha256:{hashlib.sha256(payload_json.encode('utf-8')).hexdigest()}"
+    return scoped_authority_scope_digest(scope.payload)
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
@@ -166,7 +160,7 @@ def _require_schema_version(payload: Mapping[str, Any]) -> None:
         raise ModelInferenceAuthorityValidationError("schema_version is unsupported.")
 
 
-def _validate_provider(value: Any) -> None:
+def _validate_provider(value: Any) -> str:
     provider = _json_object(value, "authority scope provider")
     _require_exact_fields(provider, _PROVIDER_FIELDS, "authority scope provider")
     _require_non_empty_unpadded_string(provider["provider_id"], "provider provider_id")
@@ -180,6 +174,7 @@ def _validate_provider(value: Any) -> None:
     )
     if provider_class not in _PROVIDER_CLASSES:
         raise ModelInferenceAuthorityValidationError("provider_class is unsupported.")
+    return provider_class
 
 
 def _validate_model(value: Any) -> None:
@@ -188,7 +183,7 @@ def _validate_model(value: Any) -> None:
     _require_non_empty_unpadded_string(model["model_id"], "model model_id")
 
 
-def _validate_data_egress(value: Any) -> None:
+def _validate_data_egress(value: Any) -> str:
     data_egress = _json_object(value, "authority scope data_egress")
     _require_exact_fields(data_egress, _DATA_EGRESS_FIELDS, "authority scope data_egress")
     data_egress_class = _require_non_empty_unpadded_string(
@@ -197,6 +192,17 @@ def _validate_data_egress(value: Any) -> None:
     )
     if data_egress_class not in _DATA_EGRESS_CLASSES:
         raise ModelInferenceAuthorityValidationError("data_egress class is unsupported.")
+    return data_egress_class
+
+
+def _validate_provider_data_egress(provider_class: str, data_egress_class: str) -> None:
+    if (
+        provider_class == PROVIDER_CLASS_CLOUD_API
+        and data_egress_class != DATA_EGRESS_CLASS_EXTERNAL_PROVIDER
+    ):
+        raise ModelInferenceAuthorityValidationError(
+            "cloud_api provider authority scopes require external_provider data egress."
+        )
 
 
 def _validate_connection(value: Any) -> None:

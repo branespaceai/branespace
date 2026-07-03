@@ -8,7 +8,10 @@ from branespace.kernel.domain.scoped_permissions import (
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
+    scoped_authority_scope_digest,
 )
+
+SCOPE = {"schema_version": 1}
 
 
 class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
@@ -29,13 +32,26 @@ class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
                 capability_name="model.infer",
                 risk_class=RiskClass.HIGH,
                 authority_scope_schema_id="model.infer.authority_scope.v1",
-                authority_scope={"schema_version": 1},
-                authority_scope_digest="sha256:" + "a" * 64,
+                authority_scope=SCOPE,
+                authority_scope_digest=scoped_authority_scope_digest(SCOPE),
                 granted_by="grant-user",
                 granted_at="2026-07-03T00:00:00.000Z",
                 status=ScopedPermissionGrantStatus.ACTIVE,
                 revoked_by="revoke-user",
                 revoked_at=None,
+            )
+
+    def test_scoped_record_rejects_digest_that_does_not_match_scope(self) -> None:
+        with self.assertRaises(ScopedPermissionValidationError):
+            ScopedPermissionGrantRecord(
+                caller_plugin_id="core.chat",
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id="model.infer.authority_scope.v1",
+                authority_scope=SCOPE,
+                authority_scope_digest="sha256:" + "a" * 64,
+                granted_by="grant-user",
+                granted_at="2026-07-03T00:00:00.000Z",
             )
 
     def test_revoked_scoped_record_to_grant_fails(self) -> None:
@@ -44,8 +60,8 @@ class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
             capability_name="model.infer",
             risk_class=RiskClass.HIGH,
             authority_scope_schema_id="model.infer.authority_scope.v1",
-            authority_scope={"schema_version": 1},
-            authority_scope_digest="sha256:" + "a" * 64,
+            authority_scope=SCOPE,
+            authority_scope_digest=scoped_authority_scope_digest(SCOPE),
             granted_by="grant-user",
             granted_at="2026-07-03T00:00:00.000Z",
             status=ScopedPermissionGrantStatus.REVOKED,

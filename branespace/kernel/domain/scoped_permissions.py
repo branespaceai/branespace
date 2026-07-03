@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -96,6 +98,10 @@ class ScopedPermissionGrantRecord:
         object.__setattr__(self, "authority_scope_schema_id", grant.authority_scope_schema_id)
         object.__setattr__(self, "authority_scope_digest", grant.authority_scope_digest)
         object.__setattr__(self, "authority_scope", _freeze_authority_scope(self.authority_scope))
+        if self.authority_scope_digest != scoped_authority_scope_digest(self.authority_scope):
+            raise ScopedPermissionValidationError(
+                "authority_scope_digest does not match authority_scope."
+            )
         object.__setattr__(self, "status", validate_scoped_grant_status(self.status))
 
         if self.granted_by is not None:
@@ -150,6 +156,17 @@ def validate_scope_digest(value: Any) -> str:
             "authority_scope_digest must use sha256: plus 64 lowercase hex chars."
         )
     return value
+
+
+def scoped_authority_scope_digest(authority_scope: Mapping[str, Any]) -> str:
+    frozen_scope = _freeze_authority_scope(authority_scope)
+    payload_json = json.dumps(
+        to_json_compatible(frozen_scope),
+        allow_nan=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    return f"sha256:{hashlib.sha256(payload_json.encode('utf-8')).hexdigest()}"
 
 
 def validate_scoped_grant_status(
