@@ -2038,9 +2038,9 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
 
 class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
     def test_adr_079_active_provider_descriptor_stays_minimal(self) -> None:
-        source = (
-            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
-        ).read_text(encoding="utf-8")
+        source = (PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py").read_text(
+            encoding="utf-8"
+        )
         tree = ast.parse(source)
         descriptor = next(
             (
@@ -2074,9 +2074,7 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
             "model-authority",
             "model-authorities",
         )
-        route_paths = tuple(
-            sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
-        )
+        route_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py")))
         server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
         offenders = []
 
