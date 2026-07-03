@@ -18,6 +18,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
 )
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
@@ -51,20 +52,24 @@ class SecretCommandError(RuntimeError):
 SECRET_STORE_COMMAND = "kernel.secrets.store"
 SECRET_UPDATE_COMMAND = "kernel.secrets.update"
 SECRET_DELETE_COMMAND = "kernel.secrets.delete"
+SECRET_COMMAND_ALLOWED_ORIGINS = (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 
 SECRET_COMMAND_POLICY = CommandPolicy(
     descriptors=(
         CommandDescriptor(
             name=SECRET_STORE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=SECRET_COMMAND_ALLOWED_ORIGINS,
         ),
         CommandDescriptor(
             name=SECRET_UPDATE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=SECRET_COMMAND_ALLOWED_ORIGINS,
         ),
         CommandDescriptor(
             name=SECRET_DELETE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=SECRET_COMMAND_ALLOWED_ORIGINS,
         ),
     )
 )
@@ -180,6 +185,7 @@ def _apply_secret_command(
             secret_ref=normalized_ref,
             event_type=event_type,
             payload_builder=payload_builder,
+            command_origin=command_origin,
             actor_id=actor_id,
         )
     except SECRET_EVENT_RECORD_ERRORS:
@@ -217,9 +223,10 @@ def _append_secret_lifecycle_event(
     secret_ref: SecretRef,
     event_type: str,
     payload_builder: SecretPayloadBuilder,
+    command_origin: str | None,
     actor_id: str | None,
 ) -> None:
-    payload = payload_builder(secret_ref=str(secret_ref), origin=_command_origin())
+    payload = payload_builder(secret_ref=str(secret_ref), origin=_command_origin(command_origin))
     with closing(connect_database(database_path(app_home))) as connection:
         transactions = SQLiteUnitOfWork(connection)
         with transactions.transaction():
@@ -236,5 +243,6 @@ def _require_initialized_database(app_home: Path) -> None:
         raise SecretCommandError("Branespace home is not initialized; run `branespace init` first.")
 
 
-def _command_origin() -> SecretOrigin:
-    return SecretOrigin(surface="cli", authority="trusted_local_command")
+def _command_origin(command_origin: str | None) -> SecretOrigin:
+    surface = "local_http" if command_origin == LOCAL_HTTP_COMMAND_ORIGIN else "cli"
+    return SecretOrigin(surface=surface, authority="trusted_local_command")

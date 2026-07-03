@@ -21,6 +21,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
 )
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
@@ -42,9 +43,18 @@ from branespace.kernel.domain.connections import (
 )
 from branespace.kernel.domain.events import EventValidationError
 from branespace.kernel.domain.json_values import to_json_compatible
-from branespace.kernel.domain.secrets import SecretLifecycleValidationError
+from branespace.kernel.domain.secrets import (
+    SECRET_DELETED_EVENT_TYPE,
+    SECRET_EVENT_SOURCE,
+    SecretLifecycleValidationError,
+    SecretOrigin,
+    secret_deleted_payload,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.connections.service import ConnectionLifecycleService
+from branespace.kernel.services.connections.service import (
+    ConnectionDeleteResult,
+    ConnectionLifecycleService,
+)
 
 from .contract_resolution import (
     ConnectionContractResolutionError,
@@ -57,7 +67,6 @@ from .dtos import (
 )
 from .secret_cleanup import (
     SecretCleanupVault,
-    delete_connection_with_secret_events,
     delete_owned_generated_secret_refs,
     owned_generated_secret_refs_for_record,
     resolve_secret_cleanup_vault,
@@ -83,28 +92,32 @@ CONNECTION_SECRET_DELETE_METADATA_ERRORS = (
     SecretLifecycleValidationError,
     *CONNECTION_COMMAND_OPERATION_ERRORS,
 )
+CONNECTION_COMMAND_ALLOWED_ORIGINS = (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 
 CONNECTION_COMMAND_POLICY = CommandPolicy(
     descriptors=(
         CommandDescriptor(
             name=CONNECTION_CREATE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=CONNECTION_COMMAND_ALLOWED_ORIGINS,
         ),
         CommandDescriptor(
             name=CONNECTION_UPDATE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=CONNECTION_COMMAND_ALLOWED_ORIGINS,
         ),
         CommandDescriptor(
             name=CONNECTION_DISABLE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=CONNECTION_COMMAND_ALLOWED_ORIGINS,
         ),
         CommandDescriptor(
             name=CONNECTION_DELETE_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=CONNECTION_COMMAND_ALLOWED_ORIGINS,
         ),
         CommandDescriptor(
             name=CONNECTION_DEFAULT_SET_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=CONNECTION_COMMAND_ALLOWED_ORIGINS,
         ),
     )
 )
@@ -147,7 +160,7 @@ def create_connection(
                 connection_type_digest=resolved.digest,
                 settings=validated_settings,
                 secret_refs=validated_secret_refs,
-                origin=_command_origin(),
+                origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
@@ -198,7 +211,7 @@ def update_connection(
                 connection_type_digest=resolved.digest,
                 settings=validated_settings,
                 secret_refs=validated_secret_refs,
-                origin=_command_origin(),
+                origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
     except ConnectionCommandError:
@@ -225,7 +238,7 @@ def disable_connection(
             service = _lifecycle_service(connection)
             result = service.disable(
                 connection_id=connection_id,
-                origin=_command_origin(),
+                origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
@@ -281,11 +294,13 @@ def delete_connection(
                 )
                 service = _lifecycle_service_with_store(connection, store)
                 try:
-                    result = delete_connection_with_secret_events(
+                    result = _delete_connection_with_secret_events(
                         connection=connection,
                         service=service,
                         owned_secret_refs=owned_secret_refs,
                         connection_id=normalized_connection_id,
+                        connection_origin=_command_origin(command_origin),
+                        secret_origin=_secret_command_origin(command_origin),
                         actor_id=actor_id,
                     )
                 except CONNECTION_SECRET_DELETE_METADATA_ERRORS:
@@ -296,7 +311,7 @@ def delete_connection(
                 service = _lifecycle_service_with_store(connection, store)
                 result = service.delete(
                     connection_id=normalized_connection_id,
-                    origin=_command_origin(),
+                    origin=_command_origin(command_origin),
                     actor_id=actor_id,
                 )
     except SecretCommandError as exc:
@@ -333,7 +348,7 @@ def set_global_default_connection(
             record = service.set_global_default(
                 connection_type_id=connection_type_id,
                 connection_id=connection_id,
-                origin=_command_origin(),
+                origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
@@ -481,5 +496,43 @@ def _lifecycle_service_with_store(
     )
 
 
-def _command_origin() -> ConnectionOrigin:
-    return ConnectionOrigin(surface="cli", authority="trusted_local_command")
+def _delete_connection_with_secret_events(
+    *,
+    connection,
+    service: ConnectionLifecycleService,
+    owned_secret_refs,
+    connection_id: str,
+    connection_origin: ConnectionOrigin,
+    secret_origin: SecretOrigin,
+    actor_id: str | None,
+) -> ConnectionDeleteResult:
+    event_store = SQLiteEventStore(connection)
+    transactions = SQLiteUnitOfWork(connection)
+    with transactions.transaction():
+        for owned_ref in owned_secret_refs:
+            event_store.append(
+                event_type=SECRET_DELETED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=SECRET_EVENT_SOURCE,
+                payload=secret_deleted_payload(
+                    secret_ref=str(owned_ref.secret_ref),
+                    connection_id=connection_id,
+                    requirement_name=owned_ref.requirement_name,
+                    origin=secret_origin,
+                ),
+            )
+        return service.delete_in_current_transaction(
+            connection_id=connection_id,
+            origin=connection_origin,
+            actor_id=actor_id,
+        )
+
+
+def _command_origin(command_origin: str | None) -> ConnectionOrigin:
+    surface = "local_http" if command_origin == LOCAL_HTTP_COMMAND_ORIGIN else "cli"
+    return ConnectionOrigin(surface=surface, authority="trusted_local_command")
+
+
+def _secret_command_origin(command_origin: str | None) -> SecretOrigin:
+    surface = "local_http" if command_origin == LOCAL_HTTP_COMMAND_ORIGIN else "cli"
+    return SecretOrigin(surface=surface, authority="trusted_local_command")

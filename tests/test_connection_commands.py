@@ -32,9 +32,14 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_DEFAULT_SET_EVENT_TYPE,
+    CONNECTION_DELETED_EVENT_TYPE,
+    CONNECTION_DISABLED_EVENT_TYPE,
+    CONNECTION_UPDATED_EVENT_TYPE,
     ConnectionValidationError,
 )
 
@@ -42,9 +47,79 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
+LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
 class ConnectionCommandTests(unittest.TestCase):
+    def test_local_http_commands_record_local_http_connection_event_origins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+
+            created = create_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI from HTTP",
+                settings={},
+                secret_refs={"api_key": "env:OPENAI_API_KEY"},
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+            update_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_id=created.connection_id,
+                display_name="OpenAI HTTP updated",
+                settings={"base_url": "https://api.openai.com/v1"},
+                secret_refs={"api_key": "env:OPENAI_API_KEY"},
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+            set_global_default_connection(
+                home=app_home,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+            disable_connection(
+                home=app_home,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+            delete_connection(
+                home=app_home,
+                connection_id=created.connection_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+            events = read_events(app_home)
+
+        self.assertEqual(created.event_type, CONNECTION_CREATED_EVENT_TYPE)
+        connection_events = [
+            event
+            for event in events
+            if event.event_type
+            in {
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_UPDATED_EVENT_TYPE,
+                CONNECTION_DEFAULT_SET_EVENT_TYPE,
+                CONNECTION_DISABLED_EVENT_TYPE,
+                CONNECTION_DELETED_EVENT_TYPE,
+            }
+        ]
+        self.assertEqual(
+            [event.event_type for event in connection_events],
+            [
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_UPDATED_EVENT_TYPE,
+                CONNECTION_DEFAULT_SET_EVENT_TYPE,
+                CONNECTION_DISABLED_EVENT_TYPE,
+                CONNECTION_DELETED_EVENT_TYPE,
+            ],
+        )
+        self.assertEqual(
+            [event.payload["origin"] for event in connection_events],
+            [LOCAL_HTTP_EVENT_ORIGIN] * 5,
+        )
+
     def test_create_update_disable_delete_list_and_inspect_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -476,6 +551,11 @@ def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
     initialize_database(app_home)
     return app_home
+
+
+def read_events(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).list_events()
 
 
 def closed_object_schema(properties: dict[str, object]) -> dict[str, object]:

@@ -24,7 +24,7 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.secrets import (
     SECRET_DELETED_EVENT_TYPE,
     SECRET_EVENT_SOURCE,
@@ -35,13 +35,31 @@ from branespace.kernel.domain.secrets import (
 )
 from branespace.kernel.ports.secrets import SecretBackendUnavailable
 
-HTTP_ORIGIN = "local.http"
+UNTRUSTED_ORIGIN = "plugin.runtime"
 SECRET_REF = "os:shared.openai.team"
 INITIAL_SECRET = "initial-secret-value"
 ROTATED_SECRET = "rotated-secret-value"
+LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
 class SecretCommandTests(unittest.TestCase):
+    def test_store_secret_accepts_local_http_and_records_local_http_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            vault = RecordingSecretVault()
+
+            result = store_secret(
+                home=app_home,
+                secret_ref="os:shared.openai.personal",
+                secret_value=SecretValue("raw-http-secret"),
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                vault=vault,
+            )
+            events = read_events(app_home)
+
+        self.assertEqual(result.event_type, SECRET_STORED_EVENT_TYPE)
+        self.assertEqual(events[-1].payload["origin"], LOCAL_HTTP_EVENT_ORIGIN)
+
     def test_store_update_delete_append_metadata_only_events_and_return_results(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -136,9 +154,9 @@ class SecretCommandTests(unittest.TestCase):
     def test_commands_require_trusted_local_origin_before_creating_home(self) -> None:
         cases = (
             ("store_missing_origin", store_secret, None, "kernel.secrets.store"),
-            ("store_http_origin", store_secret, HTTP_ORIGIN, "kernel.secrets.store"),
-            ("update_http_origin", update_secret, HTTP_ORIGIN, "kernel.secrets.update"),
-            ("delete_http_origin", delete_secret, HTTP_ORIGIN, "kernel.secrets.delete"),
+            ("store_untrusted_origin", store_secret, UNTRUSTED_ORIGIN, "kernel.secrets.store"),
+            ("update_untrusted_origin", update_secret, UNTRUSTED_ORIGIN, "kernel.secrets.update"),
+            ("delete_untrusted_origin", delete_secret, UNTRUSTED_ORIGIN, "kernel.secrets.delete"),
         )
 
         for label, command, origin, command_name in cases:

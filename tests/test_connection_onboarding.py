@@ -33,7 +33,7 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DEFAULT_SET_EVENT_TYPE,
@@ -51,11 +51,50 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
-HTTP_ORIGIN = "local.http"
 RAW_SECRET = "onboard-secret-value"
+LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
 class ConnectionOnboardingTests(unittest.TestCase):
+    def test_onboard_connection_accepts_local_http_and_records_local_http_origins(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            before_sequence = last_event_sequence(app_home)
+            vault = RecordingSecretVault()
+
+            result = onboard_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI HTTP",
+                settings={},
+                secret_values={"api_key": RAW_SECRET},
+                explicit_secret_refs={},
+                set_default=True,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                vault=vault,
+            )
+            events = read_events_after(app_home, before_sequence)
+
+        generated_ref = f"os:{result.connection_id}.api_key"
+        self.assertEqual(result.connection_id[:5], "conn_")
+        self.assertEqual(vault.revealed_calls(), (("store", generated_ref, RAW_SECRET),))
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                SECRET_STORED_EVENT_TYPE,
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_DEFAULT_SET_EVENT_TYPE,
+            ],
+        )
+        self.assertEqual(
+            [event.payload["origin"] for event in events],
+            [LOCAL_HTTP_EVENT_ORIGIN] * 3,
+        )
+
     def test_delete_generated_os_secret_connection_cleans_owned_secret_before_tombstone(
         self,
     ) -> None:
@@ -303,12 +342,17 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 def __init__(self, connection: object) -> None:
                     self.connection = connection
 
+                def list_events_by_type(self, *, event_types: tuple[str, ...]):
+                    return SQLiteEventStore(self.connection).list_events_by_type(
+                        event_types=event_types
+                    )
+
                 def append(self, **kwargs: object) -> object:
                     raise sqlite3.OperationalError(raw_failure_detail)
 
             with (
                 patch(
-                    "branespace.app.services.connections.secret_cleanup.SQLiteEventStore",
+                    "branespace.app.services.connections.commands.SQLiteEventStore",
                     FailingEventStore,
                 ),
                 self.assertRaises(ConnectionCommandError) as context,
@@ -592,7 +636,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self.assert_sanitized_exception(context.exception, disallowed=(raw_value,))
 
     def test_origin_denial_happens_before_home_creation_and_vault_writes(self) -> None:
-        cases = (None, HTTP_ORIGIN)
+        cases = (None, "plugin.runtime")
         for command_origin in cases:
             with (
                 self.subTest(command_origin=command_origin),

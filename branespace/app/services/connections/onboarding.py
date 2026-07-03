@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
@@ -62,12 +63,16 @@ SECRET_EVENT_RECORD_ERRORS = (
     SecretLifecycleValidationError,
     *CONNECTION_COMMAND_OPERATION_ERRORS,
 )
+CONNECTION_ONBOARD_COMMAND_ALLOWED_ORIGINS = (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 
 CONNECTION_ONBOARD_COMMAND_POLICY = CommandPolicy(
     descriptors=(
         CommandDescriptor(
             name=CONNECTION_ONBOARD_COMMAND,
-            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+            allowed_origins=CONNECTION_ONBOARD_COMMAND_ALLOWED_ORIGINS,
         ),
     )
 )
@@ -110,6 +115,8 @@ def onboard_connection(
         command_origin,
         actor_id,
     )
+    connection_origin = _connection_origin(command_origin)
+    secret_origin = _secret_origin(command_origin)
     app_home = resolve_home(home)
     _require_initialized_database(app_home)
     resolved = _resolve_connection_type(
@@ -139,6 +146,7 @@ def onboard_connection(
         connection_type_digest=resolved.digest,
         settings=validated_settings,
         secret_refs=prepared.secret_refs,
+        origin=connection_origin,
     )
 
     generated_written_refs = _write_secret_values(secret_service, prepared.plans)
@@ -155,6 +163,7 @@ def onboard_connection(
                 secret_event_types = _append_secret_lifecycle_events(
                     event_store=event_store,
                     plans=prepared.plans,
+                    origin=secret_origin,
                     actor_id=actor_id,
                 )
                 record = lifecycle_service.create_in_current_transaction(
@@ -165,14 +174,14 @@ def onboard_connection(
                     connection_type_digest=resolved.digest,
                     settings=validated_settings,
                     secret_refs=prepared.secret_refs,
-                    origin=_connection_origin(),
+                    origin=connection_origin,
                     actor_id=actor_id,
                 )
                 if set_default:
                     lifecycle_service.set_global_default_in_current_transaction(
                         connection_type_id=resolved.connection_type_id,
                         connection_id=connection_id,
-                        origin=_connection_origin(),
+                        origin=connection_origin,
                         actor_id=actor_id,
                     )
     except SECRET_EVENT_RECORD_ERRORS:
@@ -379,13 +388,14 @@ def _append_secret_lifecycle_events(
     *,
     event_store: SQLiteEventStore,
     plans: tuple[SecretOnboardingPlan, ...],
+    origin: SecretOrigin,
     actor_id: str | None,
 ) -> tuple[str, ...]:
     event_types: list[str] = []
     for plan in plans:
         if plan.event_type is None:
             continue
-        payload = _secret_event_payload(plan)
+        payload = _secret_event_payload(plan, origin=origin)
         event_store.append(
             event_type=plan.event_type,
             actor_id=actor_id,
@@ -396,7 +406,11 @@ def _append_secret_lifecycle_events(
     return tuple(event_types)
 
 
-def _secret_event_payload(plan: SecretOnboardingPlan) -> Mapping[str, Any]:
+def _secret_event_payload(
+    plan: SecretOnboardingPlan,
+    *,
+    origin: SecretOrigin,
+) -> Mapping[str, Any]:
     payload_builder = (
         secret_updated_payload
         if plan.event_type == SECRET_UPDATED_EVENT_TYPE
@@ -407,9 +421,9 @@ def _secret_event_payload(plan: SecretOnboardingPlan) -> Mapping[str, Any]:
             secret_ref=str(plan.secret_ref),
             connection_id=plan.secret_ref.name.partition(".")[0],
             requirement_name=plan.requirement_name,
-            origin=_secret_origin(),
+            origin=origin,
         )
-    return payload_builder(secret_ref=str(plan.secret_ref), origin=_secret_origin())
+    return payload_builder(secret_ref=str(plan.secret_ref), origin=origin)
 
 
 def _cleanup_generated_refs(service: SecretService, refs: tuple[SecretRef, ...]) -> None:
@@ -436,6 +450,7 @@ def _validate_connection_snapshot_before_vault_write(
     connection_type_digest: str,
     settings: Mapping[str, Any],
     secret_refs: Mapping[str, str],
+    origin: ConnectionOrigin,
 ) -> None:
     try:
         connection_created_payload(
@@ -446,18 +461,20 @@ def _validate_connection_snapshot_before_vault_write(
             connection_type_digest=connection_type_digest,
             settings=settings,
             secret_refs=secret_refs,
-            origin=_connection_origin(),
+            origin=origin,
         )
     except ConnectionValidationError as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
 
-def _connection_origin() -> ConnectionOrigin:
-    return ConnectionOrigin(surface="cli", authority="trusted_local_command")
+def _connection_origin(command_origin: str | None) -> ConnectionOrigin:
+    surface = "local_http" if command_origin == LOCAL_HTTP_COMMAND_ORIGIN else "cli"
+    return ConnectionOrigin(surface=surface, authority="trusted_local_command")
 
 
-def _secret_origin() -> SecretOrigin:
-    return SecretOrigin(surface="cli", authority="trusted_local_command")
+def _secret_origin(command_origin: str | None) -> SecretOrigin:
+    surface = "local_http" if command_origin == LOCAL_HTTP_COMMAND_ORIGIN else "cli"
+    return SecretOrigin(surface=surface, authority="trusted_local_command")
 
 
 def _format_names(names: frozenset[str]) -> str:
