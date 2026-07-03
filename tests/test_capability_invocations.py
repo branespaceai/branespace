@@ -184,7 +184,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             result.response_envelope.data["connection_type_id"],
             OPENAI_CONNECTION_TYPE_ID,
         )
-        self.assertEqual(result.response_envelope.data["secret"], "runtime-secret")
+        self.assertIs(result.response_envelope.data["secret_seen"], True)
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
 
     def test_prepared_invocation_does_not_call_provider_until_invoked(self) -> None:
@@ -654,7 +654,7 @@ def write_context_aware_provider_fixture(source_root: Path) -> Path:
                 "    return {",
                 "        'connection_id': connection.connection_id,",
                 "        'connection_type_id': connection.connection_type_id,",
-                "        'secret': secret.reveal(),",
+                "        'secret_seen': bool(secret.reveal()),",
                 "    }",
                 "",
                 "",
