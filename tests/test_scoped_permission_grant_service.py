@@ -1,15 +1,22 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any
 
+from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import (
+    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+    SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
     scoped_authority_scope_digest,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 SCOPE = {"schema_version": 1}
 
@@ -71,3 +78,238 @@ class ScopedPermissionGrantRecordDomainTests(unittest.TestCase):
 
         with self.assertRaises(ScopedPermissionValidationError):
             record.to_grant()
+
+
+class ScopedPermissionGrantServiceTests(unittest.TestCase):
+    def test_grant_appends_scoped_event_once(self) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=FakeTransactionManager(),
+        )
+
+        scope = {"schema_version": 1}
+        digest = scoped_authority_scope_digest(scope)
+        first = service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope=scope,
+            authority_scope_digest=digest,
+            actor_id="user",
+        )
+        second = service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope=scope,
+            authority_scope_digest=digest,
+            actor_id="user",
+        )
+
+        self.assertEqual(first, second)
+        self.assertEqual(
+            [event["event_type"] for event in events.appended],
+            [SCOPED_PERMISSION_GRANTED_EVENT_TYPE],
+        )
+        self.assertEqual(
+            events.appended[0]["payload"],
+            {
+                "caller_plugin_id": "core.chat",
+                "capability_name": "model.infer",
+                "risk_class": "high",
+                "authority_scope_schema_id": "model.infer.authority_scope.v1",
+                "authority_scope": scope,
+                "authority_scope_digest": digest,
+            },
+        )
+
+    def test_revoke_active_scoped_grant_appends_event_once(self) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=FakeTransactionManager(),
+        )
+        scope = {"schema_version": 1}
+        digest = scoped_authority_scope_digest(scope)
+
+        service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope=scope,
+            authority_scope_digest=digest,
+            actor_id="grant-user",
+        )
+        first = service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope_digest=digest,
+            actor_id="revoke-user",
+        )
+        second = service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope_digest=digest,
+            actor_id="revoke-user",
+        )
+
+        self.assertTrue(first.grant_found)
+        self.assertFalse(first.already_revoked)
+        self.assertTrue(second.already_revoked)
+        self.assertEqual(
+            [event["event_type"] for event in events.appended],
+            [SCOPED_PERMISSION_GRANTED_EVENT_TYPE, SCOPED_PERMISSION_REVOKED_EVENT_TYPE],
+        )
+
+
+class FakeScopedPermissionGrantStore:
+    def __init__(self) -> None:
+        self.records: dict[tuple[str, str, RiskClass, str, str], ScopedPermissionGrantRecord] = {}
+        self.clock = (
+            "2026-07-03T00:00:00.000Z",
+            "2026-07-03T00:00:01.000Z",
+            "2026-07-03T00:00:02.000Z",
+        )
+        self.clock_index = 0
+
+    def grant(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        authority_scope_schema_id: str,
+        authority_scope: Mapping[str, Any],
+        authority_scope_digest: str,
+        granted_by: str | None,
+    ) -> ScopedPermissionGrantRecord:
+        record = ScopedPermissionGrantRecord(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+            authority_scope_schema_id=authority_scope_schema_id,
+            authority_scope=authority_scope,
+            authority_scope_digest=authority_scope_digest,
+            granted_by=granted_by,
+            granted_at=self.next_timestamp(),
+            status=ScopedPermissionGrantStatus.ACTIVE,
+            revoked_by=None,
+            revoked_at=None,
+        )
+        self.records[
+            (
+                caller_plugin_id,
+                capability_name,
+                risk_class,
+                authority_scope_schema_id,
+                authority_scope_digest,
+            )
+        ] = record
+        return record
+
+    def revoke(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        authority_scope_schema_id: str,
+        authority_scope_digest: str,
+        revoked_by: str | None,
+    ) -> ScopedPermissionGrantRecord:
+        key = (
+            caller_plugin_id,
+            capability_name,
+            risk_class,
+            authority_scope_schema_id,
+            authority_scope_digest,
+        )
+        existing = self.records[key]
+        record = ScopedPermissionGrantRecord(
+            caller_plugin_id=existing.caller_plugin_id,
+            capability_name=existing.capability_name,
+            risk_class=existing.risk_class,
+            authority_scope_schema_id=existing.authority_scope_schema_id,
+            authority_scope=existing.authority_scope,
+            authority_scope_digest=existing.authority_scope_digest,
+            granted_by=existing.granted_by,
+            granted_at=existing.granted_at,
+            status=ScopedPermissionGrantStatus.REVOKED,
+            revoked_by=revoked_by,
+            revoked_at=self.next_timestamp(),
+        )
+        self.records[key] = record
+        return record
+
+    def get(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        authority_scope_schema_id: str,
+        authority_scope_digest: str,
+    ) -> ScopedPermissionGrantRecord | None:
+        return self.records.get(
+            (
+                caller_plugin_id,
+                capability_name,
+                risk_class,
+                authority_scope_schema_id,
+                authority_scope_digest,
+            )
+        )
+
+    def next_timestamp(self) -> str:
+        value = self.clock[self.clock_index]
+        self.clock_index += 1
+        return value
+
+
+class FakeEventAppender:
+    def __init__(self) -> None:
+        self.appended: list[dict[str, Any]] = []
+
+    def append(
+        self,
+        *,
+        event_type: str,
+        actor_id: str | None,
+        source: str,
+        payload: Mapping[str, Any],
+    ) -> Event:
+        self.appended.append(
+            {
+                "event_type": event_type,
+                "actor_id": actor_id,
+                "source": source,
+                "payload": dict(payload),
+            }
+        )
+        return Event(
+            sequence=len(self.appended),
+            id=f"event-{len(self.appended)}",
+            event_type=event_type,
+            actor_id=actor_id,
+            source=source,
+            payload=dict(payload),
+            created_at="2026-07-03T00:00:00.000Z",
+        )
+
+
+class FakeTransactionManager:
+    @contextmanager
+    def transaction(self) -> Iterator[None]:
+        yield
