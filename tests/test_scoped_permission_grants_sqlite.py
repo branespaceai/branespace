@@ -119,6 +119,40 @@ class ScopedPermissionGrantSQLiteTests(unittest.TestCase):
                     ),
                 )
 
+    def test_scoped_grant_schema_rejects_non_object_scope_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with (
+                closing(connect_database(database_path(app_home))) as connection,
+                self.assertRaises(sqlite3.IntegrityError),
+            ):
+                connection.execute(
+                    """
+                    INSERT INTO scoped_permission_grants (
+                        caller_plugin_id,
+                        capability_name,
+                        risk_class,
+                        authority_scope_schema_id,
+                        authority_scope_json,
+                        authority_scope_digest,
+                        granted_by,
+                        status
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "core.chat",
+                        "model.infer",
+                        "high",
+                        "model.infer.authority_scope.v1",
+                        "[]",
+                        DIGEST,
+                        "user",
+                        "active",
+                    ),
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

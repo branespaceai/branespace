@@ -28,7 +28,11 @@ CREATE TABLE scoped_permission_grants (
     ),
     authority_scope_json TEXT NOT NULL CHECK (
         typeof(authority_scope_json) = 'text'
-        AND json_valid(authority_scope_json)
+        AND CASE
+            WHEN json_valid(authority_scope_json)
+            THEN json_type(authority_scope_json) = 'object'
+            ELSE 0
+        END
     ),
     authority_scope_digest TEXT NOT NULL CHECK (
         typeof(authority_scope_digest) = 'text'

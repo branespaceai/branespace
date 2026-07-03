@@ -24,9 +24,12 @@ from branespace.kernel.domain.connections import ConnectionStatus, ConnectionVal
 class ConnectionSQLiteTests(unittest.TestCase):
     def test_migration_creates_connection_tables(self) -> None:
         migrations = load_migrations()
+        connection_migrations = [
+            migration for migration in migrations if migration.version == "0006"
+        ]
 
-        self.assertEqual(migrations[-1].version, "0006")
-        self.assertEqual(migrations[-1].name, "connections")
+        self.assertEqual(len(connection_migrations), 1)
+        self.assertEqual(connection_migrations[0].name, "connections")
 
     def test_connection_round_trip_and_default_projection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
