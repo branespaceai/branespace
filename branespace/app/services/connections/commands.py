@@ -6,6 +6,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from branespace.app.services.secrets import SecretCommandError
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
@@ -51,6 +52,13 @@ from .contract_resolution import (
 from .dtos import (
     ConnectionCommandResult,
     ConnectionDefaultResult,
+)
+from .secret_cleanup import (
+    SecretCleanupVault,
+    delete_connection_with_secret_events,
+    delete_owned_generated_secret_refs,
+    owned_generated_secret_refs_for_record,
+    resolve_secret_cleanup_vault,
 )
 
 
@@ -234,25 +242,60 @@ def delete_connection(
     home: Path | None,
     connection_id: str,
     command_origin: str | None,
+    vault: SecretCleanupVault | None = None,
     actor_id: str | None = None,
 ) -> ConnectionCommandResult:
     require_connection_command_allowed(CONNECTION_DELETE_COMMAND, command_origin, actor_id)
     app_home = resolve_home(home)
     _require_initialized_database(app_home)
+    normalized_connection_id = _validate_connection_id_for_command(connection_id)
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
-            service = _lifecycle_service(connection)
-            result = service.delete(
-                connection_id=connection_id,
-                origin=_command_origin(),
-                actor_id=actor_id,
+            store = SQLiteConnectionStore(connection)
+            existing = store.get(normalized_connection_id)
+            if existing is None:
+                raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
+            if existing.status is ConnectionStatus.DELETED:
+                return connection_command_result(
+                    existing,
+                    event_type=None,
+                    already_deleted=True,
+                )
+
+            owned_secret_refs = owned_generated_secret_refs_for_record(
+                existing,
+                event_store=SQLiteEventStore(connection),
             )
+            if owned_secret_refs:
+                delete_owned_generated_secret_refs(
+                    owned_secret_refs,
+                    vault=resolve_secret_cleanup_vault(vault),
+                )
+                service = _lifecycle_service_with_store(connection, store)
+                result = delete_connection_with_secret_events(
+                    connection=connection,
+                    service=service,
+                    owned_secret_refs=owned_secret_refs,
+                    connection_id=normalized_connection_id,
+                    actor_id=actor_id,
+                )
+            else:
+                service = _lifecycle_service_with_store(connection, store)
+                result = service.delete(
+                    connection_id=normalized_connection_id,
+                    origin=_command_origin(),
+                    actor_id=actor_id,
+                )
+    except SecretCommandError as exc:
+        raise ConnectionCommandError(str(exc)) from None
+    except ConnectionCommandError:
+        raise
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
     if result.record is None:
-        raise ConnectionCommandError(f"connection not found: {connection_id}.")
+        raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
     return connection_command_result(
         result.record,
         event_type=None if result.already_deleted else CONNECTION_DELETED_EVENT_TYPE,

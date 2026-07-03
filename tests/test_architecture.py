@@ -1462,7 +1462,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         app_service_paths = tuple(
             path
             for path in sorted((PACKAGE_ROOT / "app" / "services" / "connections").glob("*.py"))
-            if path.name != "onboarding.py"
+            if path.name not in {"onboarding.py", "secret_cleanup.py"}
         )
         data_layer_paths = tuple(
             sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "connections").glob("*.py"))
@@ -2460,7 +2460,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
-            Path("app/services/connections"): {"contract_resolution.py", "onboarding.py"},
+            Path("app/services/connections"): {
+                "contract_resolution.py",
+                "onboarding.py",
+                "secret_cleanup.py",
+            },
             Path("app/services/http_command_authority"): {"service.py"},
             Path("app/services/permissions"): {
                 "audit_queries.py",
