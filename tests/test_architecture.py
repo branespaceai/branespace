@@ -228,6 +228,37 @@ def connection_route_mutation_offenders(path: Path, source: str) -> list[str]:
     return offenders
 
 
+def mutating_route_path_offenders(
+    path: Path,
+    source: str,
+    *,
+    route_prefixes: Iterable[str],
+    label: str,
+) -> list[str]:
+    mutating_methods = set(MUTATING_HTTP_METHODS)
+    offenders = []
+    matched_route_paths = tuple(
+        dict.fromkeys(
+            route_path
+            for route_prefix in route_prefixes
+            for route_path in registered_route_paths_containing(source, route_prefix)
+            if route_path == route_prefix or route_path.startswith(f"{route_prefix}/")
+        )
+    )
+    for route_path in matched_route_paths:
+        route_mutating_methods = sorted(
+            method
+            for methods in route_method_sets(source, route_path=route_path)
+            for method in methods & mutating_methods
+        )
+        if route_mutating_methods:
+            offenders.append(
+                f"{display_path(path)} registers mutating {label} route "
+                f"{route_path} with {','.join(route_mutating_methods)}"
+            )
+    return offenders
+
+
 def nonliteral_registered_route_path_lines(source: str) -> tuple[int, ...]:
     tree = ast.parse(source)
     return tuple(
@@ -694,6 +725,76 @@ class FastApiRouteGuardPatternTests(unittest.TestCase):
         )
 
         self.assertEqual(permission_audit_mutation_route_registration_count(source), 2)
+
+    def test_mutating_route_path_offenders_include_single_quotes_and_add_api_route(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "@router.post('/secrets')",
+                "def post_secret() -> None:",
+                "    pass",
+                "router.add_api_route(",
+                "    path='/connections/onboard',",
+                "    endpoint=onboard,",
+                "    methods=['PATCH'],",
+                ")",
+                "@router.get('/secrets')",
+                "def read_secret() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            mutating_route_path_offenders(
+                write_temporary_source(source),
+                source,
+                route_prefixes=("/secrets", "/connections/onboard"),
+                label="secret lifecycle",
+            ),
+            [
+                (
+                    "architecture_helper_fixture.py registers mutating "
+                    "secret lifecycle route /secrets with post"
+                ),
+                (
+                    "architecture_helper_fixture.py registers mutating "
+                    "secret lifecycle route /connections/onboard with patch"
+                ),
+            ],
+        )
+
+    def test_mutating_route_path_offenders_include_nested_routes(self) -> None:
+        source = "\n".join(
+            (
+                '@router.delete("/secrets/{secret_ref}")',
+                "def delete_secret() -> None:",
+                "    pass",
+                '@router.post("/connections/onboard/{connection_type_id}")',
+                "def onboard_connection() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            mutating_route_path_offenders(
+                write_temporary_source(source),
+                source,
+                route_prefixes=("/secrets", "/connections/onboard"),
+                label="secret lifecycle",
+            ),
+            [
+                (
+                    "architecture_helper_fixture.py registers mutating "
+                    "secret lifecycle route /secrets/{secret_ref} with delete"
+                ),
+                (
+                    "architecture_helper_fixture.py registers mutating "
+                    "secret lifecycle route /connections/onboard/{connection_type_id} "
+                    "with post"
+                ),
+            ],
+        )
 
     def test_permission_audit_mutation_routes_include_nested_calls_before_methods(
         self,
@@ -1469,6 +1570,111 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         )
         cli_paths = (PACKAGE_ROOT / "app" / "cli" / "main.py",)
         return (*kernel_paths, *app_service_paths, *data_layer_paths, *cli_paths)
+
+
+class SecretLifecycleArchitectureTests(unittest.TestCase):
+    def test_secret_lifecycle_paths_do_not_import_provider_runtime_or_plugins(
+        self,
+    ) -> None:
+        forbidden_prefixes = (
+            *ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES,
+            *ADR_075_TOP_LEVEL_PLUGIN_FORBIDDEN_PREFIXES,
+        )
+        offenders = []
+
+        for path in self._secret_lifecycle_paths():
+            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{display_path(path)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(runtime_loading_symbol_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_secret_lifecycle_does_not_add_http_or_web_shell_mutation(
+        self,
+    ) -> None:
+        http_secret_route_paths = ("/secrets", "/connections/onboard")
+        shell_web_forbidden_symbols = (
+            "/api/v1/secrets",
+            "/secrets",
+            "/api/v1/connections/onboard",
+            "/connections/onboard",
+            "context.get_secret",
+        )
+        http_paths = tuple(sorted((PACKAGE_ROOT / "surfaces" / "http").rglob("*.py")))
+        server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
+        shell_web_paths = tuple(
+            sorted(
+                path
+                for path in SHELL_WEB_SRC_ROOT.rglob("*")
+                if path.suffix in {".ts", ".tsx", ".js", ".jsx"}
+            )
+        )
+        offenders = []
+
+        for path in (*http_paths, *server_paths):
+            offenders.extend(
+                mutating_route_path_offenders(
+                    path,
+                    path.read_text(encoding="utf-8"),
+                    route_prefixes=http_secret_route_paths,
+                    label="secret lifecycle",
+                )
+            )
+
+        for path in shell_web_paths:
+            offenders.extend(text_symbol_references(path, shell_web_forbidden_symbols))
+
+        for path in python_source_files():
+            offenders.extend(text_symbol_references(path, ("context.get_secret",)))
+
+        self.assertEqual(offenders, [])
+
+    def test_sqlite_migrations_do_not_store_secret_values(self) -> None:
+        forbidden_symbols = (
+            "secret_value",
+            "secret_values",
+            "decrypted",
+            "credential_value",
+        )
+        migration_paths = tuple(
+            sorted((PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql"))
+        )
+        offenders = []
+
+        for path in migration_paths:
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    @staticmethod
+    def _secret_lifecycle_paths() -> tuple[Path, ...]:
+        kernel_secret_paths = (
+            PACKAGE_ROOT / "kernel" / "domain" / "secrets.py",
+            PACKAGE_ROOT / "kernel" / "ports" / "secrets.py",
+            PACKAGE_ROOT / "kernel" / "services" / "secrets" / "service.py",
+        )
+        connection_secret_paths = (
+            PACKAGE_ROOT / "app" / "services" / "connections" / "onboarding.py",
+            PACKAGE_ROOT / "app" / "services" / "connections" / "secret_cleanup.py",
+        )
+        app_secret_paths = tuple(
+            sorted((PACKAGE_ROOT / "app" / "services" / "secrets").glob("*.py"))
+        )
+        bootstrap_secret_paths = tuple(
+            sorted((PACKAGE_ROOT / "bootstrap" / "adapters" / "secrets").glob("*.py"))
+        )
+        cli_paths = (PACKAGE_ROOT / "app" / "cli" / "main.py",)
+        return (
+            *kernel_secret_paths,
+            *connection_secret_paths,
+            *app_secret_paths,
+            *bootstrap_secret_paths,
+            *cli_paths,
+        )
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
