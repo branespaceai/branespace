@@ -1,7 +1,7 @@
-from branespace.app.services.runtime_connection_context.context import ProviderInvocationContext
-from branespace.app.services.runtime_connection_context.dtos import (
+from branespace.app.services.runtime_connection_context.dtos import RuntimeConnectionResolutionError
+from branespace.app.services.runtime_connection_context.queries import (
+    ProviderInvocationContext,
     RuntimeConnection,
-    RuntimeConnectionResolutionError,
 )
 
 __all__ = [

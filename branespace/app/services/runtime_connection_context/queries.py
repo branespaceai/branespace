@@ -1,16 +1,51 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
+from typing import Any
 
 from branespace.app.services.connections import resolve_global_default_connection
 from branespace.app.services.connections.contract_resolution import (
     ConnectionContractResolutionError,
     resolve_activated_connection_type,
 )
-from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.domain.json_values import freeze_json_like, to_json_compatible
+from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError, SecretValue
+from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
 
-from .dtos import RuntimeConnection, RuntimeConnectionResolutionError
+from .dtos import RuntimeConnectionResolutionError
+
+
+@dataclass(frozen=True)
+class RuntimeConnection:
+    connection_id: str
+    connection_type_id: str
+    declaring_plugin_id: str
+    settings: Mapping[str, Any]
+    _secret_refs: Mapping[str, str] = field(repr=False, compare=False)
+    _vault: SecretVault = field(repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "settings", freeze_json_like(to_json_compatible(self.settings)))
+        object.__setattr__(self, "_secret_refs", MappingProxyType(dict(self._secret_refs)))
+
+    def require_secret(self, requirement_name: str) -> SecretValue:
+        try:
+            raw_ref = self._secret_refs[requirement_name]
+        except KeyError:
+            raise RuntimeConnectionResolutionError("secret requirement missing") from None
+        try:
+            secret_ref = SecretRef.parse(raw_ref)
+        except SecretRefValidationError:
+            raise RuntimeConnectionResolutionError("secret ref unavailable") from None
+        try:
+            return self._vault.read_secret(secret_ref)
+        except SecretNotFound:
+            raise RuntimeConnectionResolutionError("secret value not found") from None
+        except SecretVaultError:
+            raise RuntimeConnectionResolutionError("secret backend unavailable") from None
 
 
 class ProviderInvocationContext:
