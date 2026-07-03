@@ -17,7 +17,12 @@ from .dtos import (
     ConnectionDefaultResult,
     ConnectionInspectResult,
     ConnectionListResult,
+    ConnectionOnboardingResult,
     ConnectionRecordResult,
+)
+from .onboarding import (
+    CONNECTION_ONBOARD_COMMAND,
+    onboard_connection,
 )
 from .queries import (
     ConnectionQueryError,
@@ -38,8 +43,10 @@ __all__ = [
     "ConnectionDefaultResult",
     "ConnectionInspectResult",
     "ConnectionListResult",
+    "ConnectionOnboardingResult",
     "ConnectionQueryError",
     "ConnectionRecordResult",
+    "CONNECTION_ONBOARD_COMMAND",
     "create_connection",
     "delete_connection",
     "disable_connection",
@@ -47,5 +54,6 @@ __all__ = [
     "list_connections",
     "resolve_global_default_connection",
     "set_global_default_connection",
+    "onboard_connection",
     "update_connection",
 ]

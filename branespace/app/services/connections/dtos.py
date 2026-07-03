@@ -30,6 +30,12 @@ class ConnectionCommandResult(ConnectionRecordResult):
 
 
 @dataclass(frozen=True)
+class ConnectionOnboardingResult(ConnectionCommandResult):
+    secret_event_types: tuple[str, ...]
+    default_set: bool
+
+
+@dataclass(frozen=True)
 class ConnectionListResult:
     app_home: Path
     connections: tuple[ConnectionRecordResult, ...]
