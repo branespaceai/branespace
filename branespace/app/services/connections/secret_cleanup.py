@@ -157,6 +157,8 @@ def delete_connection_with_secret_events(
     service: ConnectionLifecycleService,
     owned_secret_refs: Iterable[OwnedGeneratedSecretRef],
     connection_id: str,
+    connection_origin: ConnectionOrigin,
+    secret_origin: SecretOrigin,
     actor_id: str | None,
 ) -> ConnectionDeleteResult:
     event_store = SQLiteEventStore(connection)
@@ -171,19 +173,11 @@ def delete_connection_with_secret_events(
                     secret_ref=str(owned_ref.secret_ref),
                     connection_id=connection_id,
                     requirement_name=owned_ref.requirement_name,
-                    origin=secret_command_origin(),
+                    origin=secret_origin,
                 ),
             )
         return service.delete_in_current_transaction(
             connection_id=connection_id,
-            origin=connection_command_origin(),
+            origin=connection_origin,
             actor_id=actor_id,
         )
-
-
-def connection_command_origin() -> ConnectionOrigin:
-    return ConnectionOrigin(surface="cli", authority="trusted_local_command")
-
-
-def secret_command_origin() -> SecretOrigin:
-    return SecretOrigin(surface="cli", authority="trusted_local_command")

@@ -352,7 +352,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.connections.commands.SQLiteEventStore",
+                    "branespace.app.services.connections.secret_cleanup.SQLiteEventStore",
                     FailingEventStore,
                 ),
                 self.assertRaises(ConnectionCommandError) as context,

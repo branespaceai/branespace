@@ -12,6 +12,7 @@ from branespace.app.services.connections import (
     disable_connection,
     get_connection,
     list_connections,
+    onboard_connection,
     resolve_global_default_connection,
     set_global_default_connection,
     update_connection,
@@ -42,11 +43,13 @@ from branespace.kernel.domain.connections import (
     CONNECTION_UPDATED_EVENT_TYPE,
     ConnectionValidationError,
 )
+from branespace.kernel.domain.secrets import SECRET_DELETED_EVENT_TYPE, SecretRef, SecretValue
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
+RAW_SECRET = "local-http-generated-delete-secret"
 LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
@@ -118,6 +121,46 @@ class ConnectionCommandTests(unittest.TestCase):
         self.assertEqual(
             [event.payload["origin"] for event in connection_events],
             [LOCAL_HTTP_EVENT_ORIGIN] * 5,
+        )
+
+    def test_local_http_delete_generated_owned_secret_records_local_http_origins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            vault = RecordingSecretVault()
+
+            onboarded = onboard_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI HTTP generated",
+                settings={},
+                secret_values={"api_key": RAW_SECRET},
+                explicit_secret_refs={},
+                set_default=False,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                vault=vault,
+            )
+            before_delete_sequence = last_event_sequence(app_home)
+
+            deleted = delete_connection(
+                home=app_home,
+                connection_id=onboarded.connection_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                vault=vault,
+            )
+            events = read_events_after(app_home, before_delete_sequence)
+
+        generated_ref = f"os:{onboarded.connection_id}.api_key"
+        self.assertEqual(deleted.status, "deleted")
+        self.assertEqual(vault.revealed_calls()[-1], ("delete", generated_ref, None))
+        self.assertEqual(
+            [event.event_type for event in events],
+            [SECRET_DELETED_EVENT_TYPE, CONNECTION_DELETED_EVENT_TYPE],
+        )
+        self.assertEqual(
+            [event.payload["origin"] for event in events],
+            [LOCAL_HTTP_EVENT_ORIGIN, LOCAL_HTTP_EVENT_ORIGIN],
         )
 
     def test_create_update_disable_delete_list_and_inspect_connection(self) -> None:
@@ -558,6 +601,17 @@ def read_events(app_home: Path):
         return SQLiteEventStore(connection).list_events()
 
 
+def read_events_after(app_home: Path, sequence: int) -> tuple[object, ...]:
+    return tuple(event for event in read_events(app_home) if event.sequence > sequence)
+
+
+def last_event_sequence(app_home: Path) -> int:
+    events = read_events(app_home)
+    if not events:
+        return 0
+    return max(event.sequence for event in events)
+
+
 def closed_object_schema(properties: dict[str, object]) -> dict[str, object]:
     return {
         "type": "object",
@@ -585,3 +639,23 @@ def activate_openai_plugin(app_home: Path) -> None:
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+class RecordingSecretVault:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str | None]] = []
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("store", str(secret_ref), secret_value.reveal()))
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("update", str(secret_ref), secret_value.reveal()))
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        self.calls.append(("delete", str(secret_ref), None))
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        return any(call[1] == str(secret_ref) for call in self.calls)
+
+    def revealed_calls(self) -> tuple[tuple[str, str, str | None], ...]:
+        return tuple(self.calls)
