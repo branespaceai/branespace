@@ -57,6 +57,16 @@ class ScopedPermissionGrantService:
         )
         if actor_id is not None:
             require_non_empty("actor_id", actor_id)
+        requested_record = ScopedPermissionGrantRecord(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope=authority_scope,
+            authority_scope_digest=grant.authority_scope_digest,
+            granted_by=actor_id,
+            granted_at="1970-01-01T00:00:00.000Z",
+        )
 
         with self._transactions.transaction():
             existing = self._grants.get(
@@ -74,7 +84,7 @@ class ScopedPermissionGrantService:
                 capability_name=grant.capability_name,
                 risk_class=grant.risk_class,
                 authority_scope_schema_id=grant.authority_scope_schema_id,
-                authority_scope=authority_scope,
+                authority_scope=requested_record.authority_scope,
                 authority_scope_digest=grant.authority_scope_digest,
                 granted_by=actor_id,
             )

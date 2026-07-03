@@ -84,10 +84,11 @@ class ScopedPermissionGrantServiceTests(unittest.TestCase):
     def test_grant_appends_scoped_event_once(self) -> None:
         store = FakeScopedPermissionGrantStore()
         events = FakeEventAppender()
+        transactions = FakeTransactionManager()
         service = ScopedPermissionGrantService(
             grants=store,
             events=events,
-            transactions=FakeTransactionManager(),
+            transactions=transactions,
         )
 
         scope = {"schema_version": 1}
@@ -112,6 +113,7 @@ class ScopedPermissionGrantServiceTests(unittest.TestCase):
         )
 
         self.assertEqual(first, second)
+        self.assertEqual(transactions.calls, ["begin", "commit", "begin", "commit"])
         self.assertEqual(
             [event["event_type"] for event in events.appended],
             [SCOPED_PERMISSION_GRANTED_EVENT_TYPE],
@@ -128,13 +130,84 @@ class ScopedPermissionGrantServiceTests(unittest.TestCase):
             },
         )
 
-    def test_revoke_active_scoped_grant_appends_event_once(self) -> None:
+    def test_invalid_grant_is_rejected_before_transaction(self) -> None:
         store = FakeScopedPermissionGrantStore()
         events = FakeEventAppender()
+        transactions = FakeTransactionManager()
         service = ScopedPermissionGrantService(
             grants=store,
             events=events,
-            transactions=FakeTransactionManager(),
+            transactions=transactions,
+        )
+        scope = {"schema_version": 1}
+
+        with self.assertRaises(ScopedPermissionValidationError):
+            service.grant(
+                caller_plugin_id=" core.chat ",
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id="model.infer.authority_scope.v1",
+                authority_scope=scope,
+                authority_scope_digest=scoped_authority_scope_digest(scope),
+                actor_id="user",
+            )
+
+        self.assertEqual(transactions.calls, [])
+        self.assertEqual(events.appended, [])
+        self.assertEqual(store.records, {})
+
+    def test_repeated_grant_validates_scope_against_digest_before_idempotent_return(
+        self,
+    ) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        scope = {"schema_version": 1}
+        digest = scoped_authority_scope_digest(scope)
+        service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope=scope,
+            authority_scope_digest=digest,
+            actor_id="user",
+        )
+
+        with self.assertRaises(ScopedPermissionValidationError):
+            service.grant(
+                caller_plugin_id="core.chat",
+                capability_name="model.infer",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id="model.infer.authority_scope.v1",
+                authority_scope={"schema_version": 2},
+                authority_scope_digest=digest,
+                actor_id="user",
+            )
+
+        self.assertEqual(
+            transactions.calls,
+            ["begin", "commit"],
+        )
+        self.assertEqual(
+            [event["event_type"] for event in events.appended],
+            [SCOPED_PERMISSION_GRANTED_EVENT_TYPE],
+        )
+
+    def test_revoke_active_scoped_grant_appends_event_once(self) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
         )
         scope = {"schema_version": 1}
         digest = scoped_authority_scope_digest(scope)
@@ -169,8 +242,105 @@ class ScopedPermissionGrantServiceTests(unittest.TestCase):
         self.assertFalse(first.already_revoked)
         self.assertTrue(second.already_revoked)
         self.assertEqual(
+            transactions.calls,
+            ["begin", "commit", "begin", "commit", "begin", "commit"],
+        )
+        self.assertEqual(
             [event["event_type"] for event in events.appended],
             [SCOPED_PERMISSION_GRANTED_EVENT_TYPE, SCOPED_PERMISSION_REVOKED_EVENT_TYPE],
+        )
+        self.assertEqual(
+            events.appended[-1]["payload"],
+            {
+                "caller_plugin_id": "core.chat",
+                "capability_name": "model.infer",
+                "risk_class": "high",
+                "authority_scope_schema_id": "model.infer.authority_scope.v1",
+                "authority_scope": scope,
+                "authority_scope_digest": digest,
+            },
+        )
+
+    def test_revoke_missing_scoped_grant_is_idempotent_noop(self) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=transactions,
+        )
+        scope = {"schema_version": 1}
+
+        result = service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope_digest=scoped_authority_scope_digest(scope),
+            actor_id="revoke-user",
+        )
+
+        self.assertFalse(result.grant_found)
+        self.assertTrue(result.already_revoked)
+        self.assertIsNone(result.record)
+        self.assertEqual(transactions.calls, ["begin", "commit"])
+        self.assertEqual(events.appended, [])
+        self.assertEqual(store.records, {})
+
+    def test_grant_reactivates_revoked_scoped_grant_and_appends_new_grant_event(
+        self,
+    ) -> None:
+        store = FakeScopedPermissionGrantStore()
+        events = FakeEventAppender()
+        service = ScopedPermissionGrantService(
+            grants=store,
+            events=events,
+            transactions=FakeTransactionManager(),
+        )
+        scope = {"schema_version": 1}
+        digest = scoped_authority_scope_digest(scope)
+
+        original = service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope=scope,
+            authority_scope_digest=digest,
+            actor_id="grant-user",
+        )
+        service.revoke(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope_digest=digest,
+            actor_id="revoke-user",
+        )
+        reactivated = service.grant(
+            caller_plugin_id="core.chat",
+            capability_name="model.infer",
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id="model.infer.authority_scope.v1",
+            authority_scope=scope,
+            authority_scope_digest=digest,
+            actor_id="grant-user-2",
+        )
+
+        self.assertEqual(original.granted_at, "2026-07-03T00:00:00.000Z")
+        self.assertIs(reactivated.status, ScopedPermissionGrantStatus.ACTIVE)
+        self.assertEqual(reactivated.granted_by, "grant-user-2")
+        self.assertEqual(reactivated.granted_at, "2026-07-03T00:00:02.000Z")
+        self.assertIsNone(reactivated.revoked_by)
+        self.assertIsNone(reactivated.revoked_at)
+        self.assertEqual(
+            [event["event_type"] for event in events.appended],
+            [
+                SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+                SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+                SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+            ],
         )
 
 
@@ -310,6 +480,16 @@ class FakeEventAppender:
 
 
 class FakeTransactionManager:
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
     @contextmanager
     def transaction(self) -> Iterator[None]:
-        yield
+        self.calls.append("begin")
+        try:
+            yield
+        except Exception:
+            self.calls.append("rollback")
+            raise
+        else:
+            self.calls.append("commit")
