@@ -8,6 +8,7 @@ from branespace.app.services.capability_invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
+from branespace.app.services.capability_invocations.queries import RESPONSE_INVALID_REASON
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
@@ -52,11 +53,16 @@ _TERMINAL_EVENT_TYPES = {
     "failed": MODEL_INVOCATION_FAILED_EVENT_TYPE,
     "response_invalid": MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
 }
-_GENERIC_RESPONSE_INVALID_REASONS = frozenset(
+_TERMINAL_REASONS = frozenset(
     {
-        "provider response was not a valid JSON object.",
+        MODEL_INVOCATION_RECORD_FAILED_REASON,
+        MODEL_RESPONSE_VALID_REASON,
+        MODEL_PROVIDER_FAILED_REASON,
+        MODEL_RESPONSE_CONTRACT_INVALID_REASON,
+        MODEL_GENERIC_RESPONSE_INVALID_REASON,
     }
 )
+_GENERIC_RESPONSE_INVALID_REASONS = frozenset((RESPONSE_INVALID_REASON,))
 
 
 @dataclass(frozen=True)
@@ -176,6 +182,12 @@ def record_model_invocation_terminal_event(
     provider_error_reason: str | None,
     response_error: str | None,
 ) -> Event:
+    _validate_terminal_metadata(
+        terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
+        response_error=response_error,
+    )
     payload = model_invocation_terminal_payload(
         invocation_id=context.invocation_id,
         caller_plugin_id=context.caller_plugin_id,
@@ -207,6 +219,23 @@ def record_model_invocation_terminal_event(
             source=MODEL_INVOCATION_EVENT_SOURCE,
             payload=payload,
         )
+
+
+def _validate_terminal_metadata(
+    *,
+    terminal_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+) -> None:
+    if terminal_reason not in _TERMINAL_REASONS:
+        raise ValueError("terminal_reason is not an accepted model invocation code.")
+    if provider_error_type not in (None, MODEL_PROVIDER_ERROR_TYPE):
+        raise ValueError("provider_error_type is not an accepted model invocation code.")
+    if provider_error_reason not in (None, MODEL_PROVIDER_FAILED_REASON):
+        raise ValueError("provider_error_reason is not an accepted model invocation code.")
+    if response_error not in (None, MODEL_RESPONSE_ERROR_TYPE):
+        raise ValueError("response_error is not an accepted model invocation code.")
 
 
 def record_terminal_event_best_effort(

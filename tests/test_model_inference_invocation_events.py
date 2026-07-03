@@ -4,11 +4,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.services.capability_invocations import CapabilityProviderInvocationResult
 from branespace.app.services.model_inference.invocation_events import (
+    MODEL_PROVIDER_ERROR_TYPE,
+    MODEL_PROVIDER_FAILED_REASON,
+    MODEL_RESPONSE_CONTRACT_INVALID_REASON,
+    MODEL_RESPONSE_ERROR_TYPE,
     MODEL_RESPONSE_VALID_REASON,
     model_invocation_context_from_prepared,
     record_model_invocation_started_event,
     record_model_invocation_terminal_event,
+    record_terminal_event_best_effort,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_events_by_type
@@ -16,6 +22,8 @@ from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from tests.test_model_inference_invocation import model_request
@@ -82,6 +90,104 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertNotIn("prompt", str(events[0].payload))
             self.assertNotIn("scoped:", str(events[1].payload))
 
+    def test_terminal_event_rejects_unknown_code_shaped_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+            context = model_invocation_context_from_prepared(prepared)
+            assert context is not None
+
+            with self.assertRaises(ValueError):
+                record_model_invocation_terminal_event(
+                    app_home=app_home,
+                    context=context,
+                    terminal_state="completed",
+                    terminal_reason="raw_provider_response",
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=None,
+                )
+
+            events = read_events_by_type(
+                database_path(app_home),
+                event_types=(MODEL_INVOCATION_COMPLETED_EVENT_TYPE,),
+            )
+            self.assertEqual(events, ())
+
+    def test_best_effort_provider_failure_terminal_event_sanitizes_raw_result_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+            context = model_invocation_context_from_prepared(prepared)
+            assert context is not None
+            result = result_for_context(
+                app_home=app_home,
+                context=context,
+                invocation_state="provider_failed",
+                invocation_reason="raw_provider_response",
+                provider_error_type="RawProviderError",
+                provider_error_reason="secret_token_123",
+                response_error=None,
+            )
+
+            record_terminal_event_best_effort(
+                app_home=app_home,
+                context=context,
+                result=result,
+            )
+
+            events = read_events_by_type(
+                database_path(app_home),
+                event_types=(MODEL_INVOCATION_FAILED_EVENT_TYPE,),
+            )
+            self.assertEqual(len(events), 1)
+            payload = events[0].payload
+            self.assertEqual(payload["terminal_reason"], MODEL_PROVIDER_FAILED_REASON)
+            self.assertEqual(payload["provider_error_type"], MODEL_PROVIDER_ERROR_TYPE)
+            self.assertEqual(payload["provider_error_reason"], MODEL_PROVIDER_FAILED_REASON)
+            self.assertIsNone(payload["response_error"])
+            self.assertNotIn("raw_provider_response", str(payload))
+            self.assertNotIn("RawProviderError", str(payload))
+            self.assertNotIn("secret_token_123", str(payload))
+
+    def test_best_effort_response_invalid_terminal_event_sanitizes_raw_result_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            prepared = prepared_scoped_invocation(app_home, plugin_source_root)
+            context = model_invocation_context_from_prepared(prepared)
+            assert context is not None
+            result = result_for_context(
+                app_home=app_home,
+                context=context,
+                invocation_state="response_invalid",
+                invocation_reason="raw_provider_response",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error="contract_failed_secret_token_123",
+            )
+
+            record_terminal_event_best_effort(
+                app_home=app_home,
+                context=context,
+                result=result,
+            )
+
+            events = read_events_by_type(
+                database_path(app_home),
+                event_types=(MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,),
+            )
+            self.assertEqual(len(events), 1)
+            payload = events[0].payload
+            self.assertEqual(payload["terminal_reason"], MODEL_RESPONSE_CONTRACT_INVALID_REASON)
+            self.assertIsNone(payload["provider_error_type"])
+            self.assertIsNone(payload["provider_error_reason"])
+            self.assertEqual(payload["response_error"], MODEL_RESPONSE_ERROR_TYPE)
+            self.assertNotIn("raw_provider_response", str(payload))
+            self.assertNotIn("contract_failed_secret_token_123", str(payload))
+
 
 def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):
     from branespace.app.services.model_inference import prepare_model_inference_provider_invocation
@@ -93,4 +199,34 @@ def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):
         payload=model_request("hello"),
         provider_id=SCOPED_MODEL_PROVIDER_ID,
         plugin_source_roots=(plugin_source_root,),
+    )
+
+
+def result_for_context(
+    *,
+    app_home: Path,
+    context,
+    invocation_state: str,
+    invocation_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+) -> CapabilityProviderInvocationResult:
+    return CapabilityProviderInvocationResult(
+        app_home=app_home,
+        command_name=context.command_name,
+        command_origin=context.command_origin,
+        command_allowed=True,
+        command_reason="allowed",
+        caller_plugin_id=context.caller_plugin_id,
+        capability_name=context.capability_name,
+        requested_provider_id=context.selected_provider_id,
+        invocation_state=invocation_state,
+        invocation_reason=invocation_reason,
+        preparation=None,
+        request_envelope=None,
+        response_envelope=None,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
+        response_error=response_error,
     )
