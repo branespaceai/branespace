@@ -6,6 +6,7 @@ import platform
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from branespace import __version__
 from branespace.app.runtime.environment import (
@@ -50,6 +51,7 @@ from branespace.app.services.connections import (
     ConnectionDefaultResult,
     ConnectionInspectResult,
     ConnectionListResult,
+    ConnectionOnboardingResult,
     ConnectionQueryError,
     ConnectionRecordResult,
     create_connection,
@@ -57,6 +59,7 @@ from branespace.app.services.connections import (
     disable_connection,
     get_connection,
     list_connections,
+    onboard_connection,
     set_global_default_connection,
     update_connection,
 )
@@ -98,6 +101,13 @@ from branespace.app.services.plugins import (
     install_plugin,
     list_plugins,
     preflight_plugins,
+)
+from branespace.app.services.secrets import (
+    SecretCommandError,
+    SecretCommandResult,
+    delete_secret,
+    store_secret,
+    update_secret,
 )
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
@@ -235,6 +245,77 @@ def build_parser() -> argparse.ArgumentParser:
     add_home_argument(plugins_disable_parser)
     plugins_disable_parser.set_defaults(func=run_plugins_disable)
 
+    secrets_parser = subcommands.add_parser(
+        "secrets",
+        help="Manage local secret material through configured vault backends.",
+    )
+    secret_subcommands = secrets_parser.add_subparsers(
+        dest="secrets_command",
+        required=True,
+    )
+    secrets_store_parser = secret_subcommands.add_parser(
+        "store",
+        help="Store secret material read from stdin behind a secret ref.",
+    )
+    add_home_argument(secrets_store_parser)
+    secrets_store_parser.add_argument(
+        "--secret-ref",
+        required=True,
+        help="Compact secret ref to store, such as os:example.name.",
+    )
+    secrets_store_parser.add_argument(
+        "--secret-value-stdin",
+        action="store_true",
+        required=True,
+        help="Read the raw secret value from stdin.",
+    )
+    secrets_store_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who stored the secret.",
+    )
+    secrets_store_parser.set_defaults(func=run_secrets_store)
+
+    secrets_update_parser = secret_subcommands.add_parser(
+        "update",
+        help="Update secret material read from stdin for a secret ref.",
+    )
+    add_home_argument(secrets_update_parser)
+    secrets_update_parser.add_argument(
+        "--secret-ref",
+        required=True,
+        help="Compact secret ref to update, such as os:example.name.",
+    )
+    secrets_update_parser.add_argument(
+        "--secret-value-stdin",
+        action="store_true",
+        required=True,
+        help="Read the replacement raw secret value from stdin.",
+    )
+    secrets_update_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who updated the secret.",
+    )
+    secrets_update_parser.set_defaults(func=run_secrets_update)
+
+    secrets_delete_parser = secret_subcommands.add_parser(
+        "delete",
+        help="Delete secret material behind a secret ref.",
+    )
+    add_home_argument(secrets_delete_parser)
+    secrets_delete_parser.add_argument(
+        "--secret-ref",
+        required=True,
+        help="Compact secret ref to delete, such as os:example.name.",
+    )
+    secrets_delete_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who deleted the secret.",
+    )
+    secrets_delete_parser.set_defaults(func=run_secrets_delete)
+
     connections_parser = subcommands.add_parser(
         "connections",
         help="Manage durable local connection metadata.",
@@ -275,6 +356,49 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local actor id recording who created the connection.",
     )
     connections_create_parser.set_defaults(func=run_connections_create)
+
+    connections_onboard_parser = connection_subcommands.add_parser(
+        "onboard",
+        help="Store required secrets and create a durable local connection.",
+    )
+    add_home_argument(connections_onboard_parser)
+    add_plugin_source_roots_argument(connections_onboard_parser)
+    connections_onboard_parser.add_argument(
+        "--connection-type-id",
+        required=True,
+        help="Activated source connection type id.",
+    )
+    connections_onboard_parser.add_argument(
+        "--display-name",
+        required=True,
+        help="Local display name for the connection.",
+    )
+    connections_onboard_parser.add_argument(
+        "--settings-json",
+        required=True,
+        help="JSON object containing non-secret connection settings.",
+    )
+    connections_onboard_parser.add_argument(
+        "--secret-values-json-stdin",
+        action="store_true",
+        help="Read a JSON object of secret requirement values from stdin.",
+    )
+    connections_onboard_parser.add_argument(
+        "--secret-refs-json",
+        default=None,
+        help="JSON object mapping secret requirement names to compact refs.",
+    )
+    connections_onboard_parser.add_argument(
+        "--set-default",
+        action="store_true",
+        help="Set the created connection as the global default for its type.",
+    )
+    connections_onboard_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who onboarded the connection.",
+    )
+    connections_onboard_parser.set_defaults(func=run_connections_onboard)
 
     connections_update_parser = connection_subcommands.add_parser(
         "update",
@@ -705,6 +829,44 @@ def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
     return tuple(args.plugin_source_roots or ())
 
 
+def is_secret_bearing_command_argv(argv: Sequence[str]) -> bool:
+    if len(argv) < 2:
+        return False
+    command, subcommand = argv[0], argv[1]
+    return (command == "secrets" and subcommand in {"store", "update", "delete"}) or (
+        command == "connections" and subcommand == "onboard"
+    )
+
+
+def has_inline_secret_stdin_value(argv: Sequence[str]) -> bool:
+    secret_stdin_flags = ("--secret-value-stdin", "--secret-values-json-stdin")
+    for argument in argv:
+        option, separator, _ = argument.partition("=")
+        if separator and any(flag.startswith(option) for flag in secret_stdin_flags):
+            return True
+    return False
+
+
+def raise_secret_bearing_parse_error() -> None:
+    print(
+        "branespace: error: unrecognized arguments for secret-bearing command.",
+        file=sys.stderr,
+    )
+    raise SystemExit(2)
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    parser = build_parser()
+    if is_secret_bearing_command_argv(argv):
+        if has_inline_secret_stdin_value(argv):
+            raise_secret_bearing_parse_error()
+        args, unknown = parser.parse_known_args(argv)
+        if unknown:
+            raise_secret_bearing_parse_error()
+        return args
+    return parser.parse_args(argv)
+
+
 def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
     try:
         parsed = json.loads(
@@ -717,6 +879,14 @@ def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must be a JSON object.")
     return parsed
+
+
+def read_json_object_from_stdin(*, label: str) -> Mapping[str, Any]:
+    return parse_json_object_argument(sys.stdin.read(), label=label)
+
+
+def read_secret_value_from_stdin() -> str:
+    return sys.stdin.read()
 
 
 def reject_json_constant(value: str) -> None:
@@ -980,6 +1150,56 @@ def run_plugins_disable(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_secrets_store(args: argparse.Namespace) -> int:
+    try:
+        result = store_secret(
+            home=args.home,
+            secret_ref=args.secret_ref,
+            secret_value=read_secret_value_from_stdin(),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (SecretCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_secret_command_result(result, action="stored")
+    return 0
+
+
+def run_secrets_update(args: argparse.Namespace) -> int:
+    try:
+        result = update_secret(
+            home=args.home,
+            secret_ref=args.secret_ref,
+            secret_value=read_secret_value_from_stdin(),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (SecretCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_secret_command_result(result, action="updated")
+    return 0
+
+
+def run_secrets_delete(args: argparse.Namespace) -> int:
+    try:
+        result = delete_secret(
+            home=args.home,
+            secret_ref=args.secret_ref,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (SecretCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_secret_command_result(result, action="deleted")
+    return 0
+
+
 def run_connections_create(args: argparse.Namespace) -> int:
     try:
         settings = parse_json_object_argument(args.settings_json, label="settings-json")
@@ -999,6 +1219,39 @@ def run_connections_create(args: argparse.Namespace) -> int:
         return 1
 
     print_connection_command_result(result, action="created")
+    return 0
+
+
+def run_connections_onboard(args: argparse.Namespace) -> int:
+    try:
+        settings = parse_json_object_argument(args.settings_json, label="settings-json")
+        secret_values = (
+            read_json_object_from_stdin(label="secret-values-json-stdin")
+            if args.secret_values_json_stdin
+            else {}
+        )
+        explicit_secret_refs = (
+            parse_json_object_argument(args.secret_refs_json, label="secret-refs-json")
+            if args.secret_refs_json is not None
+            else {}
+        )
+        result = onboard_connection(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            connection_type_id=args.connection_type_id,
+            display_name=args.display_name,
+            settings=settings,
+            secret_values=secret_values,
+            explicit_secret_refs=explicit_secret_refs,
+            set_default=args.set_default,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (ConnectionCommandError, SecretCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_connection_onboarding_result(result)
     return 0
 
 
@@ -1319,6 +1572,25 @@ def print_connection_command_result(result: ConnectionCommandResult, *, action: 
     print_connection_record_fields(result)
 
 
+def print_connection_onboarding_result(result: ConnectionOnboardingResult) -> None:
+    print_connection_command_result(result, action="created")
+    if result.secret_event_types:
+        print("secret_event_types:")
+        for event_type in result.secret_event_types:
+            print(f"  - {event_type}")
+    else:
+        print("secret_event_types: none")
+    print(f"default_set: {yes_no(result.default_set)}")
+
+
+def print_secret_command_result(result: SecretCommandResult, *, action: str) -> None:
+    print(secret_action_heading(action))
+    print(f"secret_ref: {result.secret_ref}")
+    print(f"namespace: {result.namespace}")
+    print(f"event_type: {result.event_type}")
+    print(f"Branespace home: {result.app_home}")
+
+
 def print_connection_default_result(result: ConnectionDefaultResult) -> None:
     print("Set default connection")
     print(f"connection_type_id: {result.connection_type_id}")
@@ -1399,6 +1671,16 @@ def connection_action_heading(action: str) -> str:
     if action == "already deleted":
         return "Connection already deleted"
     return "Connection"
+
+
+def secret_action_heading(action: str) -> str:
+    if action == "stored":
+        return "Stored secret"
+    if action == "updated":
+        return "Updated secret"
+    if action == "deleted":
+        return "Deleted secret"
+    return "Secret"
 
 
 def print_permission_grant_list_result(result: PermissionGrantListResult) -> None:
@@ -2132,6 +2414,6 @@ def record_word(count: int) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    resolved_argv = tuple(sys.argv[1:] if argv is None else argv)
+    args = parse_args(resolved_argv)
     return args.func(args)

@@ -49,6 +49,7 @@ from branespace.kernel.domain.permissions import (
     RiskClass,
 )
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
+from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -3722,6 +3723,248 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(default_stderr, "")
         self.assertIn(connection_id, default_stdout)
 
+    def test_connections_onboard_reads_secret_values_from_stdin_and_does_not_echo_them(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            plugin_source_root = PROJECT_ROOT / "plugins"
+            connection_type_id = "ai.branespace.provider.openai.connection.account"
+            vault = RecordingSecretVault()
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                "ai.branespace.provider.openai",
+                plugin_source_root,
+            )
+
+            with (
+                patch(
+                    "branespace.app.services.connections.onboarding.default_secret_vault_registry",
+                    return_value=vault,
+                ),
+                patch("sys.stdin", io.StringIO('{"api_key":"sk-test"}')),
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "connections",
+                        "onboard",
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(plugin_source_root),
+                        "--connection-type-id",
+                        connection_type_id,
+                        "--display-name",
+                        "OpenAI personal",
+                        "--settings-json",
+                        "{}",
+                        "--secret-values-json-stdin",
+                    ]
+                )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        self.assertIn("Created connection", stdout)
+        self.assertIn("os:conn_", stdout)
+        self.assertNotIn("sk-test", stdout + stderr)
+        connection_id_line = next(
+            line for line in stdout.splitlines() if line.startswith("connection_id: ")
+        )
+        connection_id = connection_id_line.removeprefix("connection_id: ")
+        self.assertEqual(
+            vault.revealed_calls(),
+            (("store", f"os:{connection_id}.api_key", "sk-test"),),
+        )
+
+    def test_connections_onboard_parser_errors_do_not_echo_mistaken_secret_argv(
+        self,
+    ) -> None:
+        raw_token = "sk-parser-raw-token"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            code, stdout, stderr = self.run_cli(
+                [
+                    "connections",
+                    "onboard",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--connection-type-id",
+                    "ai.branespace.provider.openai.connection.account",
+                    "--display-name",
+                    "OpenAI personal",
+                    "--settings-json",
+                    "{}",
+                    "--secret-values-json-stdin",
+                    raw_token,
+                ]
+            )
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertNotIn(raw_token, stdout + stderr)
+
+    def test_connections_onboard_inline_stdin_flag_value_does_not_echo_secret(
+        self,
+    ) -> None:
+        raw_token = "sk-inline-raw-token"
+        stdin_flags = (
+            f"--secret-values-json-stdin={raw_token}",
+            f"--secret-values-json={raw_token}",
+        )
+        for stdin_flag in stdin_flags:
+            with self.subTest(stdin_flag=stdin_flag), tempfile.TemporaryDirectory() as tmpdir:
+                app_home = Path(tmpdir) / ".branespace"
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "connections",
+                        "onboard",
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(PROJECT_ROOT / "plugins"),
+                        "--connection-type-id",
+                        "ai.branespace.provider.openai.connection.account",
+                        "--display-name",
+                        "OpenAI personal",
+                        "--settings-json",
+                        "{}",
+                        stdin_flag,
+                    ]
+                )
+
+                self.assertNotEqual(code, 0)
+                self.assertEqual(stdout, "")
+                self.assertNotIn(raw_token, stdout + stderr)
+
+    def test_secrets_store_update_delete_read_values_from_stdin_without_echoing_them(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            secret_ref = "os:cli.api_key"
+            vault = RecordingSecretVault()
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            with patch(
+                "branespace.app.services.secrets.commands.default_secret_vault_registry",
+                return_value=vault,
+            ):
+                with patch("sys.stdin", io.StringIO("sk-store")):
+                    store_code, store_stdout, store_stderr = self.run_cli(
+                        [
+                            "secrets",
+                            "store",
+                            "--home",
+                            str(app_home),
+                            "--secret-ref",
+                            secret_ref,
+                            "--secret-value-stdin",
+                        ]
+                    )
+                with patch("sys.stdin", io.StringIO("sk-update")):
+                    update_code, update_stdout, update_stderr = self.run_cli(
+                        [
+                            "secrets",
+                            "update",
+                            "--home",
+                            str(app_home),
+                            "--secret-ref",
+                            secret_ref,
+                            "--secret-value-stdin",
+                        ]
+                    )
+                delete_code, delete_stdout, delete_stderr = self.run_cli(
+                    [
+                        "secrets",
+                        "delete",
+                        "--home",
+                        str(app_home),
+                        "--secret-ref",
+                        secret_ref,
+                    ]
+                )
+
+        self.assertEqual(store_code, 0, store_stdout + store_stderr)
+        self.assertEqual(store_stderr, "")
+        self.assertIn("Stored secret", store_stdout)
+        self.assertIn(f"secret_ref: {secret_ref}", store_stdout)
+        self.assertIn("namespace: os", store_stdout)
+        self.assertIn("event_type: kernel.secret.stored", store_stdout)
+        self.assertNotIn("sk-store", store_stdout + store_stderr)
+
+        self.assertEqual(update_code, 0, update_stdout + update_stderr)
+        self.assertEqual(update_stderr, "")
+        self.assertIn("Updated secret", update_stdout)
+        self.assertIn(f"secret_ref: {secret_ref}", update_stdout)
+        self.assertIn("namespace: os", update_stdout)
+        self.assertIn("event_type: kernel.secret.updated", update_stdout)
+        self.assertNotIn("sk-update", update_stdout + update_stderr)
+
+        self.assertEqual(delete_code, 0, delete_stdout + delete_stderr)
+        self.assertEqual(delete_stderr, "")
+        self.assertIn("Deleted secret", delete_stdout)
+        self.assertIn(f"secret_ref: {secret_ref}", delete_stdout)
+        self.assertIn("namespace: os", delete_stdout)
+        self.assertIn("event_type: kernel.secret.deleted", delete_stdout)
+        self.assertNotIn("sk-store", delete_stdout + delete_stderr)
+        self.assertNotIn("sk-update", delete_stdout + delete_stderr)
+        self.assertEqual(
+            vault.revealed_calls(),
+            (
+                ("store", secret_ref, "sk-store"),
+                ("update", secret_ref, "sk-update"),
+                ("delete", secret_ref, None),
+            ),
+        )
+
+    def test_secrets_parser_errors_do_not_echo_mistaken_secret_argv(self) -> None:
+        raw_token = "sk-parser-raw-token"
+        code, stdout, stderr = self.run_cli(
+            [
+                "secrets",
+                "store",
+                "--secret-ref",
+                "os:cli.api_key",
+                "--secret-value-stdin",
+                raw_token,
+            ]
+        )
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertNotIn(raw_token, stdout + stderr)
+
+    def test_secrets_inline_stdin_flag_values_do_not_echo_secret(self) -> None:
+        raw_token = "sk-inline-raw-token"
+        cases = (
+            ("store", f"--secret-value-stdin={raw_token}"),
+            ("store", f"--secret-value={raw_token}"),
+            ("update", f"--secret-value-stdin={raw_token}"),
+            ("update", f"--secret-value={raw_token}"),
+        )
+        for subcommand, stdin_flag in cases:
+            with self.subTest(subcommand=subcommand):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "secrets",
+                        subcommand,
+                        "--secret-ref",
+                        "os:cli.api_key",
+                        stdin_flag,
+                    ]
+                )
+
+                self.assertNotEqual(code, 0)
+                self.assertEqual(stdout, "")
+                self.assertNotIn(raw_token, stdout + stderr)
+
     def test_connections_update_disable_delete_lifecycle_escapes_strings(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -4057,6 +4300,33 @@ def grant_permission(
             capability_name=capability_name,
             risk_class=risk_class,
             actor_id="system",
+        )
+
+
+class RecordingSecretVault:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, SecretRef, SecretValue | None]] = []
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        return any(call_secret_ref == secret_ref for _, call_secret_ref, _ in self.calls)
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("store", secret_ref, secret_value))
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("update", secret_ref, secret_value))
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        self.calls.append(("delete", secret_ref, None))
+
+    def revealed_calls(self) -> tuple[tuple[str, str, str | None], ...]:
+        return tuple(
+            (
+                operation,
+                str(secret_ref),
+                secret_value.reveal() if secret_value is not None else None,
+            )
+            for operation, secret_ref, secret_value in self.calls
         )
 
 
