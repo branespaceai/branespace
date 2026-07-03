@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.kernel.ports.secrets import SecretVault
+
 
 @dataclass(frozen=True)
 class CapabilityProviderInvocationResult:
@@ -31,3 +33,4 @@ class PreparedCapabilityProviderInvocation:
     request_envelope: Any | None
     response_envelope: None
     plugin_source_roots: tuple[Path, ...]
+    vault: SecretVault | None = None

@@ -11,11 +11,14 @@ from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     load_plugin_runtime_providers,
 )
+from branespace.app.services.runtime_connection_context import ProviderInvocationContext
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
     CapabilityInvocationValidationError,
 )
+from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import (
     CapabilityProviderInvocationResult,
@@ -39,6 +42,7 @@ def invoke_capability_provider(
     payload: Any,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
 ) -> CapabilityProviderInvocationResult:
     prepared = prepare_capability_provider_invocation(
         home=home,
@@ -48,6 +52,7 @@ def invoke_capability_provider(
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
+        vault=vault,
     )
     return invoke_prepared_capability_provider(prepared)
 
@@ -61,6 +66,7 @@ def prepare_capability_provider_invocation(
     payload: Any,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
 ) -> PreparedCapabilityProviderInvocation:
     source_roots = tuple(plugin_source_roots)
     preparation = prepare_capability_invocation_envelope(
@@ -77,6 +83,7 @@ def prepare_capability_provider_invocation(
         request_envelope=preparation.request_envelope,
         response_envelope=None,
         plugin_source_roots=source_roots,
+        vault=vault,
     )
 
 
@@ -106,6 +113,8 @@ def invoke_prepared_capability_provider(
         preparation=preparation,
         request_envelope=request_envelope,
         handler_ref=handler_ref,
+        plugin_source_roots=prepared.plugin_source_roots,
+        vault=prepared.vault,
     )
 
 
@@ -114,9 +123,20 @@ def invoke_provider_handler(
     preparation: Any,
     request_envelope: CapabilityInvocationRequestEnvelope,
     handler_ref: ProviderHandlerReference,
+    plugin_source_roots: tuple[Path, ...],
+    vault: SecretVault | None,
 ) -> CapabilityProviderInvocationResult:
     try:
-        provider_return = handler_ref.handler(request_envelope)
+        if handler_ref.accepts_context:
+            context = ProviderInvocationContext(
+                app_home=preparation.app_home,
+                plugin_source_roots=plugin_source_roots,
+                selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
+                vault=vault if vault is not None else default_secret_vault_registry(),
+            )
+            provider_return = handler_ref.handler(request_envelope, context)
+        else:
+            provider_return = handler_ref.handler(request_envelope)
     except Exception as exc:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,

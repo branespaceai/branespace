@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.secrets import SecretValue
 from tests.test_capability_admission_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
@@ -62,6 +64,11 @@ HOSTILE_RETURN_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.hostile_return_provid
 HOSTILE_RETURN_CALLER_PLUGIN_ID = "ai.branespace.fixture.hostile_return_caller"
 HOSTILE_RETURN_CAPABILITY_NAME = "fixture.hostile_return.invoke"
 HOSTILE_RETURN_PROVIDER_ID = "ai.branespace.fixture.hostile_return_provider.default"
+CONTEXT_PROVIDER_PLUGIN_ID = "ai.branespace.provider.openai"
+CONTEXT_CALLER_PLUGIN_ID = "ai.branespace.fixture.context_caller"
+CONTEXT_CAPABILITY_NAME = "fixture.context.invoke"
+CONTEXT_PROVIDER_ID = "ai.branespace.provider.openai.context_fixture"
+OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 
 
 class CapabilityProviderInvocationTests(unittest.TestCase):
@@ -141,6 +148,44 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertEqual(response.data["request_provider_id"], CAPTURING_PROVIDER_ID)
             self.assertEqual(response.data["payload_provider_id"], "attacker.provider")
             self.assertEqual(response.data["provider_id"], "attacker.provider")
+
+    def test_context_aware_provider_receives_runtime_connection_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_context_aware_provider_fixture(plugin_source_root)
+            write_context_aware_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            create_context_default_connection(app_home, plugin_source_root)
+            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
+
+            result = invoke_capability_provider(
+                home=app_home,
+                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+                capability_name=CONTEXT_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+                vault=vault,
+            )
+
+        self.assertEqual(result.invocation_state, "succeeded")
+        self.assertEqual(
+            result.response_envelope.data["connection_type_id"],
+            OPENAI_CONNECTION_TYPE_ID,
+        )
+        self.assertEqual(result.response_envelope.data["secret"], "runtime-secret")
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
 
     def test_prepared_invocation_does_not_call_provider_until_invoked(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -545,6 +590,138 @@ def write_capturing_caller_fixture(source_root: Path) -> Path:
         plugin_id=CAPTURING_CALLER_PLUGIN_ID,
         capability_name=CAPTURING_CAPABILITY_NAME,
     )
+
+
+def write_context_aware_provider_fixture(source_root: Path) -> Path:
+    plugin_dir = source_root / "openai_context_provider"
+    module_name = "openai_context_provider"
+    manifest = {
+        "id": CONTEXT_PROVIDER_PLUGIN_ID,
+        "name": "OpenAI Context Provider",
+        "version": "0.1.0",
+        "type": "provider",
+        "entrypoints": {"python": f"{module_name}:register"},
+        "capabilities": {
+            "provides": [{"name": CONTEXT_CAPABILITY_NAME, "risk_class": "low"}],
+            "requires": [],
+        },
+        "connection_types": [
+            {
+                "id": OPENAI_CONNECTION_TYPE_ID,
+                "display_name": "OpenAI Account",
+                "aliases": ["openai"],
+                "settings_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                    "required": [],
+                },
+                "secret_requirements": {
+                    "api_key": {
+                        "kind": "api_key",
+                        "required": True,
+                        "display_name": "API key",
+                    }
+                },
+                "advertised_roles": ["model.infer"],
+                "default_recommended": True,
+            }
+        ],
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps(manifest, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                f"CONNECTION_TYPE_ID = {OPENAI_CONNECTION_TYPE_ID!r}",
+                "",
+                "",
+                "def handle(request, context):",
+                "    connection = context.require_default_connection(CONNECTION_TYPE_ID)",
+                "    secret = connection.require_secret('api_key')",
+                "    return {",
+                "        'connection_id': connection.connection_id,",
+                "        'connection_type_id': connection.connection_type_id,",
+                "        'secret': secret.reveal(),",
+                "    }",
+                "",
+                "",
+                "def register(context):",
+                "    context.provide_capability(",
+                f"        provider_id={CONTEXT_PROVIDER_ID!r},",
+                f"        capability_name={CONTEXT_CAPABILITY_NAME!r},",
+                "        risk_class='low',",
+                "        handler=handle,",
+                "    )",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return plugin_dir / "plugin.json"
+
+
+def write_context_aware_caller_fixture(source_root: Path) -> Path:
+    return write_caller_fixture_for_capability(
+        source_root,
+        plugin_dir_name="context_caller",
+        plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+        capability_name=CONTEXT_CAPABILITY_NAME,
+    )
+
+
+def create_context_default_connection(app_home: Path, plugin_source_root: Path) -> None:
+    from branespace.app.services.connections import create_connection, set_global_default_connection
+
+    created = create_connection(
+        home=app_home,
+        plugin_source_roots=(plugin_source_root,),
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        display_name="OpenAI runtime default",
+        settings={},
+        secret_refs={"api_key": "env:OPENAI_API_KEY"},
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    set_global_default_connection(
+        home=app_home,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        connection_id=created.connection_id,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+class InvocationRecordingVault:
+    def __init__(self, values: dict[str, str]) -> None:
+        self._values = dict(values)
+        self.read_refs: list[str] = []
+
+    def has_secret(self, secret_ref):
+        return str(secret_ref) in self._values
+
+    def read_secret(self, secret_ref):
+        self.read_refs.append(str(secret_ref))
+        return SecretValue(self._values[str(secret_ref)])
+
+    def store_secret(self, secret_ref, secret_value):
+        raise AssertionError("invocation must not store secrets")
+
+    def update_secret(self, secret_ref, secret_value):
+        raise AssertionError("invocation must not update secrets")
+
+    def delete_secret(self, secret_ref):
+        raise AssertionError("invocation must not delete secrets")
 
 
 def write_failing_provider_fixture(source_root: Path) -> Path:
