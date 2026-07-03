@@ -20,7 +20,6 @@ from branespace.app.services.local_http_connections import (
     set_global_default_connection_from_local_http,
     update_connection_from_local_http,
 )
-from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -183,7 +182,9 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
                 CONNECTION_DELETED_EVENT_TYPE,
             ],
         )
-        self.assertEqual([event.payload["origin"] for event in events], [LOCAL_HTTP_EVENT_ORIGIN] * 5)
+        self.assertEqual(
+            [event.payload["origin"] for event in events], [LOCAL_HTTP_EVENT_ORIGIN] * 5
+        )
         self.assertEqual(
             [row["command_name"] for row in rows],
             [

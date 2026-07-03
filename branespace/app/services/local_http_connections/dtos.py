@@ -14,5 +14,5 @@ class LocalHttpConnectionCommandResult:
     idempotency_record_state: str | None
     idempotency_failure_category: str | None
     idempotency_failure_reason: str | None
-    connection: ConnectionCommandResult | None
-    default: ConnectionDefaultResult | None = None
+    connection: object | None
+    default: object | None = None

@@ -610,8 +610,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.app.services.connections import ConnectionCommandResult, ConnectionDefaultResult
-
 
 @dataclass(frozen=True)
 class LocalHttpConnectionCommandResult:
@@ -624,8 +622,8 @@ class LocalHttpConnectionCommandResult:
     idempotency_record_state: str | None
     idempotency_failure_category: str | None
     idempotency_failure_reason: str | None
-    connection: ConnectionCommandResult | None
-    default: ConnectionDefaultResult | None = None
+    connection: object | None
+    default: object | None = None
 ```
 
 - [ ] **Step 4: Implement connection command composition**
