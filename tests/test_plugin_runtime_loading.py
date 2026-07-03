@@ -71,6 +71,48 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(handler_ref.handler, handle)
         self.assertFalse(handler_ref.accepts_context)
 
+    def test_registration_context_marks_varargs_kwargs_provider_handler_legacy(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        def handle(*args, **kwargs):
+            raise AssertionError("provider handler must not be invoked")
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        context.provide_capability(
+            provider_id="openai.gpt_4o.chat",
+            capability_name="model.chat.infer",
+            risk_class="medium",
+            handler=handle,
+        )
+
+        self.assertEqual(len(context.provider_descriptors), 1)
+        self.assertEqual(len(context.provider_handlers), 1)
+        self.assertFalse(context.provider_handlers[0].accepts_context)
+
+    def test_registration_context_rejects_varargs_only_provider_handler(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        def handle(*args):
+            return {}
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.models.openai")
+
+        with self.assertRaises(TypeError):
+            context.provide_capability(
+                provider_id="openai.gpt_4o.chat",
+                capability_name="model.chat.infer",
+                risk_class="medium",
+                handler=handle,
+            )
+
+        self.assertEqual(context.provider_descriptors, ())
+        self.assertEqual(context.provider_handlers, ())
+
     def test_registration_context_marks_request_varargs_provider_handler_legacy(
         self,
     ) -> None:
