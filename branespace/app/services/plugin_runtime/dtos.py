@@ -78,6 +78,39 @@ class ProviderHandlerReference:
 
 
 @dataclass(frozen=True)
+class ModelInferenceProviderAuthorityDescriptor:
+    provider_id: str
+    provider_plugin_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "provider_class",
+            require_non_empty("provider_class", self.provider_class),
+        )
+        object.__setattr__(
+            self,
+            "data_egress_class",
+            require_non_empty("data_egress_class", self.data_egress_class),
+        )
+        if self.connection_type_id is not None:
+            object.__setattr__(
+                self,
+                "connection_type_id",
+                require_non_empty("connection_type_id", self.connection_type_id),
+            )
+
+
+@dataclass(frozen=True)
 class AppLifecycleHookInspectionResult:
     hook_id: str
     hook_plugin_id: str

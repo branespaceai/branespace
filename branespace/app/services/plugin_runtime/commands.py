@@ -38,6 +38,7 @@ from .dtos import (
     ActiveProviderInspectionResult,
     AppLifecycleHookDescriptor,
     AppLifecycleHookInspectionResult,
+    ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
@@ -61,6 +62,10 @@ class RuntimeRegistrationContext:
         default_factory=list,
         init=False,
     )
+    _model_inference_authorities: list[ModelInferenceProviderAuthorityDescriptor] = field(
+        default_factory=list,
+        init=False,
+    )
     _app_lifecycle_hook_descriptors: list[AppLifecycleHookDescriptor] = field(
         default_factory=list,
         init=False,
@@ -77,6 +82,12 @@ class RuntimeRegistrationContext:
     @property
     def provider_handlers(self) -> tuple[ProviderHandlerReference, ...]:
         return tuple(self._provider_handlers)
+
+    @property
+    def model_inference_authorities(
+        self,
+    ) -> tuple[ModelInferenceProviderAuthorityDescriptor, ...]:
+        return tuple(self._model_inference_authorities)
 
     @property
     def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
@@ -111,6 +122,36 @@ class RuntimeRegistrationContext:
         self._provider_descriptors.append(descriptor)
         if handler_ref is not None:
             self._provider_handlers.append(handler_ref)
+
+    def declare_model_inference_authority(
+        self,
+        *,
+        provider_id: str,
+        provider_class: str,
+        data_egress_class: str,
+        connection_type_id: str | None = None,
+    ) -> None:
+        normalized_provider_id = require_non_empty("provider_id", provider_id)
+        if not any(
+            descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+            for descriptor in self._provider_descriptors
+        ):
+            raise ValueError("model inference authority provider is not registered.")
+        if any(
+            authority.provider_id == normalized_provider_id
+            for authority in self._model_inference_authorities
+        ):
+            raise ValueError("model inference authority is already declared.")
+        self._model_inference_authorities.append(
+            ModelInferenceProviderAuthorityDescriptor(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                provider_class=provider_class,
+                data_egress_class=data_egress_class,
+                connection_type_id=connection_type_id,
+            )
+        )
 
     def register_app_lifecycle_hook(
         self,
@@ -151,6 +192,7 @@ class RuntimeContribution:
     active_plugin: ActivePluginDescriptor
     provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
     provider_handlers: tuple[ProviderHandlerReference, ...]
+    model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...]
     app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
 
@@ -160,6 +202,7 @@ class PluginRuntimeLoadingResult:
     plugin_results: tuple[PluginRuntimeLoadResult, ...]
     active_capabilities: ActiveCapabilityRegistry
     provider_handlers: tuple[ProviderHandlerReference, ...] = ()
+    model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = ()
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...] = ()
     source_error_count: int = 0
@@ -364,6 +407,7 @@ def load_plugin_runtime_providers(
             active_plugin,
             provider_descriptors,
             provider_handlers,
+            model_inference_authorities,
             app_lifecycle_hook_descriptors,
             app_lifecycle_hook_handlers,
         ) = load_runtime_contribution(activated)
@@ -375,6 +419,7 @@ def load_plugin_runtime_providers(
                     active_plugin=active_plugin,
                     provider_descriptors=provider_descriptors,
                     provider_handlers=provider_handlers,
+                    model_inference_authorities=model_inference_authorities,
                     app_lifecycle_hook_descriptors=app_lifecycle_hook_descriptors,
                     app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
                 )
@@ -384,6 +429,7 @@ def load_plugin_runtime_providers(
         plugin_results,
         active_capabilities,
         provider_handlers,
+        model_inference_authorities,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
     ) = publish_runtime_contributions(
@@ -395,6 +441,7 @@ def load_plugin_runtime_providers(
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
         provider_handlers=provider_handlers,
+        model_inference_authorities=model_inference_authorities,
         app_lifecycle_hooks=app_lifecycle_hooks,
         app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
         source_error_count=len(discovery.errors),
@@ -604,6 +651,7 @@ def publish_runtime_contributions(
     list[PluginRuntimeLoadResult],
     ActiveCapabilityRegistry,
     tuple[ProviderHandlerReference, ...],
+    tuple[ModelInferenceProviderAuthorityDescriptor, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
@@ -643,6 +691,11 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for handler in contribution.provider_handlers
     )
+    model_inference_authorities = tuple(
+        authority
+        for contribution in eligible_contributions
+        for authority in contribution.model_inference_authorities
+    )
     app_lifecycle_hooks = tuple(
         hook
         for contribution in eligible_contributions
@@ -659,6 +712,7 @@ def publish_runtime_contributions(
             plugin_results,
             active_capabilities,
             provider_handlers,
+            model_inference_authorities,
             app_lifecycle_hooks,
             app_lifecycle_hook_handlers,
         )
@@ -672,6 +726,7 @@ def publish_runtime_contributions(
         ],
         active_capabilities,
         provider_handlers,
+        model_inference_authorities,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
     )
@@ -802,6 +857,38 @@ def typed_provider_handlers_from_context(
     return tuple(handlers), None
 
 
+def typed_model_inference_authorities_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+) -> tuple[tuple[ModelInferenceProviderAuthorityDescriptor, ...], str | None]:
+    authorities: list[ModelInferenceProviderAuthorityDescriptor] = []
+    provider_ids = {
+        provider.provider_id
+        for provider in providers
+        if provider.provider_plugin_id == context.plugin_id
+    }
+    seen_provider_ids: set[str] = set()
+    for index, authority in enumerate(context.model_inference_authorities):
+        if not isinstance(authority, ModelInferenceProviderAuthorityDescriptor):
+            return (), malformed_model_inference_authority_detail(index, authority)
+        if authority.provider_plugin_id != context.plugin_id:
+            return (), "model inference authority plugin id does not match loaded plugin"
+        if authority.provider_id not in provider_ids:
+            return (), (
+                "model inference authority has no matching provider descriptor: "
+                f"{authority.provider_id}."
+            )
+        if authority.provider_id in seen_provider_ids:
+            return (), (
+                "model inference authority is already declared: "
+                f"{authority.provider_id}."
+            )
+        seen_provider_ids.add(authority.provider_id)
+        authorities.append(authority)
+    return tuple(authorities), None
+
+
 def malformed_provider_descriptor_detail(index: int, provider: Any) -> str:
     return (
         "malformed provider descriptor at index "
@@ -817,6 +904,14 @@ def malformed_provider_handler_detail(index: int, handler: Any) -> str:
     )
 
 
+def malformed_model_inference_authority_detail(index: int, authority: Any) -> str:
+    return (
+        "malformed model inference authority at index "
+        f"{index}: expected ModelInferenceProviderAuthorityDescriptor, "
+        f"got {type(authority).__name__}"
+    )
+
+
 def load_runtime_contribution(
     activated: ActivatedPluginManifest,
 ) -> tuple[
@@ -824,6 +919,7 @@ def load_runtime_contribution(
     ActivePluginDescriptor | None,
     tuple[ActiveCapabilityProviderDescriptor, ...],
     tuple[ProviderHandlerReference, ...],
+    tuple[ModelInferenceProviderAuthorityDescriptor, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
@@ -836,6 +932,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -861,6 +958,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except CapabilityRegistrationError as exc:
         return (
@@ -874,6 +972,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except Exception as exc:
         return (
@@ -883,6 +982,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -902,6 +1002,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
@@ -912,6 +1013,28 @@ def load_runtime_contribution(
                 detail=staged_handler_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    model_inference_authorities, staged_authority_error = (
+        typed_model_inference_authorities_from_context(
+            context,
+            providers=provider_descriptors,
+        )
+    )
+    if staged_authority_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_authority_error,
+            ),
+            None,
+            (),
             (),
             (),
             (),
@@ -930,6 +1053,7 @@ def load_runtime_contribution(
                 detail=validation_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -953,6 +1077,7 @@ def load_runtime_contribution(
         active_plugin,
         provider_descriptors,
         provider_handlers,
+        model_inference_authorities,
         context.app_lifecycle_hook_descriptors,
         context.app_lifecycle_hook_handlers,
     )

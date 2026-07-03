@@ -328,6 +328,52 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             "ai.branespace.models.openai",
         )
 
+    def test_registration_context_rejects_model_authority_before_provider_registration(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(
+            plugin_id="ai.branespace.fixture.scoped_model_provider"
+        )
+
+        with self.assertRaises(ValueError):
+            context.declare_model_inference_authority(
+                provider_id="ai.branespace.fixture.scoped_model_provider.default",
+                provider_class="cloud_api",
+                data_egress_class="external_provider",
+            )
+
+        self.assertEqual(context.model_inference_authorities, ())
+
+    def test_registration_context_rejects_duplicate_model_authority_declarations(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(
+            plugin_id="ai.branespace.fixture.scoped_model_provider"
+        )
+        context.provide_capability(
+            provider_id="ai.branespace.fixture.scoped_model_provider.default",
+            capability_name="model.infer",
+            risk_class="high",
+        )
+        context.declare_model_inference_authority(
+            provider_id="ai.branespace.fixture.scoped_model_provider.default",
+            provider_class="cloud_api",
+            data_egress_class="external_provider",
+        )
+
+        with self.assertRaises(ValueError):
+            context.declare_model_inference_authority(
+                provider_id="ai.branespace.fixture.scoped_model_provider.default",
+                provider_class="cloud_api",
+                data_egress_class="external_provider",
+            )
+
+        self.assertEqual(len(context.model_inference_authorities), 1)
+
     def test_registration_context_collects_app_lifecycle_hook_descriptors(self) -> None:
         from branespace.app.services.plugin_runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
@@ -1263,6 +1309,44 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             result.plugin_results[0].provider_handler_ids,
             ("fixture.chat.default",),
         )
+
+    def test_runtime_loading_carries_model_inference_authority_declarations(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            plugin_id="ai.branespace.fixture.scoped_model_provider",
+            runtime_source="\n".join(
+                [
+                    "def handle(request, context):",
+                    "    raise AssertionError('provider handler must not be invoked')",
+                    "",
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='ai.branespace.fixture.scoped_model_provider.default',",
+                    "        capability_name='model.infer',",
+                    "        risk_class='high',",
+                    "        handler=handle,",
+                    "    )",
+                    "    context.declare_model_inference_authority(",
+                    "        provider_id='ai.branespace.fixture.scoped_model_provider.default',",
+                    "        provider_class='cloud_api',",
+                    "        data_egress_class='external_provider',",
+                    "        connection_type_id='ai.branespace.provider.openai.connection.account',",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.infer",),
+            risk_class="high",
+        )
+
+        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(len(result.model_inference_authorities), 1)
+        self.assertEqual(
+            result.model_inference_authorities[0].provider_plugin_id,
+            "ai.branespace.fixture.scoped_model_provider",
+        )
+        self.assertEqual(result.model_inference_authorities[0].provider_class, "cloud_api")
 
     def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
@@ -3218,6 +3302,7 @@ def runtime_result_for_single_activated_plugin(
     provides: tuple[str, ...],
     requires: tuple[str, ...] = (),
     risk_class: str = "low",
+    plugin_id: str = "ai.branespace.fixture.activated",
 ):
     from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 
@@ -3229,7 +3314,7 @@ def runtime_result_for_single_activated_plugin(
         write_runtime_module(plugin_dir, "activated_runtime", runtime_source)
         manifest_path = write_manifest(
             plugin_dir / "plugin.json",
-            plugin_id="ai.branespace.fixture.activated",
+            plugin_id=plugin_id,
             entrypoint="activated_runtime:register",
             provides=provides,
             requires=requires,
