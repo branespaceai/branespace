@@ -2036,6 +2036,88 @@ class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
+    def test_adr_079_active_provider_descriptor_stays_minimal(self) -> None:
+        source = (
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
+        ).read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        descriptor = next(
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ClassDef)
+                and node.name == "ActiveCapabilityProviderDescriptor"
+            ),
+            None,
+        )
+        self.assertIsNotNone(descriptor)
+        assert descriptor is not None
+        annotated = tuple(
+            statement.target.id
+            for statement in descriptor.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        )
+
+        self.assertEqual(
+            annotated,
+            ("provider_id", "provider_plugin_id", "capability_name", "risk_class"),
+        )
+
+    def test_adr_079_does_not_add_mutating_http_scoped_model_authority_routes(
+        self,
+    ) -> None:
+        route_path_terms = (
+            "scoped-permission",
+            "scoped-permissions",
+            "model-authority",
+            "model-authorities",
+        )
+        route_paths = tuple(
+            sorted((PACKAGE_ROOT / "surfaces" / "http" / "routes").rglob("*.py"))
+        )
+        server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
+        offenders = []
+
+        for path in (*route_paths, *server_paths):
+            for route_path, method in sorted(registered_http_mutating_route_path_methods(path)):
+                if any(route_path_term in route_path for route_path_term in route_path_terms):
+                    offenders.append(
+                        f"{display_path(path)} registers {method.upper()} {route_path}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_adr_079_first_party_provider_plugin_source_does_not_import_provider_sdks(
+        self,
+    ) -> None:
+        provider_plugin_roots = (
+            PROJECT_ROOT / "plugins" / "provider.openai",
+            PROJECT_ROOT / "plugins" / "provider.anthropic",
+            PROJECT_ROOT / "plugins" / "provider.gemini",
+            PROJECT_ROOT / "plugins" / "provider.ollama",
+        )
+        offenders = []
+
+        for plugin_root in provider_plugin_roots:
+            if not plugin_root.is_dir():
+                offenders.append(f"{plugin_root.relative_to(PROJECT_ROOT)} is missing")
+                continue
+            for path in sorted(plugin_root.rglob("*.py")):
+                for reference in import_references(path):
+                    if imports_forbidden_prefix(
+                        reference.module_name,
+                        ADR_077_PROVIDER_SDK_FORBIDDEN_PREFIXES,
+                    ):
+                        offenders.append(
+                            f"{path.relative_to(PROJECT_ROOT)} imports "
+                            f"{reference.module_name} on line {reference.lineno}"
+                        )
+
+        self.assertEqual(offenders, [])
+
+
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
         offenders = []
