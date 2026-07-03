@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+import unittest
+
+from branespace.kernel.domain.model_inference_authority import (
+    MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
+    ModelInferenceAuthorityScope,
+    ModelInferenceAuthorityValidationError,
+    model_inference_authority_scope_digest,
+)
+
+
+class ModelInferenceAuthorityScopeTests(unittest.TestCase):
+    def test_scope_digest_is_stable_for_equivalent_objects(self) -> None:
+        original = ModelInferenceAuthorityScope.from_parts(
+            provider_id="ai.branespace.provider.openai.default",
+            provider_plugin_id="ai.branespace.provider.openai",
+            provider_class="cloud_api",
+            model_id="gpt-4.1-mini",
+            data_egress_class="external_provider",
+            connection_type_id="ai.branespace.provider.openai.connection.account",
+        )
+        equivalent_payload = {
+            "schema_version": 1,
+            "connection": {
+                "connection_type_id": "ai.branespace.provider.openai.connection.account",
+            },
+            "data_egress": {"class": "external_provider"},
+            "model": {"model_id": "gpt-4.1-mini"},
+            "provider": {
+                "provider_class": "cloud_api",
+                "provider_id": "ai.branespace.provider.openai.default",
+                "provider_plugin_id": "ai.branespace.provider.openai",
+            },
+        }
+        equivalent = ModelInferenceAuthorityScope.from_payload(equivalent_payload)
+
+        self.assertEqual(original.schema_id, MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID)
+        self.assertEqual(original.payload, equivalent.payload)
+        self.assertEqual(
+            model_inference_authority_scope_digest(original),
+            model_inference_authority_scope_digest(equivalent),
+        )
+        self.assertTrue(model_inference_authority_scope_digest(original).startswith("sha256:"))
+
+    def test_scope_rejects_unknown_fields_and_unsupported_classes(self) -> None:
+        valid = ModelInferenceAuthorityScope.from_parts(
+            provider_id="provider.default",
+            provider_plugin_id="provider.plugin",
+            provider_class="cloud_api",
+            model_id="model-1",
+            data_egress_class="external_provider",
+            connection_type_id=None,
+        ).payload
+        invalid_payloads = (
+            valid | {"extra": True},
+            valid | {"provider": valid["provider"] | {"extra": True}},
+            valid | {"provider": valid["provider"] | {"provider_class": "unknown"}},
+            valid | {"data_egress": {"class": "unknown"}},
+            valid | {"model": {"model_id": " padded "}},
+            valid | {"connection": {"connection_type_id": " padded "}},
+        )
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload), self.assertRaises(
+                ModelInferenceAuthorityValidationError
+            ):
+                ModelInferenceAuthorityScope.from_payload(payload)
+
+
+if __name__ == "__main__":
+    unittest.main()
