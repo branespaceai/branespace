@@ -1,10 +1,13 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from branespace.kernel.domain.command_idempotency import MAX_IDEMPOTENCY_KEY_LENGTH
+from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.connections import (
     ConnectionCommand,
     ConnectionCommandProjection,
@@ -22,19 +25,24 @@ from branespace.surfaces.http.schemas.connections import (
 router = APIRouter(prefix="/api/v1", tags=["connections"])
 
 
-@router.route("/api/v1/connections", methods=["POST"])
+@router.post(
+    "/connections",
+    response_model=ConnectionCommandResponse,
+)
 async def post_connection(
     request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
-    services = http_services_from_request(request)
-    authority_scope = require_authority(services, authorization_from_request(request))
-    command = require_connection_command(services)
+    authority_scope = require_authority(services, authorization)
     validated_idempotency_key = require_idempotency_key(
         "Idempotency-Key",
-        idempotency_key_from_request(request),
+        idempotency_key,
     )
     body = await parse_json_body(request)
     connection_request = validate_create_request(body)
+    command = require_connection_command(services)
 
     projection = command.create(
         authority_scope=authority_scope,
@@ -53,21 +61,26 @@ async def post_connection(
     return connection_command_response(projection, create=True)
 
 
-@router.route("/api/v1/connections/{connection_id}", methods=["PUT"])
+@router.put(
+    "/connections/{connection_id}",
+    response_model=ConnectionCommandResponse,
+)
 async def put_connection(
     request: Request,
+    connection_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
-    services = http_services_from_request(request)
-    authority_scope = require_authority(services, authorization_from_request(request))
-    command = require_connection_command(services)
+    authority_scope = require_authority(services, authorization)
     validated_idempotency_key = require_idempotency_key(
         "Idempotency-Key",
-        idempotency_key_from_request(request),
+        idempotency_key,
     )
-    connection_id = path_param(request, "connection_id")
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
     body = await parse_json_body(request)
     connection_request = validate_update_request(body)
+    command = require_connection_command(services)
 
     projection = command.update(
         authority_scope=authority_scope,
@@ -83,19 +96,23 @@ async def put_connection(
     return connection_command_response(projection, create=False)
 
 
-@router.route("/api/v1/connections/{connection_id}/disable", methods=["POST"])
+@router.post(
+    "/connections/{connection_id}/disable",
+    response_model=ConnectionCommandResponse,
+)
 def post_connection_disable(
-    request: Request,
+    connection_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
-    services = http_services_from_request(request)
-    authority_scope = require_authority(services, authorization_from_request(request))
-    command = require_connection_command(services)
+    authority_scope = require_authority(services, authorization)
     validated_idempotency_key = require_idempotency_key(
         "Idempotency-Key",
-        idempotency_key_from_request(request),
+        idempotency_key,
     )
-    connection_id = path_param(request, "connection_id")
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
+    command = require_connection_command(services)
 
     projection = command.disable(
         authority_scope=authority_scope,
@@ -105,19 +122,23 @@ def post_connection_disable(
     return connection_command_response(projection, create=False)
 
 
-@router.route("/api/v1/connections/{connection_id}", methods=["DELETE"])
+@router.delete(
+    "/connections/{connection_id}",
+    response_model=ConnectionCommandResponse,
+)
 def delete_connection(
-    request: Request,
+    connection_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
-    services = http_services_from_request(request)
-    authority_scope = require_authority(services, authorization_from_request(request))
-    command = require_connection_command(services)
+    authority_scope = require_authority(services, authorization)
     validated_idempotency_key = require_idempotency_key(
         "Idempotency-Key",
-        idempotency_key_from_request(request),
+        idempotency_key,
     )
-    connection_id = path_param(request, "connection_id")
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
+    command = require_connection_command(services)
 
     projection = command.delete(
         authority_scope=authority_scope,
@@ -127,19 +148,24 @@ def delete_connection(
     return connection_command_response(projection, create=False)
 
 
-@router.route("/api/v1/connection-defaults/global", methods=["PUT"])
+@router.put(
+    "/connection-defaults/global",
+    response_model=ConnectionDefaultCommandResponse,
+)
 async def put_global_connection_default(
     request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
-    services = http_services_from_request(request)
-    authority_scope = require_authority(services, authorization_from_request(request))
-    command = require_connection_command(services)
+    authority_scope = require_authority(services, authorization)
     validated_idempotency_key = require_idempotency_key(
         "Idempotency-Key",
-        idempotency_key_from_request(request),
+        idempotency_key,
     )
     body = await parse_json_body(request)
     default_request = validate_default_set_request(body)
+    command = require_connection_command(services)
 
     projection = command.set_global_default(
         authority_scope=authority_scope,
@@ -164,34 +190,6 @@ def require_connection_command(services: HttpServices) -> ConnectionCommand:
             detail="Connection command service was not configured.",
         )
     return command
-
-
-def http_services_from_request(request: Request) -> HttpServices:
-    services = request.app.state.services
-    if not isinstance(services, HttpServices):
-        raise HTTPException(
-            status_code=503,
-            detail="HTTP services were not configured.",
-        )
-    return services
-
-
-def authorization_from_request(request: Request) -> str | None:
-    return request.headers.get("Authorization")
-
-
-def idempotency_key_from_request(request: Request) -> str | None:
-    return request.headers.get("Idempotency-Key")
-
-
-def path_param(request: Request, field_name: str) -> str:
-    value = request.path_params.get(field_name)
-    if not isinstance(value, str):
-        raise HTTPException(
-            status_code=422,
-            detail=f"{field_name} must not be empty or padded.",
-        )
-    return value
 
 
 def require_authority(

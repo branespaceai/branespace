@@ -19,6 +19,15 @@ PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
 PERMISSION_DECISION_ROUTE = "/permission-decisions/inspect"
 PERMISSION_PROMPTABILITY_ROUTE = "/permission-promptability/system-gate"
 MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
+ADR_077_CONNECTION_MUTATION_ROUTE_METHODS = frozenset(
+    {
+        ("/connections", "post"),
+        ("/connections/{connection_id}", "put"),
+        ("/connections/{connection_id}/disable", "post"),
+        ("/connections/{connection_id}", "delete"),
+        ("/connection-defaults/global", "put"),
+    }
+)
 ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
         "bridge/permissionPromptabilityClient.ts",
@@ -211,14 +220,21 @@ def registered_route_paths_containing(source: str, route_path_substring: str) ->
     )
 
 
-def connection_route_mutation_offenders(path: Path, source: str) -> list[str]:
+def connection_route_mutation_offenders(
+    path: Path,
+    source: str,
+    *,
+    allowed_routes: Iterable[tuple[str, str]] = (),
+) -> list[str]:
     mutating_methods = set(MUTATING_HTTP_METHODS)
+    allowed_route_methods = frozenset(allowed_routes)
     offenders = []
     for route_path in registered_route_paths_containing(source, "connections"):
         route_mutating_methods = sorted(
             method
             for methods in route_method_sets(source, route_path=route_path)
             for method in methods & mutating_methods
+            if (route_path, method) not in allowed_route_methods
         )
         if route_mutating_methods:
             offenders.append(
@@ -319,6 +335,20 @@ def nonstandard_route_receiver_lines(source: str) -> tuple[int, ...]:
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         if route_call_uses_nonstandard_receiver(node)
+    )
+
+
+def lower_level_router_route_lines(source: str) -> tuple[int, ...]:
+    tree = ast.parse(source)
+    return tuple(
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        if isinstance(node.func, ast.Attribute)
+        if node.func.attr == "route"
+        if isinstance(node.func.value, ast.Name)
+        if node.func.value.id == "router"
+        if route_call_has_route_path_argument(node)
     )
 
 
@@ -1450,6 +1480,38 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             ],
         )
 
+    def test_connection_route_mutation_guard_allows_adr_077_connection_routes(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                '@router.post("/connections")',
+                "def create_connection() -> None:",
+                "    pass",
+                '@router.put("/connections/{connection_id}")',
+                "def update_connection() -> None:",
+                "    pass",
+                '@router.post("/connections/{connection_id}/disable")',
+                "def disable_connection() -> None:",
+                "    pass",
+                '@router.delete("/connections/{connection_id}")',
+                "def delete_connection() -> None:",
+                "    pass",
+                '@router.put("/connection-defaults/global")',
+                "def set_global_default() -> None:",
+                "    pass",
+            )
+        )
+
+        self.assertEqual(
+            connection_route_mutation_offenders(
+                write_temporary_source(source),
+                source,
+                allowed_routes=ADR_077_CONNECTION_MUTATION_ROUTE_METHODS,
+            ),
+            [],
+        )
+
     def test_connection_lifecycle_guard_includes_sqlite_connection_store(self) -> None:
         self.assertIn(
             PACKAGE_ROOT / "data_layer" / "sqlite" / "connections" / "store.py",
@@ -1513,7 +1575,13 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
 
         for path in (*http_route_paths, *server_paths):
             source = path.read_text(encoding="utf-8")
-            offenders.extend(connection_route_mutation_offenders(path, source))
+            offenders.extend(
+                connection_route_mutation_offenders(
+                    path,
+                    source,
+                    allowed_routes=ADR_077_CONNECTION_MUTATION_ROUTE_METHODS,
+                )
+            )
 
         self.assertEqual(offenders, [])
 
@@ -5471,6 +5539,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
             ("routes/capability_invocations.py", "/capability-invocations", "post"): 1,
+            ("routes/connections.py", "/connections", "post"): 1,
+            ("routes/connections.py", "/connections/{connection_id}", "delete"): 1,
+            ("routes/connections.py", "/connections/{connection_id}", "put"): 1,
+            ("routes/connections.py", "/connections/{connection_id}/disable", "post"): 1,
+            ("routes/connections.py", "/connection-defaults/global", "put"): 1,
             ("routes/shell_authority_handoff.py", "/shell/authority-handoff", "post"): 1,
         }
         optional_allowed_routes = {
@@ -5490,6 +5563,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 offenders.append(
                     f"{relative} registers route on non-standard receiver on line {lineno}"
                 )
+            for lineno in lower_level_router_route_lines(source):
+                offenders.append(f"{relative} registers lower-level router.route on line {lineno}")
             for node in ast.walk(ast.parse(source)):
                 if not isinstance(node, ast.Call):
                     continue

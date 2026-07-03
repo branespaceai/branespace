@@ -112,6 +112,58 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(created_events), 1)
 
+    def test_secret_bearing_settings_are_rejected_before_idempotency_reservation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+
+            with self.assertRaisesRegex(
+                ConnectionCommandError,
+                "settings must be a non-secret JSON object",
+            ):
+                create_connection_from_local_http(
+                    **{
+                        **create_kwargs(app_home, display_name="OpenAI"),
+                        "settings": {"api_key": "sk-live-not-for-digest"},
+                    }
+                )
+
+            rows = command_idempotency_rows(app_home)
+            connections = connection_rows(app_home)
+            created_events = connection_events(app_home, CONNECTION_CREATED_EVENT_TYPE)
+
+        self.assertEqual(rows, ())
+        self.assertEqual(connections, ())
+        self.assertEqual(created_events, ())
+
+    def test_raw_secret_refs_are_rejected_before_idempotency_reservation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+
+            with self.assertRaisesRegex(
+                ConnectionCommandError,
+                "secret ref must use",
+            ):
+                create_connection_from_local_http(
+                    **{
+                        **create_kwargs(app_home, display_name="OpenAI"),
+                        "secret_refs": {"api_key": "sk-live-not-for-digest"},
+                    }
+                )
+
+            rows = command_idempotency_rows(app_home)
+            connections = connection_rows(app_home)
+            created_events = connection_events(app_home, CONNECTION_CREATED_EVENT_TYPE)
+
+        self.assertEqual(rows, ())
+        self.assertEqual(connections, ())
+        self.assertEqual(created_events, ())
+
     def test_update_disable_delete_and_default_commands_complete_with_local_http_origins(
         self,
     ) -> None:

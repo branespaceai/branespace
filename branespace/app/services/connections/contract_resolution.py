@@ -166,6 +166,20 @@ def validate_connection_settings_against_schema(
     return MappingProxyType(normalized)
 
 
+def validate_connection_settings_non_secret_metadata(
+    settings: Mapping[str, Any],
+) -> Mapping[str, Any]:
+    try:
+        validate_json_object(settings)
+        compatible_settings = to_json_compatible(settings)
+    except JsonValueValidationError as exc:
+        raise ConnectionContractResolutionError("settings must be a JSON object.") from exc
+    if not isinstance(compatible_settings, Mapping):
+        raise ConnectionContractResolutionError("settings must be a JSON object.")
+    _validate_settings_contain_no_raw_secrets(compatible_settings)
+    return compatible_settings
+
+
 def _validate_closed_object(
     *,
     value: Mapping[str, Any],

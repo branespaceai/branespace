@@ -321,10 +321,52 @@ class HttpConnectionRouteTests(unittest.TestCase):
         self.assertEqual(command.calls[1][1]["connection_id"], connection_id)
         self.assertEqual(command.calls[2][1]["connection_id"], connection_id)
         self.assertEqual(command.calls[3][1]["connection_id"], connection_id)
+        self.assertEqual(command.calls[0][1]["authority_scope"], "local-node:test")
+        self.assertEqual(command.calls[1][1]["authority_scope"], "local-node:test")
+        self.assertEqual(command.calls[2][1]["authority_scope"], "local-node:test")
+        self.assertEqual(command.calls[3][1]["authority_scope"], "local-node:test")
+        self.assertEqual(command.calls[0][1]["idempotency_key"], "request-1")
+        self.assertEqual(command.calls[1][1]["idempotency_key"], "request-2")
+        self.assertEqual(command.calls[2][1]["idempotency_key"], "request-3")
+        self.assertEqual(command.calls[3][1]["idempotency_key"], "request-4")
         self.assertEqual(
             command.calls[3][1]["connection_type_id"],
             OPENAI_CONNECTION_TYPE_ID,
         )
+
+    def test_update_disable_delete_and_default_require_idempotency_before_command(
+        self,
+    ) -> None:
+        command = FakeConnectionCommand()
+        client = TestClient(create_connection_route_app(command=command))
+        connection_id = "conn_0123456789abcdef0123456789abcdef"
+
+        update = client.put(
+            f"/api/v1/connections/{connection_id}",
+            headers=AUTHORIZATION,
+            content="raw-secret-sentinel-not-json",
+        )
+        disable = client.post(
+            f"/api/v1/connections/{connection_id}/disable",
+            headers=AUTHORIZATION,
+        )
+        delete = client.delete(
+            f"/api/v1/connections/{connection_id}",
+            headers=AUTHORIZATION,
+        )
+        default = client.put(
+            "/api/v1/connection-defaults/global",
+            headers=AUTHORIZATION,
+            content="raw-secret-sentinel-not-json",
+        )
+
+        self.assertEqual(update.status_code, 422)
+        self.assertEqual(disable.status_code, 422)
+        self.assertEqual(delete.status_code, 422)
+        self.assertEqual(default.status_code, 422)
+        self.assertEqual(command.calls, [])
+        self.assertNotIn("raw-secret-sentinel-not-json", update.text)
+        self.assertNotIn("raw-secret-sentinel-not-json", default.text)
 
     def test_connection_route_extra_fields_are_sanitized(self) -> None:
         command = FakeConnectionCommand()

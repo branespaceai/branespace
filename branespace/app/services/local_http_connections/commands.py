@@ -25,6 +25,10 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
+from branespace.app.services.connections.contract_resolution import (
+    ConnectionContractResolutionError,
+    validate_connection_settings_non_secret_metadata,
+)
 from branespace.app.services.connections.secret_cleanup import SecretCleanupVault
 from branespace.app.services.local_http_setup import (
     IDEMPOTENCY_TTL,
@@ -39,6 +43,10 @@ from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyScope,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.connections import (
+    ConnectionValidationError,
+    validate_secret_ref_map,
+)
 
 from .dtos import LocalHttpConnectionCommandResult
 
@@ -59,11 +67,13 @@ def create_connection_from_local_http(
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpConnectionCommandResult:
+    settings_payload = _non_secret_settings_payload(settings)
+    secret_refs_payload = _secret_refs_payload(secret_refs)
     payload = {
         "connection_type_id": connection_type_id,
         "display_name": display_name,
-        "settings": settings,
-        "secret_refs": secret_refs,
+        "settings": settings_payload,
+        "secret_refs": secret_refs_payload,
     }
     return _run_connection_command(
         home=home,
@@ -76,8 +86,8 @@ def create_connection_from_local_http(
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
             display_name=display_name,
-            settings=settings,
-            secret_refs=secret_refs,
+            settings=settings_payload,
+            secret_refs=secret_refs_payload,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
         ),
@@ -98,11 +108,13 @@ def update_connection_from_local_http(
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpConnectionCommandResult:
+    settings_payload = _non_secret_settings_payload(settings)
+    secret_refs_payload = _secret_refs_payload(secret_refs)
     payload = {
         "connection_id": connection_id,
         "display_name": display_name,
-        "settings": settings,
-        "secret_refs": secret_refs,
+        "settings": settings_payload,
+        "secret_refs": secret_refs_payload,
     }
     return _run_connection_command(
         home=home,
@@ -115,8 +127,8 @@ def update_connection_from_local_http(
             plugin_source_roots=plugin_source_roots,
             connection_id=connection_id,
             display_name=display_name,
-            settings=settings,
-            secret_refs=secret_refs,
+            settings=settings_payload,
+            secret_refs=secret_refs_payload,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
         ),
@@ -215,6 +227,20 @@ def _scope(command_name: str, authority_scope: str) -> CommandIdempotencyScope:
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         authority_scope=authority_scope,
     )
+
+
+def _non_secret_settings_payload(settings: Mapping[str, Any]) -> Mapping[str, Any]:
+    try:
+        return validate_connection_settings_non_secret_metadata(settings)
+    except ConnectionContractResolutionError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _secret_refs_payload(secret_refs: Mapping[str, str]) -> Mapping[str, str]:
+    try:
+        return validate_secret_ref_map(secret_refs)
+    except ConnectionValidationError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
 
 
 def _run_connection_command(
