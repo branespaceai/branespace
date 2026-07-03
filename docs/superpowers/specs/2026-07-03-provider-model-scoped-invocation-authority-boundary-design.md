@@ -4,7 +4,7 @@ Date: 2026-07-03
 
 ## Status
 
-Draft for review. Companion to proposed ADR-079.
+Accepted. Companion to ADR-079.
 
 ## Target ADR
 
@@ -197,7 +197,7 @@ connection:
   connection_type_id: string | null
 ```
 
-Proposed first-slice `provider_class` values:
+Accepted first-slice `provider_class` values:
 
 ```text
 deterministic_test
@@ -206,7 +206,7 @@ local_runtime
 user_owned_remote_runtime
 ```
 
-Proposed first-slice `data_egress.class` values:
+Accepted first-slice `data_egress.class` values:
 
 ```text
 none
