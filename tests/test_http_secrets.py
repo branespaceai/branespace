@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -7,7 +8,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.server.secrets import secret_command_projection_from_result
+from branespace.app.server.secrets import AppSecretCommand, secret_command_projection_from_result
 from branespace.app.services.connections import ConnectionOnboardingResult
 from branespace.app.services.local_http_secrets import LocalHttpSecretCommandResult
 from branespace.app.services.secrets import SecretCommandResult
@@ -35,7 +36,11 @@ from branespace.surfaces.http.schemas.secrets import (
     SecretStoreRequest,
     SecretUpdateRequest,
 )
-from tests.test_connection_commands import OPENAI_CONNECTION_TYPE_ID
+from tests.test_connection_commands import (
+    OPENAI_CONNECTION_TYPE_ID,
+    PLUGIN_SOURCE_ROOTS,
+    initialized_home,
+)
 from tests.test_http_connections import connection_record_projection
 from tests.test_http_status import StaticStatusService
 
@@ -316,6 +321,27 @@ class HttpSecretRouteTests(unittest.TestCase):
             ],
         )
 
+    def test_secret_command_rejection_maps_to_sanitized_422(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            command = AppSecretCommand(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            )
+
+            response = TestClient(create_secret_route_app(command=command)).post(
+                "/api/v1/secrets/store",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json={
+                    "secret_ref": "sk-live-not-for-output",
+                    "secret_value": "raw-secret-sentinel",
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("raw-secret-sentinel", response.text)
+        self.assertNotIn("secret_value", response.text)
+
     def test_connection_onboard_returns_metadata_only_and_generated_refs(
         self,
     ) -> None:
@@ -327,7 +353,7 @@ class HttpSecretRouteTests(unittest.TestCase):
             json=valid_connection_onboard_body(),
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 201)
         body = response.json()
         self.assertEqual(body["result_state"], "completed")
         self.assertEqual(body["connection"]["connection_type_id"], OPENAI_CONNECTION_TYPE_ID)

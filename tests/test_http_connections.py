@@ -384,6 +384,26 @@ class HttpConnectionRouteTests(unittest.TestCase):
         self.assertNotIn("raw-secret-sentinel", response.text)
         self.assertNotIn("secret_value", response.text)
 
+    def test_connection_command_rejection_maps_to_sanitized_422(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            command = AppConnectionCommand(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            )
+
+            body = valid_connection_create_body()
+            body["secret_refs"] = {"api_key": "sk-live-not-for-output"}
+            response = TestClient(create_connection_route_app(command=command)).post(
+                "/api/v1/connections",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json=body,
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("sk-live-not-for-output", response.text)
+        self.assertNotIn("raw-secret-sentinel", response.text)
+
 
 def connection_record_projection(
     *,

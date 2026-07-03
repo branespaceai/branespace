@@ -16,6 +16,10 @@ from branespace.app.services.connections import (
     ConnectionOnboardingResult,
     onboard_connection,
 )
+from branespace.app.services.connections.contract_resolution import (
+    ConnectionContractResolutionError,
+    validate_connection_settings_non_secret_metadata,
+)
 from branespace.app.services.local_http_setup import (
     IDEMPOTENCY_TTL,
     setup_request_digest,
@@ -41,6 +45,12 @@ from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyScope,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.connections import (
+    ConnectionValidationError,
+    validate_secret_ref_map,
+    validate_secret_requirement_name,
+)
+from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError
 from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import LocalHttpSecretCommandResult
@@ -61,7 +71,8 @@ def store_secret_from_local_http(
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
-    payload = {"secret_ref": secret_ref, "secret_value": secret_value}
+    normalized_ref = _secret_ref_payload(secret_ref)
+    payload = {"secret_ref": normalized_ref, "secret_value": secret_value}
     return _run_secret_command(
         home=home,
         authority_scope=authority_scope,
@@ -70,7 +81,7 @@ def store_secret_from_local_http(
         payload=payload,
         operation=lambda: store_secret(
             home=home,
-            secret_ref=secret_ref,
+            secret_ref=normalized_ref,
             secret_value=secret_value,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             vault=vault,
@@ -91,7 +102,8 @@ def update_secret_from_local_http(
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
-    payload = {"secret_ref": secret_ref, "secret_value": secret_value}
+    normalized_ref = _secret_ref_payload(secret_ref)
+    payload = {"secret_ref": normalized_ref, "secret_value": secret_value}
     return _run_secret_command(
         home=home,
         authority_scope=authority_scope,
@@ -100,7 +112,7 @@ def update_secret_from_local_http(
         payload=payload,
         operation=lambda: update_secret(
             home=home,
-            secret_ref=secret_ref,
+            secret_ref=normalized_ref,
             secret_value=secret_value,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             vault=vault,
@@ -120,7 +132,8 @@ def delete_secret_from_local_http(
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
-    payload = {"secret_ref": secret_ref}
+    normalized_ref = _secret_ref_payload(secret_ref)
+    payload = {"secret_ref": normalized_ref}
     return _run_secret_command(
         home=home,
         authority_scope=authority_scope,
@@ -129,7 +142,7 @@ def delete_secret_from_local_http(
         payload=payload,
         operation=lambda: delete_secret(
             home=home,
-            secret_ref=secret_ref,
+            secret_ref=normalized_ref,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             vault=vault,
             actor_id=actor_id,
@@ -154,12 +167,15 @@ def onboard_connection_from_local_http(
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
+    settings_payload = _onboarding_settings_payload(settings)
+    secret_values_payload = _secret_values_payload(secret_values)
+    explicit_secret_refs_payload = _explicit_secret_refs_payload(explicit_secret_refs)
     payload = {
         "connection_type_id": connection_type_id,
         "display_name": display_name,
-        "settings": settings,
-        "secret_values": secret_values,
-        "explicit_secret_refs": explicit_secret_refs,
+        "settings": settings_payload,
+        "secret_values": secret_values_payload,
+        "explicit_secret_refs": explicit_secret_refs_payload,
         "set_default": set_default,
     }
     return _run_onboarding_command(
@@ -172,9 +188,9 @@ def onboard_connection_from_local_http(
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
             display_name=display_name,
-            settings=settings,
-            secret_values=secret_values,
-            explicit_secret_refs=explicit_secret_refs,
+            settings=settings_payload,
+            secret_values=secret_values_payload,
+            explicit_secret_refs=explicit_secret_refs_payload,
             set_default=set_default,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
@@ -190,6 +206,40 @@ def _scope(command_name: str, authority_scope: str) -> CommandIdempotencyScope:
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         authority_scope=authority_scope,
     )
+
+
+def _secret_ref_payload(secret_ref: str) -> str:
+    try:
+        return str(SecretRef.parse(secret_ref))
+    except SecretRefValidationError as exc:
+        raise SecretCommandError(str(exc)) from exc
+
+
+def _onboarding_settings_payload(settings: Mapping[str, Any]) -> Mapping[str, Any]:
+    try:
+        return validate_connection_settings_non_secret_metadata(settings)
+    except ConnectionContractResolutionError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
+
+
+def _secret_values_payload(secret_values: Mapping[str, str]) -> Mapping[str, str]:
+    values: dict[str, str] = {}
+    for requirement_name, secret_value in secret_values.items():
+        try:
+            normalized_name = validate_secret_requirement_name(requirement_name)
+        except ConnectionValidationError as exc:
+            raise ConnectionCommandError(str(exc)) from exc
+        if not isinstance(secret_value, str):
+            raise ConnectionCommandError("secret value must be a string.")
+        values[normalized_name] = secret_value
+    return values
+
+
+def _explicit_secret_refs_payload(secret_refs: Mapping[str, str]) -> Mapping[str, str]:
+    try:
+        return validate_secret_ref_map(secret_refs)
+    except ConnectionValidationError as exc:
+        raise ConnectionCommandError(str(exc)) from exc
 
 
 def _reserve(

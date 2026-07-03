@@ -7,6 +7,10 @@ from typing import Any, Protocol
 from branespace.surfaces.http.contracts.connections import ConnectionRecordProjection
 
 
+class SecretCommandRejected(ValueError):
+    """Raised when a secret or onboarding command is rejected before mutation."""
+
+
 @dataclass(frozen=True)
 class SecretCommandProjection:
     command_name: str

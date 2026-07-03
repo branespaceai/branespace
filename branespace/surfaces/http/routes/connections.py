@@ -11,6 +11,7 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.connections import (
     ConnectionCommand,
     ConnectionCommandProjection,
+    ConnectionCommandRejected,
     ConnectionDefaultCommandProjection,
 )
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -44,20 +45,23 @@ async def post_connection(
     connection_request = validate_create_request(body)
     command = require_connection_command(services)
 
-    projection = command.create(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        connection_type_id=require_unpadded_request_string(
-            "connection_type_id",
-            connection_request.connection_type_id,
-        ),
-        display_name=require_unpadded_request_string(
-            "display_name",
-            connection_request.display_name,
-        ),
-        settings=connection_request.settings,
-        secret_refs=connection_request.secret_refs,
-    )
+    try:
+        projection = command.create(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_type_id=require_unpadded_request_string(
+                "connection_type_id",
+                connection_request.connection_type_id,
+            ),
+            display_name=require_unpadded_request_string(
+                "display_name",
+                connection_request.display_name,
+            ),
+            settings=connection_request.settings,
+            secret_refs=connection_request.secret_refs,
+        )
+    except ConnectionCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return connection_command_response(projection, create=True)
 
 
@@ -82,17 +86,20 @@ async def put_connection(
     connection_request = validate_update_request(body)
     command = require_connection_command(services)
 
-    projection = command.update(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        connection_id=validated_connection_id,
-        display_name=require_unpadded_request_string(
-            "display_name",
-            connection_request.display_name,
-        ),
-        settings=connection_request.settings,
-        secret_refs=connection_request.secret_refs,
-    )
+    try:
+        projection = command.update(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_id=validated_connection_id,
+            display_name=require_unpadded_request_string(
+                "display_name",
+                connection_request.display_name,
+            ),
+            settings=connection_request.settings,
+            secret_refs=connection_request.secret_refs,
+        )
+    except ConnectionCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return connection_command_response(projection, create=False)
 
 
@@ -114,11 +121,14 @@ def post_connection_disable(
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
     command = require_connection_command(services)
 
-    projection = command.disable(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        connection_id=validated_connection_id,
-    )
+    try:
+        projection = command.disable(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_id=validated_connection_id,
+        )
+    except ConnectionCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return connection_command_response(projection, create=False)
 
 
@@ -140,11 +150,14 @@ def delete_connection(
     validated_connection_id = require_unpadded_path_string("connection_id", connection_id)
     command = require_connection_command(services)
 
-    projection = command.delete(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        connection_id=validated_connection_id,
-    )
+    try:
+        projection = command.delete(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_id=validated_connection_id,
+        )
+    except ConnectionCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return connection_command_response(projection, create=False)
 
 
@@ -167,18 +180,21 @@ async def put_global_connection_default(
     default_request = validate_default_set_request(body)
     command = require_connection_command(services)
 
-    projection = command.set_global_default(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        connection_type_id=require_unpadded_request_string(
-            "connection_type_id",
-            default_request.connection_type_id,
-        ),
-        connection_id=require_unpadded_request_string(
-            "connection_id",
-            default_request.connection_id,
-        ),
-    )
+    try:
+        projection = command.set_global_default(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_type_id=require_unpadded_request_string(
+                "connection_type_id",
+                default_request.connection_type_id,
+            ),
+            connection_id=require_unpadded_request_string(
+                "connection_id",
+                default_request.connection_id,
+            ),
+        )
+    except ConnectionCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return connection_default_command_response(projection)
 
 

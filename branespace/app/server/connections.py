@@ -6,6 +6,7 @@ from typing import Any
 
 from branespace.app.services.connections import (
     CONNECTION_DEFAULT_SET_COMMAND,
+    ConnectionCommandError,
     ConnectionCommandResult,
     ConnectionDefaultResult,
     ConnectionRecordResult,
@@ -20,6 +21,7 @@ from branespace.app.services.local_http_connections import (
 )
 from branespace.surfaces.http.contracts.connections import (
     ConnectionCommandProjection,
+    ConnectionCommandRejected,
     ConnectionDefaultCommandProjection,
     ConnectionRecordProjection,
 )
@@ -45,8 +47,8 @@ class AppConnectionCommand:
         settings: Mapping[str, Any],
         secret_refs: Mapping[str, str],
     ) -> ConnectionCommandProjection:
-        projection = connection_command_projection_from_result(
-            create_connection_from_local_http(
+        try:
+            result = create_connection_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -56,7 +58,9 @@ class AppConnectionCommand:
                 settings=settings,
                 secret_refs=secret_refs,
             )
-        )
+        except ConnectionCommandError as exc:
+            raise ConnectionCommandRejected(str(exc)) from None
+        projection = connection_command_projection_from_result(result)
         return require_connection_command_projection(projection)
 
     def update(
@@ -69,8 +73,8 @@ class AppConnectionCommand:
         settings: Mapping[str, Any],
         secret_refs: Mapping[str, str],
     ) -> ConnectionCommandProjection:
-        projection = connection_command_projection_from_result(
-            update_connection_from_local_http(
+        try:
+            result = update_connection_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -80,7 +84,9 @@ class AppConnectionCommand:
                 settings=settings,
                 secret_refs=secret_refs,
             )
-        )
+        except ConnectionCommandError as exc:
+            raise ConnectionCommandRejected(str(exc)) from None
+        projection = connection_command_projection_from_result(result)
         return require_connection_command_projection(projection)
 
     def disable(
@@ -90,14 +96,16 @@ class AppConnectionCommand:
         idempotency_key: str,
         connection_id: str,
     ) -> ConnectionCommandProjection:
-        projection = connection_command_projection_from_result(
-            disable_connection_from_local_http(
+        try:
+            result = disable_connection_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 connection_id=connection_id,
             )
-        )
+        except ConnectionCommandError as exc:
+            raise ConnectionCommandRejected(str(exc)) from None
+        projection = connection_command_projection_from_result(result)
         return require_connection_command_projection(projection)
 
     def delete(
@@ -107,14 +115,16 @@ class AppConnectionCommand:
         idempotency_key: str,
         connection_id: str,
     ) -> ConnectionCommandProjection:
-        projection = connection_command_projection_from_result(
-            delete_connection_from_local_http(
+        try:
+            result = delete_connection_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 connection_id=connection_id,
             )
-        )
+        except ConnectionCommandError as exc:
+            raise ConnectionCommandRejected(str(exc)) from None
+        projection = connection_command_projection_from_result(result)
         return require_connection_command_projection(projection)
 
     def set_global_default(
@@ -125,15 +135,17 @@ class AppConnectionCommand:
         connection_type_id: str,
         connection_id: str,
     ) -> ConnectionDefaultCommandProjection:
-        projection = connection_command_projection_from_result(
-            set_global_default_connection_from_local_http(
+        try:
+            result = set_global_default_connection_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 connection_type_id=connection_type_id,
                 connection_id=connection_id,
             )
-        )
+        except ConnectionCommandError as exc:
+            raise ConnectionCommandRejected(str(exc)) from None
+        projection = connection_command_projection_from_result(result)
         return require_connection_default_command_projection(projection)
 
 

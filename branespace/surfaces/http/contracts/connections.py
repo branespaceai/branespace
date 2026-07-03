@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 
+class ConnectionCommandRejected(ValueError):
+    """Raised when a connection command is rejected before mutation."""
+
+
 @dataclass(frozen=True)
 class ConnectionRecordProjection:
     connection_id: str

@@ -7,6 +7,7 @@ from typing import Any
 from branespace.app.server.connections import connection_record_projection_from_result
 from branespace.app.services.connections import (
     CONNECTION_ONBOARD_COMMAND,
+    ConnectionCommandError,
     ConnectionOnboardingResult,
 )
 from branespace.app.services.local_http_secrets import (
@@ -16,10 +17,11 @@ from branespace.app.services.local_http_secrets import (
     store_secret_from_local_http,
     update_secret_from_local_http,
 )
-from branespace.app.services.secrets import SecretCommandResult
+from branespace.app.services.secrets import SecretCommandError, SecretCommandResult
 from branespace.surfaces.http.contracts.secrets import (
     ConnectionOnboardingCommandProjection,
     SecretCommandProjection,
+    SecretCommandRejected,
 )
 
 
@@ -41,15 +43,17 @@ class AppSecretCommand:
         secret_ref: str,
         secret_value: str,
     ) -> SecretCommandProjection:
-        projection = secret_command_projection_from_result(
-            store_secret_from_local_http(
+        try:
+            result = store_secret_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 secret_ref=secret_ref,
                 secret_value=secret_value,
             )
-        )
+        except SecretCommandError as exc:
+            raise SecretCommandRejected(str(exc)) from None
+        projection = secret_command_projection_from_result(result)
         return require_secret_command_projection(projection)
 
     def update(
@@ -60,15 +64,17 @@ class AppSecretCommand:
         secret_ref: str,
         secret_value: str,
     ) -> SecretCommandProjection:
-        projection = secret_command_projection_from_result(
-            update_secret_from_local_http(
+        try:
+            result = update_secret_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 secret_ref=secret_ref,
                 secret_value=secret_value,
             )
-        )
+        except SecretCommandError as exc:
+            raise SecretCommandRejected(str(exc)) from None
+        projection = secret_command_projection_from_result(result)
         return require_secret_command_projection(projection)
 
     def delete(
@@ -78,14 +84,16 @@ class AppSecretCommand:
         idempotency_key: str,
         secret_ref: str,
     ) -> SecretCommandProjection:
-        projection = secret_command_projection_from_result(
-            delete_secret_from_local_http(
+        try:
+            result = delete_secret_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 secret_ref=secret_ref,
             )
-        )
+        except SecretCommandError as exc:
+            raise SecretCommandRejected(str(exc)) from None
+        projection = secret_command_projection_from_result(result)
         return require_secret_command_projection(projection)
 
     def onboard_connection(
@@ -100,8 +108,8 @@ class AppSecretCommand:
         explicit_secret_refs: Mapping[str, str],
         set_default: bool,
     ) -> ConnectionOnboardingCommandProjection:
-        projection = secret_command_projection_from_result(
-            onboard_connection_from_local_http(
+        try:
+            result = onboard_connection_from_local_http(
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -113,7 +121,9 @@ class AppSecretCommand:
                 explicit_secret_refs=explicit_secret_refs,
                 set_default=set_default,
             )
-        )
+        except (ConnectionCommandError, SecretCommandError) as exc:
+            raise SecretCommandRejected(str(exc)) from None
+        projection = secret_command_projection_from_result(result)
         return require_connection_onboarding_command_projection(projection)
 
 

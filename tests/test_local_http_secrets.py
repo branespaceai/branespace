@@ -35,6 +35,7 @@ from branespace.kernel.domain.secrets import (
     SecretRef,
     SecretValue,
 )
+from branespace.kernel.ports.secrets import SecretVaultError
 from tests.test_connection_commands import (
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
@@ -213,14 +214,14 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
     def test_secret_failure_marks_idempotency_failed_with_sanitized_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            vault = RecordingSecretVault()
+            vault = FailingSecretVault()
 
             with self.assertRaises(SecretCommandError) as context:
                 store_secret_from_local_http(
                     home=app_home,
                     authority_scope=f"app_home:{app_home}",
                     idempotency_key="store-invalid",
-                    secret_ref="not-a-ref",
+                    secret_ref="os:openai.personal",
                     secret_value="raw-invalid-secret",
                     vault=vault,
                 )
@@ -228,11 +229,104 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
 
         self.assertIsNone(context.exception.__cause__)
         self.assertNotIn("raw-invalid-secret", str(context.exception))
-        self.assertEqual(vault.calls, [])
+        self.assertEqual(vault.calls, [("store", "os:openai.personal")])
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["state"], "failed")
         self.assertEqual(rows[0]["failure_category"], "secret_command")
         self.assertEqual(rows[0]["failure_reason"], "command_failed")
+
+    def test_invalid_secret_ref_is_rejected_before_idempotency_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            vault = RecordingSecretVault()
+
+            with self.assertRaisesRegex(SecretCommandError, "secret ref must use"):
+                store_secret_from_local_http(
+                    home=app_home,
+                    authority_scope=f"app_home:{app_home}",
+                    idempotency_key="store-invalid",
+                    secret_ref="sk-live-not-for-digest",
+                    secret_value="raw-invalid-secret",
+                    vault=vault,
+                )
+            rows = command_idempotency_rows(app_home)
+
+        self.assertEqual(vault.calls, [])
+        self.assertEqual(rows, ())
+
+    def test_onboarding_secret_bearing_settings_are_rejected_before_idempotency(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            vault = RecordingSecretVault()
+
+            with self.assertRaisesRegex(
+                ConnectionCommandError,
+                "settings must be a non-secret JSON object",
+            ):
+                onboard_connection_from_local_http(
+                    **{
+                        **onboard_kwargs(app_home, vault=vault, display_name="OpenAI"),
+                        "settings": {"api_key": "sk-live-not-for-digest"},
+                        "secret_values": {"api_key": "raw-onboarding-secret"},
+                    }
+                )
+            rows = command_idempotency_rows(app_home)
+            connections = connection_rows(app_home)
+
+        self.assertEqual(vault.calls, [])
+        self.assertEqual(rows, ())
+        self.assertEqual(connections, ())
+
+    def test_onboarding_invalid_explicit_secret_ref_is_rejected_before_idempotency(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            vault = RecordingSecretVault()
+
+            with self.assertRaisesRegex(ConnectionCommandError, "secret ref must use"):
+                onboard_connection_from_local_http(
+                    **{
+                        **onboard_kwargs(app_home, vault=vault, display_name="OpenAI"),
+                        "secret_values": {},
+                        "explicit_secret_refs": {"api_key": "sk-live-not-for-digest"},
+                    }
+                )
+            rows = command_idempotency_rows(app_home)
+            connections = connection_rows(app_home)
+
+        self.assertEqual(vault.calls, [])
+        self.assertEqual(rows, ())
+        self.assertEqual(connections, ())
+
+    def test_onboarding_invalid_secret_value_requirement_is_rejected_before_idempotency(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            vault = RecordingSecretVault()
+
+            with self.assertRaisesRegex(
+                ConnectionCommandError,
+                "secret ref requirement name",
+            ):
+                onboard_connection_from_local_http(
+                    **{
+                        **onboard_kwargs(app_home, vault=vault, display_name="OpenAI"),
+                        "secret_values": {"sk-live-not-for-digest": "raw-onboarding-secret"},
+                    }
+                )
+            rows = command_idempotency_rows(app_home)
+            connections = connection_rows(app_home)
+
+        self.assertEqual(vault.calls, [])
+        self.assertEqual(rows, ())
+        self.assertEqual(connections, ())
 
     def test_onboarding_failure_marks_idempotency_failed_with_sanitized_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -275,6 +369,26 @@ class RecordingSecretVault:
     def delete_secret(self, secret_ref: SecretRef) -> None:
         self.calls.append(("delete", str(secret_ref)))
         self.refs.discard(str(secret_ref))
+
+
+class FailingSecretVault:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str]] = []
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        return False
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("store", str(secret_ref)))
+        raise SecretVaultError("raw vault failure details")
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        self.calls.append(("update", str(secret_ref)))
+        raise SecretVaultError("raw vault failure details")
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        self.calls.append(("delete", str(secret_ref)))
+        raise SecretVaultError("raw vault failure details")
 
 
 def store_kwargs(app_home: Path, *, vault: RecordingSecretVault) -> dict[str, object]:

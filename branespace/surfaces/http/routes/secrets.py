@@ -12,6 +12,7 @@ from branespace.surfaces.http.contracts.secrets import (
     ConnectionOnboardingCommandProjection,
     SecretCommand,
     SecretCommandProjection,
+    SecretCommandRejected,
 )
 from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.schemas.secrets import (
@@ -45,15 +46,18 @@ async def post_secret_store(
     body = await parse_json_body(request)
     secret_request = validate_store_request(body)
 
-    projection = command.store(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        secret_ref=require_unpadded_request_string(
-            "secret reference",
-            secret_request.secret_ref,
-        ),
-        secret_value=secret_request.secret_value,
-    )
+    try:
+        projection = command.store(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            secret_ref=require_unpadded_request_string(
+                "secret reference",
+                secret_request.secret_ref,
+            ),
+            secret_value=secret_request.secret_value,
+        )
+    except SecretCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return secret_command_response(projection)
 
 
@@ -76,15 +80,18 @@ async def post_secret_update(
     body = await parse_json_body(request)
     secret_request = validate_update_request(body)
 
-    projection = command.update(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        secret_ref=require_unpadded_request_string(
-            "secret reference",
-            secret_request.secret_ref,
-        ),
-        secret_value=secret_request.secret_value,
-    )
+    try:
+        projection = command.update(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            secret_ref=require_unpadded_request_string(
+                "secret reference",
+                secret_request.secret_ref,
+            ),
+            secret_value=secret_request.secret_value,
+        )
+    except SecretCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return secret_command_response(projection)
 
 
@@ -107,14 +114,17 @@ async def post_secret_delete(
     body = await parse_json_body(request)
     secret_request = validate_delete_request(body)
 
-    projection = command.delete(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        secret_ref=require_unpadded_request_string(
-            "secret reference",
-            secret_request.secret_ref,
-        ),
-    )
+    try:
+        projection = command.delete(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            secret_ref=require_unpadded_request_string(
+                "secret reference",
+                secret_request.secret_ref,
+            ),
+        )
+    except SecretCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return secret_command_response(projection)
 
 
@@ -137,22 +147,25 @@ async def post_connection_onboard(
     body = await parse_json_body(request)
     onboard_request = validate_onboard_request(body)
 
-    projection = command.onboard_connection(
-        authority_scope=authority_scope,
-        idempotency_key=validated_idempotency_key,
-        connection_type_id=require_unpadded_request_string(
-            "connection_type_id",
-            onboard_request.connection_type_id,
-        ),
-        display_name=require_unpadded_request_string(
-            "display_name",
-            onboard_request.display_name,
-        ),
-        settings=onboard_request.settings,
-        secret_values=onboard_request.secret_values,
-        explicit_secret_refs=onboard_request.explicit_secret_refs,
-        set_default=onboard_request.set_default,
-    )
+    try:
+        projection = command.onboard_connection(
+            authority_scope=authority_scope,
+            idempotency_key=validated_idempotency_key,
+            connection_type_id=require_unpadded_request_string(
+                "connection_type_id",
+                onboard_request.connection_type_id,
+            ),
+            display_name=require_unpadded_request_string(
+                "display_name",
+                onboard_request.display_name,
+            ),
+            settings=onboard_request.settings,
+            secret_values=onboard_request.secret_values,
+            explicit_secret_refs=onboard_request.explicit_secret_refs,
+            set_default=onboard_request.set_default,
+        )
+    except SecretCommandRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     return connection_onboarding_command_response(projection)
 
 
@@ -304,16 +317,22 @@ def connection_onboarding_command_response(
 ) -> JSONResponse:
     response = ConnectionOnboardingCommandResponse.from_projection(projection)
     return JSONResponse(
-        status_code=status_code_for_projection(projection),
+        status_code=status_code_for_projection(projection, create=True),
         content=response.model_dump(mode="json"),
     )
 
 
 def status_code_for_projection(
     projection: SecretCommandProjection | ConnectionOnboardingCommandProjection,
+    *,
+    create: bool = False,
 ) -> int:
     if projection.result_state == "idempotency_conflict":
         return 409
     if projection.result_state == "duplicate_in_progress":
         return 202
+    if projection.result_state == "duplicate_completed":
+        return 200
+    if create and projection.result_state == "completed":
+        return 201
     return 200
