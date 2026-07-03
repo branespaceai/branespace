@@ -31,6 +31,7 @@ class NamespaceSecretVaultRegistryTests(unittest.TestCase):
         secret_value = SecretValue("stored-value")
 
         self.assertTrue(registry.has_secret(secret_ref))
+        self.assertEqual(registry.read_secret(secret_ref).reveal(), "read-secret")
         registry.store_secret(secret_ref, secret_value)
         registry.update_secret(secret_ref, secret_value)
         registry.delete_secret(secret_ref)
@@ -39,6 +40,7 @@ class NamespaceSecretVaultRegistryTests(unittest.TestCase):
             os_vault.calls,
             [
                 ("has", secret_ref, None),
+                ("read", secret_ref, None),
                 ("store", secret_ref, secret_value),
                 ("update", secret_ref, secret_value),
                 ("delete", secret_ref, None),
@@ -52,6 +54,7 @@ class NamespaceSecretVaultRegistryTests(unittest.TestCase):
 
         for operation in (
             lambda: registry.has_secret(secret_ref),
+            lambda: registry.read_secret(secret_ref),
             lambda: registry.store_secret(secret_ref, SecretValue("stored-value")),
             lambda: registry.update_secret(secret_ref, SecretValue("stored-value")),
             lambda: registry.delete_secret(secret_ref),
@@ -114,6 +117,7 @@ class ReadOnlySecretVaultTests(unittest.TestCase):
         secret_ref = SecretRef(namespace="env", name="API_KEY")
 
         self.assertTrue(vault.has_secret(secret_ref))
+        self.assertEqual(vault.read_secret(secret_ref).reveal(), "read-secret")
 
         for operation in (
             lambda: vault.store_secret(secret_ref, SecretValue("stored-value")),
@@ -135,12 +139,19 @@ class ReadOnlySecretVaultTests(unittest.TestCase):
         vault = ReadOnlySecretVault(namespace="env", vault=RecordingSecretVault())
         secret_ref = SecretRef(namespace="os", name="API_KEY")
 
-        with self.assertRaises(SecretBackendUnavailable) as context:
-            vault.has_secret(secret_ref)
+        for operation in (
+            lambda: vault.has_secret(secret_ref),
+            lambda: vault.read_secret(secret_ref),
+        ):
+            with (
+                self.subTest(operation=operation),
+                self.assertRaises(SecretBackendUnavailable) as context,
+            ):
+                operation()
 
-        message = str(context.exception)
-        self.assertIn("os", message)
-        self.assertNotIn("API_KEY", message)
+            message = str(context.exception)
+            self.assertIn("os", message)
+            self.assertNotIn("API_KEY", message)
 
 
 class UnavailableSecretVaultTests(unittest.TestCase):
@@ -150,6 +161,7 @@ class UnavailableSecretVaultTests(unittest.TestCase):
 
         for operation in (
             lambda: vault.has_secret(secret_ref),
+            lambda: vault.read_secret(secret_ref),
             lambda: vault.store_secret(secret_ref, SecretValue("stored-value")),
             lambda: vault.update_secret(secret_ref, SecretValue("stored-value")),
             lambda: vault.delete_secret(secret_ref),
@@ -187,6 +199,25 @@ class EnvironmentSecretVaultTests(unittest.TestCase):
             self.assertFalse(
                 vault.has_secret(SecretRef(namespace="env", name="BRANESPACE_MISSING_SECRET"))
             )
+
+            secret_value = vault.read_secret(
+                SecretRef(namespace="env", name="BRANESPACE_PRESENT_SECRET")
+            )
+            self.assertEqual(secret_value.reveal(), "environment-secret")
+            self.assertNotIn("environment-secret", str(secret_value))
+            self.assertNotIn("environment-secret", repr(secret_value))
+
+            for missing_name in ("BRANESPACE_EMPTY_SECRET", "BRANESPACE_MISSING_SECRET"):
+                with (
+                    self.subTest(missing_name=missing_name),
+                    self.assertRaises(SecretNotFound) as context,
+                ):
+                    vault.read_secret(SecretRef(namespace="env", name=missing_name))
+
+                message = str(context.exception)
+                self.assertIn("secret ref is not configured", message)
+                self.assertNotIn(missing_name, message)
+                self.assertNotIn("environment-secret", message)
 
             with self.assertRaises(SecretNamespaceReadOnly) as context:
                 vault.store_secret(
@@ -236,6 +267,32 @@ class DotenvSecretVaultTests(unittest.TestCase):
             self.assertFalse(vault.has_secret(SecretRef(namespace="dotenv", name="EMPTY")))
             self.assertFalse(vault.has_secret(SecretRef(namespace="dotenv", name="MISSING")))
 
+            self.assertEqual(
+                vault.read_secret(SecretRef(namespace="dotenv", name="PLAIN")).reveal(),
+                "plain-secret",
+            )
+            self.assertEqual(
+                vault.read_secret(SecretRef(namespace="dotenv", name="DOUBLE_QUOTED")).reveal(),
+                "double-secret",
+            )
+            self.assertEqual(
+                vault.read_secret(SecretRef(namespace="dotenv", name="SINGLE_QUOTED")).reveal(),
+                "single-secret",
+            )
+
+            for missing_name in ("EMPTY", "MISSING"):
+                with (
+                    self.subTest(missing_name=missing_name),
+                    self.assertRaises(SecretNotFound) as context,
+                ):
+                    vault.read_secret(SecretRef(namespace="dotenv", name=missing_name))
+
+                message = str(context.exception)
+                self.assertIn("secret ref is not configured", message)
+                self.assertNotIn(str(dotenv_path), message)
+                self.assertNotIn(missing_name, message)
+                self.assertNotIn("plain-secret", message)
+
             with self.assertRaises(SecretNamespaceReadOnly) as context:
                 vault.update_secret(
                     SecretRef(namespace="dotenv", name="PLAIN"),
@@ -254,14 +311,21 @@ class DotenvSecretVaultTests(unittest.TestCase):
             dotenv_path = Path(directory) / "missing.env"
             vault = DotenvSecretVault(path=dotenv_path)
 
-            with self.assertRaises(SecretNotFound) as context:
-                vault.has_secret(SecretRef(namespace="dotenv", name="API_KEY"))
+            for operation in (
+                lambda: vault.has_secret(SecretRef(namespace="dotenv", name="API_KEY")),
+                lambda: vault.read_secret(SecretRef(namespace="dotenv", name="API_KEY")),
+            ):
+                with (
+                    self.subTest(operation=operation),
+                    self.assertRaises(SecretNotFound) as context,
+                ):
+                    operation()
 
-            message = str(context.exception)
-            self.assertIn("dotenv", message)
-            self.assertNotIn(str(dotenv_path), message)
-            self.assertNotIn("missing.env", message)
-            self.assertNotIn("API_KEY", message)
+                message = str(context.exception)
+                self.assertIn("dotenv", message)
+                self.assertNotIn(str(dotenv_path), message)
+                self.assertNotIn("missing.env", message)
+                self.assertNotIn("API_KEY", message)
 
     def test_dotenv_wrong_namespace_error_is_sanitized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -290,6 +354,7 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
         vault.store_secret(secret_ref, SecretValue("initial-keychain-secret"))
 
         self.assertTrue(vault.has_secret(secret_ref))
+        self.assertEqual(vault.read_secret(secret_ref).reveal(), "initial-keychain-secret")
         self.assertEqual(
             api.values[(vault.SERVICE_NAME, secret_ref.name)],
             "initial-keychain-secret",
@@ -311,6 +376,7 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
             [
                 ("store", vault.SERVICE_NAME, secret_ref.name, "initial-keychain-secret"),
                 ("has", vault.SERVICE_NAME, secret_ref.name, None),
+                ("read", vault.SERVICE_NAME, secret_ref.name, None),
                 ("update", vault.SERVICE_NAME, secret_ref.name, "rotated-keychain-secret"),
                 ("delete", vault.SERVICE_NAME, secret_ref.name, None),
                 ("has", vault.SERVICE_NAME, secret_ref.name, None),
@@ -327,6 +393,7 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
 
         for operation in (
             lambda: vault.has_secret(secret_ref),
+            lambda: vault.read_secret(secret_ref),
             lambda: vault.store_secret(secret_ref, SecretValue(raw_secret)),
             lambda: vault.update_secret(secret_ref, SecretValue(raw_secret)),
             lambda: vault.delete_secret(secret_ref),
@@ -366,6 +433,7 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
         raw_secret = "missing-keychain-secret"
 
         for operation in (
+            lambda: vault.read_secret(secret_ref),
             lambda: vault.update_secret(secret_ref, SecretValue(raw_secret)),
             lambda: vault.delete_secret(secret_ref),
         ):
@@ -400,6 +468,7 @@ class MacOSSecurityAPITests(unittest.TestCase):
 
         for operation in (
             lambda: api.has("ai.branespace.secrets", "api_key"),
+            lambda: api.read("ai.branespace.secrets", "api_key"),
             lambda: api.store("ai.branespace.secrets", "api_key", "stored-value"),
             lambda: api.update("ai.branespace.secrets", "api_key", "stored-value"),
             lambda: api.delete("ai.branespace.secrets", "api_key"),
@@ -514,13 +583,23 @@ class DefaultSecretVaultRegistryTests(unittest.TestCase):
 
 
 class RecordingSecretVault:
-    def __init__(self, *, has_secret: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        has_secret: bool = False,
+        read_value: str = "read-secret",
+    ) -> None:
         self._has_secret = has_secret
+        self._read_value = read_value
         self.calls: list[tuple[str, SecretRef, SecretValue | None]] = []
 
     def has_secret(self, secret_ref: SecretRef) -> bool:
         self.calls.append(("has", secret_ref, None))
         return self._has_secret
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        self.calls.append(("read", secret_ref, None))
+        return SecretValue(self._read_value)
 
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
         self.calls.append(("store", secret_ref, secret_value))
@@ -540,6 +619,13 @@ class FakeSecurityAPI:
     def has(self, service: str, account: str) -> bool:
         self.calls.append(("has", service, account, None))
         return (service, account) in self.values
+
+    def read(self, service: str, account: str) -> str:
+        self.calls.append(("read", service, account, None))
+        try:
+            return self.values[(service, account)]
+        except KeyError:
+            raise SecretNotFound("secret ref is not configured") from None
 
     def store(self, service: str, account: str, value: str) -> None:
         self.calls.append(("store", service, account, value))

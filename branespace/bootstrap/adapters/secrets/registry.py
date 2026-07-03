@@ -22,6 +22,9 @@ class NamespaceSecretVaultRegistry:
     def has_secret(self, secret_ref: SecretRef) -> bool:
         return self._vault_for(secret_ref).has_secret(secret_ref)
 
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        return self._vault_for(secret_ref).read_secret(secret_ref)
+
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
         self._vault_for(secret_ref).store_secret(secret_ref, secret_value)
 
@@ -49,6 +52,10 @@ class ReadOnlySecretVault:
         self._require_namespace(secret_ref)
         return self._vault.has_secret(secret_ref)
 
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        self._require_namespace(secret_ref)
+        return self._vault.read_secret(secret_ref)
+
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
         self._require_namespace(secret_ref)
         self._raise_read_only()
@@ -74,6 +81,9 @@ class UnavailableSecretVault:
         self._namespace = namespace
 
     def has_secret(self, secret_ref: SecretRef) -> bool:
+        self._raise_unavailable()
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
         self._raise_unavailable()
 
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:

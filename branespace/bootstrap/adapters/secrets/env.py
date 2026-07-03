@@ -6,6 +6,7 @@ from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.secrets import (
     SecretBackendUnavailable,
     SecretNamespaceReadOnly,
+    SecretNotFound,
 )
 
 
@@ -15,6 +16,13 @@ class EnvironmentSecretVault:
     def has_secret(self, secret_ref: SecretRef) -> bool:
         self._require_namespace(secret_ref)
         return bool(os.environ.get(secret_ref.name))
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        self._require_namespace(secret_ref)
+        value = os.environ.get(secret_ref.name)
+        if not value:
+            raise SecretNotFound("secret ref is not configured")
+        return SecretValue(value)
 
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
         self._require_namespace(secret_ref)

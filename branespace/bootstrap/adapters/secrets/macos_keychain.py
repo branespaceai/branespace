@@ -25,6 +25,10 @@ class MacOSKeychainSecretVault:
         self._require_namespace(secret_ref)
         return self._api.has(self.SERVICE_NAME, secret_ref.name)
 
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        self._require_namespace(secret_ref)
+        return SecretValue(self._api.read(self.SERVICE_NAME, secret_ref.name))
+
     def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
         self._require_namespace(secret_ref)
         self._api.store(self.SERVICE_NAME, secret_ref.name, secret_value.reveal())
@@ -69,6 +73,31 @@ class MacOSSecurityAPI:
 
         self._release(item_ref)
         return True
+
+    def read(self, service: str, account: str) -> str:
+        security = self._require_security()
+        service_bytes = service.encode("utf-8")
+        account_bytes = account.encode("utf-8")
+        password_length = ctypes.c_uint32()
+        password_data = ctypes.c_void_p()
+
+        status = security.SecKeychainFindGenericPassword(
+            None,
+            len(service_bytes),
+            service_bytes,
+            len(account_bytes),
+            account_bytes,
+            ctypes.byref(password_length),
+            ctypes.byref(password_data),
+            None,
+        )
+        self._raise_for_status(status)
+        if not password_data.value:
+            raise SecretBackendUnavailable("secret backend is unavailable: os")
+        try:
+            return ctypes.string_at(password_data, password_length.value).decode("utf-8")
+        finally:
+            security.SecKeychainItemFreeContent(None, password_data)
 
     def store(self, service: str, account: str, value: str) -> None:
         security = self._require_security()
@@ -164,6 +193,9 @@ class MacOSSecurityAPI:
 
         security.SecKeychainItemDelete.argtypes = [ctypes.c_void_p]
         security.SecKeychainItemDelete.restype = ctypes.c_int32
+
+        security.SecKeychainItemFreeContent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        security.SecKeychainItemFreeContent.restype = ctypes.c_int32
 
         core_foundation.CFRelease.argtypes = [ctypes.c_void_p]
         core_foundation.CFRelease.restype = None
