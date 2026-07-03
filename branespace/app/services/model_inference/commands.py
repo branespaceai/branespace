@@ -39,6 +39,7 @@ from branespace.kernel.domain.model_inference_authority import (
 )
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
+from branespace.kernel.ports.secrets import SecretVault
 
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
@@ -60,6 +61,7 @@ def invoke_model_inference_with_trace(
     payload: Any,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
     invocation_result = invoke_model_inference(
         home=home,
@@ -68,6 +70,7 @@ def invoke_model_inference_with_trace(
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
+        vault=vault,
     )
     return trace_capability_provider_invocation_result(invocation_result)
 
@@ -80,61 +83,20 @@ def invoke_model_inference(
     payload: Any,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
 ) -> CapabilityProviderInvocationResult:
-    prepared = prepare_capability_provider_invocation(
+    prepared = prepare_model_inference_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
         command_origin=command_origin,
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
+        vault=vault,
     )
 
-    if prepared.preparation.preparation_state in {"command_denied", "payload_invalid"}:
+    if prepared.preparation.preparation_state != "ready":
         return invoke_prepared_capability_provider(prepared)
-
-    authority = selected_model_inference_authority(prepared)
-    if authority is not None:
-        if not scoped_model_authority_route_eligible(prepared):
-            return invoke_prepared_capability_provider(prepared)
-        request_payload = model_request_payload(prepared, payload)
-        decision = decide_model_inference_authority(
-            app_home=prepared.preparation.app_home,
-            caller_plugin_id=prepared.preparation.caller_plugin_id,
-            selected_provider_id=prepared.preparation.preflight.selected_provider_id,
-            selected_provider_plugin_id=prepared.preparation.preflight.selected_provider_plugin_id,
-            selected_risk_class=prepared.preparation.preflight.selected_risk_class,
-            request_payload=request_payload,
-            authority=authority,
-        )
-        if not decision.allowed:
-            return _model_authority_denied_result(
-                prepared=prepared,
-                reason=decision.reason,
-            )
-        try:
-            request = ModelInferenceRequest.from_payload(request_payload)
-        except ModelInferenceContractValidationError as exc:
-            return _model_request_invalid_result(prepared=prepared, reason=str(exc))
-
-        prepared = prepared_with_scoped_model_authority(
-            prepared=prepared,
-            request=request,
-            reason=decision.reason,
-        )
-    elif prepared.preparation.preparation_state != "ready":
-        return invoke_prepared_capability_provider(prepared)
-
-    request_envelope = prepared.request_envelope
-    if request_envelope is None:
-        return invoke_prepared_capability_provider(prepared)
-
-    if authority is None:
-        try:
-            ModelInferenceRequest.from_payload(request_envelope.payload)
-        except ModelInferenceContractValidationError as exc:
-            return _model_request_invalid_result(prepared=prepared, reason=str(exc))
 
     result = invoke_prepared_capability_provider(prepared)
     if result.invocation_state != "succeeded" or result.response_envelope is None:
@@ -146,6 +108,97 @@ def invoke_model_inference(
         return _model_response_invalid_result(result=result, reason=str(exc))
 
     return result
+
+
+def prepare_model_inference_provider_invocation(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    command_origin: str,
+    payload: Any,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+) -> PreparedCapabilityProviderInvocation:
+    prepared = prepare_capability_provider_invocation(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        command_origin=command_origin,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+    )
+
+    return prepare_model_inference_provider_invocation_result(
+        prepared=prepared,
+        original_payload=payload,
+    )
+
+
+def prepare_model_inference_provider_invocation_result(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    original_payload: Any,
+) -> PreparedCapabilityProviderInvocation:
+    if prepared.preparation.preparation_state in {"command_denied", "payload_invalid"}:
+        return prepared
+
+    authority = selected_model_inference_authority(prepared)
+    if authority is not None:
+        if not scoped_model_authority_route_eligible(prepared):
+            return prepared
+        request_payload = model_request_payload(prepared, original_payload)
+        decision = decide_model_inference_authority(
+            app_home=prepared.preparation.app_home,
+            caller_plugin_id=prepared.preparation.caller_plugin_id,
+            selected_provider_id=prepared.preparation.preflight.selected_provider_id,
+            selected_provider_plugin_id=prepared.preparation.preflight.selected_provider_plugin_id,
+            selected_risk_class=prepared.preparation.preflight.selected_risk_class,
+            request_payload=request_payload,
+            authority=authority,
+        )
+        if not decision.allowed:
+            return prepared_with_model_preparation_state(
+                prepared=prepared,
+                state="admission_denied",
+                reason=decision.reason,
+                request_envelope=None,
+            )
+        try:
+            request = ModelInferenceRequest.from_payload(request_payload)
+        except ModelInferenceContractValidationError as exc:
+            return prepared_with_model_preparation_state(
+                prepared=prepared,
+                state="payload_invalid",
+                reason=str(exc),
+                request_envelope=prepared.request_envelope,
+            )
+
+        return prepared_with_scoped_model_authority(
+            prepared=prepared,
+            request=request,
+            reason=decision.reason,
+        )
+
+    if prepared.preparation.preparation_state != "ready":
+        return prepared
+    request_envelope = prepared.request_envelope
+    if request_envelope is None:
+        return prepared
+
+    try:
+        ModelInferenceRequest.from_payload(request_envelope.payload)
+    except ModelInferenceContractValidationError as exc:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="payload_invalid",
+            reason=str(exc),
+            request_envelope=prepared.request_envelope,
+        )
+
+    return prepared
 
 
 def model_request_payload(
@@ -311,61 +364,20 @@ def prepared_with_scoped_model_authority(
     )
 
 
-def _model_authority_denied_result(
+def prepared_with_model_preparation_state(
     *,
     prepared: PreparedCapabilityProviderInvocation,
+    state: str,
     reason: str,
-) -> CapabilityProviderInvocationResult:
+    request_envelope: Any | None,
+) -> PreparedCapabilityProviderInvocation:
     preparation = replace(
         prepared.preparation,
-        preparation_state="admission_denied",
+        preparation_state=state,
         preparation_reason=reason,
-        request_envelope=None,
+        request_envelope=request_envelope,
     )
-    return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
-        invocation_state="admission_denied",
-        invocation_reason=reason,
-        preparation=preparation,
-        request_envelope=None,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
-
-
-def _model_request_invalid_result(
-    *,
-    prepared: PreparedCapabilityProviderInvocation,
-    reason: str,
-) -> CapabilityProviderInvocationResult:
-    preparation = prepared.preparation
-    return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
-        invocation_state="payload_invalid",
-        invocation_reason=reason,
-        preparation=preparation,
-        request_envelope=prepared.request_envelope,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
+    return replace(prepared, preparation=preparation, request_envelope=request_envelope)
 
 
 def _model_response_invalid_result(

@@ -42,6 +42,7 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
 )
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import (
     PERMISSION_EVENT_SOURCE,
     PERMISSION_GRANTED_EVENT_TYPE,
@@ -51,6 +52,12 @@ from branespace.kernel.domain.permissions import (
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.test_model_inference_invocation import model_request
+from tests.test_model_inference_scoped_authority import (
+    SCOPED_MODEL_CALLER_PLUGIN_ID,
+    SCOPED_MODEL_PROVIDER_ID,
+    scoped_fixture,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
@@ -2146,6 +2153,56 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertRegex(stdout, r"(?m)^trace_event_sequence: [1-9][0-9]*$")
             _, event_types = lifecycle_records_and_event_types(app_home)
             self.assertEqual(event_types[-1], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
+
+    def test_capability_invocations_invoke_model_infer_declared_authority_denies_generic_grant(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, call_log_path = scoped_fixture(root)
+            grant_code, grant_stdout, grant_stderr = self.run_cli(
+                [
+                    "permission-grants",
+                    "grant",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    MODEL_INFER_CAPABILITY_NAME,
+                    "--risk-class",
+                    "high",
+                ]
+            )
+            self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
+            self.assertEqual(grant_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--capability-name",
+                    MODEL_INFER_CAPABILITY_NAME,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--payload-json",
+                    dumps(model_request("blocked cli")),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability invocation: admission_denied", stdout)
+            self.assertIn("scoped model authority grant required", stdout)
+            self.assertIn(f"selected_provider_id: {SCOPED_MODEL_PROVIDER_ID}", stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            self.assertFalse(call_log_path.exists())
 
     def test_capability_invocations_invoke_permission_gate_denies_before_grant_with_trace(
         self,

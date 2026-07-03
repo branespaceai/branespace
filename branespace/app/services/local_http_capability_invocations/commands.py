@@ -11,6 +11,7 @@ from branespace.app.services.capability_invocation_traces import (
 )
 from branespace.app.services.capability_invocations import (
     CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
     invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
@@ -31,6 +32,7 @@ from branespace.kernel.domain.command_idempotency import (
     command_idempotency_request_digest,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 
 from .dtos import (
     CapabilityInvocationEnvelopeMetadata,
@@ -69,11 +71,10 @@ def invoke_capability_from_local_http(
     plugin_source_roots: Iterable[Path] = (),
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpCapabilityInvocationResult:
-    prepared = prepare_capability_provider_invocation(
+    prepared = prepare_local_http_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
-        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
@@ -143,6 +144,40 @@ def invoke_capability_from_local_http(
     return result_from_duplicate_or_conflict(
         preparation=preparation,
         reservation=reservation,
+    )
+
+
+def prepare_local_http_capability_provider_invocation(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    payload: Any,
+    provider_id: str | None,
+    plugin_source_roots: Iterable[Path],
+) -> PreparedCapabilityProviderInvocation:
+    if capability_name == MODEL_INFER_CAPABILITY_NAME:
+        from branespace.app.services.model_inference import (
+            prepare_model_inference_provider_invocation,
+        )
+
+        return prepare_model_inference_provider_invocation(
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            payload=payload,
+            provider_id=provider_id,
+            plugin_source_roots=plugin_source_roots,
+        )
+
+    return prepare_capability_provider_invocation(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
     )
 
 

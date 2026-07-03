@@ -21,6 +21,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
 )
 from branespace.kernel.domain.command_idempotency import MAX_IDEMPOTENCY_KEY_LENGTH
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -50,6 +51,12 @@ from tests.test_capability_invocations import (
     write_failing_provider_fixture,
 )
 from tests.test_http_status import StaticStatusService
+from tests.test_model_inference_invocation import model_request
+from tests.test_model_inference_scoped_authority import (
+    SCOPED_MODEL_CALLER_PLUGIN_ID,
+    SCOPED_MODEL_PROVIDER_ID,
+    scoped_fixture,
+)
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 IDEMPOTENCY = {"Idempotency-Key": "request-1"}
@@ -253,6 +260,50 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(len(trace_events), 1)
             self.assertEqual(trace_events[0].payload["command_origin"], "local.http")
             self.assertEqual(trace_events[0].payload["selected_risk_class"], "high")
+
+    def test_post_model_infer_declared_authority_denies_generic_grant_before_idempotency(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, call_log_path = scoped_fixture(root)
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+            ).post(
+                "/api/v1/capability-invocations",
+                headers={**AUTHORIZATION, **IDEMPOTENCY},
+                json={
+                    "caller_plugin_id": SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "capability_name": MODEL_INFER_CAPABILITY_NAME,
+                    "provider_id": SCOPED_MODEL_PROVIDER_ID,
+                    "payload": model_request("blocked http"),
+                },
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["result_state"], "admission_denied")
+            self.assertEqual(
+                body["result_reason"],
+                "scoped model authority grant required",
+            )
+            self.assertIsNone(body["idempotency_state"])
+            self.assertIsNone(body["request_envelope"])
+            self.assertIsNone(body["response_envelope"])
+            self.assertFalse(call_log_path.exists())
+            self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
 
     def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

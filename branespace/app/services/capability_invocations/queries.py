@@ -18,6 +18,7 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
     CapabilityInvocationValidationError,
 )
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import (
@@ -45,6 +46,19 @@ def invoke_capability_provider(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderInvocationResult:
+    if capability_name == MODEL_INFER_CAPABILITY_NAME:
+        from branespace.app.services.model_inference import invoke_model_inference
+
+        return invoke_model_inference(
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            payload=payload,
+            provider_id=provider_id,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+        )
+
     prepared = prepare_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
