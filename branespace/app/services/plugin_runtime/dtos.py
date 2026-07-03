@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -49,6 +50,7 @@ class ProviderHandlerReference:
     provider_plugin_id: str
     capability_name: str
     handler: ProviderHandler
+    accepts_context: bool = False
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -68,6 +70,11 @@ class ProviderHandlerReference:
         )
         if not callable(self.handler):
             raise TypeError("provider handler must be callable.")
+        object.__setattr__(
+            self,
+            "accepts_context",
+            provider_handler_accepts_context(self.handler),
+        )
 
 
 @dataclass(frozen=True)
@@ -155,3 +162,35 @@ def validate_app_lifecycle_signal(signal_name: str) -> str:
     if signal_name != APP_LIFECYCLE_READY_SIGNAL:
         raise ValueError("app lifecycle signal is not supported.")
     return signal_name
+
+
+def provider_handler_accepts_context(handler: ProviderHandler) -> bool:
+    try:
+        signature = inspect.signature(handler)
+    except (TypeError, ValueError) as exc:
+        raise TypeError("provider handler signature must be inspectable.") from exc
+
+    positional = [
+        parameter
+        for parameter in signature.parameters.values()
+        if parameter.kind
+        in {
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        }
+    ]
+    required_positional = [
+        parameter for parameter in positional if parameter.default is inspect.Parameter.empty
+    ]
+    has_varargs = any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL
+        for parameter in signature.parameters.values()
+    )
+
+    if has_varargs:
+        return False
+    if len(required_positional) == 1 and len(positional) >= 1:
+        return False
+    if len(required_positional) == 2 and len(positional) >= 2:
+        return True
+    raise TypeError("provider handler must accept request or request and context.")
