@@ -301,6 +301,49 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
                 MODEL_GENERIC_RESPONSE_INVALID_REASON,
             )
 
+    def test_started_append_failure_prevents_provider_call(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            from unittest.mock import patch
+
+            with patch(
+                "branespace.app.services.model_inference.commands."
+                "record_model_invocation_started_event",
+                side_effect=RuntimeError("event store unavailable"),
+            ):
+                result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "unavailable")
+            self.assertEqual(
+                result.invocation_result.invocation_reason,
+                "model_invocation_record_failed",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assert_model_event_types(app_home, [])
+
+    def test_terminal_append_failure_returns_provider_result_without_fake_terminal(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            from unittest.mock import patch
+
+            with patch(
+                "branespace.app.services.model_inference.invocation_events."
+                "record_model_invocation_terminal_event",
+                side_effect=RuntimeError("terminal write failed"),
+            ):
+                result = invoke_scoped_model(app_home, plugin_source_root, "hello")
+
+            self.assertEqual(result.invocation_result.invocation_state, "succeeded")
+            self.assertEqual(result.trace_state, "recorded")
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+            self.assert_model_event_types(app_home, [MODEL_INVOCATION_STARTED_EVENT_TYPE])
+
     def test_denied_scoped_model_records_no_model_invocation_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
