@@ -10,9 +10,15 @@ from pydantic import ValidationError
 
 from branespace.app.server.secrets import AppSecretCommand, secret_command_projection_from_result
 from branespace.app.services.connections import ConnectionOnboardingResult
-from branespace.app.services.local_http_secrets import LocalHttpSecretCommandResult
+from branespace.app.services.local_http_secrets import (
+    LocalHttpSecretCommandResult,
+    onboard_connection_from_local_http,
+)
 from branespace.app.services.secrets import SecretCommandResult
-from branespace.kernel.domain.connections import CONNECTION_CREATED_EVENT_TYPE
+from branespace.kernel.domain.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_DEFAULT_SET_EVENT_TYPE,
+)
 from branespace.kernel.domain.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
@@ -37,12 +43,16 @@ from branespace.surfaces.http.schemas.secrets import (
     SecretUpdateRequest,
 )
 from tests.test_connection_commands import (
+    LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
+    activate_openai_plugin,
     initialized_home,
+    read_events,
 )
 from tests.test_http_connections import connection_record_projection
 from tests.test_http_status import StaticStatusService
+from tests.test_local_http_secrets import RecordingSecretVault
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 IDEMPOTENCY = {"Idempotency-Key": "request-1"}
@@ -195,6 +205,78 @@ class HttpSecretContractSchemaTests(unittest.TestCase):
         elif isinstance(value, list | tuple):
             for nested in value:
                 self.assert_no_field_named_secret_value(nested)
+
+
+class HttpSecretOnboardingSmokeTests(unittest.TestCase):
+    def test_onboard_connection_smoke_projects_metadata_without_raw_secret(self) -> None:
+        raw_secret = "raw-secret-sentinel-onboard"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            vault = RecordingSecretVault()
+
+            result = onboard_connection_from_local_http(
+                home=app_home,
+                authority_scope=f"app_home:{app_home}",
+                idempotency_key="onboard-smoke-1",
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI smoke",
+                settings={},
+                secret_values={"api_key": raw_secret},
+                explicit_secret_refs={},
+                set_default=True,
+                vault=vault,
+            )
+            projection = secret_command_projection_from_result(result)
+            response = ConnectionOnboardingCommandResponse.from_projection(projection)
+            events = [
+                event
+                for event in read_events(app_home)
+                if event.event_type
+                in {
+                    SECRET_STORED_EVENT_TYPE,
+                    CONNECTION_CREATED_EVENT_TYPE,
+                    CONNECTION_DEFAULT_SET_EVENT_TYPE,
+                }
+            ]
+
+        self.assertEqual(result.result_state, "completed")
+        self.assertEqual(result.command_origin, "local.http")
+        self.assertEqual(result.idempotency_record_state, "completed")
+        self.assertIsNotNone(result.onboarding)
+        onboarding = result.onboarding
+        assert onboarding is not None
+        generated_ref = f"os:{onboarding.connection_id}.api_key"
+        self.assertTrue(onboarding.connection_id.startswith("conn_"))
+        self.assertEqual(onboarding.status, "active")
+        self.assertEqual(onboarding.secret_refs, {"api_key": generated_ref})
+        self.assertEqual(onboarding.secret_event_types, (SECRET_STORED_EVENT_TYPE,))
+        self.assertTrue(onboarding.default_set)
+        self.assertEqual(vault.calls, [("store", generated_ref)])
+
+        response_json = response.model_dump_json()
+        self.assertEqual(response.command_origin, "local.http")
+        self.assertIsNotNone(response.connection)
+        assert response.connection is not None
+        self.assertEqual(response.connection.status, "active")
+        self.assertEqual(response.connection.secret_refs, {"api_key": generated_ref})
+        self.assertNotIn(raw_secret, repr(result))
+        self.assertNotIn(raw_secret, response_json)
+        self.assertNotIn("secret_value", response_json)
+        self.assertNotIn("secret_values", response_json)
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                SECRET_STORED_EVENT_TYPE,
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_DEFAULT_SET_EVENT_TYPE,
+            ],
+        )
+        self.assertEqual(
+            [event.payload["origin"] for event in events],
+            [LOCAL_HTTP_EVENT_ORIGIN] * 3,
+        )
 
 
 class HttpSecretRouteTests(unittest.TestCase):

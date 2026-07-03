@@ -4,11 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from branespace.app.server.connections import AppConnectionCommand
+from branespace.app.server.main import create_server_app
 from branespace.kernel.domain.connections import CONNECTION_CREATED_EVENT_TYPE
 from branespace.kernel.domain.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
@@ -29,10 +31,12 @@ from branespace.surfaces.http.schemas.connections import (
     ConnectionUpdateRequest,
 )
 from tests.test_connection_commands import (
+    LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
     activate_openai_plugin,
     initialized_home,
+    read_events,
 )
 from tests.test_http_status import StaticStatusService
 
@@ -173,6 +177,42 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
 
 
 class HttpConnectionRouteTests(unittest.TestCase):
+    def test_post_connection_smoke_uses_real_server_app_service(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+
+            response = TestClient(
+                create_server_app_with_local_secret(
+                    app_home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                )
+            ).post(
+                "/api/v1/connections",
+                headers={**AUTHORIZATION, "Idempotency-Key": "connection-smoke-1"},
+                json=valid_connection_create_body(),
+            )
+            events = read_events(app_home)
+
+        self.assertEqual(response.status_code, 201)
+        body = response.json()
+        connection = body["connection"]
+        self.assertEqual(body["command_origin"], "local.http")
+        self.assertEqual(body["result_state"], "completed")
+        self.assertEqual(body["idempotency_record_state"], "completed")
+        self.assertEqual(body["event_type"], CONNECTION_CREATED_EVENT_TYPE)
+        self.assertEqual(connection["status"], "active")
+        self.assertTrue(connection["connection_id"].startswith("conn_"))
+        self.assertEqual(connection["connection_type_id"], OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(connection["declaring_plugin_id"], "ai.branespace.provider.openai")
+        self.assertTrue(connection["connection_type_digest"].startswith("sha256:"))
+        self.assertEqual(len(connection["connection_type_digest"]), 71)
+        self.assertEqual(connection["secret_refs"], {"api_key": "env:OPENAI_API_KEY"})
+        self.assertNotIn("raw-secret-sentinel", response.text)
+        self.assertNotIn("secret_value", response.text)
+        self.assertEqual(events[-1].event_type, CONNECTION_CREATED_EVENT_TYPE)
+        self.assertEqual(events[-1].payload["origin"], LOCAL_HTTP_EVENT_ORIGIN)
+
     def test_post_connection_requires_authority_before_body_parse(self) -> None:
         response = TestClient(create_connection_route_app(command=None, verifier=None)).post(
             "/api/v1/connections",
@@ -507,6 +547,14 @@ def create_connection_route_app(
             connection_command=command,
         )
     )
+
+
+def create_server_app_with_local_secret(**kwargs: Any) -> Any:
+    with patch(
+        "branespace.app.server.main.generate_local_http_command_authority_token",
+        return_value="local-secret",
+    ):
+        return create_server_app(**kwargs)
 
 
 class FakeAuthorityVerifier:
