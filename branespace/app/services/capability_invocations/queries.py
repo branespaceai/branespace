@@ -178,10 +178,32 @@ def result_from_provider_return(
     provider_return: Any,
     revealed_secret_values: frozenset[str] = frozenset(),
 ) -> CapabilityProviderInvocationResult:
-    if provider_payload_contains_revealed_secret(
-        provider_return,
-        revealed_secret_values=revealed_secret_values,
-    ):
+    try:
+        contains_revealed_secret = provider_payload_contains_revealed_secret(
+            provider_return,
+            revealed_secret_values=revealed_secret_values,
+        )
+    except Exception:
+        return CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state="response_invalid",
+            invocation_reason=RESPONSE_INVALID_REASON,
+            preparation=preparation,
+            request_envelope=request_envelope,
+            response_envelope=None,
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=RESPONSE_INVALID_REASON,
+        )
+
+    if contains_revealed_secret:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,
             command_name=preparation.command_name,

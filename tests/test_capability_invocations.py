@@ -231,6 +231,51 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self.assertNotIn("runtime-secret", result.response_error or "")
         self.assertNotIn("runtime-secret", repr(result.response_envelope))
 
+    def test_context_aware_provider_hostile_secret_scan_failure_is_sanitized(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_context_aware_provider_fixture(
+                plugin_source_root,
+                returns_hostile_mapping_with_revealed_secret=True,
+            )
+            write_context_aware_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CONTEXT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            create_context_default_connection(app_home, plugin_source_root)
+            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
+
+            result = invoke_capability_provider(
+                home=app_home,
+                caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
+                capability_name=CONTEXT_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(plugin_source_root,),
+                vault=vault,
+            )
+
+        self.assertEqual(result.invocation_state, "response_invalid")
+        self.assertEqual(result.invocation_reason, "provider response was not a valid JSON object.")
+        self.assertEqual(result.response_error, "provider response was not a valid JSON object.")
+        self.assertIsNone(result.response_envelope)
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        self.assertNotIn("runtime-secret", result.invocation_reason)
+        self.assertNotIn("runtime-secret", result.response_error or "")
+        self.assertNotIn("runtime-secret", result.provider_error_reason or "")
+        self.assertNotIn("runtime-secret", repr(result))
+
     def test_context_connection_failure_maps_to_provider_failed_without_secret_ref_leakage(
         self,
     ) -> None:
@@ -679,6 +724,7 @@ def write_context_aware_provider_fixture(
     source_root: Path,
     *,
     returns_revealed_secret: bool = False,
+    returns_hostile_mapping_with_revealed_secret: bool = False,
 ) -> Path:
     plugin_dir = source_root / "openai_context_provider"
     module_name = "openai_context_provider"
@@ -734,20 +780,50 @@ def write_context_aware_provider_fixture(
     ]
     if returns_revealed_secret:
         response_lines.append("        'raw_secret': secret.reveal(),")
+    hostile_mapping_lines = ()
+    if returns_hostile_mapping_with_revealed_secret:
+        hostile_mapping_lines = (
+            "from collections.abc import Mapping",
+            "",
+            "",
+            "class HostileMapping(Mapping):",
+            "    def __init__(self, secret):",
+            "        self._secret = secret",
+            "",
+            "    def __getitem__(self, key):",
+            "        raise KeyError(key)",
+            "",
+            "    def __iter__(self):",
+            "        return iter(())",
+            "",
+            "    def __len__(self):",
+            "        return 0",
+            "",
+            "    def items(self):",
+            "        raise RuntimeError(self._secret.reveal())",
+            "",
+            "",
+        )
+        response_lines = ["    return HostileMapping(secret)"]
+    else:
+        response_lines = [
+            "    return {",
+            *response_lines,
+            "    }",
+        ]
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
                 "from __future__ import annotations",
                 "",
+                *hostile_mapping_lines,
                 f"CONNECTION_TYPE_ID = {OPENAI_CONNECTION_TYPE_ID!r}",
                 "",
                 "",
                 "def handle(request, context):",
                 "    connection = context.require_default_connection(CONNECTION_TYPE_ID)",
                 "    secret = connection.require_secret('api_key')",
-                "    return {",
                 *response_lines,
-                "    }",
                 "",
                 "",
                 "def register(context):",
