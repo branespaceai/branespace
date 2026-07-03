@@ -6,7 +6,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from branespace.app.services.connections import resolve_global_default_connection
+from branespace.app.services.connections import (
+    ConnectionQueryError,
+    resolve_global_default_connection,
+)
 from branespace.app.services.connections.contract_resolution import (
     ConnectionContractResolutionError,
     resolve_activated_connection_type,
@@ -77,11 +80,14 @@ class ProviderInvocationContext:
                 "connection type not owned by selected provider plugin"
             )
 
-        default = resolve_global_default_connection(
-            home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            connection_type_id=connection_type_id,
-        )
+        try:
+            default = resolve_global_default_connection(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                connection_type_id=connection_type_id,
+            )
+        except ConnectionQueryError:
+            raise RuntimeConnectionResolutionError("connection unavailable") from None
         if not default.available or default.connection is None:
             if default.default_connection_id is None:
                 raise RuntimeConnectionResolutionError("default connection missing")

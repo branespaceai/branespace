@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from branespace.app.services.connections import (
+    ConnectionQueryError,
     create_connection,
     delete_connection,
     disable_connection,
@@ -15,6 +16,7 @@ from branespace.app.services.runtime_connection_context import (
     RuntimeConnection,
     RuntimeConnectionResolutionError,
 )
+from branespace.app.services.runtime_connection_context import queries as runtime_connection_queries
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.secrets import SecretNotFound, SecretVaultError
@@ -106,6 +108,43 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         self.assertEqual(str(error.exception), "connection unavailable")
         self.assertIsNone(error.exception.__cause__)
+
+    def test_provider_context_sanitizes_default_resolution_query_errors(self) -> None:
+        def leaky_default_resolution(**_kwargs):
+            raise ConnectionQueryError(
+                "sqlite leaked OPENAI_API_KEY raw-secret-value /tmp/leaky-branespace.db"
+            )
+
+        original_default_resolution = runtime_connection_queries.resolve_global_default_connection
+        runtime_connection_queries.resolve_global_default_connection = leaky_default_resolution
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                app_home = initialized_home(tmpdir)
+                activate_openai_plugin(app_home)
+                context = ProviderInvocationContext(
+                    app_home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                    vault=RecordingReadableVault({}),
+                )
+
+                with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                    context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+        finally:
+            runtime_connection_queries.resolve_global_default_connection = (
+                original_default_resolution
+            )
+
+        message = str(error.exception)
+        error_repr = repr(error.exception)
+        self.assertIn("connection unavailable", message)
+        self.assertIsNone(error.exception.__cause__)
+        self.assertNotIn("OPENAI_API_KEY", message)
+        self.assertNotIn("raw-secret-value", message)
+        self.assertNotIn("leaky-branespace", message)
+        self.assertNotIn("OPENAI_API_KEY", error_repr)
+        self.assertNotIn("raw-secret-value", error_repr)
+        self.assertNotIn("leaky-branespace", error_repr)
 
     def test_provider_context_rejects_missing_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
