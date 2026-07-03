@@ -7,7 +7,9 @@ from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_EVENT_SOURCE,
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+    MODEL_INVOCATION_SCHEMA_VERSION,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
+    MODEL_INVOCATION_TERMINAL_STATES,
     ModelInvocationValidationError,
     model_invocation_started_payload,
     model_invocation_terminal_payload,
@@ -19,12 +21,17 @@ from branespace.kernel.domain.model_invocations import (
 class ModelInvocationEventDomainTests(unittest.TestCase):
     def test_event_constants_are_stable(self) -> None:
         self.assertEqual(MODEL_INVOCATION_EVENT_SOURCE, "kernel.model.invocation")
+        self.assertEqual(MODEL_INVOCATION_SCHEMA_VERSION, 1)
         self.assertEqual(MODEL_INVOCATION_STARTED_EVENT_TYPE, "kernel.model.invocation.started")
         self.assertEqual(MODEL_INVOCATION_COMPLETED_EVENT_TYPE, "kernel.model.invocation.completed")
         self.assertEqual(MODEL_INVOCATION_FAILED_EVENT_TYPE, "kernel.model.invocation.failed")
         self.assertEqual(
             MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
             "kernel.model.invocation.response_invalid",
+        )
+        self.assertEqual(
+            MODEL_INVOCATION_TERMINAL_STATES,
+            frozenset(("completed", "failed", "response_invalid")),
         )
 
     def test_started_payload_round_trips_and_is_metadata_only(self) -> None:
@@ -63,8 +70,16 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
             {"output": [{"type": "text", "text": "hello"}]},
             {"secret_ref": "os:conn_0123456789abcdef0123456789abcdef.api_key"},
         ):
-            with self.subTest(extra=extra), self.assertRaises(ModelInvocationValidationError):
+            with (
+                self.subTest(parser="started", extra=extra),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
                 parse_model_invocation_started_payload(started_payload() | extra)
+            with (
+                self.subTest(parser="terminal", extra=extra),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                parse_model_invocation_terminal_payload(terminal_payload("completed") | extra)
 
     def test_builders_reject_content_persistence_flags_and_non_empty_summaries(self) -> None:
         with self.assertRaises(ModelInvocationValidationError):
