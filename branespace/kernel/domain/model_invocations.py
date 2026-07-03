@@ -9,6 +9,12 @@ from branespace.kernel.domain.events import (
     validate_payload,
 )
 from branespace.kernel.domain.json_values import freeze_json_like
+from branespace.kernel.domain.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_REQUEST_SCHEMA_ID,
+    MODEL_INFER_RESPONSE_SCHEMA_ID,
+)
+from branespace.kernel.domain.secrets import is_raw_secret_shaped_scalar
 
 MODEL_INVOCATION_EVENT_SOURCE = "kernel.model.invocation"
 MODEL_INVOCATION_SCHEMA_VERSION = 1
@@ -124,6 +130,8 @@ def model_invocation_started_payload(
         "payload_persisted": False,
         "response_data_persisted": False,
     }
+    _validate_model_contract_fields(payload)
+    _validate_no_secret_shaped_metadata(payload)
     _validate_event_payload(payload)
     return freeze_json_like(payload)
 
@@ -197,11 +205,14 @@ def model_invocation_terminal_payload(
         "payload_persisted": False,
         "response_data_persisted": False,
     }
+    _validate_model_contract_fields(payload)
+    _validate_no_secret_shaped_metadata(payload)
     _validate_event_payload(payload)
     return freeze_json_like(payload)
 
 
 def parse_model_invocation_started_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    _require_mapping_payload(payload, "started payload")
     if frozenset(payload) != MODEL_INVOCATION_STARTED_PAYLOAD_FIELDS:
         raise ModelInvocationValidationError("started payload fields do not match schema.")
     _require_schema_version(payload["schema_version"])
@@ -227,6 +238,7 @@ def parse_model_invocation_started_payload(payload: Mapping[str, Any]) -> Mappin
 
 
 def parse_model_invocation_terminal_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    _require_mapping_payload(payload, "terminal payload")
     if frozenset(payload) != MODEL_INVOCATION_TERMINAL_PAYLOAD_FIELDS:
         raise ModelInvocationValidationError("terminal payload fields do not match schema.")
     _require_schema_version(payload["schema_version"])
@@ -254,6 +266,11 @@ def parse_model_invocation_terminal_payload(payload: Mapping[str, Any]) -> Mappi
         payload_persisted=payload["payload_persisted"],
         response_data_persisted=payload["response_data_persisted"],
     )
+
+
+def _require_mapping_payload(value: Any, field_name: str) -> None:
+    if not isinstance(value, Mapping):
+        raise ModelInvocationValidationError(f"{field_name} must be a JSON object.")
 
 
 def _require_schema_version(value: Any) -> None:
@@ -284,6 +301,39 @@ def _require_not_persisted(field_name: str, value: Any) -> None:
 def _require_empty_summary(field_name: str, value: Any) -> None:
     if not isinstance(value, Mapping) or value != {}:
         raise ModelInvocationValidationError(f"{field_name} must be an empty object.")
+
+
+def _validate_model_contract_fields(payload: Mapping[str, Any]) -> None:
+    if payload["capability_name"] != MODEL_INFER_CAPABILITY_NAME:
+        raise ModelInvocationValidationError("capability_name must be model.infer.")
+    if payload["request_schema_id"] != MODEL_INFER_REQUEST_SCHEMA_ID:
+        raise ModelInvocationValidationError("request_schema_id is unsupported.")
+    if payload["response_schema_id"] != MODEL_INFER_RESPONSE_SCHEMA_ID:
+        raise ModelInvocationValidationError("response_schema_id is unsupported.")
+
+
+def _validate_no_secret_shaped_metadata(payload: Mapping[str, Any]) -> None:
+    for value in payload.values():
+        if not isinstance(value, str):
+            continue
+        if is_raw_secret_shaped_scalar(value) or _is_host_connection_secret_ref_shaped(value):
+            raise ModelInvocationValidationError(
+                "model invocation metadata must not contain secret-shaped values."
+            )
+
+
+def _is_host_connection_secret_ref_shaped(value: str) -> bool:
+    prefix = "os:conn_"
+    if not value.startswith(prefix):
+        return False
+    connection_id, separator, requirement_name = value.removeprefix("os:").partition(".")
+    return (
+        separator == "."
+        and len(connection_id) == 37
+        and connection_id.startswith("conn_")
+        and all(character in "0123456789abcdef" for character in connection_id[5:])
+        and bool(requirement_name)
+    )
 
 
 def _validate_event_payload(payload: Mapping[str, Any]) -> None:

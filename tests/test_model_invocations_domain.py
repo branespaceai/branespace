@@ -63,6 +63,43 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
         with self.assertRaises(ModelInvocationValidationError):
             terminal_payload("timed_out")
 
+    def test_builders_reject_wrong_capability_and_schema_contracts(self) -> None:
+        for override in (
+            {"capability_name": "model.embed"},
+            {"request_schema_id": "model.infer.request.v2"},
+            {"response_schema_id": "model.infer.response.v2"},
+        ):
+            with (
+                self.subTest(builder="started", override=override),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                model_invocation_started_payload(**{**started_kwargs(), **override})
+            with (
+                self.subTest(builder="terminal", override=override),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                model_invocation_terminal_payload(**{**terminal_kwargs("completed"), **override})
+
+    def test_builders_reject_secret_shaped_allowed_string_fields(self) -> None:
+        for value in (
+            "sk-live-not-for-ledger",
+            "os:conn_0123456789abcdef0123456789abcdef.api_key",
+        ):
+            with (
+                self.subTest(builder="started", value=value),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                model_invocation_started_payload(
+                    **{**started_kwargs(), "selected_provider_id": value}
+                )
+            with (
+                self.subTest(builder="terminal", value=value),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                model_invocation_terminal_payload(
+                    **{**terminal_kwargs("completed"), "provider_error_reason": value}
+                )
+
     def test_parsers_reject_unknown_content_or_secret_reference_fields(self) -> None:
         for extra in (
             {"prompt": "hello"},
@@ -81,7 +118,34 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
             ):
                 parse_model_invocation_terminal_payload(terminal_payload("completed") | extra)
 
-    def test_builders_reject_content_persistence_flags_and_non_empty_summaries(self) -> None:
+    def test_parsers_reject_persistence_flags(self) -> None:
+        with self.assertRaises(ModelInvocationValidationError):
+            parse_model_invocation_started_payload(started_payload() | {"payload_persisted": True})
+        with self.assertRaises(ModelInvocationValidationError):
+            parse_model_invocation_started_payload(
+                started_payload() | {"response_data_persisted": True}
+            )
+        with self.assertRaises(ModelInvocationValidationError):
+            parse_model_invocation_terminal_payload(
+                terminal_payload("completed") | {"payload_persisted": True}
+            )
+        with self.assertRaises(ModelInvocationValidationError):
+            parse_model_invocation_terminal_payload(
+                terminal_payload("completed") | {"response_data_persisted": True}
+            )
+
+    def test_parsers_reject_non_mapping_inputs_with_domain_error(self) -> None:
+        for parser in (
+            parse_model_invocation_started_payload,
+            parse_model_invocation_terminal_payload,
+        ):
+            with (
+                self.subTest(parser=parser.__name__, payload=123),
+                self.assertRaises(ModelInvocationValidationError),
+            ):
+                parser(123)
+
+    def test_builders_reject_persistence_flags_and_non_empty_summaries(self) -> None:
         with self.assertRaises(ModelInvocationValidationError):
             model_invocation_started_payload(**{**started_kwargs(), "payload_persisted": True})
         with self.assertRaises(ModelInvocationValidationError):
