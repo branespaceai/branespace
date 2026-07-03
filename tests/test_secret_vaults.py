@@ -311,21 +311,23 @@ class DotenvSecretVaultTests(unittest.TestCase):
             dotenv_path = Path(directory) / "missing.env"
             vault = DotenvSecretVault(path=dotenv_path)
 
-            for operation in (
-                lambda: vault.has_secret(SecretRef(namespace="dotenv", name="API_KEY")),
-                lambda: vault.read_secret(SecretRef(namespace="dotenv", name="API_KEY")),
-            ):
-                with (
-                    self.subTest(operation=operation),
-                    self.assertRaises(SecretNotFound) as context,
-                ):
-                    operation()
+            with self.assertRaises(SecretNotFound) as context:
+                vault.has_secret(SecretRef(namespace="dotenv", name="API_KEY"))
 
-                message = str(context.exception)
-                self.assertIn("dotenv", message)
-                self.assertNotIn(str(dotenv_path), message)
-                self.assertNotIn("missing.env", message)
-                self.assertNotIn("API_KEY", message)
+            message = str(context.exception)
+            self.assertIn("dotenv", message)
+            self.assertNotIn(str(dotenv_path), message)
+            self.assertNotIn("missing.env", message)
+            self.assertNotIn("API_KEY", message)
+
+            with self.assertRaises(SecretNotFound) as context:
+                vault.read_secret(SecretRef(namespace="dotenv", name="API_KEY"))
+
+            message = str(context.exception)
+            self.assertEqual(message, "secret ref is not configured")
+            self.assertNotIn(str(dotenv_path), message)
+            self.assertNotIn("missing.env", message)
+            self.assertNotIn("API_KEY", message)
 
     def test_dotenv_wrong_namespace_error_is_sanitized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

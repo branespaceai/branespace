@@ -24,7 +24,10 @@ class DotenvSecretVault:
 
     def read_secret(self, secret_ref: SecretRef) -> SecretValue:
         self._require_namespace(secret_ref)
-        value = self._load_values().get(secret_ref.name)
+        try:
+            value = self._load_values().get(secret_ref.name)
+        except SecretNotFound:
+            raise SecretNotFound("secret ref is not configured") from None
         if not value:
             raise SecretNotFound("secret ref is not configured")
         return SecretValue(value)
