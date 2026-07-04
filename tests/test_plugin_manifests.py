@@ -84,6 +84,27 @@ class PluginManifestTests(unittest.TestCase):
         with self.assertRaises(PluginManifestValidationError):
             PluginManifest.from_mapping(data)
 
+    def test_activation_manifest_allows_empty_entrypoints_for_capability_requirements_only(
+        self,
+    ) -> None:
+        data = valid_manifest_data()
+        data["id"] = "ai.branespace.fixture.requirement_only"
+        data["entrypoints"] = {}
+        data["capabilities"] = {"provides": [], "requires": ["model.infer"]}
+        data["brane_types"] = []
+        data["relation_types"] = []
+        data["event_types"] = []
+        data["projections"] = []
+        data["streams"] = []
+        data["migrations"] = []
+        data["settings_schema"] = {}
+
+        manifest = PluginManifest.from_mapping(data)
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ("model.infer",))
+
     def test_type_is_non_authoritative_metadata(self) -> None:
         data = valid_manifest_data()
         data["type"] = "feature"

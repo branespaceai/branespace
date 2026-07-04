@@ -197,6 +197,15 @@ class RuntimeContribution:
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
 
 
+def active_plugin_descriptor_from_activated_manifest(
+    activated: ActivatedPluginManifest,
+) -> ActivePluginDescriptor:
+    return ActivePluginDescriptor(
+        plugin_id=activated.plugin_id,
+        required_capabilities=activated.manifest.capabilities.requires,
+    )
+
+
 @dataclass(frozen=True)
 class PluginRuntimeLoadingResult:
     plugin_results: tuple[PluginRuntimeLoadResult, ...]
@@ -386,6 +395,10 @@ def load_plugin_runtime_providers(
     else:
         activated_plugins = ()
 
+    active_plugins = tuple(
+        active_plugin_descriptor_from_activated_manifest(activated)
+        for activated in activated_plugins
+    )
     activated_by_plugin_id = {record.plugin_id: record for record in activated_plugins}
     plugin_results: list[PluginRuntimeLoadResult] = []
     contributions: list[RuntimeContribution] = []
@@ -434,6 +447,7 @@ def load_plugin_runtime_providers(
         app_lifecycle_hook_handlers,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
+        active_plugins=active_plugins,
         contributions=contributions,
     )
 
@@ -646,6 +660,7 @@ def imported_module_origin_error(
 def publish_runtime_contributions(
     *,
     plugin_results: list[PluginRuntimeLoadResult],
+    active_plugins: tuple[ActivePluginDescriptor, ...],
     contributions: list[RuntimeContribution],
 ) -> tuple[
     list[PluginRuntimeLoadResult],
@@ -655,7 +670,10 @@ def publish_runtime_contributions(
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
-    provider_validation_failures = provider_validation_failures_for(contributions)
+    provider_validation_failures = provider_validation_failures_for(
+        contributions,
+        active_plugins=active_plugins,
+    )
     for plugin_id, detail in provider_handler_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
 
@@ -666,7 +684,7 @@ def publish_runtime_contributions(
     ]
     try:
         active_capabilities = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=[contribution.active_plugin for contribution in eligible_contributions],
+            active_plugins=active_plugins,
             providers=[
                 provider
                 for contribution in eligible_contributions
@@ -734,10 +752,12 @@ def publish_runtime_contributions(
 
 def provider_validation_failures_for(
     contributions: Iterable[RuntimeContribution],
+    *,
+    active_plugins: Iterable[ActivePluginDescriptor],
 ) -> dict[str, str]:
     contributions = tuple(contributions)
     failures: dict[str, str] = {}
-    active_plugin_ids = {contribution.active_plugin.plugin_id for contribution in contributions}
+    active_plugin_ids = {active_plugin.plugin_id for active_plugin in active_plugins}
     provider_occurrences_by_provider_id: dict[str, list[str]] = {}
     for contribution in contributions:
         for provider in contribution.provider_descriptors:

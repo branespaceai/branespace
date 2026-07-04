@@ -414,7 +414,11 @@ def allow_empty_entrypoints_for_phase(
     *,
     phase: ManifestValidationPhase,
 ) -> bool:
-    return phase is ManifestValidationPhase.SOURCE or is_connection_type_only_manifest(value)
+    return (
+        phase is ManifestValidationPhase.SOURCE
+        or is_connection_type_only_manifest(value)
+        or is_capability_requirement_only_manifest(value)
+    )
 
 
 def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
@@ -434,6 +438,26 @@ def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("migrations")
         and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
+    )
+
+
+def is_capability_requirement_only_manifest(value: Mapping[str, Any]) -> bool:
+    capabilities = value.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return False
+
+    return (
+        not capabilities.get("provides", ())
+        and bool(capabilities.get("requires", ()))
+        and not value.get("brane_types")
+        and not value.get("relation_types")
+        and not value.get("event_types")
+        and not value.get("projections")
+        and not value.get("streams")
+        and not value.get("migrations")
+        and not value.get("settings_schema")
+        and not value.get("metadata_facet_schemas", ())
+        and not value.get("connection_types", ())
     )
 
 
