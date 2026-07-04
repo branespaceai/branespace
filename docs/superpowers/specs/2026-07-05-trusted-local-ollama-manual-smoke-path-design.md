@@ -95,31 +95,41 @@ The operator chooses:
 Example model ids may include values such as `llama3.2`, but the recipe must
 not define a default model or require any specific model to exist.
 
+When running from the repository checkout, pass the repo-local source catalog
+explicitly as `--plugin-source-root plugins`.
+
 The local operator sequence is:
 
 ```bash
 branespace init
 
-branespace plugins install ai.branespace.core.local_model_caller
+branespace plugins install ai.branespace.core.local_model_caller \
+  --plugin-source-root plugins
 branespace plugins enable ai.branespace.core.local_model_caller
-branespace plugins activate ai.branespace.core.local_model_caller
+branespace plugins activate ai.branespace.core.local_model_caller \
+  --plugin-source-root plugins
 
-branespace plugins install ai.branespace.provider.ollama
+branespace plugins install ai.branespace.provider.ollama \
+  --plugin-source-root plugins
 branespace plugins enable ai.branespace.provider.ollama
-branespace plugins activate ai.branespace.provider.ollama
+branespace plugins activate ai.branespace.provider.ollama \
+  --plugin-source-root plugins
 
 branespace connections onboard \
+  --plugin-source-root plugins \
   --connection-type-id ai.branespace.provider.ollama.connection.runtime \
   --display-name "Local Ollama" \
   --settings-json '{"base_url":"http://localhost:11434"}' \
   --set-default
 
 branespace model-inference authority grant \
+  --plugin-source-root plugins \
   --caller-plugin-id ai.branespace.core.local_model_caller \
   --provider-id ai.branespace.provider.ollama.local \
   --model-id <ollama-model-id>
 
 branespace model-inference invoke \
+  --plugin-source-root plugins \
   --caller-plugin-id ai.branespace.core.local_model_caller \
   --provider-id ai.branespace.provider.ollama.local \
   --model-id <ollama-model-id> \
@@ -130,6 +140,7 @@ The connection settings may omit `base_url` to use the provider default:
 
 ```bash
 branespace connections onboard \
+  --plugin-source-root plugins \
   --connection-type-id ai.branespace.provider.ollama.connection.runtime \
   --display-name "Local Ollama" \
   --settings-json '{}' \
@@ -140,6 +151,7 @@ The connection settings may include provider-owned generation defaults:
 
 ```bash
 branespace connections onboard \
+  --plugin-source-root plugins \
   --connection-type-id ai.branespace.provider.ollama.connection.runtime \
   --display-name "Local Ollama" \
   --settings-json '{"base_url":"http://localhost:11434","temperature":0.2,"top_p":0.9}' \
