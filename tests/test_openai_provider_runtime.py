@@ -243,15 +243,9 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         invocation = traced.invocation_result
         self.assertEqual(invocation.invocation_state, "provider_failed")
         self.assertIsNone(invocation.response_envelope)
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=invocation.invocation_reason,
-            forbidden="partial-secret-provider-body",
-            label="provider body marker",
-        )
-        assert_text_does_not_contain(
-            self,
-            text=invocation.provider_error_reason,
+            invocation_result=invocation,
             forbidden="partial-secret-provider-body",
             label="provider body marker",
         )
@@ -314,15 +308,15 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, [])
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="OPENAI_API_KEY",
             label="secret ref",
         )
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="sk-test-openai-key",
             label="secret value",
         )
@@ -357,9 +351,9 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, [])
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="OPENAI_API_KEY",
             label="secret ref",
         )
@@ -394,15 +388,15 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, 1)
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="sk-test-openai-key",
             label="secret value",
         )
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="secret prompt text",
             label="prompt text",
         )
@@ -437,21 +431,21 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, 1)
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="invalid json",
             label="prompt text",
         )
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="OPENAI_API_KEY",
             label="secret ref",
         )
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="sk-test-openai-key",
             label="secret value",
         )
@@ -487,21 +481,21 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(len(fake_http.calls), 1)
         self.assertIsNone(traced.invocation_result.response_envelope)
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="empty output",
             label="prompt text",
         )
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="OPENAI_API_KEY",
             label="secret ref",
         )
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="sk-test-openai-key",
             label="secret value",
         )
@@ -554,9 +548,9 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "response_invalid")
         self.assertIsNone(traced.invocation_result.response_envelope)
-        assert_text_does_not_contain(
+        assert_invocation_result_does_not_contain(
             self,
-            text=traced.invocation_result.invocation_reason,
+            invocation_result=traced.invocation_result,
             forbidden="sk-test-openai-key",
             label="secret value",
         )
@@ -580,6 +574,27 @@ def assert_text_does_not_contain(
     label: str,
 ) -> None:
     testcase.assertFalse(forbidden in (text or ""), f"unexpected {label} leakage")
+
+
+def assert_invocation_result_does_not_contain(
+    testcase: unittest.TestCase,
+    *,
+    invocation_result: Any,
+    forbidden: str,
+    label: str,
+) -> None:
+    assert_text_does_not_contain(
+        testcase,
+        text=invocation_result.invocation_reason,
+        forbidden=forbidden,
+        label=f"{label} in invocation reason",
+    )
+    assert_text_does_not_contain(
+        testcase,
+        text=invocation_result.provider_error_reason,
+        forbidden=forbidden,
+        label=f"{label} in provider error reason",
+    )
 
 
 def assert_authorization_header_matches(
