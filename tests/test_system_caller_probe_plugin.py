@@ -323,7 +323,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
             self.assertEqual(read_runtime_observation_event_types(app_home), ())
             self.assertNotIn(CALLER_RUNTIME_MODULE_NAME, sys.modules)
 
-    def test_caller_probe_missing_python_runtime_entrypoint_registers_no_requirement(
+    def test_caller_probe_missing_python_runtime_entrypoint_keeps_manifest_requirement(
         self,
     ) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
@@ -365,7 +365,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
             )
             self.assertEqual(
                 runtime_result.active_capabilities.required_by(REQUIRED_CAPABILITY_NAME),
-                (),
+                (CALLER_PLUGIN_ID,),
             )
             self.assertEqual(read_runtime_observation_event_types(app_home), ())
             self.assertNotIn(CALLER_RUNTIME_MODULE_NAME, sys.modules)
