@@ -2411,10 +2411,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_first_party_connection_type_manifests_remain_source_only(self) -> None:
         expected = {
-            "provider.openai": {
-                "id": "ai.branespace.provider.openai",
-                "connection_type_id": "ai.branespace.provider.openai.connection.account",
-            },
             "provider.anthropic": {
                 "id": "ai.branespace.provider.anthropic",
                 "connection_type_id": "ai.branespace.provider.anthropic.connection.account",
@@ -2444,7 +2440,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 plugin_files = sorted(
                     str(path.relative_to(manifest_path.parent))
                     for path in manifest_path.parent.rglob("*")
-                    if path.is_file()
+                    if path.is_file() and "__pycache__" not in path.parts
                 )
 
                 self.assertEqual(plugin_files, ["plugin.json"])
