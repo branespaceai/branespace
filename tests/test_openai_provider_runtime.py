@@ -11,8 +11,16 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.connections import create_connection, set_global_default_connection
-from branespace.app.services.model_inference import invoke_model_inference_with_trace
+from branespace.app.services.connections import (
+    create_connection,
+    onboard_connection,
+    set_global_default_connection,
+)
+from branespace.app.services.model_inference import (
+    grant_model_inference_authority,
+    invoke_local_model_inference,
+    invoke_model_inference_with_trace,
+)
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.app.services.plugins.commands import activate_plugin, enable_plugin, install_plugin
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -39,6 +47,7 @@ from tests.test_connection_commands import (
     activate_openai_plugin,
     initialized_home,
 )
+from tests.test_local_model_caller_plugin import LOCAL_MODEL_CALLER_PLUGIN_ID
 
 OPENAI_PROVIDER_ID = "ai.branespace.provider.openai.default"
 OPENAI_CALLER_PLUGIN_ID = "ai.branespace.fixture.openai_caller"
@@ -160,6 +169,142 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(call["body"]["model"], "gpt-5.5")
         self.assertEqual(call["body"]["input"], "Hello OpenAI")
         self.assertEqual(call["body"]["max_output_tokens"], 64)
+
+    def test_local_model_caller_openai_smoke_path_uses_connections_authority_and_events(
+        self,
+    ) -> None:
+        fake_http = RecordingOpenAIHTTP(
+            {
+                "id": "resp_smoke",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "OpenAI smoke response.",
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                vault = RecordingReadWriteVault()
+                activate_openai_plugin(app_home)
+                activate_local_model_caller(app_home)
+
+                onboarded = onboard_connection(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    display_name="OpenAI smoke",
+                    settings={},
+                    secret_values={"api_key": "sk-test-openai-key"},
+                    explicit_secret_refs={},
+                    set_default=True,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    actor_id="test-user",
+                    vault=vault,
+                )
+                authority = grant_model_inference_authority(
+                    home=app_home,
+                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                    provider_id=OPENAI_PROVIDER_ID,
+                    model_id="gpt-5.5",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    actor_id="test-user",
+                )
+
+                result = invoke_local_model_inference(
+                    home=app_home,
+                    caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+                    provider_id=OPENAI_PROVIDER_ID,
+                    model_id="gpt-5.5",
+                    input_text="Hello OpenAI smoke path",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    vault=vault,
+                )
+                events = model_invocation_events(app_home)
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        generated_ref = f"os:{onboarded.connection_id}.api_key"
+        self.assertEqual(onboarded.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(onboarded.declaring_plugin_id, OPENAI_PLUGIN_ID)
+        self.assertEqual(onboarded.secret_refs, {"api_key": generated_ref})
+        self.assertTrue(onboarded.default_set)
+        self.assertEqual(vault.store_calls, [("store", generated_ref, "sk-test-openai-key")])
+
+        self.assertEqual(authority.status, "active")
+        self.assertEqual(authority.caller_plugin_id, LOCAL_MODEL_CALLER_PLUGIN_ID)
+        self.assertEqual(authority.provider_id, OPENAI_PROVIDER_ID)
+        self.assertEqual(authority.provider_plugin_id, OPENAI_PLUGIN_ID)
+        self.assertEqual(authority.model_id, "gpt-5.5")
+
+        self.assertEqual(result.invocation_state, "succeeded")
+        self.assertEqual(result.caller_plugin_id, LOCAL_MODEL_CALLER_PLUGIN_ID)
+        self.assertEqual(result.requested_provider_id, OPENAI_PROVIDER_ID)
+        self.assertEqual(result.selected_provider_id, OPENAI_PROVIDER_ID)
+        self.assertEqual(result.selected_provider_plugin_id, OPENAI_PLUGIN_ID)
+        self.assertEqual(result.selected_model_id, "gpt-5.5")
+        self.assertEqual(result.text_outputs, ("OpenAI smoke response.",))
+        self.assertEqual(vault.read_refs, [generated_ref])
+
+        self.assertEqual(len(fake_http.calls), 1)
+        call = fake_http.calls[0]
+        self.assertEqual(call["url"], "https://api.openai.com/v1/responses")
+        self.assertEqual(call["body"]["model"], "gpt-5.5")
+        self.assertEqual(call["body"]["input"], "Hello OpenAI smoke path")
+        self.assertNotIn("max_output_tokens", call["body"])
+        assert_authorization_header_matches(
+            self,
+            header=call["headers"]["authorization"],
+            secret_value="sk-test-openai-key",
+        )
+
+        self.assertEqual(
+            [event.event_type for event in events],
+            [MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_COMPLETED_EVENT_TYPE],
+        )
+        for event in events:
+            event_text = str(event.payload)
+            self.assertFalse(event.payload["payload_persisted"])
+            self.assertFalse(event.payload["response_data_persisted"])
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="Hello OpenAI smoke path",
+                label="prompt text in smoke invocation event",
+            )
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="OpenAI smoke response.",
+                label="provider output in smoke invocation event",
+            )
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="sk-test-openai-key",
+                label="secret value in smoke invocation event",
+            )
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden=generated_ref,
+                label="secret ref in smoke invocation event",
+            )
 
     def test_openai_runtime_records_started_before_http_and_completed_after_success(self) -> None:
         observed_started_before_http: list[bool] = []
@@ -809,6 +954,26 @@ def create_openai_connection_and_default(app_home: Path) -> None:
     )
 
 
+def activate_local_model_caller(app_home: Path) -> None:
+    install_plugin(
+        home=app_home,
+        plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    enable_plugin(
+        home=app_home,
+        plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    activate_plugin(
+        home=app_home,
+        plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
 def activate_openai_caller_fixture(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
@@ -893,6 +1058,42 @@ def load_openai_provider_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class RecordingReadWriteVault:
+    def __init__(self) -> None:
+        self._values: dict[str, str] = {}
+        self.store_calls: list[tuple[str, str, str]] = []
+        self.update_calls: list[tuple[str, str, str]] = []
+        self.delete_calls: list[tuple[str, str]] = []
+        self.read_refs: list[str] = []
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        return str(secret_ref) in self._values
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        self.read_refs.append(str(secret_ref))
+        try:
+            return SecretValue(self._values[str(secret_ref)])
+        except KeyError:
+            raise SecretNotFound("secret ref is not configured") from None
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        ref = str(secret_ref)
+        value = secret_value.reveal()
+        self._values[ref] = value
+        self.store_calls.append(("store", ref, value))
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        ref = str(secret_ref)
+        value = secret_value.reveal()
+        self._values[ref] = value
+        self.update_calls.append(("update", ref, value))
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        ref = str(secret_ref)
+        self._values.pop(ref, None)
+        self.delete_calls.append(("delete", ref))
 
 
 class RecordingReadableVault:
