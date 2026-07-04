@@ -8814,7 +8814,6 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
         checked_roots = (
             PACKAGE_ROOT,
             PROJECT_ROOT / "plugins",
-            PROJECT_ROOT / "shell",
         )
         offenders = []
 
@@ -8832,6 +8831,15 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 for term in forbidden_terms:
                     if term in text:
                         offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(
+                        f"{Path('shell') / 'web' / 'src' / relative_path} contains {term}"
+                    )
 
         self.assertEqual(offenders, [])
 
@@ -8889,14 +8897,20 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
             "message_id",
         )
         checked_roots = (
-            PACKAGE_ROOT,
-            PROJECT_ROOT / "plugins",
+            (PACKAGE_ROOT, {".py"}),
+            (PROJECT_ROOT / "plugins", {".py", ".json"}),
         )
         offenders = []
 
-        for root in checked_roots:
-            for path in sorted(root.rglob("*.py")):
+        for root, suffixes in checked_roots:
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or path.suffix not in suffixes:
+                    continue
                 if "__pycache__" in path.parts:
+                    continue
+                if "generated" in path.parts:
                     continue
                 relative = path.relative_to(PROJECT_ROOT)
                 if relative.parts[:2] == ("branespace", "kernel"):
