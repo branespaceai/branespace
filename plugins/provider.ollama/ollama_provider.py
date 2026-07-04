@@ -116,6 +116,8 @@ def _ollama_base_url(settings: Mapping[str, Any]) -> str:
         parsed.scheme != "http"
         or hostname not in _LOOPBACK_HOSTS
         or port is None
+        or port < 1
+        or port > 65535
         or parsed.username is not None
         or parsed.password is not None
         or parsed.query

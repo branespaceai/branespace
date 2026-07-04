@@ -205,6 +205,9 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
             "http://localhost:11434/api/generate",
             "http://localhost:11434/api?x=1",
             "http://localhost:11434/api#fragment",
+            "http://localhost:0/api",
+            "http://localhost:notaport/api",
+            "http://localhost:65536/api",
         )
         for raw_url in rejected_urls:
             with (
@@ -215,6 +218,88 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 ),
             ):
                 module._ollama_base_url({"base_url": raw_url})
+
+    def test_ollama_handler_posts_generate_request_and_returns_model_response(self) -> None:
+        module = load_ollama_provider_module()
+        fake_http = RecordingOllamaHTTP({"response": "local handler answer"})
+        fake_context = FakeOllamaContext(settings={"temperature": 0.7, "top_p": 0.9})
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            result = module.handle_model_infer(
+                FakeModelInferRequest(
+                    model_request_payload(
+                        ("Hello", "local runtime"),
+                        model_id="llama3.2:test",
+                        max_output_tokens=64,
+                    )
+                ),
+                fake_context,
+            )
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        self.assertEqual(fake_context.requested_connection_type_ids, [OLLAMA_CONNECTION_TYPE_ID])
+        self.assertEqual(
+            result,
+            {
+                "schema_version": 1,
+                "output": [{"type": "text", "text": "local handler answer"}],
+                "stop_reason": "complete",
+                "usage": {},
+                "provider_trace": {
+                    "provider_id": OLLAMA_PROVIDER_ID,
+                    "provider_plugin_id": OLLAMA_PLUGIN_ID,
+                    "request_schema": "model.infer.request.v1",
+                    "response_schema": "model.infer.response.v1",
+                },
+            },
+        )
+        self.assertEqual(len(fake_http.calls), 1)
+        call = fake_http.calls[0]
+        self.assertEqual(call["url"], "http://localhost:11434/api/generate")
+        self.assertEqual(call["method"], "POST")
+        self.assertEqual(call["timeout"], 30)
+        self.assertEqual(call["headers"]["content-type"], "application/json")
+        self.assertNotIn("authorization", call["headers"])
+        self.assertEqual(
+            call["body"],
+            {
+                "model": "llama3.2:test",
+                "prompt": "Hello\n\nlocal runtime",
+                "stream": False,
+                "options": {
+                    "num_predict": 64,
+                    "temperature": 0.7,
+                    "top_p": 0.9,
+                },
+            },
+        )
+
+    def test_ollama_handler_invalid_json_failure_is_sanitized(self) -> None:
+        module = load_ollama_provider_module()
+        fake_http = RecordingOllamaHTTP(b"{not json")
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        prompt_text = "do not leak this prompt"
+        try:
+            with self.assertRaisesRegex(
+                module.OllamaProviderRuntimeError,
+                "provider returned invalid JSON",
+            ) as raised:
+                module.handle_model_infer(
+                    FakeModelInferRequest(
+                        model_request_payload(
+                            (prompt_text,),
+                            model_id="llama3.2:test",
+                        )
+                    ),
+                    FakeOllamaContext(settings={}),
+                )
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        self.assertNotIn(prompt_text, str(raised.exception))
 
     def test_ollama_response_mapping_returns_model_infer_response(self) -> None:
         module = load_ollama_provider_module()
@@ -281,6 +366,66 @@ def load_ollama_provider_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class FakeModelInferRequest:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self.payload = payload
+
+
+class FakeRuntimeConnection:
+    def __init__(self, settings: dict[str, object]) -> None:
+        self.settings = settings
+
+
+class FakeOllamaContext:
+    def __init__(self, *, settings: dict[str, object]) -> None:
+        self.connection = FakeRuntimeConnection(settings)
+        self.requested_connection_type_ids: list[str] = []
+
+    def require_default_connection(self, connection_type_id: str) -> FakeRuntimeConnection:
+        self.requested_connection_type_ids.append(connection_type_id)
+        if connection_type_id != OLLAMA_CONNECTION_TYPE_ID:
+            raise AssertionError(f"unexpected connection type id: {connection_type_id}")
+        return self.connection
+
+
+class RecordingOllamaHTTP:
+    def __init__(self, response: dict[str, object] | bytes) -> None:
+        self._response = response
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, request, *, timeout: int):
+        body = json.loads(request.data.decode("utf-8"))
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.calls.append(
+            {
+                "url": request.full_url,
+                "method": request.get_method(),
+                "timeout": timeout,
+                "headers": headers,
+                "body": body,
+            }
+        )
+        if isinstance(self._response, bytes):
+            response_body = self._response
+        else:
+            response_body = json.dumps(self._response).encode("utf-8")
+        return FakeHTTPResponse(response_body)
+
+
+class FakeHTTPResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        return False
+
+    def read(self) -> bytes:
+        return self._body
 
 
 def model_request_payload(
