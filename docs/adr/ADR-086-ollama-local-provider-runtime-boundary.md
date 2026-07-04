@@ -86,7 +86,8 @@ http://[::1]:<port>/api
 ```
 
 It rejects non-HTTP schemes, non-loopback hosts, URL userinfo, query strings,
-fragments, paths other than empty `/` `/api`, and `https://ollama.com/api`.
+fragments, paths other than an empty path, `/`, or `/api`, and
+`https://ollama.com/api`.
 
 The provider maps `model.infer.request.v1` to non-streaming Ollama generate:
 
