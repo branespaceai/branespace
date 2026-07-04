@@ -186,6 +186,20 @@ def shell_web_function_option_names(source: str, function_name: str) -> frozense
     )
 
 
+def required_parser_options(source: str, *, parser_name: str) -> frozenset[str]:
+    parser_option_pattern = re.compile(
+        rf"{re.escape(parser_name)}\.add_argument\(\s*"
+        r"(?P<quote>[\"'])(?P<option>--[A-Za-z0-9-]+)(?P=quote)"
+        r"(?P<body>.*?)\n    \)",
+        flags=re.DOTALL,
+    )
+    return frozenset(
+        match.group("option")
+        for match in parser_option_pattern.finditer(source)
+        if "required=True" in match.group("body")
+    )
+
+
 def permission_audit_route_method_count(source: str, method: str) -> int:
     return route_method_count(
         source,
@@ -8926,6 +8940,104 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class LocalModelCallerArchitectureTests(unittest.TestCase):
+    def test_local_model_caller_manifest_remains_source_only(self) -> None:
+        plugin_dir = PROJECT_ROOT / "plugins" / "core.local_model_caller"
+        manifest_path = plugin_dir / "plugin.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(sorted(path.name for path in plugin_dir.iterdir()), ["plugin.json"])
+        self.assertEqual(manifest["id"], "ai.branespace.core.local_model_caller")
+        self.assertEqual(manifest["entrypoints"], {})
+        self.assertEqual(manifest["capabilities"]["provides"], [])
+        self.assertEqual(manifest["capabilities"]["requires"], ["model.infer"])
+        self.assertNotIn("connection_types", manifest)
+        self.assertEqual(manifest["settings_schema"], {})
+        self.assertEqual(manifest["migrations"], [])
+        self.assertEqual(manifest["brane_types"], [])
+        self.assertEqual(manifest["relation_types"], [])
+        self.assertEqual(manifest["event_types"], [])
+        self.assertEqual(manifest["projections"], [])
+        self.assertEqual(manifest["streams"], [])
+
+    def test_local_model_caller_identity_stays_out_of_kernel_data_http_shell_and_providers(
+        self,
+    ) -> None:
+        forbidden_roots = (
+            PACKAGE_ROOT / "kernel",
+            PACKAGE_ROOT / "data_layer",
+            PACKAGE_ROOT / "surfaces" / "http",
+            PROJECT_ROOT / "shell" / "web",
+            *sorted((PROJECT_ROOT / "plugins").glob("provider.*")),
+        )
+        forbidden_terms = (
+            "ai.branespace.core.local_model_caller",
+            "core.local_model_caller",
+            "LOCAL_MODEL_CALLER_PLUGIN_ID",
+        )
+        offenders = []
+
+        for root in forbidden_roots:
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                if path.suffix not in {".py", ".json", ".ts", ".tsx", ".js", ".jsx", ".css"}:
+                    continue
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_runtime_loading_keeps_source_only_callers_separate_from_runtime_outputs(
+        self,
+    ) -> None:
+        source = (PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "commands.py").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn("active_plugin_descriptor_from_activated_manifest", source)
+        self.assertIn("activated.manifest.capabilities.requires", source)
+        self.assertIn("PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT", source)
+        self.assertNotIn("core.local_model_caller", source)
+        self.assertNotIn("ai.branespace.core.local_model_caller", source)
+
+    def test_model_commands_still_require_explicit_caller_id(self) -> None:
+        source = (PACKAGE_ROOT / "app" / "cli" / "main.py").read_text(encoding="utf-8")
+        model_start = source.index(
+            'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
+        )
+        model_end = source.index(
+            "capability_invocations_parser = subcommands.add_parser(",
+            model_start,
+        )
+        model_block = source[model_start:model_end]
+        forbidden_terms = (
+            "default_caller",
+            "local_model_caller_default",
+            "ai.branespace.core.local_model_caller",
+            "core.local_model_caller",
+        )
+
+        self.assertEqual([term for term in forbidden_terms if term in model_block], [])
+        parser_names = (
+            "model_inference_invoke_parser",
+            "model_inference_authority_grant_parser",
+            "model_inference_authority_revoke_parser",
+        )
+        missing_required_caller_id = [
+            parser_name
+            for parser_name in parser_names
+            if "--caller-plugin-id"
+            not in required_parser_options(model_block, parser_name=parser_name)
+        ]
+
+        self.assertEqual(missing_required_caller_id, [])
+
+
 class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
     def test_model_authority_command_does_not_accept_raw_scope_or_derived_fields(
         self,
@@ -8982,11 +9094,11 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         authority_offenders = [
             term for term in forbidden_authority_terms if term in authority_block
         ]
-        grant_required_options = self._required_parser_options(
+        grant_required_options = required_parser_options(
             grant_block,
             parser_name="model_inference_authority_grant_parser",
         )
-        revoke_required_options = self._required_parser_options(
+        revoke_required_options = required_parser_options(
             revoke_block,
             parser_name="model_inference_authority_revoke_parser",
         )
@@ -9025,20 +9137,6 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         offenders = [term for term in forbidden_terms if term in source]
 
         self.assertEqual(offenders, [])
-
-    @staticmethod
-    def _required_parser_options(source: str, *, parser_name: str) -> frozenset[str]:
-        parser_option_pattern = re.compile(
-            rf"{re.escape(parser_name)}\.add_argument\(\s*"
-            r"(?P<quote>[\"'])(?P<option>--[A-Za-z0-9-]+)(?P=quote)"
-            r"(?P<body>.*?)\n    \)",
-            flags=re.DOTALL,
-        )
-        return frozenset(
-            match.group("option")
-            for match in parser_option_pattern.finditer(source)
-            if "required=True" in match.group("body")
-        )
 
     def test_model_authority_adds_no_http_or_web_shell_mutation_surface(
         self,
