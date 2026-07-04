@@ -1,11 +1,29 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+import urllib.request
+from contextlib import closing
+from pathlib import Path
+from typing import Any
 
+from branespace.app.services.connections import create_connection, set_global_default_connection
+from branespace.app.services.model_inference import invoke_model_inference_with_trace
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugins.commands import activate_plugin, enable_plugin, install_plugin
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.ports.secrets import SecretNotFound
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.test_capability_admission_inspection import write_manifest
 from tests.test_connection_commands import (
     OPENAI_CONNECTION_TYPE_ID,
     OPENAI_PLUGIN_ID,
@@ -15,6 +33,7 @@ from tests.test_connection_commands import (
 )
 
 OPENAI_PROVIDER_ID = "ai.branespace.provider.openai.default"
+OPENAI_CALLER_PLUGIN_ID = "ai.branespace.fixture.openai_caller"
 
 
 class OpenAIProviderRuntimeTests(unittest.TestCase):
@@ -51,6 +70,243 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(authority.provider_class, "cloud_api")
         self.assertEqual(authority.data_egress_class, "external_provider")
         self.assertEqual(authority.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
+
+    def test_openai_runtime_invokes_responses_api_and_returns_model_response(self) -> None:
+        fake_http = RecordingOpenAIHTTP(
+            {
+                "id": "resp_test",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "OpenAI translated response.",
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                caller_plugin_source_root = root / "plugins"
+                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+                activate_openai_plugin(app_home)
+                write_openai_caller_fixture(caller_plugin_source_root)
+                activate_openai_caller_fixture(app_home, plugin_source_roots)
+                create_openai_connection_and_default(app_home)
+                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+                vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
+                    provider_id=OPENAI_PROVIDER_ID,
+                    plugin_source_roots=plugin_source_roots,
+                    vault=vault,
+                )
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "succeeded")
+        self.assertIsNotNone(invocation.response_envelope)
+        assert invocation.response_envelope is not None
+        self.assertEqual(
+            invocation.response_envelope.data,
+            {
+                "schema_version": 1,
+                "output": [{"type": "text", "text": "OpenAI translated response."}],
+                "stop_reason": "complete",
+                "usage": {},
+                "provider_trace": {
+                    "provider_id": OPENAI_PROVIDER_ID,
+                    "provider_plugin_id": OPENAI_PLUGIN_ID,
+                    "request_schema": "model.infer.request.v1",
+                    "response_schema": "model.infer.response.v1",
+                },
+            },
+        )
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        self.assertEqual(len(fake_http.calls), 1)
+        call = fake_http.calls[0]
+        self.assertEqual(call["url"], "https://api.openai.com/v1/responses")
+        self.assertEqual(call["timeout"], 30)
+        self.assertEqual(call["headers"]["content-type"], "application/json")
+        self.assertEqual(call["headers"]["authorization"], "Bearer sk-test-openai-key")
+        self.assertEqual(call["body"]["model"], "gpt-5.5")
+        self.assertEqual(call["body"]["input"], "Hello OpenAI")
+        self.assertEqual(call["body"]["max_output_tokens"], 64)
+
+
+def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "input": [{"type": "text", "text": text}],
+        "generation": {"max_output_tokens": 64},
+        "model": {"requested_model_id": model_id},
+        "metadata": {},
+    }
+
+
+def create_openai_connection_and_default(app_home: Path) -> None:
+    created = create_connection(
+        home=app_home,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        display_name="OpenAI default",
+        settings={},
+        secret_refs={"api_key": "env:OPENAI_API_KEY"},
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    set_global_default_connection(
+        home=app_home,
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+        connection_id=created.connection_id,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def activate_openai_caller_fixture(
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+) -> None:
+    install_plugin(
+        home=app_home,
+        plugin_id=OPENAI_CALLER_PLUGIN_ID,
+        plugin_source_roots=plugin_source_roots,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    enable_plugin(
+        home=app_home,
+        plugin_id=OPENAI_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+    activate_plugin(
+        home=app_home,
+        plugin_id=OPENAI_CALLER_PLUGIN_ID,
+        plugin_source_roots=plugin_source_roots,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def grant_openai_model_infer(app_home: Path, *, model_id: str = "gpt-5.5") -> None:
+    scope = ModelInferenceAuthorityScope.from_parts(
+        provider_id=OPENAI_PROVIDER_ID,
+        provider_plugin_id=OPENAI_PLUGIN_ID,
+        provider_class="cloud_api",
+        model_id=model_id,
+        data_egress_class="external_provider",
+        connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+    )
+    with closing(connect_database(database_path(app_home))) as connection:
+        ScopedPermissionGrantService(
+            grants=SQLiteScopedPermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).grant(
+            caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id=scope.schema_id,
+            authority_scope=scope.payload,
+            authority_scope_digest=scope.digest,
+            actor_id="test-user",
+        )
+
+
+def write_openai_caller_fixture(source_root: Path) -> Path:
+    module_name = OPENAI_CALLER_PLUGIN_ID.rsplit(".", 1)[-1]
+    plugin_dir = source_root / module_name
+    write_manifest(
+        plugin_dir,
+        plugin_id=OPENAI_CALLER_PLUGIN_ID,
+        entrypoint=f"{module_name}:register",
+        provides=[],
+        requires=[MODEL_INFER_CAPABILITY_NAME],
+    )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    return None",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return plugin_dir / "plugin.json"
+
+
+class RecordingReadableVault:
+    def __init__(self, values: dict[str, str]) -> None:
+        self._values = dict(values)
+        self.read_refs: list[str] = []
+
+    def has_secret(self, secret_ref: SecretRef) -> bool:
+        return str(secret_ref) in self._values
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue:
+        self.read_refs.append(str(secret_ref))
+        try:
+            return SecretValue(self._values[str(secret_ref)])
+        except KeyError:
+            raise SecretNotFound("secret ref is not configured") from None
+
+    def store_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        raise AssertionError("provider runtime must not write secrets")
+
+    def update_secret(self, secret_ref: SecretRef, secret_value: SecretValue) -> None:
+        raise AssertionError("provider runtime must not update secrets")
+
+    def delete_secret(self, secret_ref: SecretRef) -> None:
+        raise AssertionError("provider runtime must not delete secrets")
+
+
+class FakeHTTPResponse:
+    def __init__(self, payload: dict[str, object]) -> None:
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self) -> FakeHTTPResponse:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+class RecordingOpenAIHTTP:
+    def __init__(self, response_payload: dict[str, object]) -> None:
+        self.response_payload = response_payload
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, request, *, timeout: int):
+        body = json.loads(request.data.decode("utf-8"))
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.calls.append(
+            {
+                "url": request.full_url,
+                "timeout": timeout,
+                "headers": headers,
+                "body": body,
+            }
+        )
+        return FakeHTTPResponse(self.response_payload)
 
 
 if __name__ == "__main__":
