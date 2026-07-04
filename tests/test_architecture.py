@@ -8775,6 +8775,140 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
+    def test_model_inference_cli_does_not_accept_raw_payload_or_defaults(self) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        source = cli_path.read_text(encoding="utf-8")
+        command_start = source.index(
+            'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
+        )
+        command_end = source.index(
+            "capability_invocations_parser = subcommands.add_parser(",
+            command_start,
+        )
+        command_block = source[command_start:command_end]
+        forbidden_terms = (
+            "--payload-json",
+            "--provider-default",
+            "--model-default",
+            "--model-alias",
+            "--connection-id",
+        )
+
+        offenders = [term for term in forbidden_terms if term in command_block]
+
+        self.assertEqual(offenders, [])
+        self.assertIn("--caller-plugin-id", command_block)
+        self.assertIn("--provider-id", command_block)
+        self.assertIn("--model-id", command_block)
+
+    def test_trusted_local_model_invocation_adds_no_assistant_or_synthetic_caller(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "ai.branespace.core.local_assistant",
+            "ai.branespace.core.assistant",
+            "ai.branespace.host.local_cli",
+            "synthetic_model_caller",
+        )
+        checked_roots = (
+            PACKAGE_ROOT,
+            PROJECT_ROOT / "plugins",
+            PROJECT_ROOT / "shell",
+        )
+        offenders = []
+
+        for root in checked_roots:
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                if path.suffix not in {".py", ".json", ".js", ".ts", ".tsx", ".md"}:
+                    continue
+                if "generated" in path.parts:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in text:
+                        offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_trusted_local_model_invocation_adds_no_model_specific_http_or_web_shell_route(
+        self,
+    ) -> None:
+        route_terms = (
+            "model-inference",
+            "model_inference",
+            "model/inference",
+            "model-infer",
+            "model_infer",
+            "model/infer",
+        )
+        web_shell_terms = (
+            *route_terms,
+            "invokeModelInference",
+            "ModelInference",
+            "modelInference",
+        )
+        offenders = []
+
+        http_root = PACKAGE_ROOT / "surfaces" / "http"
+        if http_root.exists():
+            for path in sorted(http_root.rglob("*.py")):
+                if "__pycache__" in path.parts:
+                    continue
+                for route_path, method in sorted(registered_http_route_path_methods(path)):
+                    normalized_route_path = route_path.casefold()
+                    if any(term in normalized_route_path for term in route_terms):
+                        offenders.append(
+                            f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                        )
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            normalized_source = source.casefold()
+            if any(term.casefold() in normalized_source for term in web_shell_terms):
+                offenders.append(str(Path("shell") / "web" / "src" / relative_path))
+
+        self.assertEqual(offenders, [])
+
+    def test_trusted_local_model_invocation_adds_no_model_catalog_defaults_or_content_store(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "model_catalog",
+            "model catalog",
+            "default_model_id",
+            "default provider",
+            "prompt_store",
+            "output_store",
+            "conversation_id",
+            "message_id",
+        )
+        checked_roots = (
+            PACKAGE_ROOT,
+            PROJECT_ROOT / "plugins",
+        )
+        offenders = []
+
+        for root in checked_roots:
+            for path in sorted(root.rglob("*.py")):
+                if "__pycache__" in path.parts:
+                    continue
+                relative = path.relative_to(PROJECT_ROOT)
+                if relative.parts[:2] == ("branespace", "kernel"):
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in text:
+                        offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+
 class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
     def _string_literal_values(self, path: Path) -> tuple[str, ...]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
