@@ -8795,11 +8795,13 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         runtime_path = plugin_dir / "ollama_provider.py"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         runtime_source = runtime_path.read_text(encoding="utf-8")
-
-        self.assertEqual(
-            sorted(path.name for path in plugin_dir.iterdir() if path.is_file()),
-            ["ollama_provider.py", "plugin.json"],
+        plugin_files = sorted(
+            str(path.relative_to(plugin_dir))
+            for path in plugin_dir.rglob("*")
+            if path.is_file() and "__pycache__" not in path.parts
         )
+
+        self.assertEqual(plugin_files, ["ollama_provider.py", "plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.provider.ollama")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(
@@ -8819,15 +8821,35 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(connection_type["secret_requirements"], {})
         self.assertEqual(connection_type["advertised_roles"], ["model.infer"])
+        self.assertEqual(
+            connection_type["settings_schema"],
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "base_url": {"type": "string"},
+                    "temperature": {"type": "number"},
+                    "top_p": {"type": "number"},
+                },
+                "required": [],
+            },
+        )
 
         forbidden_terms = (
             "import requests",
             "import httpx",
             "import ollama",
+            "from requests",
+            "from httpx",
+            "from ollama",
+            "ollama.Client",
+            "ollama.AsyncClient",
             "subprocess",
             "OLLAMA_HOST",
             "OLLAMA_API_KEY",
             "os.environ",
+            "os.getenv",
+            "getenv(",
             "https://ollama.com",
             "0.0.0.0",
             "192.168.",
