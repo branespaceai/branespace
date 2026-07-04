@@ -141,13 +141,17 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                 },
             },
         )
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        assert_vault_read_refs(self, vault=vault, expected_ref="env:OPENAI_API_KEY")
         self.assertEqual(len(fake_http.calls), 1)
         call = fake_http.calls[0]
         self.assertEqual(call["url"], "https://api.openai.com/v1/responses")
         self.assertEqual(call["timeout"], 30)
         self.assertEqual(call["headers"]["content-type"], "application/json")
-        self.assertEqual(call["headers"]["authorization"], "Bearer sk-test-openai-key")
+        assert_authorization_header_matches(
+            self,
+            header=call["headers"]["authorization"],
+            secret_value="sk-test-openai-key",
+        )
         self.assertEqual(call["body"]["model"], "gpt-5.5")
         self.assertEqual(call["body"]["input"], "Hello OpenAI")
         self.assertEqual(call["body"]["max_output_tokens"], 64)
@@ -202,7 +206,7 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         invocation = traced.invocation_result
         self.assertEqual(invocation.invocation_state, "provider_failed")
         self.assertIsNone(invocation.response_envelope)
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        assert_vault_read_refs(self, vault=vault, expected_ref="env:OPENAI_API_KEY")
         self.assertEqual(len(fake_http.calls), 1)
 
     def test_openai_runtime_sanitizes_http_protocol_read_failures(self) -> None:
@@ -239,9 +243,19 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         invocation = traced.invocation_result
         self.assertEqual(invocation.invocation_state, "provider_failed")
         self.assertIsNone(invocation.response_envelope)
-        self.assertNotIn("partial-secret-provider-body", invocation.invocation_reason)
-        self.assertNotIn("partial-secret-provider-body", invocation.provider_error_reason or "")
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        assert_text_does_not_contain(
+            self,
+            text=invocation.invocation_reason,
+            forbidden="partial-secret-provider-body",
+            label="provider body marker",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=invocation.provider_error_reason,
+            forbidden="partial-secret-provider-body",
+            label="provider body marker",
+        )
+        assert_vault_read_refs(self, vault=vault, expected_ref="env:OPENAI_API_KEY")
         self.assertEqual(len(fake_http.calls), 1)
 
     def test_openai_http_protocol_failures_raise_sanitized_runtime_error(self) -> None:
@@ -263,7 +277,12 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
             urllib.request.urlopen = original_urlopen
 
         self.assertEqual(str(raised.exception), "provider network failure")
-        self.assertNotIn("partial-secret-provider-body", str(raised.exception))
+        assert_text_does_not_contain(
+            self,
+            text=str(raised.exception),
+            forbidden="partial-secret-provider-body",
+            label="provider body marker",
+        )
         self.assertEqual(len(fake_http.calls), 1)
 
     def test_openai_runtime_missing_default_connection_fails_without_http(self) -> None:
@@ -295,8 +314,18 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, [])
-        self.assertNotIn("OPENAI_API_KEY", traced.invocation_result.invocation_reason)
-        self.assertNotIn("sk-test-openai-key", traced.invocation_result.invocation_reason)
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="OPENAI_API_KEY",
+            label="secret ref",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="sk-test-openai-key",
+            label="secret value",
+        )
 
     def test_openai_runtime_missing_secret_fails_without_http(self) -> None:
         fake_http = RecordingOpenAIHTTP({"output": []})
@@ -328,7 +357,12 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, [])
-        self.assertNotIn("OPENAI_API_KEY", traced.invocation_result.invocation_reason)
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="OPENAI_API_KEY",
+            label="secret ref",
+        )
 
     def test_openai_runtime_http_failure_is_sanitized(self) -> None:
         fake_http = RaisingHTTP(urllib.error.URLError("leaked sk-test-openai-key prompt text"))
@@ -360,8 +394,18 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, 1)
-        self.assertNotIn("sk-test-openai-key", traced.invocation_result.invocation_reason)
-        self.assertNotIn("secret prompt text", traced.invocation_result.invocation_reason)
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="sk-test-openai-key",
+            label="secret value",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="secret prompt text",
+            label="prompt text",
+        )
 
     def test_openai_runtime_invalid_provider_json_is_sanitized(self) -> None:
         fake_http = InvalidJSONHTTP()
@@ -393,7 +437,24 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(fake_http.calls, 1)
-        self.assertNotIn("invalid json", traced.invocation_result.invocation_reason)
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="invalid json",
+            label="prompt text",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="OPENAI_API_KEY",
+            label="secret ref",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="sk-test-openai-key",
+            label="secret value",
+        )
 
     def test_openai_runtime_provider_response_without_text_is_sanitized(self) -> None:
         fake_http = RecordingOpenAIHTTP({"id": "resp_empty", "status": "completed", "output": []})
@@ -426,6 +487,24 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(len(fake_http.calls), 1)
         self.assertIsNone(traced.invocation_result.response_envelope)
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="empty output",
+            label="prompt text",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="OPENAI_API_KEY",
+            label="secret ref",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="sk-test-openai-key",
+            label="secret value",
+        )
 
     def test_openai_runtime_rejects_provider_output_that_contains_revealed_secret(self) -> None:
         fake_http = RecordingOpenAIHTTP(
@@ -475,7 +554,12 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(traced.invocation_result.invocation_state, "response_invalid")
         self.assertIsNone(traced.invocation_result.response_envelope)
-        self.assertNotIn("sk-test-openai-key", traced.invocation_result.invocation_reason)
+        assert_text_does_not_contain(
+            self,
+            text=traced.invocation_result.invocation_reason,
+            forbidden="sk-test-openai-key",
+            label="secret value",
+        )
 
 
 def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> dict[str, object]:
@@ -486,6 +570,37 @@ def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> d
         "model": {"requested_model_id": model_id},
         "metadata": {},
     }
+
+
+def assert_text_does_not_contain(
+    testcase: unittest.TestCase,
+    *,
+    text: str | None,
+    forbidden: str,
+    label: str,
+) -> None:
+    testcase.assertFalse(forbidden in (text or ""), f"unexpected {label} leakage")
+
+
+def assert_authorization_header_matches(
+    testcase: unittest.TestCase,
+    *,
+    header: object,
+    secret_value: str,
+) -> None:
+    testcase.assertTrue(isinstance(header, str), "authorization header must be a string")
+    if not isinstance(header, str):
+        return
+    testcase.assertTrue(header == f"Bearer {secret_value}", "authorization header mismatch")
+
+
+def assert_vault_read_refs(
+    testcase: unittest.TestCase,
+    *,
+    vault: RecordingReadableVault,
+    expected_ref: str,
+) -> None:
+    testcase.assertTrue(vault.read_refs == [expected_ref], "vault secret read refs mismatch")
 
 
 def create_openai_connection_and_default(app_home: Path) -> None:
