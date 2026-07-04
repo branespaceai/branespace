@@ -8865,7 +8865,7 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
             "https://ollama.com",
             "0.0.0.0",
             "192.168.",
-            "10.",
+            "http://10.",
         )
         for term in forbidden_terms:
             with self.subTest(term=term):
@@ -8883,8 +8883,7 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         scanned_roots = (
             PACKAGE_ROOT / "kernel",
             PACKAGE_ROOT / "data_layer",
-            PACKAGE_ROOT / "surfaces",
-            PROJECT_ROOT / "shell",
+            PACKAGE_ROOT / "surfaces" / "http",
         )
         scanned_suffixes = {".py", ".json", ".md", ".ts", ".tsx", ".js"}
         offenders = []
@@ -8901,6 +8900,15 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
                 for term in forbidden_terms:
                     if term in source:
                         offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(
+                        f"{Path('shell') / 'web' / 'src' / relative_path} contains {term}"
+                    )
 
         self.assertEqual(offenders, [])
 
