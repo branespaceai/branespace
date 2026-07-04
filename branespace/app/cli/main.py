@@ -65,7 +65,11 @@ from branespace.app.services.connections import (
 )
 from branespace.app.services.model_inference import (
     LocalModelInferenceInvocationResult,
+    ModelInferenceAuthorityCommandError,
+    ModelInferenceAuthorityCommandResult,
+    grant_model_inference_authority,
     invoke_local_model_inference,
+    revoke_model_inference_authority,
 )
 from branespace.app.services.permissions import (
     PermissionDecisionInspectionResult,
@@ -737,6 +741,78 @@ def build_parser() -> argparse.ArgumentParser:
         help="Text input to send. If omitted, stdin is read.",
     )
     model_inference_invoke_parser.set_defaults(func=run_model_inference_invoke)
+
+    model_inference_authority_parser = model_inference_subcommands.add_parser(
+        "authority",
+        help="Grant or revoke trusted local model provider authority.",
+    )
+    model_inference_authority_subcommands = model_inference_authority_parser.add_subparsers(
+        dest="model_inference_authority_command",
+        required=True,
+    )
+    model_inference_authority_grant_parser = (
+        model_inference_authority_subcommands.add_parser(
+            "grant",
+            help="Grant exact authority for one caller, provider, and model.",
+        )
+    )
+    add_home_argument(model_inference_authority_grant_parser)
+    add_plugin_source_roots_argument(model_inference_authority_grant_parser)
+    model_inference_authority_grant_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id receiving model inference authority.",
+    )
+    model_inference_authority_grant_parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Active model provider id to authorize.",
+    )
+    model_inference_authority_grant_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact provider model id to authorize.",
+    )
+    model_inference_authority_grant_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who granted authority.",
+    )
+    model_inference_authority_grant_parser.set_defaults(
+        func=run_model_inference_authority_grant
+    )
+
+    model_inference_authority_revoke_parser = (
+        model_inference_authority_subcommands.add_parser(
+            "revoke",
+            help="Revoke exact authority for one caller, provider, and model.",
+        )
+    )
+    add_home_argument(model_inference_authority_revoke_parser)
+    add_plugin_source_roots_argument(model_inference_authority_revoke_parser)
+    model_inference_authority_revoke_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id whose model inference authority should be revoked.",
+    )
+    model_inference_authority_revoke_parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Active model provider id whose authority should be revoked.",
+    )
+    model_inference_authority_revoke_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact provider model id whose authority should be revoked.",
+    )
+    model_inference_authority_revoke_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who revoked authority.",
+    )
+    model_inference_authority_revoke_parser.set_defaults(
+        func=run_model_inference_authority_revoke
+    )
 
     capability_invocations_parser = subcommands.add_parser(
         "capability-invocations",
@@ -1569,6 +1645,44 @@ def run_model_inference_invoke(args: argparse.Namespace) -> int:
     return 0 if local_model_inference_cli_succeeded(result) else 1
 
 
+def run_model_inference_authority_grant(args: argparse.Namespace) -> int:
+    try:
+        result = grant_model_inference_authority(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except ModelInferenceAuthorityCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_inference_authority_command_result(result)
+    return 0
+
+
+def run_model_inference_authority_revoke(args: argparse.Namespace) -> int:
+    try:
+        result = revoke_model_inference_authority(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except ModelInferenceAuthorityCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_inference_authority_command_result(result)
+    return 0
+
+
 def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
@@ -2121,6 +2235,29 @@ def print_local_model_inference_result(result: LocalModelInferenceInvocationResu
     print("output_text:")
     for text in result.text_outputs:
         print(text)
+
+
+def print_model_inference_authority_command_result(
+    result: ModelInferenceAuthorityCommandResult,
+) -> None:
+    print(f"Model inference authority: {result.operation}")
+    print(f"status: {result.status}")
+    print(f"app_home: {result.app_home or 'none'}")
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"capability: {result.capability_name}")
+    print(f"risk_class: {result.risk_class}")
+    print(f"provider_id: {result.provider_id}")
+    print(f"provider_plugin_id: {result.provider_plugin_id}")
+    print(f"provider_class: {result.provider_class}")
+    print(f"model_id: {result.model_id}")
+    print(f"data_egress: {result.data_egress_class}")
+    print(f"connection_type: {result.connection_type_id or 'none'}")
+    print(f"scope_schema: {result.authority_scope_schema_id}")
+    print(f"scope_digest: {result.authority_scope_digest}")
+    print(f"already_granted: {yes_no(result.already_granted)}")
+    print(f"reactivated: {yes_no(result.reactivated)}")
+    print(f"grant_found: {yes_no(result.grant_found)}")
+    print(f"already_revoked: {yes_no(result.already_revoked)}")
 
 
 def print_capability_provider_traced_invocation_result(
