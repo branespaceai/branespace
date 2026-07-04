@@ -8795,13 +8795,25 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         runtime_path = plugin_dir / "ollama_provider.py"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         runtime_source = runtime_path.read_text(encoding="utf-8")
-        plugin_files = sorted(
+        all_plugin_files = sorted(path for path in plugin_dir.rglob("*") if path.is_file())
+        source_plugin_files = sorted(
             str(path.relative_to(plugin_dir))
-            for path in plugin_dir.rglob("*")
-            if path.is_file() and "__pycache__" not in path.parts
+            for path in all_plugin_files
+            if "__pycache__" not in path.parts
         )
+        cache_plugin_files = tuple(
+            path.relative_to(plugin_dir)
+            for path in all_plugin_files
+            if "__pycache__" in path.parts
+        )
+        invalid_cache_files = [
+            str(path)
+            for path in cache_plugin_files
+            if path.parts[0] != "__pycache__" or path.suffix != ".pyc"
+        ]
 
-        self.assertEqual(plugin_files, ["ollama_provider.py", "plugin.json"])
+        self.assertEqual(source_plugin_files, ["ollama_provider.py", "plugin.json"])
+        self.assertEqual(invalid_cache_files, [])
         self.assertEqual(manifest["id"], "ai.branespace.provider.ollama")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(
