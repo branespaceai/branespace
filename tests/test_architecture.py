@@ -3127,7 +3127,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "secret_cleanup.py",
             },
             Path("app/services/http_command_authority"): {"service.py"},
-            Path("app/services/model_inference"): {"invocation_events.py"},
+            Path("app/services/model_inference"): {
+                "authority_commands.py",
+                "invocation_events.py",
+            },
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
@@ -8893,6 +8896,149 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
             "default provider",
             "default_provider_id",
             "provider_default",
+            "prompt_store",
+            "output_store",
+            "conversation_id",
+            "message_id",
+        )
+        checked_roots = (
+            (PACKAGE_ROOT, {".py"}),
+            (PROJECT_ROOT / "plugins", {".py", ".json"}),
+        )
+        offenders = []
+
+        for root, suffixes in checked_roots:
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or path.suffix not in suffixes:
+                    continue
+                if "__pycache__" in path.parts:
+                    continue
+                if "generated" in path.parts:
+                    continue
+                relative = path.relative_to(PROJECT_ROOT)
+                text = path.read_text(encoding="utf-8", errors="ignore").casefold()
+                for term in forbidden_terms:
+                    if term in text:
+                        offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+
+class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
+    def test_model_authority_command_does_not_accept_raw_scope_or_derived_fields(
+        self,
+    ) -> None:
+        cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
+        source = cli_path.read_text(encoding="utf-8")
+        command_start = source.index(
+            'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
+        )
+        command_end = source.index(
+            "capability_invocations_parser = subcommands.add_parser(",
+            command_start,
+        )
+        command_block = source[command_start:command_end]
+        forbidden_generic_scope_terms = (
+            "grant-scoped",
+            "authority-scope-json",
+            "authority_scope_json",
+            "authority-scope-digest",
+            "authority_scope_digest_argument",
+        )
+        forbidden_model_authority_input_terms = (
+            "--provider-plugin-id",
+            "--provider-class",
+            "--data-egress-class",
+            "--connection-type-id",
+            "--risk-class",
+            "--connection-id",
+            "--secret-ref",
+        )
+
+        generic_scope_offenders = [
+            term for term in forbidden_generic_scope_terms if term in source
+        ]
+        model_authority_input_offenders = [
+            term for term in forbidden_model_authority_input_terms if term in command_block
+        ]
+
+        self.assertEqual(generic_scope_offenders, [])
+        self.assertEqual(model_authority_input_offenders, [])
+        self.assertIn("--caller-plugin-id", command_block)
+        self.assertIn("--provider-id", command_block)
+        self.assertIn("--model-id", command_block)
+
+    def test_model_authority_service_does_not_execute_providers_or_resolve_secrets(
+        self,
+    ) -> None:
+        service_path = (
+            PACKAGE_ROOT / "app" / "services" / "model_inference" / "authority_commands.py"
+        )
+        source = service_path.read_text(encoding="utf-8")
+        forbidden_terms = (
+            "invoke_model_inference",
+            "invoke_local_model_inference",
+            "invoke_capability_provider",
+            "ProviderRuntimeConnectionContext",
+            "require_default_connection",
+            "require_secret",
+            ".reveal(",
+            "SecretVault",
+            "vault",
+            "handler(",
+        )
+
+        offenders = [term for term in forbidden_terms if term in source]
+
+        self.assertEqual(offenders, [])
+
+    def test_model_authority_adds_no_http_or_web_shell_mutation_surface(
+        self,
+    ) -> None:
+        route_terms = (
+            "model-inference-authority",
+            "model_authority",
+            "model-authority",
+            "authority/grant",
+            "authority/revoke",
+            "grant-model-authority",
+            "revoke-model-authority",
+        )
+        offenders = []
+
+        for path in sorted((PACKAGE_ROOT / "surfaces" / "http").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            for route_path, method in sorted(registered_http_mutating_route_path_methods(path)):
+                normalized_route_path = route_path.casefold()
+                if any(term in normalized_route_path for term in route_terms):
+                    offenders.append(
+                        f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                    )
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            normalized_source = source.casefold()
+            if any(term in normalized_source for term in route_terms):
+                offenders.append(str(Path("shell") / "web" / "src" / relative_path))
+
+        self.assertEqual(offenders, [])
+
+    def test_model_authority_adds_no_assistant_defaults_catalogs_or_prompt_output_store(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "assistant_caller",
+            "assistant caller",
+            "default_caller",
+            "default_provider_id",
+            "provider_default",
+            "default_model_id",
+            "model_catalog",
+            "model catalog",
             "prompt_store",
             "output_store",
             "conversation_id",
