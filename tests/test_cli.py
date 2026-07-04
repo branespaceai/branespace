@@ -2482,6 +2482,55 @@ class BranespaceCliTests(unittest.TestCase):
                 for value in sensitive_values:
                     self.assertNotIn(value, stderr)
 
+    def test_model_inference_authority_subtree_parser_errors_do_not_echo_values(
+        self,
+    ) -> None:
+        cases = (
+            (
+                "grant",
+                [
+                    "--secret-ref",
+                    "os:token",
+                    "--prompt-text",
+                    "do not print",
+                    "grant",
+                ],
+                ("os:token", "do not print"),
+            ),
+            (
+                "revoke",
+                [
+                    "--authority-scope-json",
+                    "{secret:x}",
+                    "--connection-id",
+                    "conn-secret-ish",
+                    "revoke",
+                ],
+                ("{secret:x}", "conn-secret-ish"),
+            ),
+        )
+        for name, prefix_args, sensitive_values in cases:
+            with self.subTest(name=name):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "model-inference",
+                        "authority",
+                        *prefix_args,
+                        "--caller-plugin-id",
+                        SCOPED_MODEL_CALLER_PLUGIN_ID,
+                        "--provider-id",
+                        SCOPED_MODEL_PROVIDER_ID,
+                        "--model-id",
+                        "deterministic.echo",
+                    ]
+                )
+
+                self.assertEqual(code, 2)
+                self.assertEqual(stdout, "")
+                self.assertIn("unrecognized arguments", stderr)
+                for value in sensitive_values:
+                    self.assertNotIn(value, stderr)
+
     def test_model_inference_invoke_reports_success_text_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

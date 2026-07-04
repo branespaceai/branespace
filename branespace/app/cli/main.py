@@ -956,14 +956,16 @@ def is_secret_bearing_command_argv(argv: Sequence[str]) -> bool:
 
 
 def is_model_inference_authority_command_argv(argv: Sequence[str]) -> bool:
-    if len(argv) < 3:
+    if len(argv) < 2:
         return False
-    command, group, subcommand = argv[0], argv[1], argv[2]
-    return (
-        command == "model-inference"
-        and group == "authority"
-        and subcommand in {"grant", "revoke"}
-    )
+    command, group = argv[0], argv[1]
+    return command == "model-inference" and group == "authority"
+
+
+def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
+    if not is_model_inference_authority_command_argv(argv) or len(argv) < 3:
+        return False
+    return argv[2] not in {"grant", "revoke", "-h", "--help"}
 
 
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
@@ -992,6 +994,8 @@ def raise_sanitized_parse_error() -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
     if requires_sanitized_parse_errors(argv):
+        if has_malformed_model_inference_authority_leaf(argv):
+            raise_sanitized_parse_error()
         if has_inline_secret_stdin_value(argv):
             raise_sanitized_parse_error()
         args, unknown = parser.parse_known_args(argv)
