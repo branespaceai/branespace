@@ -148,6 +148,59 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(call["body"]["input"], "Hello OpenAI")
         self.assertEqual(call["body"]["max_output_tokens"], 64)
 
+    def test_openai_runtime_rejects_empty_provider_output_text(self) -> None:
+        fake_http = RecordingOpenAIHTTP(
+            {
+                "id": "resp_empty",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "",
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                caller_plugin_source_root = root / "plugins"
+                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+                activate_openai_plugin(app_home)
+                write_openai_caller_fixture(caller_plugin_source_root)
+                activate_openai_caller_fixture(app_home, plugin_source_roots)
+                create_openai_connection_and_default(app_home)
+                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+                vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
+                    provider_id=OPENAI_PROVIDER_ID,
+                    plugin_source_roots=plugin_source_roots,
+                    vault=vault,
+                )
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "provider_failed")
+        self.assertIsNone(invocation.response_envelope)
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        self.assertEqual(len(fake_http.calls), 1)
+
 
 def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> dict[str, object]:
     return {

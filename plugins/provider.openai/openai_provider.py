@@ -134,7 +134,7 @@ def _aggregate_output_text(response: Mapping[str, object]) -> str:
             if content_item.get("type") != "output_text":
                 continue
             text = content_item.get("text")
-            if isinstance(text, str):
+            if isinstance(text, str) and text:
                 texts.append(text)
     if not texts:
         raise OpenAIProviderRuntimeError("provider response contained no output text")
