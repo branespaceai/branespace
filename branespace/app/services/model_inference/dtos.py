@@ -24,3 +24,25 @@ class LocalModelInferenceInvocationResult:
     trace_event_id: str | None
     trace_event_sequence: int | None
     text_outputs: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ModelInferenceAuthorityCommandResult:
+    app_home: Path
+    operation: str
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    provider_id: str
+    provider_plugin_id: str
+    provider_class: str
+    model_id: str
+    data_egress_class: str
+    connection_type_id: str | None
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+    status: str
+    already_granted: bool = False
+    reactivated: bool = False
+    grant_found: bool = False
+    already_revoked: bool = False
