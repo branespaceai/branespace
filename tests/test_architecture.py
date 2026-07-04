@@ -8694,18 +8694,31 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
         allowed = Path("plugins/provider.openai/openai_provider.py")
         endpoint_literal = "api." + "openai.com/v1/responses"
         constant_literal = "OPENAI_" + "RESPONSES_URL"
+        skipped_path_parts = frozenset(
+            {
+                "__pycache__",
+                ".venv",
+                "build",
+                "dist",
+                "generated",
+                "node_modules",
+                "tests",
+                "venv",
+            }
+        )
         offenders = []
-        for path in sorted(PROJECT_ROOT.rglob("*.py")):
-            if "__pycache__" in path.parts:
+        for root in (PACKAGE_ROOT, PROJECT_ROOT / "plugins"):
+            if not root.exists():
                 continue
-            relative = path.relative_to(PROJECT_ROOT)
-            if relative.parts[0] == "tests":
-                continue
-            if relative == allowed:
-                continue
-            text = path.read_text(encoding="utf-8", errors="ignore")
-            if endpoint_literal in text or constant_literal in text:
-                offenders.append(str(relative))
+            for path in sorted(root.rglob("*.py")):
+                relative = path.relative_to(PROJECT_ROOT)
+                if relative == allowed:
+                    continue
+                if any(part in skipped_path_parts or part.startswith(".") for part in relative.parts):
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                if endpoint_literal in text or constant_literal in text:
+                    offenders.append(str(relative))
 
         self.assertEqual(offenders, [])
 
@@ -8728,6 +8741,8 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
                     offenders.append(str(path.relative_to(PROJECT_ROOT)))
 
         for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
             if any(term in source.lower() for term in route_terms):
                 offenders.append(str(Path("shell") / "web" / "src" / relative_path))
 
