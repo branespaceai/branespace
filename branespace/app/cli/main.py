@@ -955,6 +955,23 @@ def is_secret_bearing_command_argv(argv: Sequence[str]) -> bool:
     )
 
 
+def is_model_inference_authority_command_argv(argv: Sequence[str]) -> bool:
+    if len(argv) < 3:
+        return False
+    command, group, subcommand = argv[0], argv[1], argv[2]
+    return (
+        command == "model-inference"
+        and group == "authority"
+        and subcommand in {"grant", "revoke"}
+    )
+
+
+def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
+    return is_secret_bearing_command_argv(argv) or is_model_inference_authority_command_argv(
+        argv
+    )
+
+
 def has_inline_secret_stdin_value(argv: Sequence[str]) -> bool:
     secret_stdin_flags = ("--secret-value-stdin", "--secret-values-json-stdin")
     for argument in argv:
@@ -964,9 +981,9 @@ def has_inline_secret_stdin_value(argv: Sequence[str]) -> bool:
     return False
 
 
-def raise_secret_bearing_parse_error() -> None:
+def raise_sanitized_parse_error() -> None:
     print(
-        "branespace: error: unrecognized arguments for secret-bearing command.",
+        "branespace: error: unrecognized arguments for sensitive command.",
         file=sys.stderr,
     )
     raise SystemExit(2)
@@ -974,12 +991,12 @@ def raise_secret_bearing_parse_error() -> None:
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
-    if is_secret_bearing_command_argv(argv):
+    if requires_sanitized_parse_errors(argv):
         if has_inline_secret_stdin_value(argv):
-            raise_secret_bearing_parse_error()
+            raise_sanitized_parse_error()
         args, unknown = parser.parse_known_args(argv)
         if unknown:
-            raise_secret_bearing_parse_error()
+            raise_sanitized_parse_error()
         return args
     return parser.parse_args(argv)
 
