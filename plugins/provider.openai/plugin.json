@@ -3,9 +3,16 @@
   "name": "OpenAI Provider",
   "version": "0.1.0",
   "type": "provider",
-  "entrypoints": {},
+  "entrypoints": {
+    "python": "openai_provider:register"
+  },
   "capabilities": {
-    "provides": [],
+    "provides": [
+      {
+        "name": "model.infer",
+        "risk_class": "high"
+      }
+    ],
     "requires": []
   },
   "brane_types": [],
