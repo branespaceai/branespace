@@ -750,11 +750,9 @@ def build_parser() -> argparse.ArgumentParser:
         dest="model_inference_authority_command",
         required=True,
     )
-    model_inference_authority_grant_parser = (
-        model_inference_authority_subcommands.add_parser(
-            "grant",
-            help="Grant exact authority for one caller, provider, and model.",
-        )
+    model_inference_authority_grant_parser = model_inference_authority_subcommands.add_parser(
+        "grant",
+        help="Grant exact authority for one caller, provider, and model.",
     )
     add_home_argument(model_inference_authority_grant_parser)
     add_plugin_source_roots_argument(model_inference_authority_grant_parser)
@@ -778,15 +776,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional local actor id recording who granted authority.",
     )
-    model_inference_authority_grant_parser.set_defaults(
-        func=run_model_inference_authority_grant
-    )
+    model_inference_authority_grant_parser.set_defaults(func=run_model_inference_authority_grant)
 
-    model_inference_authority_revoke_parser = (
-        model_inference_authority_subcommands.add_parser(
-            "revoke",
-            help="Revoke exact authority for one caller, provider, and model.",
-        )
+    model_inference_authority_revoke_parser = model_inference_authority_subcommands.add_parser(
+        "revoke",
+        help="Revoke exact authority for one caller, provider, and model.",
     )
     add_home_argument(model_inference_authority_revoke_parser)
     add_plugin_source_roots_argument(model_inference_authority_revoke_parser)
@@ -810,9 +804,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional local actor id recording who revoked authority.",
     )
-    model_inference_authority_revoke_parser.set_defaults(
-        func=run_model_inference_authority_revoke
-    )
+    model_inference_authority_revoke_parser.set_defaults(func=run_model_inference_authority_revoke)
 
     capability_invocations_parser = subcommands.add_parser(
         "capability-invocations",
@@ -969,9 +961,7 @@ def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
 
 
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
-    return is_secret_bearing_command_argv(argv) or is_model_inference_authority_command_argv(
-        argv
-    )
+    return is_secret_bearing_command_argv(argv) or is_model_inference_authority_command_argv(argv)
 
 
 def has_inline_secret_stdin_value(argv: Sequence[str]) -> bool:
