@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import http.client
+import importlib.util
 import json
 import tempfile
 import unittest
@@ -34,6 +36,7 @@ from tests.test_connection_commands import (
 
 OPENAI_PROVIDER_ID = "ai.branespace.provider.openai.default"
 OPENAI_CALLER_PLUGIN_ID = "ai.branespace.fixture.openai_caller"
+OPENAI_PROVIDER_MODULE_PATH = PLUGIN_SOURCE_ROOTS[0] / "provider.openai" / "openai_provider.py"
 
 
 class OpenAIProviderRuntimeTests(unittest.TestCase):
@@ -201,6 +204,67 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
         self.assertEqual(len(fake_http.calls), 1)
 
+    def test_openai_runtime_sanitizes_http_protocol_read_failures(self) -> None:
+        fake_http = RecordingOpenAIHTTPReadFailure(
+            http.client.IncompleteRead(b"partial-secret-provider-body", 42)
+        )
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                caller_plugin_source_root = root / "plugins"
+                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+                activate_openai_plugin(app_home)
+                write_openai_caller_fixture(caller_plugin_source_root)
+                activate_openai_caller_fixture(app_home, plugin_source_roots)
+                create_openai_connection_and_default(app_home)
+                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+                vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("Hello OpenAI", model_id="gpt-5.5"),
+                    provider_id=OPENAI_PROVIDER_ID,
+                    plugin_source_roots=plugin_source_roots,
+                    vault=vault,
+                )
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "provider_failed")
+        self.assertIsNone(invocation.response_envelope)
+        self.assertNotIn("partial-secret-provider-body", invocation.invocation_reason)
+        self.assertNotIn("partial-secret-provider-body", invocation.provider_error_reason or "")
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+        self.assertEqual(len(fake_http.calls), 1)
+
+    def test_openai_http_protocol_failures_raise_sanitized_runtime_error(self) -> None:
+        provider = load_openai_provider_module()
+        fake_http = RecordingOpenAIHTTPReadFailure(
+            http.client.IncompleteRead(b"partial-secret-provider-body", 42)
+        )
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with self.assertRaises(provider.OpenAIProviderRuntimeError) as raised:
+                provider._post_openai_json(
+                    url="https://api.openai.com/v1/responses",
+                    payload={"model": "gpt-5.5", "input": "Hello OpenAI"},
+                    api_key="sk-test-openai-key",
+                    timeout=30,
+                )
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        self.assertEqual(str(raised.exception), "provider network failure")
+        self.assertNotIn("partial-secret-provider-body", str(raised.exception))
+        self.assertEqual(len(fake_http.calls), 1)
+
 
 def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> dict[str, object]:
     return {
@@ -304,6 +368,18 @@ def write_openai_caller_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
+def load_openai_provider_module():
+    spec = importlib.util.spec_from_file_location(
+        "test_openai_provider_runtime_openai_provider",
+        OPENAI_PROVIDER_MODULE_PATH,
+    )
+    if spec is None or spec.loader is None:
+        raise AssertionError("OpenAI provider module spec is unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 class RecordingReadableVault:
     def __init__(self, values: dict[str, str]) -> None:
         self._values = dict(values)
@@ -343,6 +419,20 @@ class FakeHTTPResponse:
         return self._body
 
 
+class FakeHTTPReadFailureResponse:
+    def __init__(self, exception: http.client.HTTPException) -> None:
+        self._exception = exception
+
+    def __enter__(self) -> FakeHTTPReadFailureResponse:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        return False
+
+    def read(self) -> bytes:
+        raise self._exception
+
+
 class RecordingOpenAIHTTP:
     def __init__(self, response_payload: dict[str, object]) -> None:
         self.response_payload = response_payload
@@ -360,6 +450,25 @@ class RecordingOpenAIHTTP:
             }
         )
         return FakeHTTPResponse(self.response_payload)
+
+
+class RecordingOpenAIHTTPReadFailure:
+    def __init__(self, exception: http.client.HTTPException) -> None:
+        self.exception = exception
+        self.calls: list[dict[str, Any]] = []
+
+    def __call__(self, request, *, timeout: int):
+        body = json.loads(request.data.decode("utf-8"))
+        headers = {key.lower(): value for key, value in request.header_items()}
+        self.calls.append(
+            {
+                "url": request.full_url,
+                "timeout": timeout,
+                "headers": headers,
+                "body": body,
+            }
+        )
+        return FakeHTTPReadFailureResponse(self.exception)
 
 
 if __name__ == "__main__":

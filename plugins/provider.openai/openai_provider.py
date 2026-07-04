@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -83,6 +84,8 @@ def _post_openai_json(
     except urllib.error.HTTPError as exc:
         raise OpenAIProviderRuntimeError("provider HTTP failure") from exc
     except urllib.error.URLError as exc:
+        raise OpenAIProviderRuntimeError("provider network failure") from exc
+    except http.client.HTTPException as exc:
         raise OpenAIProviderRuntimeError("provider network failure") from exc
     except OSError as exc:
         raise OpenAIProviderRuntimeError("provider network failure") from exc
