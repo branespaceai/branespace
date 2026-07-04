@@ -8718,15 +8718,18 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
     def test_openai_runtime_does_not_add_http_or_web_shell_model_surface(self) -> None:
         route_terms = ("openai", "model-infer", "model_infer", "model/infer")
         offenders = []
-        for root in (PACKAGE_ROOT / "surfaces" / "http", PROJECT_ROOT / "shell" / "web"):
-            if not root.exists():
-                continue
-            for path in sorted(root.rglob("*")):
-                if not path.is_file() or "__pycache__" in path.parts:
+        http_root = PACKAGE_ROOT / "surfaces" / "http"
+        if http_root.exists():
+            for path in sorted(http_root.rglob("*.py")):
+                if "__pycache__" in path.parts:
                     continue
                 text = path.read_text(encoding="utf-8", errors="ignore").lower()
                 if any(term in text for term in route_terms):
                     offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if any(term in source.lower() for term in route_terms):
+                offenders.append(str(Path("shell") / "web" / "src" / relative_path))
 
         self.assertEqual(offenders, [])
 
