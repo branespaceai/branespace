@@ -63,6 +63,10 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
+from branespace.app.services.model_inference import (
+    LocalModelInferenceInvocationResult,
+    invoke_local_model_inference,
+)
 from branespace.app.services.permissions import (
     PermissionDecisionInspectionResult,
     PermissionGrantAuditListResult,
@@ -696,6 +700,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional active provider id to inspect.",
     )
     capability_admissions_inspect_parser.set_defaults(func=run_capability_admissions_inspect)
+
+    model_inference_parser = subcommands.add_parser(
+        "model-inference",
+        description="Invoke models through trusted local model inference commands.",
+        help="Invoke models through trusted local model inference commands.",
+    )
+    model_inference_subcommands = model_inference_parser.add_subparsers(
+        dest="model_inference_command",
+        required=True,
+    )
+    model_inference_invoke_parser = model_inference_subcommands.add_parser(
+        "invoke",
+        help="Invoke a model provider through the trusted local CLI path.",
+    )
+    add_home_argument(model_inference_invoke_parser)
+    add_plugin_source_roots_argument(model_inference_invoke_parser)
+    model_inference_invoke_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting model inference.",
+    )
+    model_inference_invoke_parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Active model provider id to invoke.",
+    )
+    model_inference_invoke_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Provider model id to request.",
+    )
+    model_inference_invoke_parser.add_argument(
+        "--input-text",
+        default=None,
+        help="Text input to send. If omitted, stdin is read.",
+    )
+    model_inference_invoke_parser.set_defaults(func=run_model_inference_invoke)
 
     capability_invocations_parser = subcommands.add_parser(
         "capability-invocations",
@@ -1509,6 +1550,37 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_model_inference_invoke(args: argparse.Namespace) -> int:
+    try:
+        result = invoke_local_model_inference(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            input_text=model_inference_input_text_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_local_model_inference_result(result)
+    return 0 if local_model_inference_cli_succeeded(result) else 1
+
+
+def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
+    if args.input_text is not None:
+        return args.input_text
+    return sys.stdin.read()
+
+
+def local_model_inference_cli_succeeded(
+    result: LocalModelInferenceInvocationResult,
+) -> bool:
+    return result.invocation_state == "succeeded" and result.trace_state != TRACE_FAILED_STATE
+
+
 def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
     try:
         payload = json.loads(args.payload_json)
@@ -2023,6 +2095,32 @@ def print_capability_invocation_preflight_result(
         f"{result.runtime_failed_provider_validation_count}"
     )
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
+
+
+def print_local_model_inference_result(result: LocalModelInferenceInvocationResult) -> None:
+    print(f"Branespace home: {result.app_home or 'none'}")
+    print(f"Model inference: {result.invocation_state}")
+    print(f"reason: {result.invocation_reason}")
+    print(f"command_name: {result.command_name}")
+    print(f"command_origin: {result.command_origin}")
+    print(f"caller_plugin_id: {result.caller_plugin_id}")
+    print(f"requested_provider_id: {result.requested_provider_id or 'none'}")
+    print(f"selected_provider_id: {result.selected_provider_id or 'none'}")
+    print(f"selected_provider_plugin_id: {result.selected_provider_plugin_id or 'none'}")
+    print(f"selected_model_id: {result.selected_model_id}")
+    print(f"provider_error_type: {result.provider_error_type or 'none'}")
+    print(f"provider_error_reason: {result.provider_error_reason or 'none'}")
+    print(f"response_error: {result.response_error or 'none'}")
+    print(f"trace_state: {result.trace_state}")
+    print(f"trace_reason: {result.trace_reason}")
+    print(f"trace_event_id: {result.trace_event_id or 'none'}")
+    print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
+    if not result.text_outputs:
+        print("output_text: none")
+        return
+    print("output_text:")
+    for text in result.text_outputs:
+        print(text)
 
 
 def print_capability_provider_traced_invocation_result(

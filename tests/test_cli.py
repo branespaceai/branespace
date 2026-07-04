@@ -16,6 +16,7 @@ from branespace.app.services.capability_invocation_traces import (
 from branespace.app.services.capability_invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
+from branespace.app.services.model_inference import LocalModelInferenceInvocationResult
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     DEFAULT_DB_FILENAME,
@@ -56,6 +57,7 @@ from tests.test_model_inference_invocation import model_request
 from tests.test_model_inference_scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_PROVIDER_ID,
+    grant_scoped_model_infer,
     scoped_fixture,
 )
 
@@ -2099,6 +2101,187 @@ class BranespaceCliTests(unittest.TestCase):
         )
         self.assertIn("preflight", stdout)
         self.assertIn("invoke", stdout)
+
+    def test_model_inference_help_describes_local_invoke(self) -> None:
+        code, stdout, stderr = self.run_cli(["model-inference", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("Invoke models through trusted local model inference commands.", stdout)
+        self.assertIn("invoke", stdout)
+
+    def test_model_inference_invoke_reports_success_text_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "model-inference",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--input-text",
+                    "hello cli",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("Model inference: succeeded", stdout)
+            self.assertIn(f"caller_plugin_id: {SCOPED_MODEL_CALLER_PLUGIN_ID}", stdout)
+            self.assertIn(f"requested_provider_id: {SCOPED_MODEL_PROVIDER_ID}", stdout)
+            self.assertIn(f"selected_provider_id: {SCOPED_MODEL_PROVIDER_ID}", stdout)
+            self.assertIn("selected_model_id: deterministic.echo", stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            self.assertRegex(stdout, r"(?m)^trace_event_sequence: [1-9][0-9]*$")
+            self.assertIn("output_text:", stdout)
+            self.assertIn("scoped: hello cli", stdout)
+            self.assertNotIn("response_data_json:", stdout)
+
+    def test_model_inference_invoke_reads_stdin_when_input_text_is_omitted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+
+            with patch("sys.stdin", io.StringIO("hello stdin")):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "model-inference",
+                        "invoke",
+                        "--home",
+                        str(app_home),
+                        "--caller-plugin-id",
+                        SCOPED_MODEL_CALLER_PLUGIN_ID,
+                        "--provider-id",
+                        SCOPED_MODEL_PROVIDER_ID,
+                        "--model-id",
+                        "deterministic.echo",
+                        "--plugin-source-root",
+                        str(plugin_source_root),
+                    ]
+                )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("Model inference: succeeded", stdout)
+            self.assertIn("scoped: hello stdin", stdout)
+
+    def test_model_inference_invoke_denial_returns_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "model-inference",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--input-text",
+                    "blocked cli",
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            self.assertIn("Model inference: admission_denied", stdout)
+            self.assertIn("scoped model authority grant required", stdout)
+            self.assertIn("trace_state: recorded", stdout)
+            self.assertIn("output_text: none", stdout)
+
+    def test_model_inference_invoke_rejects_empty_input_before_home_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "model-inference",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--input-text",
+                    " ",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("model input text must be non-empty.", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_model_inference_invoke_returns_nonzero_for_trace_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            result = LocalModelInferenceInvocationResult(
+                app_home=app_home,
+                invocation_state="succeeded",
+                invocation_reason="provider handler returned a JSON object.",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin="local.cli",
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                requested_provider_id=SCOPED_MODEL_PROVIDER_ID,
+                selected_provider_id=SCOPED_MODEL_PROVIDER_ID,
+                selected_provider_plugin_id="ai.branespace.fixture.scoped_model_provider",
+                selected_model_id="deterministic.echo",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+                trace_state="failed",
+                trace_reason="trace event could not be recorded.",
+                trace_event_id=None,
+                trace_event_sequence=None,
+                text_outputs=("scoped: trace failed",),
+            )
+
+            with patch("branespace.app.cli.main.invoke_local_model_inference") as invoke:
+                invoke.return_value = result
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "model-inference",
+                        "invoke",
+                        "--home",
+                        str(app_home),
+                        "--caller-plugin-id",
+                        SCOPED_MODEL_CALLER_PLUGIN_ID,
+                        "--provider-id",
+                        SCOPED_MODEL_PROVIDER_ID,
+                        "--model-id",
+                        "deterministic.echo",
+                        "--input-text",
+                        "trace failure",
+                    ]
+                )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            self.assertIn("Model inference: succeeded", stdout)
+            self.assertIn("trace_state: failed", stdout)
+            self.assertIn("scoped: trace failed", stdout)
 
     def test_capability_invocations_invoke_reports_success_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
