@@ -4,7 +4,7 @@ Date: 2026-07-04
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -390,7 +390,7 @@ Neutral:
 
 ## Acceptance Criteria
 
-- ADR-081 is reviewed before runtime code is added.
+- ADR-081 is accepted before runtime code is added.
 - The first implementation plan is OpenAI-only and direct-HTTP-only.
 - No third-party provider SDK or HTTP client dependency is added.
 - No HTTP/Web Shell route is added.

@@ -4,7 +4,7 @@ Date: 2026-07-04
 
 ## Status
 
-Proposed. Companion to ADR-081.
+Accepted. Companion to ADR-081.
 
 ## Target ADR
 
@@ -306,10 +306,10 @@ This design does not add:
 - Web Shell model selection UI;
 - HTTP model invocation routes.
 
-## Proposed Next Step
+## Next Step
 
-After ADR-081 is reviewed and accepted, write a focused implementation plan
-for the OpenAI-only direct HTTP provider runtime slice.
+Write a focused implementation plan for the OpenAI-only direct HTTP provider
+runtime slice.
 
 The implementation plan should verify current official provider HTTP
 documentation immediately before coding concrete request and response mapping.
