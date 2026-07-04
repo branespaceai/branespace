@@ -2433,10 +2433,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "id": "ai.branespace.provider.gemini",
                 "connection_type_id": "ai.branespace.provider.gemini.connection.account",
             },
-            "provider.ollama": {
-                "id": "ai.branespace.provider.ollama",
-                "connection_type_id": "ai.branespace.provider.ollama.connection.runtime",
-            },
             "search.brave": {
                 "id": "ai.branespace.search.brave",
                 "connection_type_id": "ai.branespace.search.brave.connection.account",
@@ -8790,6 +8786,115 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
                 offenders.append(str(Path("shell") / "web" / "src" / relative_path))
 
         self.assertEqual(offenders, [])
+
+
+class OllamaProviderArchitectureTests(unittest.TestCase):
+    def test_ollama_provider_runtime_stays_provider_local_and_local_only(self) -> None:
+        plugin_dir = PROJECT_ROOT / "plugins" / "provider.ollama"
+        manifest_path = plugin_dir / "plugin.json"
+        runtime_path = plugin_dir / "ollama_provider.py"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        runtime_source = runtime_path.read_text(encoding="utf-8")
+
+        self.assertEqual(
+            sorted(path.name for path in plugin_dir.iterdir() if path.is_file()),
+            ["ollama_provider.py", "plugin.json"],
+        )
+        self.assertEqual(manifest["id"], "ai.branespace.provider.ollama")
+        self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
+        self.assertEqual(
+            manifest["capabilities"],
+            {
+                "provides": [{"name": "model.infer", "risk_class": "high"}],
+                "requires": [],
+            },
+        )
+        self.assertEqual(manifest["settings_schema"], {})
+        self.assertEqual(len(manifest["connection_types"]), 1)
+
+        connection_type = manifest["connection_types"][0]
+        self.assertEqual(
+            connection_type["id"],
+            "ai.branespace.provider.ollama.connection.runtime",
+        )
+        self.assertEqual(connection_type["secret_requirements"], {})
+        self.assertEqual(connection_type["advertised_roles"], ["model.infer"])
+
+        forbidden_terms = (
+            "import requests",
+            "import httpx",
+            "import ollama",
+            "subprocess",
+            "OLLAMA_HOST",
+            "OLLAMA_API_KEY",
+            "os.environ",
+            "https://ollama.com",
+            "0.0.0.0",
+            "192.168.",
+            "10.",
+        )
+        for term in forbidden_terms:
+            with self.subTest(term=term):
+                self.assertNotIn(term, runtime_source)
+
+        self.assertIn("http://localhost:11434/api", runtime_source)
+        self.assertIn("local_process", runtime_source)
+        self.assertIn("local_runtime", runtime_source)
+
+    def test_ollama_runtime_identity_stays_out_of_kernel_data_http_and_shell(self) -> None:
+        forbidden_terms = (
+            "ai.branespace.provider.ollama.local",
+            "ai.branespace.provider.ollama.connection.runtime",
+        )
+        scanned_roots = (
+            PACKAGE_ROOT / "kernel",
+            PACKAGE_ROOT / "data_layer",
+            PACKAGE_ROOT / "surfaces",
+            PROJECT_ROOT / "shell",
+        )
+        scanned_suffixes = {".py", ".json", ".md", ".ts", ".tsx", ".js"}
+        offenders = []
+
+        for root in scanned_roots:
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                if path.suffix not in scanned_suffixes:
+                    continue
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_ollama_smoke_path_uses_real_local_model_caller_and_connection_onboarding(
+        self,
+    ) -> None:
+        source = (PROJECT_ROOT / "tests" / "test_ollama_provider_runtime.py").read_text(
+            encoding="utf-8"
+        )
+
+        required_terms = (
+            "LOCAL_MODEL_CALLER_PLUGIN_ID",
+            "onboard_connection",
+            "grant_model_inference_authority",
+            "invoke_local_model_inference",
+        )
+        for term in required_terms:
+            with self.subTest(term=term):
+                self.assertIn(term, source)
+
+        forbidden_terms = (
+            "write_ollama_caller_fixture",
+            "OLLAMA_CALLER_PLUGIN_ID",
+            "invoke_model_inference_with_trace",
+        )
+        for term in forbidden_terms:
+            with self.subTest(term=term):
+                self.assertNotIn(term, source)
 
 
 class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
