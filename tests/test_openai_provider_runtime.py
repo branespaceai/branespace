@@ -22,6 +22,11 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.model_invocations import (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+)
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.secrets import SecretNotFound
@@ -155,6 +160,105 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(call["body"]["model"], "gpt-5.5")
         self.assertEqual(call["body"]["input"], "Hello OpenAI")
         self.assertEqual(call["body"]["max_output_tokens"], 64)
+
+    def test_openai_runtime_records_started_before_http_and_completed_after_success(self) -> None:
+        observed_started_before_http: list[bool] = []
+        current_app_home: Path | None = None
+
+        class EventCheckingHTTP(RecordingOpenAIHTTP):
+            def __call__(self, request, *, timeout: int):
+                if current_app_home is None:
+                    raise AssertionError("app home must be set before provider HTTP call")
+                events = model_invocation_events(current_app_home)
+                observed_started_before_http.append(
+                    any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
+                )
+                return super().__call__(request, timeout=timeout)
+
+        fake_http = EventCheckingHTTP(
+            {
+                "id": "resp_test",
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [
+                            {
+                                "type": "output_text",
+                                "text": "event checked",
+                                "annotations": [],
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                current_app_home = app_home
+                caller_plugin_source_root = root / "plugins"
+                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+                activate_openai_plugin(app_home)
+                write_openai_caller_fixture(caller_plugin_source_root)
+                activate_openai_caller_fixture(app_home, plugin_source_roots)
+                create_openai_connection_and_default(app_home)
+                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("do not persist this prompt", model_id="gpt-5.5"),
+                    provider_id=OPENAI_PROVIDER_ID,
+                    plugin_source_roots=plugin_source_roots,
+                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+                )
+                events = model_invocation_events(app_home)
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+        self.assertEqual(observed_started_before_http, [True])
+        self.assertEqual(
+            [event.event_type for event in events],
+            [MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_COMPLETED_EVENT_TYPE],
+        )
+        for event in events:
+            event_text = str(event.payload)
+            self.assertFalse(event.payload["payload_persisted"])
+            self.assertFalse(event.payload["response_data_persisted"])
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="do not persist this prompt",
+                label="prompt text in model invocation event",
+            )
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="event checked",
+                label="provider output in model invocation event",
+            )
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="OPENAI_API_KEY",
+                label="secret ref in model invocation event",
+            )
+            assert_text_does_not_contain(
+                self,
+                text=event_text,
+                forbidden="sk-test-openai-key",
+                label="secret value in model invocation event",
+            )
+            self.assertEqual(event.payload["selected_provider_id"], OPENAI_PROVIDER_ID)
+            self.assertEqual(event.payload["selected_provider_plugin_id"], OPENAI_PLUGIN_ID)
+            self.assertEqual(event.payload["selected_model_id"], "gpt-5.5")
 
     def test_openai_runtime_rejects_empty_provider_output_text(self) -> None:
         fake_http = RecordingOpenAIHTTP(
@@ -401,6 +505,66 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
             label="prompt text",
         )
 
+    def test_openai_runtime_records_failed_terminal_event_for_provider_failure(self) -> None:
+        fake_http = RaisingHTTP(urllib.error.URLError("leaked prompt and sk-test-openai-key"))
+        original_urlopen = urllib.request.urlopen
+        urllib.request.urlopen = fake_http
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                caller_plugin_source_root = root / "plugins"
+                plugin_source_roots = (caller_plugin_source_root, *PLUGIN_SOURCE_ROOTS)
+                activate_openai_plugin(app_home)
+                write_openai_caller_fixture(caller_plugin_source_root)
+                activate_openai_caller_fixture(app_home, plugin_source_roots)
+                create_openai_connection_and_default(app_home)
+                grant_openai_model_infer(app_home, model_id="gpt-5.5")
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=OPENAI_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("failed prompt", model_id="gpt-5.5"),
+                    provider_id=OPENAI_PROVIDER_ID,
+                    plugin_source_roots=plugin_source_roots,
+                    vault=RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"}),
+                )
+                events = model_invocation_events(app_home)
+        finally:
+            urllib.request.urlopen = original_urlopen
+
+        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+        self.assertEqual(
+            [event.event_type for event in events],
+            [MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_FAILED_EVENT_TYPE],
+        )
+        failed_payload_text = str(events[-1].payload)
+        assert_text_does_not_contain(
+            self,
+            text=failed_payload_text,
+            forbidden="failed prompt",
+            label="prompt text in failed model invocation event",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=failed_payload_text,
+            forbidden="leaked prompt",
+            label="provider error text in failed model invocation event",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=failed_payload_text,
+            forbidden="OPENAI_API_KEY",
+            label="secret ref in failed model invocation event",
+        )
+        assert_text_does_not_contain(
+            self,
+            text=failed_payload_text,
+            forbidden="sk-test-openai-key",
+            label="secret value in failed model invocation event",
+        )
+
     def test_openai_runtime_invalid_provider_json_is_sanitized(self) -> None:
         fake_http = InvalidJSONHTTP()
         original_urlopen = urllib.request.urlopen
@@ -564,6 +728,15 @@ def model_request(text: str = "hello openai", *, model_id: str = "gpt-5.5") -> d
         "model": {"requested_model_id": model_id},
         "metadata": {},
     }
+
+
+def model_invocation_events(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return tuple(
+            event
+            for event in SQLiteEventStore(connection).list_events()
+            if event.event_type.startswith("kernel.model.invocation.")
+        )
 
 
 def assert_text_does_not_contain(
