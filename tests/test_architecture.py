@@ -9037,6 +9037,38 @@ class LocalModelCallerArchitectureTests(unittest.TestCase):
 
         self.assertEqual(missing_required_caller_id, [])
 
+    def test_openai_smoke_path_uses_real_local_model_caller_not_fixture_runtime(
+        self,
+    ) -> None:
+        source = (PROJECT_ROOT / "tests" / "test_openai_provider_runtime.py").read_text(
+            encoding="utf-8"
+        )
+        smoke_start = source.index(
+            "def test_local_model_caller_openai_smoke_path_uses_connections_authority_and_events"
+        )
+        smoke_end = source.index(
+            "def test_openai_runtime_records_started_before_http_and_completed_after_success",
+            smoke_start,
+        )
+        smoke_block = source[smoke_start:smoke_end]
+
+        required_terms = (
+            "LOCAL_MODEL_CALLER_PLUGIN_ID",
+            "activate_local_model_caller(app_home)",
+            "onboard_connection(",
+            "grant_model_inference_authority(",
+            "invoke_local_model_inference(",
+        )
+        forbidden_terms = (
+            "OPENAI_CALLER_PLUGIN_ID",
+            "write_openai_caller_fixture",
+            "activate_openai_caller_fixture",
+            "invoke_model_inference_with_trace(",
+        )
+
+        self.assertEqual([term for term in required_terms if term not in smoke_block], [])
+        self.assertEqual([term for term in forbidden_terms if term in smoke_block], [])
+
 
 class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
     def test_model_authority_command_does_not_accept_raw_scope_or_derived_fields(
