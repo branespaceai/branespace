@@ -8710,7 +8710,9 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 if relative == allowed:
                     continue
-                if any(part in skipped_path_parts or part.startswith(".") for part in relative.parts):
+                if any(
+                    part in skipped_path_parts or part.startswith(".") for part in relative.parts
+                ):
                     continue
                 text = path.read_text(encoding="utf-8", errors="ignore")
                 if endpoint_literal in text or constant_literal in text:
