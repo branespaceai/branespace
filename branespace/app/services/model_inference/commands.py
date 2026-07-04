@@ -35,8 +35,10 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grants,
 )
+from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_REQUEST_SCHEMA_VERSION,
     ModelInferenceContractValidationError,
     ModelInferenceRequest,
     ModelInferenceResponse,
@@ -50,10 +52,13 @@ from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.ports.secrets import SecretVault
 
+from .dtos import LocalModelInferenceInvocationResult
+
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
 GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON = "risk class high requires an explicit grant."
+LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
 
 
 @dataclass(frozen=True)
@@ -61,6 +66,131 @@ class ModelInferenceAuthorityDecision:
     allowed: bool
     reason: str
     scope: ModelInferenceAuthorityScope | None = None
+
+
+def local_model_inference_request_payload(
+    *,
+    input_text: str,
+    model_id: str,
+) -> dict[str, Any]:
+    if not isinstance(input_text, str) or not input_text.strip():
+        raise ValueError(LOCAL_MODEL_INPUT_EMPTY_REASON)
+
+    payload = {
+        "schema_version": MODEL_INFER_REQUEST_SCHEMA_VERSION,
+        "input": [
+            {
+                "type": "text",
+                "text": input_text,
+            },
+        ],
+        "generation": {},
+        "model": {
+            "requested_model_id": model_id,
+        },
+        "metadata": {},
+    }
+    request = ModelInferenceRequest.from_payload(payload)
+    compatible_payload = to_json_compatible(request.payload)
+    if not isinstance(compatible_payload, dict):
+        raise ValueError("model inference request payload must be a JSON object.")
+    return compatible_payload
+
+
+def invoke_local_model_inference(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    provider_id: str,
+    model_id: str,
+    input_text: str,
+    command_origin: str,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+) -> LocalModelInferenceInvocationResult:
+    payload = local_model_inference_request_payload(
+        input_text=input_text,
+        model_id=model_id,
+    )
+    traced = invoke_model_inference_with_trace(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        command_origin=command_origin,
+        payload=payload,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+    )
+    return local_model_inference_result_from_trace(
+        traced=traced,
+        selected_model_id=model_id,
+    )
+
+
+def local_model_inference_result_from_trace(
+    *,
+    traced: CapabilityProviderTracedInvocationResult,
+    selected_model_id: str,
+) -> LocalModelInferenceInvocationResult:
+    invocation = traced.invocation_result
+    selected = selected_metadata_from_invocation(invocation)
+    return LocalModelInferenceInvocationResult(
+        app_home=invocation.app_home,
+        invocation_state=invocation.invocation_state,
+        invocation_reason=invocation.invocation_reason,
+        command_name=invocation.command_name,
+        command_origin=invocation.command_origin,
+        caller_plugin_id=invocation.caller_plugin_id,
+        requested_provider_id=invocation.requested_provider_id,
+        selected_provider_id=selected["selected_provider_id"],
+        selected_provider_plugin_id=selected["selected_provider_plugin_id"],
+        selected_model_id=selected_model_id,
+        provider_error_type=invocation.provider_error_type,
+        provider_error_reason=invocation.provider_error_reason,
+        response_error=invocation.response_error,
+        trace_state=traced.trace_state,
+        trace_reason=traced.trace_reason,
+        trace_event_id=traced.trace_event_id,
+        trace_event_sequence=traced.trace_event_sequence,
+        text_outputs=text_outputs_from_invocation(invocation),
+    )
+
+
+def selected_metadata_from_invocation(
+    result: CapabilityProviderInvocationResult,
+) -> dict[str, str | None]:
+    request = result.request_envelope
+    if request is not None:
+        return {
+            "selected_provider_id": getattr(request, "selected_provider_id", None),
+            "selected_provider_plugin_id": getattr(
+                request,
+                "selected_provider_plugin_id",
+                None,
+            ),
+        }
+
+    preflight = getattr(result.preparation, "preflight", None)
+    return {
+        "selected_provider_id": getattr(preflight, "selected_provider_id", None),
+        "selected_provider_plugin_id": getattr(
+            preflight,
+            "selected_provider_plugin_id",
+            None,
+        ),
+    }
+
+
+def text_outputs_from_invocation(
+    result: CapabilityProviderInvocationResult,
+) -> tuple[str, ...]:
+    if result.response_envelope is None:
+        return ()
+    try:
+        response = ModelInferenceResponse.from_payload(result.response_envelope.data)
+    except ModelInferenceContractValidationError:
+        return ()
+    return response.text_outputs
 
 
 def invoke_model_inference_with_trace(
