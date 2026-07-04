@@ -8932,22 +8932,33 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
     ) -> None:
         cli_path = PACKAGE_ROOT / "app" / "cli" / "main.py"
         source = cli_path.read_text(encoding="utf-8")
-        command_start = source.index(
-            'model_inference_parser = subcommands.add_parser(\n        "model-inference",'
+        authority_start = source.index(
+            "model_inference_authority_parser = model_inference_subcommands.add_parser("
         )
-        command_end = source.index(
+        authority_end = source.index(
             "capability_invocations_parser = subcommands.add_parser(",
-            command_start,
+            authority_start,
         )
-        command_block = source[command_start:command_end]
-        forbidden_generic_scope_terms = (
+        authority_block = source[authority_start:authority_end]
+        grant_start = source.index(
+            "model_inference_authority_grant_parser =",
+            authority_start,
+        )
+        revoke_start = source.index(
+            "model_inference_authority_revoke_parser =",
+            grant_start,
+        )
+        grant_block = source[grant_start:revoke_start]
+        revoke_block = source[revoke_start:authority_end]
+        forbidden_authority_terms = (
             "grant-scoped",
             "authority-scope-json",
             "authority_scope_json",
             "authority-scope-digest",
             "authority_scope_digest_argument",
-        )
-        forbidden_model_authority_input_terms = (
+            "--authority-json",
+            "--scope-json",
+            "--scope-digest",
             "--provider-plugin-id",
             "--provider-class",
             "--data-egress-class",
@@ -8955,20 +8966,34 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
             "--risk-class",
             "--connection-id",
             "--secret-ref",
+            "--prompt-text",
+            "--prompt-json",
+            "--payload",
+            "--payload-json",
+            "--input",
+            "--input-json",
+            "--input-text",
+            "--input-file",
+            "--model-input",
+            "--model-input-json",
+        )
+        required_options = frozenset(("--caller-plugin-id", "--provider-id", "--model-id"))
+
+        authority_offenders = [
+            term for term in forbidden_authority_terms if term in authority_block
+        ]
+        grant_required_options = self._required_parser_options(
+            grant_block,
+            parser_name="model_inference_authority_grant_parser",
+        )
+        revoke_required_options = self._required_parser_options(
+            revoke_block,
+            parser_name="model_inference_authority_revoke_parser",
         )
 
-        generic_scope_offenders = [
-            term for term in forbidden_generic_scope_terms if term in source
-        ]
-        model_authority_input_offenders = [
-            term for term in forbidden_model_authority_input_terms if term in command_block
-        ]
-
-        self.assertEqual(generic_scope_offenders, [])
-        self.assertEqual(model_authority_input_offenders, [])
-        self.assertIn("--caller-plugin-id", command_block)
-        self.assertIn("--provider-id", command_block)
-        self.assertIn("--model-id", command_block)
+        self.assertEqual(authority_offenders, [])
+        self.assertEqual(required_options - grant_required_options, frozenset())
+        self.assertEqual(required_options - revoke_required_options, frozenset())
 
     def test_model_authority_service_does_not_execute_providers_or_resolve_secrets(
         self,
@@ -8981,10 +9006,17 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
             "invoke_model_inference",
             "invoke_local_model_inference",
             "invoke_capability_provider",
+            "invoke_prepared_model_inference_provider",
+            "_invoke_untyped_prepared_capability_provider",
+            "_prepare_untyped_capability_provider_invocation",
+            "ProviderInvocationContext",
             "ProviderRuntimeConnectionContext",
+            "runtime_connection_context",
+            "resolve_global_default_connection",
             "require_default_connection",
             "require_secret",
             ".reveal(",
+            "SecretValue",
             "SecretVault",
             "vault",
             "handler(",
@@ -8993,6 +9025,20 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
         offenders = [term for term in forbidden_terms if term in source]
 
         self.assertEqual(offenders, [])
+
+    @staticmethod
+    def _required_parser_options(source: str, *, parser_name: str) -> frozenset[str]:
+        parser_option_pattern = re.compile(
+            rf"{re.escape(parser_name)}\.add_argument\(\s*"
+            r"(?P<quote>[\"'])(?P<option>--[A-Za-z0-9-]+)(?P=quote)"
+            r"(?P<body>.*?)\n    \)",
+            flags=re.DOTALL,
+        )
+        return frozenset(
+            match.group("option")
+            for match in parser_option_pattern.finditer(source)
+            if "required=True" in match.group("body")
+        )
 
     def test_model_authority_adds_no_http_or_web_shell_mutation_surface(
         self,
