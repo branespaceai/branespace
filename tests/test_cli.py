@@ -2151,10 +2151,10 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(grant_code, 0, grant_stdout + grant_stderr)
             self.assertEqual(grant_stderr, "")
-            self.assertIn("Model inference authority: grant", grant_stdout)
+            self.assertEqual(grant_stdout.splitlines()[0], "Model authority grant: active")
             self.assertIn(f"app_home: {app_home}", grant_stdout)
             self.assertIn(f"caller_plugin_id: {SCOPED_MODEL_CALLER_PLUGIN_ID}", grant_stdout)
-            self.assertIn(f"capability: {MODEL_INFER_CAPABILITY_NAME}", grant_stdout)
+            self.assertIn(f"capability_name: {MODEL_INFER_CAPABILITY_NAME}", grant_stdout)
             self.assertIn("risk_class: high", grant_stdout)
             self.assertIn(f"provider_id: {SCOPED_MODEL_PROVIDER_ID}", grant_stdout)
             self.assertIn(
@@ -2163,16 +2163,26 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertIn(f"provider_class: {SCOPED_MODEL_PROVIDER_CLASS}", grant_stdout)
             self.assertIn("model_id: deterministic.echo", grant_stdout)
-            self.assertIn(f"data_egress: {SCOPED_MODEL_DATA_EGRESS_CLASS}", grant_stdout)
             self.assertIn(
-                f"connection_type: {SCOPED_MODEL_CONNECTION_TYPE_ID}",
+                f"data_egress_class: {SCOPED_MODEL_DATA_EGRESS_CLASS}",
                 grant_stdout,
             )
-            self.assertIn("scope_schema: model.infer.authority_scope.v1", grant_stdout)
-            self.assertRegex(grant_stdout, r"(?m)^scope_digest: sha256:[0-9a-f]{64}$")
-            self.assertIn("status: active", grant_stdout)
+            self.assertIn(
+                f"connection_type_id: {SCOPED_MODEL_CONNECTION_TYPE_ID}",
+                grant_stdout,
+            )
+            self.assertIn(
+                "authority_scope_schema_id: model.infer.authority_scope.v1",
+                grant_stdout,
+            )
+            self.assertRegex(
+                grant_stdout,
+                r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$",
+            )
             self.assertIn("already_granted: no", grant_stdout)
             self.assertIn("reactivated: no", grant_stdout)
+            self.assertNotIn("grant_found:", grant_stdout)
+            self.assertNotIn("already_revoked:", grant_stdout)
             self.assertFalse(call_log_path.exists())
 
             code, stdout, stderr = self.run_cli(
@@ -2225,11 +2235,18 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(first_code, 0, first_stdout + first_stderr)
             self.assertEqual(first_stderr, "")
+            self.assertEqual(first_stdout.splitlines()[0], "Model authority grant: active")
             self.assertIn("already_granted: no", first_stdout)
+            self.assertIn("reactivated: no", first_stdout)
+            self.assertNotIn("grant_found:", first_stdout)
+            self.assertNotIn("already_revoked:", first_stdout)
             self.assertEqual(second_code, 0, second_stdout + second_stderr)
             self.assertEqual(second_stderr, "")
+            self.assertEqual(second_stdout.splitlines()[0], "Model authority grant: active")
             self.assertIn("already_granted: yes", second_stdout)
             self.assertIn("reactivated: no", second_stdout)
+            self.assertNotIn("grant_found:", second_stdout)
+            self.assertNotIn("already_revoked:", second_stdout)
 
     def test_model_inference_authority_revoke_blocks_future_invocation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -2279,18 +2296,52 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(revoke_code, 0, revoke_stdout + revoke_stderr)
             self.assertEqual(revoke_stderr, "")
-            self.assertIn("Model inference authority: revoke", revoke_stdout)
-            self.assertIn("status: revoked", revoke_stdout)
+            self.assertEqual(revoke_stdout.splitlines()[0], "Model authority revoke: revoked")
+            self.assertIn(f"app_home: {app_home}", revoke_stdout)
+            self.assertIn(f"caller_plugin_id: {SCOPED_MODEL_CALLER_PLUGIN_ID}", revoke_stdout)
+            self.assertIn(f"capability_name: {MODEL_INFER_CAPABILITY_NAME}", revoke_stdout)
+            self.assertIn("risk_class: high", revoke_stdout)
+            self.assertIn(f"provider_id: {SCOPED_MODEL_PROVIDER_ID}", revoke_stdout)
+            self.assertIn(
+                f"provider_plugin_id: {SCOPED_MODEL_PROVIDER_PLUGIN_ID}",
+                revoke_stdout,
+            )
+            self.assertIn(f"provider_class: {SCOPED_MODEL_PROVIDER_CLASS}", revoke_stdout)
+            self.assertIn("model_id: deterministic.echo", revoke_stdout)
+            self.assertIn(
+                f"data_egress_class: {SCOPED_MODEL_DATA_EGRESS_CLASS}",
+                revoke_stdout,
+            )
+            self.assertIn(
+                f"connection_type_id: {SCOPED_MODEL_CONNECTION_TYPE_ID}",
+                revoke_stdout,
+            )
+            self.assertIn(
+                "authority_scope_schema_id: model.infer.authority_scope.v1",
+                revoke_stdout,
+            )
+            self.assertRegex(
+                revoke_stdout,
+                r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$",
+            )
             self.assertIn("grant_found: yes", revoke_stdout)
             self.assertIn("already_revoked: no", revoke_stdout)
+            self.assertNotIn("already_granted:", revoke_stdout)
+            self.assertNotIn("reactivated:", revoke_stdout)
             self.assertEqual(
                 second_revoke_code,
                 0,
                 second_revoke_stdout + second_revoke_stderr,
             )
             self.assertEqual(second_revoke_stderr, "")
+            self.assertEqual(
+                second_revoke_stdout.splitlines()[0],
+                "Model authority revoke: revoked",
+            )
             self.assertIn("grant_found: yes", second_revoke_stdout)
             self.assertIn("already_revoked: yes", second_revoke_stdout)
+            self.assertNotIn("already_granted:", second_revoke_stdout)
+            self.assertNotIn("reactivated:", second_revoke_stdout)
             self.assertFalse(call_log_path.exists())
 
             code, stdout, stderr = self.run_cli(
@@ -2347,8 +2398,6 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(stdout, "")
             self.assertIn("caller plugin is not active for model inference authority.", stderr)
             self.assertNotIn("authority_scope:", stderr)
-            self.assertNotIn("authority_scope_schema_id", stderr)
-            self.assertNotIn("authority_scope_digest", stderr)
             self.assertNotIn("secret", stderr.lower())
             self.assertNotIn("connection_id", stderr)
 
@@ -2379,16 +2428,20 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(code, 0, stdout + stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("scope_schema: model.infer.authority_scope.v1", stdout)
-            self.assertRegex(stdout, r"(?m)^scope_digest: sha256:[0-9a-f]{64}$")
+            self.assertEqual(stdout.splitlines()[0], "Model authority grant: active")
+            self.assertIn(
+                "authority_scope_schema_id: model.infer.authority_scope.v1",
+                stdout,
+            )
+            self.assertRegex(stdout, r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$")
             self.assertNotIn("authority_scope:", stdout)
-            self.assertNotIn("authority_scope_schema_id", stdout)
-            self.assertNotIn("authority_scope_digest", stdout)
             self.assertNotIn("secret", stdout.lower())
             self.assertNotIn("connection_id", stdout)
             self.assertNotIn("prompt", stdout.lower())
             self.assertNotIn("output_text", stdout)
             self.assertNotIn("{", stdout)
+            self.assertNotIn("grant_found:", stdout)
+            self.assertNotIn("already_revoked:", stdout)
 
     def test_model_inference_invoke_reports_success_text_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

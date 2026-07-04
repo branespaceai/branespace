@@ -2240,24 +2240,25 @@ def print_local_model_inference_result(result: LocalModelInferenceInvocationResu
 def print_model_inference_authority_command_result(
     result: ModelInferenceAuthorityCommandResult,
 ) -> None:
-    print(f"Model inference authority: {result.operation}")
-    print(f"status: {result.status}")
+    print(f"Model authority {result.operation}: {result.status}")
     print(f"app_home: {result.app_home or 'none'}")
     print(f"caller_plugin_id: {result.caller_plugin_id}")
-    print(f"capability: {result.capability_name}")
+    print(f"capability_name: {result.capability_name}")
     print(f"risk_class: {result.risk_class}")
     print(f"provider_id: {result.provider_id}")
     print(f"provider_plugin_id: {result.provider_plugin_id}")
     print(f"provider_class: {result.provider_class}")
     print(f"model_id: {result.model_id}")
-    print(f"data_egress: {result.data_egress_class}")
-    print(f"connection_type: {result.connection_type_id or 'none'}")
-    print(f"scope_schema: {result.authority_scope_schema_id}")
-    print(f"scope_digest: {result.authority_scope_digest}")
-    print(f"already_granted: {yes_no(result.already_granted)}")
-    print(f"reactivated: {yes_no(result.reactivated)}")
-    print(f"grant_found: {yes_no(result.grant_found)}")
-    print(f"already_revoked: {yes_no(result.already_revoked)}")
+    print(f"data_egress_class: {result.data_egress_class}")
+    print(f"connection_type_id: {result.connection_type_id or 'none'}")
+    print(f"authority_scope_schema_id: {result.authority_scope_schema_id}")
+    print(f"authority_scope_digest: {result.authority_scope_digest}")
+    if result.operation == "grant":
+        print(f"already_granted: {yes_no(result.already_granted)}")
+        print(f"reactivated: {yes_no(result.reactivated)}")
+    elif result.operation == "revoke":
+        print(f"grant_found: {yes_no(result.grant_found)}")
+        print(f"already_revoked: {yes_no(result.already_revoked)}")
 
 
 def print_capability_provider_traced_invocation_result(
