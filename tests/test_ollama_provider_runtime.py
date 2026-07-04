@@ -415,9 +415,19 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
 
         self.assertEqual(authority.status, "active")
         self.assertEqual(authority.caller_plugin_id, LOCAL_MODEL_CALLER_PLUGIN_ID)
+        self.assertEqual(authority.capability_name, MODEL_INFER_CAPABILITY_NAME)
+        self.assertEqual(authority.risk_class, "high")
         self.assertEqual(authority.provider_id, OLLAMA_PROVIDER_ID)
         self.assertEqual(authority.provider_plugin_id, OLLAMA_PLUGIN_ID)
+        self.assertEqual(authority.provider_class, "local_runtime")
         self.assertEqual(authority.model_id, "llama3.2:test")
+        self.assertEqual(authority.data_egress_class, "local_process")
+        self.assertEqual(authority.connection_type_id, OLLAMA_CONNECTION_TYPE_ID)
+        self.assertEqual(
+            authority.authority_scope_schema_id,
+            "model.infer.authority_scope.v1",
+        )
+        self.assertTrue(authority.authority_scope_digest)
 
         self.assertEqual(result.invocation_state, "succeeded")
         self.assertEqual(result.caller_plugin_id, LOCAL_MODEL_CALLER_PLUGIN_ID)
