@@ -8891,6 +8891,8 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
             "model catalog",
             "default_model_id",
             "default provider",
+            "default_provider_id",
+            "provider_default",
             "prompt_store",
             "output_store",
             "conversation_id",
@@ -8913,9 +8915,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 if "generated" in path.parts:
                     continue
                 relative = path.relative_to(PROJECT_ROOT)
-                if relative.parts[:2] == ("branespace", "kernel"):
-                    continue
-                text = path.read_text(encoding="utf-8", errors="ignore")
+                text = path.read_text(encoding="utf-8", errors="ignore").casefold()
                 for term in forbidden_terms:
                     if term in text:
                         offenders.append(f"{relative} contains {term}")
