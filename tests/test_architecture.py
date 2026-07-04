@@ -8617,6 +8617,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+
+class ModelInferenceArchitectureTests(unittest.TestCase):
     def test_model_inference_first_slice_uses_no_provider_sdk_or_network_clients(
         self,
     ) -> None:
@@ -8660,6 +8662,71 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             dependency_name = normalized_dependency_name(dependency)
             if dependency_name in forbidden_dependency_names:
                 offenders.append(f"pyproject.toml declares dependency {dependency_name}")
+
+        self.assertEqual(offenders, [])
+
+
+class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
+    def test_openai_runtime_does_not_import_provider_sdks_or_third_party_http_clients(
+        self,
+    ) -> None:
+        runtime_path = PROJECT_ROOT / "plugins" / "provider.openai" / "openai_provider.py"
+        forbidden_prefixes = (
+            "openai",
+            "anthropic",
+            "google.genai",
+            "google.generativeai",
+            "google.cloud.aiplatform",
+            "requests",
+            "httpx",
+            "aiohttp",
+            "vertexai",
+        )
+        offenders = [
+            imported_name
+            for imported_name in imported_module_names(runtime_path)
+            if imports_forbidden_prefix(imported_name, forbidden_prefixes)
+        ]
+
+        self.assertEqual(offenders, [])
+
+    def test_openai_protocol_code_stays_in_openai_plugin_runtime(self) -> None:
+        allowed = Path("plugins/provider.openai/openai_provider.py")
+        endpoint_literal = "api." + "openai.com/v1/responses"
+        constant_literal = "OPENAI_" + "RESPONSES_URL"
+        offenders = []
+        for path in sorted(PROJECT_ROOT.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            relative = path.relative_to(PROJECT_ROOT)
+            if relative.parts[0] == "tests":
+                continue
+            if relative == allowed:
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if endpoint_literal in text or constant_literal in text:
+                offenders.append(str(relative))
+
+        self.assertEqual(offenders, [])
+
+    def test_openai_runtime_does_not_use_custom_base_url_setting(self) -> None:
+        runtime_path = PROJECT_ROOT / "plugins" / "provider.openai" / "openai_provider.py"
+        text = runtime_path.read_text(encoding="utf-8")
+
+        self.assertNotIn("base_url", text)
+
+    def test_openai_runtime_does_not_add_http_or_web_shell_model_surface(self) -> None:
+        route_terms = ("openai", "model-infer", "model_infer", "model/infer")
+        offenders = []
+        for root in (PACKAGE_ROOT / "surfaces" / "http", PROJECT_ROOT / "shell" / "web"):
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                text = path.read_text(encoding="utf-8", errors="ignore").lower()
+                if any(term in text for term in route_terms):
+                    offenders.append(str(path.relative_to(PROJECT_ROOT)))
 
         self.assertEqual(offenders, [])
 
