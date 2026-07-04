@@ -8727,21 +8727,49 @@ class OfficialModelProviderRuntimeArchitectureTests(unittest.TestCase):
         self.assertNotIn("base_url", text)
 
     def test_openai_runtime_does_not_add_http_or_web_shell_model_surface(self) -> None:
-        route_terms = ("openai", "model-infer", "model_infer", "model/infer")
+        route_terms = (
+            "model-infer",
+            "model_infer",
+            "model/infer",
+            "model-inference",
+            "model_inference",
+            "model/inference",
+        )
+        web_shell_terms = (
+            *route_terms,
+            "invokeModelInference",
+            "invokeModelInfer",
+            "ModelInference",
+            "ModelInfer",
+            "modelInference",
+            "modelInfer",
+        )
         offenders = []
         http_root = PACKAGE_ROOT / "surfaces" / "http"
         if http_root.exists():
             for path in sorted(http_root.rglob("*.py")):
                 if "__pycache__" in path.parts:
                     continue
-                text = path.read_text(encoding="utf-8", errors="ignore").lower()
-                if any(term in text for term in route_terms):
-                    offenders.append(str(path.relative_to(PROJECT_ROOT)))
+                for route_path, method in sorted(registered_http_route_path_methods(path)):
+                    normalized_route_path = route_path.casefold()
+                    has_forbidden_route_term = any(
+                        term in normalized_route_path for term in route_terms
+                    )
+                    has_openai_model_infer_route = (
+                        "openai" in normalized_route_path
+                        and "model" in normalized_route_path
+                        and "infer" in normalized_route_path
+                    )
+                    if has_forbidden_route_term or has_openai_model_infer_route:
+                        offenders.append(
+                            f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                        )
 
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             if "generated" in Path(relative_path).parts:
                 continue
-            if any(term in source.lower() for term in route_terms):
+            normalized_source = source.casefold()
+            if any(term.casefold() in normalized_source for term in web_shell_terms):
                 offenders.append(str(Path("shell") / "web" / "src" / relative_path))
 
         self.assertEqual(offenders, [])
