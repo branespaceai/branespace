@@ -7,8 +7,11 @@ from branespace.data_layer.sqlite.events.store import read_event_results_by_type
 from branespace.kernel.domain.events import require_non_empty
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    MODEL_INVOCATION_EVENT_SOURCE,
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+    ModelInvocationValidationError,
+    parse_model_invocation_terminal_payload,
 )
 
 _MODEL_INVOCATION_TERMINAL_EVENT_TYPES = (
@@ -44,15 +47,18 @@ def read_model_invocation_terminal_event_after(
         event = result.event
         if event is None:
             continue
-        if event.payload.get("invocation_id") != normalized_invocation_id:
+        if event.source != MODEL_INVOCATION_EVENT_SOURCE:
             continue
-        terminal_state = event.payload.get("terminal_state")
-        if not isinstance(terminal_state, str):
+        try:
+            payload = parse_model_invocation_terminal_payload(event.payload)
+        except ModelInvocationValidationError:
+            continue
+        if payload["invocation_id"] != normalized_invocation_id:
             continue
         latest = ModelInvocationTerminalEventResult(
             sequence=result.sequence,
             event_id=result.event_id,
             event_type=result.event_type,
-            terminal_state=terminal_state,
+            terminal_state=payload["terminal_state"],
         )
     return latest
