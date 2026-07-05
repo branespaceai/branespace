@@ -18,6 +18,7 @@ from branespace.data_layer.sqlite.events.store import (
     SQLiteEventStore,
     read_event_results_by_type_after,
     read_event_results_by_types_after,
+    read_latest_event_sequence,
     read_events_by_type,
     read_events_by_type_after,
 )
@@ -234,6 +235,40 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, ())
             self.assertFalse(missing_path.exists())
+
+    def test_read_latest_event_sequence_returns_zero_for_empty_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+
+            sequence = read_latest_event_sequence(db_path)
+
+        self.assertEqual(sequence, 0)
+
+    def test_read_latest_event_sequence_returns_current_max_sequence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            db_path = database_path(app_home)
+            with closing(connect_database(db_path)) as connection:
+                store = SQLiteEventStore(connection)
+                store.append(
+                    event_type="kernel.started",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 1},
+                )
+                second = store.append(
+                    event_type="kernel.finished",
+                    actor_id=None,
+                    source="test",
+                    payload={"n": 2},
+                )
+
+            sequence = read_latest_event_sequence(db_path)
+
+        self.assertEqual(sequence, second.sequence)
 
     def test_read_events_by_type_after_filters_sequence_type_limit_and_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

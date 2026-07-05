@@ -15,11 +15,16 @@ from branespace.app.services.model_inference.dtos import (
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandResult,
 )
+from branespace.app.services.model_inference.invocation_event_queries import (
+    ModelInvocationTerminalEventResult,
+    read_model_invocation_terminal_event_after,
+)
 
 __all__ = [
     "LocalModelInferenceInvocationResult",
     "ModelInferenceAuthorityCommandError",
     "ModelInferenceAuthorityCommandResult",
+    "ModelInvocationTerminalEventResult",
     "grant_model_inference_authority",
     "invoke_local_model_inference",
     "invoke_model_inference",
@@ -27,5 +32,6 @@ __all__ = [
     "invoke_prepared_model_inference_provider",
     "local_model_inference_request_payload",
     "prepare_model_inference_provider_invocation",
+    "read_model_invocation_terminal_event_after",
     "revoke_model_inference_authority",
 ]

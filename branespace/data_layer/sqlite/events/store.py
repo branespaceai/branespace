@@ -95,6 +95,23 @@ class EventReadResult:
     error: str | None
 
 
+def read_latest_event_sequence(path: Path) -> int:
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            row = connection.execute(
+                """
+                SELECT COALESCE(MAX(sequence), 0) AS latest_sequence
+                FROM events
+                """
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    return int(row["latest_sequence"])
+
+
 def read_events_after(
     path: Path,
     *,
