@@ -19,6 +19,20 @@ class TextMessageCreationResult:
 
 
 @dataclass(frozen=True)
+class TextMessageAppendResult:
+    app_home: Path
+    command_name: str
+    command_origin: str
+    content_schema_id: str
+    conversation_id: str
+    message_id: str
+    content_object_id: str
+    content_size_bytes: int
+    conversation_message_relation_id: str
+    message_content_relation_id: str
+
+
+@dataclass(frozen=True)
 class ConversationListEntryResult:
     conversation_id: str
     brane_type: str

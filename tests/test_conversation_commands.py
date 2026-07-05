@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from branespace.app.services.conversations import (
     ConversationCommandError,
+    append_text_message,
     create_text_message,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
@@ -28,6 +29,109 @@ CANONICAL_HELLO_BYTES = (
 
 
 class ConversationCommandTests(unittest.TestCase):
+    def test_append_text_message_adds_message_to_existing_conversation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="First message",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            appended = append_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                conversation_id=created.conversation_id,
+                text="Second message",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            branes = read_branes(database_path(app_home), limit=10)
+            conversation_relations = read_relations_for_target(
+                database_path(app_home),
+                target_type="brane",
+                target_id=created.conversation_id,
+                limit=10,
+            )
+
+        self.assertEqual(
+            appended.command_name,
+            "kernel.conversations.append_text_message",
+        )
+        self.assertEqual(appended.conversation_id, created.conversation_id)
+        self.assertNotEqual(appended.message_id, created.message_id)
+        self.assertEqual(
+            [brane.brane_type for brane in branes].count("core.conversation"),
+            1,
+        )
+        self.assertEqual(
+            [
+                relation.relation_type
+                for relation in conversation_relations
+                if relation.relation_type == "core.conversation.has_message"
+            ],
+            [
+                "core.conversation.has_message",
+                "core.conversation.has_message",
+            ],
+        )
+        self.assertNotIn("Second message", str(appended))
+
+    def test_append_text_message_rejects_missing_conversation_before_object_write(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "conversation was not found.",
+            ):
+                append_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    conversation_id="missing-conversation",
+                    text="must not be stored",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            object_file_count = len(
+                [path for path in (app_home / "objects").rglob("*") if path.is_file()]
+            )
+
+        self.assertEqual(object_file_count, 0)
+
+    def test_append_text_message_rejects_wrong_brane_type_before_object_write(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="Original message",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "expected core.conversation.",
+            ):
+                append_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    conversation_id=created.message_id,
+                    text="must not be stored",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            object_file_count = len(
+                [path for path in (app_home / "objects").rglob("*") if path.is_file()]
+            )
+
+        self.assertEqual(object_file_count, 1)
+
     def test_create_text_message_writes_content_object_and_generic_graph_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
