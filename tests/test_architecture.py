@@ -156,13 +156,17 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
         source,
         (
             "run_conversations_create_text_message",
+            "run_conversations_append_text_message",
             "run_conversations_list",
             "run_conversations_inspect",
             "run_conversations_message_inspect",
+            "run_conversations_window",
             "print_text_message_creation_result",
+            "print_text_message_append_result",
             "print_conversation_list_result",
             "print_conversation_inspect_result",
             "print_message_inspect_result",
+            "print_conversation_message_window_result",
         ),
         {"conversation_id", "message_id"},
     )
@@ -2663,6 +2667,41 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "current_conversation",
         )
         for term in forbidden_terms:
+            with self.subTest(term=term):
+                self.assertNotIn(term, migration_text)
+
+    def test_conversation_append_window_adds_no_http_shell_model_or_transcript_surface(
+        self,
+    ) -> None:
+        forbidden_relation_type = "core.conversation.has_message"
+        forbidden_source_roots = (
+            PACKAGE_ROOT / "surfaces",
+            PACKAGE_ROOT / "app" / "server",
+        )
+        checked_files = []
+        offenders = []
+
+        for path in python_source_and_plugin_manifest_files_under(PACKAGE_ROOT):
+            if not any(
+                root.exists() and path.is_relative_to(root) for root in forbidden_source_roots
+            ):
+                continue
+            relative = path.relative_to(PROJECT_ROOT)
+            checked_files.append(str(relative))
+            source = path.read_text(encoding="utf-8")
+            if forbidden_relation_type in source:
+                offenders.append(f"{relative} contains {forbidden_relation_type}")
+
+        self.assertTrue(checked_files)
+        self.assertEqual(offenders, [])
+
+        migration_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+        )
+
+        self.assertIn("relation_adjacency", migration_text)
+        for term in ("conversation_messages", "message_text"):
             with self.subTest(term=term):
                 self.assertNotIn(term, migration_text)
 

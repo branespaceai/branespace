@@ -206,6 +206,37 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertNotIn("second window text", repr(first_page))
         self.assertNotIn("third window text", repr(second_page))
 
+    def test_window_conversation_messages_handles_long_conversation_bounded_page(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="message 0",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            for message_number in range(1, 150):
+                append_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    conversation_id=created.conversation_id,
+                    text=f"message {message_number}",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            result = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                limit=25,
+                include_content=False,
+            )
+
+        self.assertEqual(result.returned_count, 25)
+        self.assertTrue(result.has_more)
+        self.assertNotIn("message 149", repr(result))
+
     def test_window_conversation_messages_reveals_content_only_when_requested(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
