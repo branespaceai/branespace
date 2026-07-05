@@ -41,20 +41,33 @@ class BraneRegistryService:
 
     def create_brane(self, *, brane_type: str, actor_id: str | None) -> Brane:
         normalized_brane_type = require_non_empty("brane_type", brane_type)
-        brane_id = new_id()
 
         with self._transactions.transaction():
-            event = self._events.append(
-                event_type=BRANE_CREATED_EVENT_TYPE,
-                actor_id=actor_id,
-                source=BRANE_EVENT_SOURCE,
-                payload={"brane_id": brane_id, "brane_type": normalized_brane_type},
-            )
-            return self._branes.create_brane(
-                brane_id=brane_id,
+            return self.create_brane_in_current_transaction(
                 brane_type=normalized_brane_type,
-                source_event_id=event.id,
+                actor_id=actor_id,
             )
+
+    def create_brane_in_current_transaction(
+        self,
+        *,
+        brane_type: str,
+        actor_id: str | None,
+    ) -> Brane:
+        normalized_brane_type = require_non_empty("brane_type", brane_type)
+        brane_id = new_id()
+
+        event = self._events.append(
+            event_type=BRANE_CREATED_EVENT_TYPE,
+            actor_id=actor_id,
+            source=BRANE_EVENT_SOURCE,
+            payload={"brane_id": brane_id, "brane_type": normalized_brane_type},
+        )
+        return self._branes.create_brane(
+            brane_id=brane_id,
+            brane_type=normalized_brane_type,
+            source_event_id=event.id,
+        )
 
     def get_brane(self, brane_id: str) -> Brane | None:
         return self._branes.get_brane(require_non_empty("brane_id", brane_id))
@@ -73,36 +86,59 @@ class BraneRegistryService:
         validate_relation_participants(normalized_participants)
         normalized_weight = validate_relation_weight(weight)
         normalized_schema_version = validate_relation_schema_version(schema_version)
-        relation_id = new_id()
 
         with self._transactions.transaction():
-            for participant in normalized_participants:
-                if (
-                    participant.target_type is RelationTargetType.BRANE
-                    and self._branes.get_brane(participant.target_id) is None
-                ):
-                    raise BraneValidationError(f"brane not found: {participant.target_id}.")
-
-            event = self._events.append(
-                event_type=RELATION_CREATED_EVENT_TYPE,
-                actor_id=actor_id,
-                source=RELATION_EVENT_SOURCE,
-                payload={
-                    "relation_id": relation_id,
-                    "relation_type": normalized_relation_type,
-                    "weight": normalized_weight,
-                    "schema_version": normalized_schema_version,
-                    "participants": relation_participants_payload(normalized_participants),
-                },
-            )
-            return self._relations.create_relation(
-                relation_id=relation_id,
+            return self.create_relation_in_current_transaction(
                 relation_type=normalized_relation_type,
                 participants=normalized_participants,
-                source_event_id=event.id,
+                actor_id=actor_id,
                 weight=normalized_weight,
                 schema_version=normalized_schema_version,
             )
+
+    def create_relation_in_current_transaction(
+        self,
+        *,
+        relation_type: str,
+        participants: Sequence[RelationParticipant],
+        actor_id: str | None,
+        weight: float = 1.0,
+        schema_version: int = 1,
+    ) -> Relation:
+        normalized_relation_type = require_non_empty("relation_type", relation_type)
+        normalized_participants = tuple(participants)
+        validate_relation_participants(normalized_participants)
+        normalized_weight = validate_relation_weight(weight)
+        normalized_schema_version = validate_relation_schema_version(schema_version)
+        relation_id = new_id()
+
+        for participant in normalized_participants:
+            if (
+                participant.target_type is RelationTargetType.BRANE
+                and self._branes.get_brane(participant.target_id) is None
+            ):
+                raise BraneValidationError(f"brane not found: {participant.target_id}.")
+
+        event = self._events.append(
+            event_type=RELATION_CREATED_EVENT_TYPE,
+            actor_id=actor_id,
+            source=RELATION_EVENT_SOURCE,
+            payload={
+                "relation_id": relation_id,
+                "relation_type": normalized_relation_type,
+                "weight": normalized_weight,
+                "schema_version": normalized_schema_version,
+                "participants": relation_participants_payload(normalized_participants),
+            },
+        )
+        return self._relations.create_relation(
+            relation_id=relation_id,
+            relation_type=normalized_relation_type,
+            participants=normalized_participants,
+            source_event_id=event.id,
+            weight=normalized_weight,
+            schema_version=normalized_schema_version,
+        )
 
     def get_relation(self, relation_id: str) -> Relation | None:
         return self._relations.get_relation(require_non_empty("relation_id", relation_id))
