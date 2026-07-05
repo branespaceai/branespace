@@ -126,6 +126,57 @@ def source_without_function_symbols(
     return source.replace(function_source, cleaned_function_source, 1)
 
 
+def source_without_functions_symbols(
+    source: str,
+    function_names: Iterable[str],
+    symbols: Iterable[str],
+) -> str:
+    tree = ast.parse(source)
+    function_sources = []
+    for function_name in function_names:
+        function = find_function_definition(tree, function_name)
+        if function is None:
+            continue
+        function_source = ast.get_source_segment(source, function)
+        if function_source is None:
+            continue
+        function_sources.append(function_source)
+
+    for function_source in function_sources:
+        cleaned_function_source = function_source
+        for symbol in symbols:
+            cleaned_function_source = cleaned_function_source.replace(symbol, "")
+        source = source.replace(function_source, cleaned_function_source, 1)
+
+    return source
+
+
+def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
+    source = source_without_functions_symbols(
+        source,
+        (
+            "run_conversations_create_text_message",
+            "run_conversations_list",
+            "run_conversations_inspect",
+            "run_conversations_message_inspect",
+            "print_text_message_creation_result",
+            "print_conversation_list_result",
+            "print_conversation_inspect_result",
+            "print_message_inspect_result",
+        ),
+        {"conversation_id", "message_id"},
+    )
+
+    parser_start_marker = "    conversations_parser = subcommands.add_parser("
+    parser_end_marker = "    model_inference_parser = subcommands.add_parser("
+    parser_start = source.find(parser_start_marker)
+    parser_end = source.find(parser_end_marker, parser_start)
+    if parser_start != -1 and parser_end != -1:
+        source = source[:parser_start] + source[parser_end:]
+
+    return source
+
+
 def python_source_and_plugin_manifest_files_under(root: Path) -> tuple[Path, ...]:
     if not root.exists():
         return ()
@@ -2340,7 +2391,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_trusted_local_conversation_message_creation_has_no_http_shell_or_plugin_runtime_surface(
+    def test_trusted_local_conversation_commands_have_no_http_shell_or_plugin_runtime_surface(
         self,
     ) -> None:
         forbidden_python_roots = (
@@ -2350,8 +2401,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         forbidden_symbols = (
             "create_text_message",
+            "inspect_conversation",
+            "inspect_message",
+            "list_conversations",
             "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
             "kernel.conversations.create_text_message",
+            "core.message.content.v1",
         )
 
         checked_files: list[str] = []
@@ -2592,6 +2647,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["streams"], [])
         self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
+
+    def test_conversation_read_queries_add_no_conversation_specific_migrations(
+        self,
+    ) -> None:
+        migration_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+        )
+
+        forbidden_terms = (
+            "conversation_messages",
+            "conversation_timeline",
+            "message_content",
+            "current_conversation",
+        )
+        for term in forbidden_terms:
+            with self.subTest(term=term):
+                self.assertNotIn(term, migration_text)
 
     def test_first_party_connection_type_manifests_remain_source_only(self) -> None:
         expected = {
@@ -3301,6 +3374,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
+            Path("app/services/conversations"): {"contracts.py"},
             Path("app/services/connections"): {
                 "contract_resolution.py",
                 "onboarding.py",
@@ -9249,11 +9323,7 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 source = path.read_text(encoding="utf-8", errors="ignore")
                 if relative == Path("branespace") / "app" / "cli" / "main.py":
-                    source = source_without_function_symbols(
-                        source,
-                        "print_text_message_creation_result",
-                        {"conversation_id", "message_id"},
-                    )
+                    source = source_without_trusted_local_conversation_cli_blocks(source)
                 text = source.casefold()
                 for term in forbidden_terms:
                     if term in {"conversation_id", "message_id"} and (
@@ -9571,11 +9641,7 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 source = path.read_text(encoding="utf-8", errors="ignore")
                 if relative == Path("branespace") / "app" / "cli" / "main.py":
-                    source = source_without_function_symbols(
-                        source,
-                        "print_text_message_creation_result",
-                        {"conversation_id", "message_id"},
-                    )
+                    source = source_without_trusted_local_conversation_cli_blocks(source)
                 text = source.casefold()
                 for term in forbidden_terms:
                     if term in {"conversation_id", "message_id"} and (
