@@ -161,12 +161,14 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_inspect",
             "run_conversations_message_inspect",
             "run_conversations_window",
+            "run_conversations_model_turn",
             "print_text_message_creation_result",
             "print_text_message_append_result",
             "print_conversation_list_result",
             "print_conversation_inspect_result",
             "print_message_inspect_result",
             "print_conversation_message_window_result",
+            "print_conversation_model_turn_result",
         ),
         {"conversation_id", "message_id"},
     )
@@ -1504,6 +1506,31 @@ class TextSymbolReferenceTests(unittest.TestCase):
         self.assertIn("result.model_catalog", cleaned)
         self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
 
+    def test_source_without_trusted_local_conversation_cli_blocks_strips_model_turn_ids(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "def run_conversations_model_turn(args):",
+                "    print(args.conversation_id)",
+                "    print(args.message_id)",
+                "",
+                "def print_conversation_model_turn_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "",
+                "def unrelated(result):",
+                "    print(result.conversation_id)",
+            )
+        )
+
+        cleaned = source_without_trusted_local_conversation_cli_blocks(source)
+
+        self.assertNotIn("args.conversation_id", cleaned)
+        self.assertNotIn("args.message_id", cleaned)
+        self.assertNotIn("result.conversation_id)\n    print(result.message_id)", cleaned)
+        self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
+
 
 class ServicesAttributeReferenceTests(unittest.TestCase):
     def test_flags_services_attributes_outside_allowlist(self) -> None:
@@ -2432,6 +2459,38 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertTrue(checked_files)
 
+    def test_conversation_model_turn_has_no_http_or_web_shell_surface(self) -> None:
+        forbidden_terms = (
+            "model-turn",
+            "run_conversation_model_turn",
+            "CONVERSATION_MODEL_TURN_COMMAND",
+            "kernel.conversations.model_turn",
+            "core.message.used_as_model_invocation_input",
+            "core.message.generated_by_model_invocation",
+        )
+        offenders = []
+
+        http_root = PACKAGE_ROOT / "surfaces" / "http"
+        for path in python_source_and_plugin_manifest_files_under(http_root):
+            relative = path.relative_to(PROJECT_ROOT)
+            source = path.read_text(encoding="utf-8")
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                if any(term.casefold() in route_path.casefold() for term in forbidden_terms):
+                    offenders.append(f"{relative} registers {method} {route_path}")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            relative = Path("shell") / "web" / "src" / relative_path
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
     def test_active_capability_registry_does_not_accept_plugin_manifests(self) -> None:
         registry_path = PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
         text = registry_path.read_text(encoding="utf-8")
@@ -2667,6 +2726,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "conversation_timeline",
             "message_content",
             "current_conversation",
+        )
+        for term in forbidden_terms:
+            with self.subTest(term=term):
+                self.assertNotIn(term, migration_text)
+
+    def test_conversation_model_turn_does_not_add_transcript_or_history_tables(
+        self,
+    ) -> None:
+        migration_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+        )
+
+        forbidden_terms = (
+            "conversation_messages",
+            "message_transcript",
+            "chat_messages",
+            "assistant_messages",
+            "conversation_history",
+            "message_roles",
+            "message_participants",
         )
         for term in forbidden_terms:
             with self.subTest(term=term):
@@ -3415,7 +3495,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
-            Path("app/services/conversations"): {"contracts.py"},
+            Path("app/services/conversations"): {
+                "contracts.py",
+                "message_graph.py",
+                "model_turns.py",
+            },
             Path("app/services/connections"): {
                 "contract_resolution.py",
                 "onboarding.py",
@@ -3424,6 +3508,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/http_command_authority"): {"service.py"},
             Path("app/services/model_inference"): {
                 "authority_commands.py",
+                "invocation_event_queries.py",
                 "invocation_events.py",
             },
             Path("app/services/permissions"): {
