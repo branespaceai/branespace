@@ -106,6 +106,18 @@ def find_function_definition(
     return None
 
 
+def source_without_function(source: str, function_name: str) -> str:
+    function = find_function_definition(ast.parse(source), function_name)
+    if function is None:
+        return source
+
+    function_source = ast.get_source_segment(source, function)
+    if function_source is None:
+        return source
+
+    return source.replace(function_source, "", 1)
+
+
 def shell_web_source_map(*, include_tests: bool = False) -> dict[str, str]:
     return {
         str(path.relative_to(SHELL_WEB_SRC_ROOT)): path.read_text(encoding="utf-8")
@@ -2258,6 +2270,59 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
 
         self.assertEqual(offenders, [])
+
+    def test_trusted_local_conversation_message_creation_has_no_http_shell_or_plugin_runtime_surface(
+        self,
+    ) -> None:
+        forbidden_python_roots = (
+            PROJECT_ROOT / "branespace" / "app" / "server",
+            PROJECT_ROOT / "branespace" / "surfaces" / "http",
+            PROJECT_ROOT / "plugins",
+        )
+        forbidden_text_roots = (PROJECT_ROOT / "shell",)
+        forbidden_symbols = (
+            "create_text_message",
+            "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
+            "kernel.conversations.create_text_message",
+        )
+
+        checked_files: list[str] = []
+        for root in forbidden_python_roots:
+            for path in python_source_files_under(root):
+                relative = str(path.relative_to(PROJECT_ROOT))
+                checked_files.append(relative)
+                source = path.read_text(encoding="utf-8")
+                for symbol in forbidden_symbols:
+                    with self.subTest(path=relative, symbol=symbol):
+                        self.assertNotIn(symbol, source)
+
+        for root in forbidden_text_roots:
+            for path in sorted(root.rglob("*")):
+                if (
+                    not path.is_file()
+                    or "__pycache__" in path.parts
+                    or "node_modules" in path.parts
+                ):
+                    continue
+                if path.suffix not in {
+                    ".ts",
+                    ".tsx",
+                    ".js",
+                    ".jsx",
+                    ".css",
+                    ".scss",
+                    ".md",
+                    ".html",
+                }:
+                    continue
+                relative = str(path.relative_to(PROJECT_ROOT))
+                checked_files.append(relative)
+                source = path.read_text(encoding="utf-8")
+                for symbol in forbidden_symbols:
+                    with self.subTest(path=relative, symbol=symbol):
+                        self.assertNotIn(symbol, source)
+
+        self.assertTrue(checked_files)
 
     def test_active_capability_registry_does_not_accept_plugin_manifests(self) -> None:
         registry_path = PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
@@ -9133,14 +9198,23 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 if "generated" in path.parts:
                     continue
                 relative = path.relative_to(PROJECT_ROOT)
-                text = path.read_text(encoding="utf-8", errors="ignore").casefold()
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                if relative == Path("branespace") / "app" / "cli" / "main.py":
+                    source = source_without_function(
+                        source,
+                        "print_text_message_creation_result",
+                    )
+                text = source.casefold()
                 for term in forbidden_terms:
-                    if relative.parts[:4] == (
-                        "branespace",
-                        "app",
-                        "services",
-                        "conversations",
-                    ) and term in {"conversation_id", "message_id"}:
+                    if term in {"conversation_id", "message_id"} and (
+                        relative.parts[:4]
+                        == (
+                            "branespace",
+                            "app",
+                            "services",
+                            "conversations",
+                        )
+                    ):
                         continue
                     if term in text:
                         offenders.append(f"{relative} contains {term}")
@@ -9445,14 +9519,23 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                 if "generated" in path.parts:
                     continue
                 relative = path.relative_to(PROJECT_ROOT)
-                text = path.read_text(encoding="utf-8", errors="ignore").casefold()
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                if relative == Path("branespace") / "app" / "cli" / "main.py":
+                    source = source_without_function(
+                        source,
+                        "print_text_message_creation_result",
+                    )
+                text = source.casefold()
                 for term in forbidden_terms:
-                    if relative.parts[:4] == (
-                        "branespace",
-                        "app",
-                        "services",
-                        "conversations",
-                    ) and term in {"conversation_id", "message_id"}:
+                    if term in {"conversation_id", "message_id"} and (
+                        relative.parts[:4]
+                        == (
+                            "branespace",
+                            "app",
+                            "services",
+                            "conversations",
+                        )
+                    ):
                         continue
                     if term in text:
                         offenders.append(f"{relative} contains {term}")
@@ -9535,6 +9618,12 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def python_source_files_under(root: Path) -> tuple[Path, ...]:
+    if not root.exists():
+        return ()
+    return tuple(sorted(path for path in root.rglob("*.py") if "__pycache__" not in path.parts))
 
 
 @dataclass(frozen=True)
