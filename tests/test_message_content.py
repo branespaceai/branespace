@@ -8,6 +8,7 @@ from branespace.kernel.domain.message_content import (
     MessageContentValidationError,
     encode_message_content_payload,
     message_content_bytes_from_text,
+    message_content_payload_from_bytes,
     message_content_payload_from_text,
     validate_message_content_payload,
 )
@@ -165,6 +166,38 @@ class MessageContentEnvelopeTests(unittest.TestCase):
         )
 
         self.assertEqual(payload["blocks"][0]["text"], " \n\t ")
+
+    def test_message_content_payload_from_bytes_decodes_valid_canonical_bytes(self) -> None:
+        payload = message_content_payload_from_bytes(
+            b'{"blocks":[{"text":"Hello","type":"text"}],"schema_id":"core.message.content.v1"}'
+        )
+
+        self.assertEqual(payload["schema_id"], "core.message.content.v1")
+        self.assertEqual(payload["blocks"][0]["text"], "Hello")
+        self.assertIsInstance(payload, MappingProxyType)
+
+    def test_message_content_payload_from_bytes_rejects_invalid_json_without_echoing_bytes(
+        self,
+    ) -> None:
+        invalid_bytes = b'{"schema_id":"core.message.content.v1","blocks":['
+
+        with self.assertRaisesRegex(
+            MessageContentValidationError,
+            "message content bytes are invalid.",
+        ) as raised:
+            message_content_payload_from_bytes(invalid_bytes)
+
+        self.assertNotIn("schema_id", str(raised.exception))
+        self.assertNotIn("blocks", str(raised.exception))
+
+    def test_message_content_payload_from_bytes_rejects_non_utf8_without_echoing_bytes(
+        self,
+    ) -> None:
+        with self.assertRaisesRegex(
+            MessageContentValidationError,
+            "message content bytes are invalid.",
+        ):
+            message_content_payload_from_bytes(b"\xff\xfe")
 
     def test_validation_errors_do_not_echo_text_content(self) -> None:
         sensitive_text = "do not echo this message"

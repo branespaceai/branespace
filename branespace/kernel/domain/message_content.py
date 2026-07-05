@@ -39,6 +39,16 @@ def message_content_bytes_from_text(text: str) -> bytes:
     return encode_message_content_payload(message_content_payload_from_text(text))
 
 
+def message_content_payload_from_bytes(content: bytes) -> Mapping[str, Any]:
+    if not isinstance(content, bytes):
+        raise TypeError("message content bytes must be bytes.")
+    try:
+        payload = json.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise MessageContentValidationError("message content bytes are invalid.") from None
+    return validate_message_content_payload(payload)
+
+
 def encode_message_content_payload(payload: Any) -> bytes:
     validated = validate_message_content_payload(payload)
     compatible = to_json_compatible(validated)
