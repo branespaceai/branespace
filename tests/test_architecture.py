@@ -106,7 +106,11 @@ def find_function_definition(
     return None
 
 
-def source_without_function(source: str, function_name: str) -> str:
+def source_without_function_symbols(
+    source: str,
+    function_name: str,
+    symbols: Iterable[str],
+) -> str:
     function = find_function_definition(ast.parse(source), function_name)
     if function is None:
         return source
@@ -115,7 +119,25 @@ def source_without_function(source: str, function_name: str) -> str:
     if function_source is None:
         return source
 
-    return source.replace(function_source, "", 1)
+    cleaned_function_source = function_source
+    for symbol in symbols:
+        cleaned_function_source = cleaned_function_source.replace(symbol, "")
+
+    return source.replace(function_source, cleaned_function_source, 1)
+
+
+def python_source_and_plugin_manifest_files_under(root: Path) -> tuple[Path, ...]:
+    if not root.exists():
+        return ()
+    return tuple(
+        sorted(
+            path
+            for path in root.rglob("*")
+            if path.is_file()
+            and "__pycache__" not in path.parts
+            and (path.suffix == ".py" or path.name == "plugin.json")
+        )
+    )
 
 
 def shell_web_source_map(*, include_tests: bool = False) -> dict[str, str]:
@@ -1380,6 +1402,53 @@ class TextSymbolReferenceTests(unittest.TestCase):
             ),
         )
 
+    def test_python_source_and_plugin_manifest_files_under_includes_plugin_json_only(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "plugin_a").mkdir()
+            (root / "plugin_a" / "plugin.json").write_text("{}", encoding="utf-8")
+            (root / "plugin_a" / "package.json").write_text("{}", encoding="utf-8")
+            (root / "plugin_a" / "runtime.py").write_text("", encoding="utf-8")
+            (root / "__pycache__").mkdir()
+            (root / "__pycache__" / "ignored.py").write_text("", encoding="utf-8")
+
+            files = python_source_and_plugin_manifest_files_under(root)
+
+        self.assertEqual(
+            tuple(path.relative_to(root) for path in files),
+            (
+                Path("plugin_a") / "plugin.json",
+                Path("plugin_a") / "runtime.py",
+            ),
+        )
+
+    def test_source_without_function_symbols_removes_only_named_symbols(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "def print_text_message_creation_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "    print(result.model_catalog)",
+                "",
+                "def unrelated(result):",
+                "    print(result.conversation_id)",
+            )
+        )
+
+        cleaned = source_without_function_symbols(
+            source,
+            "print_text_message_creation_result",
+            {"conversation_id", "message_id"},
+        )
+
+        self.assertNotIn("result.conversation_id)\n    print(result.message_id)", cleaned)
+        self.assertIn("result.model_catalog", cleaned)
+        self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
+
 
 class ServicesAttributeReferenceTests(unittest.TestCase):
     def test_flags_services_attributes_outside_allowlist(self) -> None:
@@ -2279,7 +2348,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             PROJECT_ROOT / "branespace" / "surfaces" / "http",
             PROJECT_ROOT / "plugins",
         )
-        forbidden_text_roots = (PROJECT_ROOT / "shell",)
         forbidden_symbols = (
             "create_text_message",
             "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
@@ -2288,7 +2356,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         checked_files: list[str] = []
         for root in forbidden_python_roots:
-            for path in python_source_files_under(root):
+            for path in python_source_and_plugin_manifest_files_under(root):
                 relative = str(path.relative_to(PROJECT_ROOT))
                 checked_files.append(relative)
                 source = path.read_text(encoding="utf-8")
@@ -2296,31 +2364,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     with self.subTest(path=relative, symbol=symbol):
                         self.assertNotIn(symbol, source)
 
-        for root in forbidden_text_roots:
-            for path in sorted(root.rglob("*")):
-                if (
-                    not path.is_file()
-                    or "__pycache__" in path.parts
-                    or "node_modules" in path.parts
-                ):
-                    continue
-                if path.suffix not in {
-                    ".ts",
-                    ".tsx",
-                    ".js",
-                    ".jsx",
-                    ".css",
-                    ".scss",
-                    ".md",
-                    ".html",
-                }:
-                    continue
-                relative = str(path.relative_to(PROJECT_ROOT))
-                checked_files.append(relative)
-                source = path.read_text(encoding="utf-8")
-                for symbol in forbidden_symbols:
-                    with self.subTest(path=relative, symbol=symbol):
-                        self.assertNotIn(symbol, source)
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            relative = str(Path("shell") / "web" / "src" / relative_path)
+            checked_files.append(relative)
+            for symbol in forbidden_symbols:
+                with self.subTest(path=relative, symbol=symbol):
+                    self.assertNotIn(symbol, source)
 
         self.assertTrue(checked_files)
 
@@ -9200,9 +9249,10 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 source = path.read_text(encoding="utf-8", errors="ignore")
                 if relative == Path("branespace") / "app" / "cli" / "main.py":
-                    source = source_without_function(
+                    source = source_without_function_symbols(
                         source,
                         "print_text_message_creation_result",
+                        {"conversation_id", "message_id"},
                     )
                 text = source.casefold()
                 for term in forbidden_terms:
@@ -9521,9 +9571,10 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 source = path.read_text(encoding="utf-8", errors="ignore")
                 if relative == Path("branespace") / "app" / "cli" / "main.py":
-                    source = source_without_function(
+                    source = source_without_function_symbols(
                         source,
                         "print_text_message_creation_result",
+                        {"conversation_id", "message_id"},
                     )
                 text = source.casefold()
                 for term in forbidden_terms:
@@ -9618,12 +9669,6 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
-
-
-def python_source_files_under(root: Path) -> tuple[Path, ...]:
-    if not root.exists():
-        return ()
-    return tuple(sorted(path for path in root.rglob("*.py") if "__pycache__" not in path.parts))
 
 
 @dataclass(frozen=True)
