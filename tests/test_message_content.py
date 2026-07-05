@@ -132,6 +132,7 @@ class MessageContentEnvelopeTests(unittest.TestCase):
         invalid_blocks = (
             {"type": "image", "text": "not yet"},
             {"type": "text", "text": "Hello", "mime_type": "text/plain"},
+            {"type": "text", "text": 123},
             {"type": "text"},
         )
 
