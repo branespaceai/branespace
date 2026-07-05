@@ -41,6 +41,11 @@ CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
 CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
 CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE = "core.artifact.has_version"
 CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.artifact.has_content_object"
+CORE_CONVERSATIONS_PLUGIN_ID = "ai.branespace.core.conversations"
+CORE_CONVERSATION_BRANE_TYPE = "core.conversation"
+CORE_MESSAGE_BRANE_TYPE = "core.message"
+CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE = "core.conversation.has_message"
+CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.message.has_content_object"
 CORE_SETTINGS_SOURCE_ONLY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -461,6 +466,79 @@ class PluginSourceCatalogTests(unittest.TestCase):
                     PluginContractKind.RELATION_TYPE,
                     CORE_ARTIFACT_HAS_CONTENT_OBJECT_RELATION_TYPE,
                     CORE_ARTIFACTS_PLUGIN_ID,
+                ),
+            ],
+        )
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 2)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 2)
+        for kind in (
+            PluginContractKind.EVENT_TYPE,
+            PluginContractKind.PROJECTION,
+            PluginContractKind.STREAM,
+        ):
+            with self.subTest(kind=kind):
+                self.assertEqual(contract_catalog.count_for_kind(kind), 0)
+
+    def test_repository_core_conversations_declares_source_only_conversation_contracts(
+        self,
+    ) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertIn(CORE_CONVERSATIONS_PLUGIN_ID, records_by_id)
+        manifest = records_by_id[CORE_CONVERSATIONS_PLUGIN_ID].manifest
+        contract_catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(
+            manifest.brane_types,
+            (
+                CORE_CONVERSATION_BRANE_TYPE,
+                CORE_MESSAGE_BRANE_TYPE,
+            ),
+        )
+        self.assertEqual(
+            manifest.relation_types,
+            (
+                CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            ),
+        )
+        self.assertEqual(manifest.event_types, ())
+        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+        self.assertEqual(manifest.settings_schema, {})
+        self.assertEqual(
+            [
+                (declaration.kind, declaration.contract_name, declaration.plugin_id)
+                for declaration in contract_catalog.declarations()
+            ],
+            [
+                (
+                    PluginContractKind.BRANE_TYPE,
+                    CORE_CONVERSATION_BRANE_TYPE,
+                    CORE_CONVERSATIONS_PLUGIN_ID,
+                ),
+                (
+                    PluginContractKind.BRANE_TYPE,
+                    CORE_MESSAGE_BRANE_TYPE,
+                    CORE_CONVERSATIONS_PLUGIN_ID,
+                ),
+                (
+                    PluginContractKind.RELATION_TYPE,
+                    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                    CORE_CONVERSATIONS_PLUGIN_ID,
+                ),
+                (
+                    PluginContractKind.RELATION_TYPE,
+                    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    CORE_CONVERSATIONS_PLUGIN_ID,
                 ),
             ],
         )

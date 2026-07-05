@@ -2423,6 +2423,62 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
 
+    def test_core_conversations_manifest_remains_source_only_conversation_contract_data(
+        self,
+    ) -> None:
+        manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        plugin_files = sorted(
+            str(path.relative_to(manifest_path.parent))
+            for path in manifest_path.parent.rglob("*")
+            if path.is_file()
+        )
+
+        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(
+            sorted(manifest),
+            [
+                "brane_types",
+                "capabilities",
+                "entrypoints",
+                "event_types",
+                "id",
+                "migrations",
+                "name",
+                "projections",
+                "relation_types",
+                "settings_schema",
+                "streams",
+                "type",
+                "version",
+            ],
+        )
+        self.assertEqual(manifest["id"], "ai.branespace.core.conversations")
+        self.assertEqual(manifest["name"], "Core Conversations")
+        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertEqual(manifest["type"], "feature")
+        self.assertEqual(manifest["entrypoints"], {})
+        self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
+        self.assertEqual(
+            manifest["brane_types"],
+            [
+                "core.conversation",
+                "core.message",
+            ],
+        )
+        self.assertEqual(
+            manifest["relation_types"],
+            [
+                "core.conversation.has_message",
+                "core.message.has_content_object",
+            ],
+        )
+        self.assertEqual(manifest["event_types"], [])
+        self.assertEqual(manifest["projections"], [])
+        self.assertEqual(manifest["streams"], [])
+        self.assertEqual(manifest["migrations"], [])
+        self.assertEqual(manifest["settings_schema"], {})
+
     def test_first_party_connection_type_manifests_remain_source_only(self) -> None:
         expected = {
             "provider.anthropic": {
@@ -8802,9 +8858,7 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
             if "__pycache__" not in path.parts
         )
         cache_plugin_files = tuple(
-            path.relative_to(plugin_dir)
-            for path in all_plugin_files
-            if "__pycache__" in path.parts
+            path.relative_to(plugin_dir) for path in all_plugin_files if "__pycache__" in path.parts
         )
         invalid_cache_files = [
             str(path)

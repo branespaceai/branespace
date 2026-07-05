@@ -1,0 +1,24 @@
+{
+  "id": "ai.branespace.core.conversations",
+  "name": "Core Conversations",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [
+    "core.conversation",
+    "core.message"
+  ],
+  "relation_types": [
+    "core.conversation.has_message",
+    "core.message.has_content_object"
+  ],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}
