@@ -14,14 +14,14 @@ from branespace.data_layer.sqlite.branes.store import read_branes
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.data_layer.sqlite.events.store import read_events_after
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.kernel.domain.branes import RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.objects import ObjectId
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 CANONICAL_HELLO_BYTES = (
-    b'{"blocks":[{"text":"Hello graph","type":"text"}],'
-    b'"schema_id":"core.message.content.v1"}'
+    b'{"blocks":[{"text":"Hello graph","type":"text"}],"schema_id":"core.message.content.v1"}'
 )
 
 
@@ -77,6 +77,36 @@ class ConversationCommandTests(unittest.TestCase):
         self.assertEqual(
             [relation.relation_type for relation in object_relations],
             ["core.message.has_content_object"],
+        )
+        self.assertEqual(
+            [
+                (
+                    participant.role,
+                    participant.target_type,
+                    participant.target_id,
+                    participant.position,
+                )
+                for participant in conversation_relations[0].participants
+            ],
+            [
+                ("conversation", RelationTargetType.BRANE, result.conversation_id, 1),
+                ("message", RelationTargetType.BRANE, result.message_id, 2),
+            ],
+        )
+        self.assertEqual(
+            [
+                (
+                    participant.role,
+                    participant.target_type,
+                    participant.target_id,
+                    participant.position,
+                )
+                for participant in object_relations[0].participants
+            ],
+            [
+                ("message", RelationTargetType.BRANE, result.message_id, 1),
+                ("content", RelationTargetType.OBJECT, result.content_object_id, 2),
+            ],
         )
         self.assertEqual(
             sorted(relation.relation_type for relation in message_relations),

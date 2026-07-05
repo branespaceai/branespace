@@ -99,7 +99,7 @@ def create_text_message(
 
     try:
         stored_object = LocalObjectStore(root=app_home / "objects").put(content_bytes)
-    except (OSError, ObjectStoreIntegrityError):
+    except OSError, ObjectStoreIntegrityError:
         raise ConversationCommandError("message content object could not be stored.") from None
 
     try:
@@ -119,25 +119,23 @@ def create_text_message(
                     brane_type=CORE_MESSAGE_BRANE_TYPE,
                     actor_id=actor_id,
                 )
-                conversation_message_relation = (
-                    registry.create_relation_in_current_transaction(
-                        relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-                        participants=(
-                            RelationParticipant(
-                                role="conversation",
-                                target_type=RelationTargetType.BRANE,
-                                target_id=conversation.id,
-                                position=1,
-                            ),
-                            RelationParticipant(
-                                role="message",
-                                target_type=RelationTargetType.BRANE,
-                                target_id=message.id,
-                                position=2,
-                            ),
+                conversation_message_relation = registry.create_relation_in_current_transaction(
+                    relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                    participants=(
+                        RelationParticipant(
+                            role="conversation",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=conversation.id,
+                            position=1,
                         ),
-                        actor_id=actor_id,
-                    )
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=message.id,
+                            position=2,
+                        ),
+                    ),
+                    actor_id=actor_id,
                 )
                 message_content_relation = registry.create_relation_in_current_transaction(
                     relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
@@ -187,7 +185,7 @@ def require_conversation_command_allowed(
                 actor_id=actor_id,
             )
         )
-    except (CommandValidationError, CommandPolicyDenied):
+    except CommandValidationError, CommandPolicyDenied:
         raise ConversationCommandError(
             "conversation command is not allowed from this origin."
         ) from None

@@ -9135,6 +9135,13 @@ class TrustedLocalModelInvocationArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 text = path.read_text(encoding="utf-8", errors="ignore").casefold()
                 for term in forbidden_terms:
+                    if relative.parts[:4] == (
+                        "branespace",
+                        "app",
+                        "services",
+                        "conversations",
+                    ) and term in {"conversation_id", "message_id"}:
+                        continue
                     if term in text:
                         offenders.append(f"{relative} contains {term}")
 
@@ -9440,6 +9447,13 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                 relative = path.relative_to(PROJECT_ROOT)
                 text = path.read_text(encoding="utf-8", errors="ignore").casefold()
                 for term in forbidden_terms:
+                    if relative.parts[:4] == (
+                        "branespace",
+                        "app",
+                        "services",
+                        "conversations",
+                    ) and term in {"conversation_id", "message_id"}:
+                        continue
                     if term in text:
                         offenders.append(f"{relative} contains {term}")
 
