@@ -10,10 +10,15 @@ from branespace.data_layer.sqlite.branes.store import (
     read_brane,
     read_branes_by_type,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    connect_readonly_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.relations.store import (
     RelationAdjacencyEntry,
     RelationReadError,
+    SQLiteRelationStore,
     read_relation_adjacency_window,
     read_relations_for_target,
 )
@@ -342,6 +347,7 @@ def window_conversation_messages(
         conversation_window_message(
             entry,
             db_path=db_path,
+            conversation_id=normalized_conversation_id,
             object_store=object_store,
             include_content=include_content,
         )
@@ -437,22 +443,52 @@ def conversation_window_message(
     entry: RelationAdjacencyEntry,
     *,
     db_path: Path,
+    conversation_id: str,
     object_store: LocalObjectStore,
     include_content: bool,
 ) -> ConversationWindowMessageResult:
     if entry.peer_role != "message" or entry.peer_target_type != RelationTargetType.BRANE.value:
-        return ConversationWindowMessageResult(
-            relation_id=entry.relation_id,
-            relation_type=entry.relation_type,
-            source_event_id=entry.source_event_id,
-            source_event_sequence=entry.source_event_sequence,
+        return conversation_window_relation_error(
+            entry,
             message_id=None,
             relation_error="message participant missing",
-            content_object_count=0,
-            content_objects=(),
         )
 
     message_id = entry.peer_target_id
+    try:
+        membership_relation = read_relation(db_path, entry.relation_id)
+    except RelationReadError:
+        return conversation_window_relation_error(
+            entry,
+            message_id=None,
+            relation_error="conversation membership relation unavailable",
+        )
+    if not valid_conversation_membership_relation(
+        membership_relation,
+        conversation_id=conversation_id,
+        message_id=message_id,
+    ):
+        return conversation_window_relation_error(
+            entry,
+            message_id=None,
+            relation_error="conversation membership relation mismatch",
+        )
+
+    try:
+        message_brane = read_brane(db_path, message_id)
+    except BraneReadError:
+        return conversation_window_relation_error(
+            entry,
+            message_id=None,
+            relation_error="message brane unavailable",
+        )
+    if message_brane is None or message_brane.brane_type != CORE_MESSAGE_BRANE_TYPE:
+        return conversation_window_relation_error(
+            entry,
+            message_id=None,
+            relation_error="message brane unavailable",
+        )
+
     try:
         relations = read_relations_for_target(
             db_path,
@@ -491,6 +527,58 @@ def conversation_window_message(
         relation_error=None,
         content_object_count=len(content_objects),
         content_objects=content_objects,
+    )
+
+
+def read_relation(db_path: Path, relation_id: str) -> Relation | None:
+    try:
+        connection = connect_readonly_database(db_path)
+        try:
+            return SQLiteRelationStore(connection).get_relation(relation_id)
+        finally:
+            connection.close()
+    except DATABASE_OPERATION_ERRORS as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
+def valid_conversation_membership_relation(
+    relation: Relation | None,
+    *,
+    conversation_id: str,
+    message_id: str,
+) -> bool:
+    if relation is None or relation.relation_type != CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE:
+        return False
+    conversation_participant = participant_for(
+        relation,
+        role="conversation",
+        target_type=RelationTargetType.BRANE.value,
+        target_id=conversation_id,
+    )
+    message_participant = participant_for(
+        relation,
+        role="message",
+        target_type=RelationTargetType.BRANE.value,
+        target_id=message_id,
+    )
+    return conversation_participant is not None and message_participant is not None
+
+
+def conversation_window_relation_error(
+    entry: RelationAdjacencyEntry,
+    *,
+    message_id: str | None,
+    relation_error: str,
+) -> ConversationWindowMessageResult:
+    return ConversationWindowMessageResult(
+        relation_id=entry.relation_id,
+        relation_type=entry.relation_type,
+        source_event_id=entry.source_event_id,
+        source_event_sequence=entry.source_event_sequence,
+        message_id=message_id,
+        relation_error=relation_error,
+        content_object_count=0,
+        content_objects=(),
     )
 
 

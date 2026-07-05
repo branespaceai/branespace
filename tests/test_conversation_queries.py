@@ -233,6 +233,45 @@ class ConversationQueryTests(unittest.TestCase):
             ("explicit window reveal text",),
         )
 
+    def test_window_conversation_messages_rejects_stale_adjacency_peer_content(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="window source text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            other = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="other message must not leak",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            replace_relation_adjacency_peer_target(
+                app_home,
+                created.conversation_message_relation_id,
+                anchor_target_id=created.conversation_id,
+                peer_target_id=other.message_id,
+            )
+
+            result = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                include_content=True,
+            )
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertIsNone(result.messages[0].message_id)
+        self.assertEqual(
+            result.messages[0].relation_error,
+            "conversation membership relation mismatch",
+        )
+        self.assertEqual(result.messages[0].content_objects, ())
+        self.assertNotIn("other message must not leak", repr(result))
+
     def test_window_conversation_messages_rejects_invalid_limit_and_cursor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -309,6 +348,11 @@ class ConversationQueryTests(unittest.TestCase):
             list_conversations(home=app_home)
             inspect_conversation(home=app_home, conversation_id=created.conversation_id)
             inspect_message(home=app_home, message_id=created.message_id, include_content=True)
+            window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                include_content=True,
+            )
             after = read_events_after(database_path(app_home), after_sequence=0, limit=20)
 
         self.assertEqual(after, before)
@@ -413,6 +457,30 @@ def replace_relation_participant_target(
                 AND role = ?
             """,
             (target_type, target_id, relation_id, role),
+        )
+        connection.commit()
+
+
+def replace_relation_adjacency_peer_target(
+    app_home: Path,
+    relation_id: str,
+    *,
+    anchor_target_id: str,
+    peer_target_id: str,
+) -> None:
+    with sqlite3.connect(database_path(app_home)) as connection:
+        connection.execute(
+            """
+            UPDATE relation_adjacency
+            SET peer_target_id = ?
+            WHERE relation_id = ?
+                AND anchor_target_type = 'brane'
+                AND anchor_target_id = ?
+                AND relation_type = 'core.conversation.has_message'
+                AND peer_role = 'message'
+                AND peer_target_type = 'brane'
+            """,
+            (peer_target_id, relation_id, anchor_target_id),
         )
         connection.commit()
 
