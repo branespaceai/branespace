@@ -283,21 +283,27 @@ class BraneRegistryServiceTests(unittest.TestCase):
         self.assertEqual(len(events.appended), 1)
         self.assertEqual(events.appended[0]["event_type"], "kernel.relation.created")
         self.assertEqual(
-            events.appended[0]["payload"]["participants"],
-            [
-                {
-                    "role": "conversation",
-                    "target_type": "brane",
-                    "target_id": conversation.id,
-                    "position": 1,
-                },
-                {
-                    "role": "message",
-                    "target_type": "brane",
-                    "target_id": message.id,
-                    "position": 2,
-                },
-            ],
+            events.appended[0]["payload"],
+            {
+                "relation_id": relation.id,
+                "relation_type": "core.conversation.has_message",
+                "weight": 1.0,
+                "schema_version": 1,
+                "participants": [
+                    {
+                        "role": "conversation",
+                        "target_type": "brane",
+                        "target_id": conversation.id,
+                        "position": 1,
+                    },
+                    {
+                        "role": "message",
+                        "target_type": "brane",
+                        "target_id": message.id,
+                        "position": 2,
+                    },
+                ],
+            },
         )
 
     def test_create_relation_validates_only_brane_targets_against_brane_store(self) -> None:
