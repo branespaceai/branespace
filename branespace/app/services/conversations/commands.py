@@ -12,6 +12,7 @@ from branespace.data_layer.sqlite.database.manager import (
     DATABASE_OPERATION_ERRORS,
     connect_database,
     database_path,
+    inspect_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
@@ -193,7 +194,8 @@ def require_conversation_command_allowed(
 
 
 def _require_initialized_database(app_home: Path) -> None:
-    if not database_path(app_home).is_file():
+    inspection = inspect_database(database_path(app_home))
+    if not inspection.exists or not inspection.reachable or inspection.migration_problem:
         raise ConversationCommandError(
             "Branespace home is not initialized; run `branespace init` first."
         )

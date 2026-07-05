@@ -123,6 +123,28 @@ class ConversationCommandTests(unittest.TestCase):
         self.assertEqual(events, ())
         self.assertEqual([path for path in object_files if path.is_file()], [])
 
+    def test_create_text_message_rejects_uninitialized_database_file_before_object_write(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            database_path(app_home).touch()
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "Branespace home is not initialized; run `branespace init` first.",
+            ):
+                create_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    text="Hello graph",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            object_files = tuple((app_home / "objects").rglob("*"))
+
+        self.assertEqual([path for path in object_files if path.is_file()], [])
+
     def test_create_text_message_allows_whitespace_only_text_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
