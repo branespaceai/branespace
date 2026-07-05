@@ -2291,6 +2291,21 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(payload["conversations"][0]["brane_type"], "core.conversation")
         self.assertNotIn("cli list hidden text", stdout)
 
+    def test_conversations_list_limit_parse_errors_do_not_echo_values(self) -> None:
+        code, stdout, stderr = self.run_cli(
+            [
+                "conversations",
+                "list",
+                "--limit",
+                "do-not-echo-limit",
+            ]
+        )
+
+        self.assertEqual(stdout, "")
+        self.assertNotIn("do-not-echo-limit", stderr)
+        self.assertEqual(code, 1)
+        self.assertIn("limit must be an integer.", stderr)
+
     def test_conversations_inspect_reports_message_link_without_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

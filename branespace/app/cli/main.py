@@ -732,8 +732,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_home_argument(conversations_list_parser)
     conversations_list_parser.add_argument(
         "--limit",
-        type=int,
-        default=50,
+        default="50",
         help="Maximum conversations to return. Defaults to 50.",
     )
     conversations_list_parser.set_defaults(func=run_conversations_list)
@@ -1819,7 +1818,13 @@ def run_conversations_create_text_message(args: argparse.Namespace) -> int:
 
 def run_conversations_list(args: argparse.Namespace) -> int:
     try:
-        result = list_conversations(home=args.home, limit=args.limit)
+        limit = int(args.limit)
+    except ValueError:
+        print("limit must be an integer.", file=sys.stderr)
+        return 1
+
+    try:
+        result = list_conversations(home=args.home, limit=limit)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
