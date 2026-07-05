@@ -4,12 +4,11 @@ Date: 2026-07-05
 
 ## Status
 
-Draft for review.
+Accepted as design. Intended companion to ADR-091.
 
 ## Target ADR
 
-Future ADR-091: Trusted Local Conversation Append, Relation Adjacency Cursor,
-And Window Boundary
+ADR-091: Trusted Local Conversation Append And Window Boundary
 
 ## Goal
 
@@ -483,9 +482,8 @@ ADR-091 should not add:
 - projection repair UI;
 - distributed sync behavior.
 
-## Recommended Next Step After Approval
+## Recommended Next Step
 
-After this design is reviewed and accepted, draft ADR-091 with the same
-boundary. Then write a focused implementation plan that starts with tests for
-append-to-existing-conversation and cursor-window reads before adding the
-relation-adjacency projection implementation.
+ADR-091 carries this boundary. The next step is a focused implementation plan
+that starts with tests for append-to-existing-conversation and cursor-window
+reads before adding the relation-adjacency projection implementation.
