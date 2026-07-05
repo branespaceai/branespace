@@ -68,6 +68,7 @@ from branespace.app.services.conversations import (
     ConversationInspectResult,
     ConversationListResult,
     ConversationMessageWindowResult,
+    ConversationModelTurnResult,
     MessageInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
@@ -76,6 +77,7 @@ from branespace.app.services.conversations import (
     inspect_conversation,
     inspect_message,
     list_conversations,
+    run_conversation_model_turn,
     window_conversation_messages,
 )
 from branespace.app.services.model_inference import (
@@ -816,6 +818,48 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_append_text_parser.set_defaults(func=run_conversations_append_text_message)
 
+    conversations_model_turn_parser = conversation_subcommands.add_parser(
+        "model-turn",
+        help="Run one trusted local conversation model turn.",
+    )
+    conversations_model_turn_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to append the trusted local model turn to.",
+    )
+    add_home_argument(conversations_model_turn_parser)
+    add_plugin_source_roots_argument(conversations_model_turn_parser)
+    conversations_model_turn_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting trusted local model inference.",
+    )
+    conversations_model_turn_parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Explicit model provider id for the trusted local turn.",
+    )
+    conversations_model_turn_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Explicit model id for the trusted local turn.",
+    )
+    conversations_model_turn_parser.add_argument(
+        "--text",
+        default=None,
+        help="Text content to submit. If omitted, stdin is read.",
+    )
+    conversations_model_turn_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who submitted the input message.",
+    )
+    conversations_model_turn_parser.add_argument(
+        "--reveal-output",
+        action="store_true",
+        help="Reveal model output text blocks in trusted local CLI JSON.",
+    )
+    conversations_model_turn_parser.set_defaults(func=run_conversations_model_turn)
+
     conversations_window_parser = conversation_subcommands.add_parser(
         "window",
         help="Fetch a bounded trusted local conversation message window.",
@@ -1110,6 +1154,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "messages",
         "create-text-message",
         "append-text-message",
+        "model-turn",
         "window",
         "-h",
         "--help",
@@ -1895,6 +1940,28 @@ def run_conversations_append_text_message(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_model_turn(args: argparse.Namespace) -> int:
+    try:
+        result = run_conversation_model_turn(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            conversation_id=args.conversation_id,
+            input_text=conversation_text_from_args(args),
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+            reveal_output=args.reveal_output,
+        )
+    except ConversationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_conversation_model_turn_result(result)
+    return 0 if result.state == "succeeded" else 1
+
+
 def run_conversations_window(args: argparse.Namespace) -> int:
     try:
         limit = int(args.limit)
@@ -2589,6 +2656,38 @@ def print_text_message_append_result(result: TextMessageAppendResult) -> None:
                 "content_size_bytes": result.content_size_bytes,
                 "conversation_message_relation_id": result.conversation_message_relation_id,
                 "message_content_relation_id": result.message_content_relation_id,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_conversation_model_turn_result(result: ConversationModelTurnResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "state": result.state,
+                "reason": result.reason,
+                "conversation_id": result.conversation_id,
+                "user_message_id": result.user_message_id,
+                "user_content_object_id": result.user_content_object_id,
+                "model_invocation_id": result.model_invocation_id,
+                "selected_provider_id": result.selected_provider_id,
+                "selected_provider_plugin_id": result.selected_provider_plugin_id,
+                "selected_model_id": result.selected_model_id,
+                "terminal_event_id": result.terminal_event_id,
+                "terminal_event_type": result.terminal_event_type,
+                "trace_state": result.trace_state,
+                "trace_event_id": result.trace_event_id,
+                "model_output_message_id": result.model_output_message_id,
+                "output_content_object_id": result.output_content_object_id,
+                "input_provenance_relation_id": result.input_provenance_relation_id,
+                "output_provenance_relation_id": result.output_provenance_relation_id,
+                "output_text_blocks": list(result.output_text_blocks),
             },
             sort_keys=True,
             separators=(",", ":"),

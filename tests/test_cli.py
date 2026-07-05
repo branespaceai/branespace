@@ -2132,6 +2132,7 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("list", stdout)
         self.assertIn("inspect", stdout)
         self.assertIn("create-text-message", stdout)
+        self.assertIn("model-turn", stdout)
 
     def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
         self,
@@ -2262,6 +2263,196 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(payload["conversation_id"], created["conversation_id"])
             self.assertNotEqual(payload["message_id"], created["message_id"])
             self.assertNotIn("second cli message", stdout)
+
+    def test_conversations_model_turn_reports_metadata_without_revealing_output_by_default(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            core_plugin_source_root = PROJECT_ROOT / "plugins"
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--text",
+                    "seed cli message",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "model-turn",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--text",
+                    "hello cli turn",
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            payload = loads(stdout)
+            self.assertEqual(
+                set(payload),
+                {
+                    "app_home",
+                    "command_name",
+                    "command_origin",
+                    "state",
+                    "reason",
+                    "conversation_id",
+                    "user_message_id",
+                    "user_content_object_id",
+                    "model_invocation_id",
+                    "selected_provider_id",
+                    "selected_provider_plugin_id",
+                    "selected_model_id",
+                    "terminal_event_id",
+                    "terminal_event_type",
+                    "trace_state",
+                    "trace_event_id",
+                    "model_output_message_id",
+                    "output_content_object_id",
+                    "input_provenance_relation_id",
+                    "output_provenance_relation_id",
+                    "output_text_blocks",
+                },
+            )
+            self.assertEqual(payload["state"], "succeeded")
+            self.assertRegex(payload["user_message_id"], r"^[0-9a-f-]{36}$")
+            self.assertRegex(payload["model_output_message_id"], r"^[0-9a-f-]{36}$")
+            self.assertEqual(payload["output_text_blocks"], [])
+            self.assertNotIn("hello cli turn", stdout)
+            self.assertNotIn("scoped: hello cli turn", stdout)
+
+    def test_conversations_model_turn_reveals_output_only_with_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            core_plugin_source_root = PROJECT_ROOT / "plugins"
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--text",
+                    "seed cli message",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "model-turn",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--text",
+                    "hello reveal",
+                    "--reveal-output",
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            payload = loads(stdout)
+            self.assertEqual(payload["state"], "succeeded")
+            self.assertEqual(payload["output_text_blocks"], ["scoped: hello reveal"])
+
+    def test_conversations_model_turn_authority_denial_returns_nonzero_without_echoing_text(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            core_plugin_source_root = PROJECT_ROOT / "plugins"
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--text",
+                    "seed cli message",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "model-turn",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--text",
+                    "blocked secret text",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stderr, "")
+            payload = loads(stdout)
+            self.assertEqual(payload["state"], "failed")
+            self.assertIsNone(payload["user_message_id"])
+            self.assertIsNone(payload["model_output_message_id"])
+            self.assertNotIn("blocked secret text", stdout)
+            self.assertNotIn("blocked secret text", stderr)
 
     def test_conversations_window_pages_without_content_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
