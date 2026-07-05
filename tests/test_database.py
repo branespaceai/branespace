@@ -85,6 +85,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "permission_grants",
                     "plugin_lifecycle",
                     "command_idempotency",
+                    "relation_adjacency",
                     "relation_participants",
                     "relations",
                     "runs",
@@ -120,6 +121,39 @@ class DatabaseInitializationTests(unittest.TestCase):
             self.assertIn("target_type", participant_columns)
             self.assertIn("target_id", participant_columns)
             self.assertNotIn("brane_id", participant_columns)
+
+    def test_relation_adjacency_schema_supports_cursor_windows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                adjacency_columns = {
+                    row["name"]: row
+                    for row in connection.execute("PRAGMA table_info(relation_adjacency)")
+                }
+                adjacency_indexes = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA index_list(relation_adjacency)")
+                }
+
+            self.assertEqual(
+                set(adjacency_columns),
+                {
+                    "anchor_target_type",
+                    "anchor_target_id",
+                    "relation_type",
+                    "source_event_sequence",
+                    "relation_id",
+                    "peer_role",
+                    "peer_target_type",
+                    "peer_target_id",
+                    "relation_created_at",
+                    "source_event_id",
+                },
+            )
+            self.assertIn("relation_adjacency_anchor_cursor_idx", adjacency_indexes)
 
     def test_initialize_database_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

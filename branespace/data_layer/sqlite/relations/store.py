@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
@@ -16,6 +17,20 @@ from branespace.kernel.domain.branes import (
 )
 
 CREATE_RELATION_SAVEPOINT = "create_relation_projection"
+
+
+@dataclass(frozen=True)
+class RelationAdjacencyEntry:
+    anchor_target_type: str
+    anchor_target_id: str
+    relation_type: str
+    source_event_sequence: int
+    relation_id: str
+    peer_role: str
+    peer_target_type: str
+    peer_target_id: str
+    relation_created_at: str
+    source_event_id: str
 
 
 class SQLiteRelationStore:
@@ -83,6 +98,13 @@ class SQLiteRelationStore:
                     for participant in normalized_participants
                 ),
             )
+            project_relation_adjacency(
+                self._connection,
+                relation_id=normalized_relation_id,
+                relation_type=normalized_relation_type,
+                participants=normalized_participants,
+                source_event_id=normalized_source_event_id,
+            )
         except sqlite3.IntegrityError as exc:
             rollback_savepoint(self._connection, CREATE_RELATION_SAVEPOINT)
             raise BraneValidationError("relation could not be persisted.") from exc
@@ -141,6 +163,60 @@ class RelationReadError(RuntimeError):
     """Raised when the relation registry cannot be read from SQLite."""
 
 
+def read_relation_adjacency_window(
+    path: Path,
+    *,
+    anchor_target_type: str,
+    anchor_target_id: str,
+    relation_type: str,
+    after_sequence: int,
+    limit: int,
+) -> tuple[RelationAdjacencyEntry, ...]:
+    normalized_anchor_target_type = require_non_empty("anchor_target_type", anchor_target_type)
+    normalized_anchor_target_id = require_non_empty("anchor_target_id", anchor_target_id)
+    normalized_relation_type = require_non_empty("relation_type", relation_type)
+    normalized_after_sequence = validate_non_negative_integer("after_sequence", after_sequence)
+    normalized_limit = validate_positive_integer("limit", limit)
+
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT
+                    anchor_target_type,
+                    anchor_target_id,
+                    relation_type,
+                    source_event_sequence,
+                    relation_id,
+                    peer_role,
+                    peer_target_type,
+                    peer_target_id,
+                    relation_created_at,
+                    source_event_id
+                FROM relation_adjacency
+                WHERE anchor_target_type = ?
+                    AND anchor_target_id = ?
+                    AND relation_type = ?
+                    AND source_event_sequence > ?
+                ORDER BY source_event_sequence, relation_id
+                LIMIT ?
+                """,
+                (
+                    normalized_anchor_target_type,
+                    normalized_anchor_target_id,
+                    normalized_relation_type,
+                    normalized_after_sequence,
+                    normalized_limit,
+                ),
+            ).fetchall()
+            return tuple(relation_adjacency_entry_from_row(row) for row in rows)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
 def read_relations_for_target(
     path: Path,
     *,
@@ -178,6 +254,71 @@ def read_relations_for_target(
         raise RelationReadError(str(exc)) from exc
 
 
+def project_relation_adjacency(
+    connection: sqlite3.Connection,
+    *,
+    relation_id: str,
+    relation_type: str,
+    participants: Sequence[RelationParticipant],
+    source_event_id: str,
+) -> None:
+    row = connection.execute(
+        """
+        SELECT
+            r.created_at AS relation_created_at,
+            r.source_event_id AS source_event_id,
+            e.sequence AS source_event_sequence
+        FROM relations AS r
+        JOIN events AS e ON e.id = r.source_event_id
+        WHERE r.id = ?
+            AND r.source_event_id = ?
+        """,
+        (relation_id, source_event_id),
+    ).fetchone()
+    if row is None:
+        raise BraneValidationError("relation adjacency source event could not be found.")
+
+    ordered_participants = tuple(participants)
+    adjacency_rows = []
+    for anchor_index, anchor in enumerate(ordered_participants):
+        for peer_index, peer in enumerate(ordered_participants):
+            if anchor_index == peer_index:
+                continue
+            adjacency_rows.append(
+                (
+                    anchor.target_type.value,
+                    anchor.target_id,
+                    relation_type,
+                    row["source_event_sequence"],
+                    relation_id,
+                    peer.role,
+                    peer.target_type.value,
+                    peer.target_id,
+                    row["relation_created_at"],
+                    row["source_event_id"],
+                )
+            )
+
+    connection.executemany(
+        """
+        INSERT INTO relation_adjacency (
+            anchor_target_type,
+            anchor_target_id,
+            relation_type,
+            source_event_sequence,
+            relation_id,
+            peer_role,
+            peer_target_type,
+            peer_target_id,
+            relation_created_at,
+            source_event_id
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        adjacency_rows,
+    )
+
+
 def participant_rows(
     connection: sqlite3.Connection,
     relation_id: str,
@@ -192,6 +333,37 @@ def participant_rows(
         (relation_id,),
     ).fetchall()
     return tuple(rows)
+
+
+def relation_adjacency_entry_from_row(row: sqlite3.Row) -> RelationAdjacencyEntry:
+    return RelationAdjacencyEntry(
+        anchor_target_type=row["anchor_target_type"],
+        anchor_target_id=row["anchor_target_id"],
+        relation_type=row["relation_type"],
+        source_event_sequence=row["source_event_sequence"],
+        relation_id=row["relation_id"],
+        peer_role=row["peer_role"],
+        peer_target_type=row["peer_target_type"],
+        peer_target_id=row["peer_target_id"],
+        relation_created_at=row["relation_created_at"],
+        source_event_id=row["source_event_id"],
+    )
+
+
+def validate_non_negative_integer(field_name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BraneValidationError(f"{field_name} must be an integer.")
+    if value < 0:
+        raise BraneValidationError(f"{field_name} must be non-negative.")
+    return value
+
+
+def validate_positive_integer(field_name: str, value: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise BraneValidationError(f"{field_name} must be an integer.")
+    if value < 1:
+        raise BraneValidationError(f"{field_name} must be positive.")
+    return value
 
 
 def relation_from_rows(

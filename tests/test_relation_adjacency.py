@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import (
+    SQLiteRelationStore,
+    read_relation_adjacency_window,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+CONVERSATION_MESSAGE_RELATION = "core.conversation.has_message"
+
+
+class RelationAdjacencyProjectionTests(unittest.TestCase):
+    def test_relation_creation_projects_bidirectional_adjacency_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, message, relation = create_conversation_message_relation(app_home)
+
+            conversation_entries = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                after_sequence=0,
+                limit=10,
+            )
+            message_entries = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=message.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                after_sequence=0,
+                limit=10,
+            )
+
+        self.assertEqual(len(conversation_entries), 1)
+        self.assertEqual(len(message_entries), 1)
+        self.assertEqual(conversation_entries[0].relation_id, relation.id)
+        self.assertEqual(conversation_entries[0].peer_role, "message")
+        self.assertEqual(conversation_entries[0].peer_target_type, RelationTargetType.BRANE.value)
+        self.assertEqual(conversation_entries[0].peer_target_id, message.id)
+        self.assertEqual(message_entries[0].relation_id, relation.id)
+        self.assertEqual(message_entries[0].peer_role, "conversation")
+        self.assertEqual(message_entries[0].peer_target_type, RelationTargetType.BRANE.value)
+        self.assertEqual(message_entries[0].peer_target_id, conversation.id)
+        self.assertEqual(
+            conversation_entries[0].source_event_sequence,
+            message_entries[0].source_event_sequence,
+        )
+
+    def test_read_relation_adjacency_window_applies_strict_after_cursor_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = brane_service(connection)
+                conversation = service.create_brane(
+                    brane_type="core.conversation",
+                    actor_id="user",
+                )
+                first_message, first_relation = append_message(service, conversation.id)
+                second_message, second_relation = append_message(service, conversation.id)
+
+            first_window = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                after_sequence=0,
+                limit=1,
+            )
+            second_window = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                after_sequence=first_window[0].source_event_sequence,
+                limit=1,
+            )
+            empty_window = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                after_sequence=second_window[0].source_event_sequence,
+                limit=1,
+            )
+
+        self.assertEqual(len(first_window), 1)
+        self.assertEqual(first_window[0].relation_id, first_relation.id)
+        self.assertEqual(first_window[0].peer_target_id, first_message.id)
+        self.assertEqual(len(second_window), 1)
+        self.assertEqual(second_window[0].relation_id, second_relation.id)
+        self.assertEqual(second_window[0].peer_target_id, second_message.id)
+        self.assertGreater(
+            second_window[0].source_event_sequence,
+            first_window[0].source_event_sequence,
+        )
+        self.assertEqual(empty_window, ())
+
+    def test_relation_adjacency_window_query_uses_anchor_cursor_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, _message, _relation = create_conversation_message_relation(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                tables = {
+                    row["name"]
+                    for row in connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                    )
+                }
+                self.assertIn("relation_adjacency", tables)
+                plan_rows = connection.execute(
+                    """
+                    EXPLAIN QUERY PLAN
+                    SELECT
+                        anchor_target_type,
+                        anchor_target_id,
+                        relation_type,
+                        source_event_sequence,
+                        relation_id,
+                        peer_role,
+                        peer_target_type,
+                        peer_target_id,
+                        relation_created_at,
+                        source_event_id
+                    FROM relation_adjacency
+                    WHERE anchor_target_type = ?
+                      AND anchor_target_id = ?
+                      AND relation_type = ?
+                      AND source_event_sequence > ?
+                    ORDER BY source_event_sequence, relation_id
+                    LIMIT ?
+                    """,
+                    (
+                        RelationTargetType.BRANE.value,
+                        conversation.id,
+                        CONVERSATION_MESSAGE_RELATION,
+                        0,
+                        10,
+                    ),
+                ).fetchall()
+
+            plan_detail = " ".join(row["detail"] for row in plan_rows)
+
+        self.assertIn("relation_adjacency_anchor_cursor_idx", plan_detail)
+
+
+def initialized_home(tmpdir: str) -> Path:
+    app_home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def brane_service(connection) -> BraneRegistryService:
+    return BraneRegistryService(
+        branes=SQLiteBraneStore(connection),
+        relations=SQLiteRelationStore(connection),
+        events=SQLiteEventStore(connection),
+        transactions=SQLiteUnitOfWork(connection),
+    )
+
+
+def create_conversation_message_relation(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        service = brane_service(connection)
+        conversation = service.create_brane(brane_type="core.conversation", actor_id="user")
+        message, relation = append_message(service, conversation.id)
+        return conversation, message, relation
+
+
+def append_message(service: BraneRegistryService, conversation_id: str):
+    message = service.create_brane(brane_type="core.message", actor_id="user")
+    relation = service.create_relation(
+        relation_type=CONVERSATION_MESSAGE_RELATION,
+        participants=(
+            RelationParticipant(
+                role="conversation",
+                target_type=RelationTargetType.BRANE,
+                target_id=conversation_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="message",
+                target_type=RelationTargetType.BRANE,
+                target_id=message.id,
+                position=2,
+            ),
+        ),
+        actor_id="user",
+    )
+    return message, relation
+
+
+if __name__ == "__main__":
+    unittest.main()
