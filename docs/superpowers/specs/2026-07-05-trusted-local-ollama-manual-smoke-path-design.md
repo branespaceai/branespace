@@ -98,21 +98,25 @@ not define a default model or require any specific model to exist.
 When running from the repository checkout, pass the repo-local source catalog
 explicitly as `--plugin-source-root plugins`.
 
+Activate the Ollama provider before activating the local model caller. The
+caller activation preflight requires its declared `model.infer` requirement to
+be satisfiable by an activated provider contract.
+
 The local operator sequence is:
 
 ```bash
 branespace init
 
-branespace plugins install ai.branespace.core.local_model_caller \
-  --plugin-source-root plugins
-branespace plugins enable ai.branespace.core.local_model_caller
-branespace plugins activate ai.branespace.core.local_model_caller \
-  --plugin-source-root plugins
-
 branespace plugins install ai.branespace.provider.ollama \
   --plugin-source-root plugins
 branespace plugins enable ai.branespace.provider.ollama
 branespace plugins activate ai.branespace.provider.ollama \
+  --plugin-source-root plugins
+
+branespace plugins install ai.branespace.core.local_model_caller \
+  --plugin-source-root plugins
+branespace plugins enable ai.branespace.core.local_model_caller
+branespace plugins activate ai.branespace.core.local_model_caller \
   --plugin-source-root plugins
 
 branespace connections onboard \
@@ -223,6 +227,22 @@ The manual smoke path should not require branespace to expose raw Ollama
 network errors, prompt text, model output text, local environment data, or
 provider JSON to diagnose the first slice.
 
+## Manual Smoke Observation
+
+On 2026-07-05, the manual smoke was run against a local Ollama daemon with
+`gemma4:latest`. The first caller-first activation attempt failed with
+`required_capability_unavailable`, confirming that this recipe must activate
+the Ollama provider before the local model caller.
+
+With provider-first activation, the smoke invocation exited `0`, printed
+`Model inference: succeeded`, selected
+`ai.branespace.provider.ollama.local`, selected `gemma4:latest`, recorded the
+trace, and produced model output through `model.infer.response.v1`.
+
+The durable event ledger recorded metadata-only model invocation facts:
+`payload_persisted` and `response_data_persisted` were false, and a targeted
+scan found no persisted prompt or output text in event payloads.
+
 ## Non-Goals
 
 This design does not add:
@@ -261,7 +281,6 @@ The next implementation phase is acceptable when:
 
 After the manual smoke boundary is documented, the project can choose one of:
 
-- run the manual smoke on a host with Ollama and record observations;
 - design a bounded manual smoke notes template for provider runs;
 - add Anthropic or Gemini direct-HTTP provider runtime;
 - design conversation/message branes and the first interaction-stage boundary;
