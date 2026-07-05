@@ -9,10 +9,7 @@ from branespace.app.services.conversations import (
     ConversationCommandError,
     create_text_message,
 )
-from branespace.bootstrap.adapters.object_store.local.store import (
-    LocalObjectPutResult,
-    LocalObjectStore,
-)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.branes.store import read_branes
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
@@ -21,7 +18,7 @@ from branespace.data_layer.sqlite.relations.store import read_relations_for_targ
 from branespace.kernel.domain.branes import BraneValidationError, RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.message_content import message_content_bytes_from_text
-from branespace.kernel.domain.objects import ObjectId, StoredObject
+from branespace.kernel.domain.objects import ObjectId
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
@@ -180,10 +177,11 @@ class ConversationCommandTests(unittest.TestCase):
 
         self.assertEqual([path for path in object_files if path.is_file()], [])
 
-    def test_create_text_message_removes_new_content_object_when_graph_write_fails(
+    def test_create_text_message_leaves_content_object_when_graph_write_fails(
         self,
     ) -> None:
-        text = "cleanup after graph failure"
+        text = "residual content after graph failure"
+        content_bytes = message_content_bytes_from_text(text)
         content_object_id = ObjectId.from_bytes(message_content_bytes_from_text(text))
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -209,7 +207,7 @@ class ConversationCommandTests(unittest.TestCase):
             branes = read_branes(database_path(app_home), limit=10)
             events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
 
-            self.assertFalse(object_store.exists(content_object_id))
+            self.assertEqual(object_store.get(content_object_id), content_bytes)
             self.assertEqual(branes, ())
             self.assertEqual(events, ())
             self.assertNotIn(text, str(raised.exception))
@@ -247,63 +245,6 @@ class ConversationCommandTests(unittest.TestCase):
             events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
 
             self.assertEqual(still_stored, content_bytes)
-            self.assertEqual(branes, ())
-            self.assertEqual(events, ())
-
-    def test_create_text_message_preserves_content_when_store_reports_not_created_after_race(
-        self,
-    ) -> None:
-        text = "content created by concurrent owner"
-        content_bytes = message_content_bytes_from_text(text)
-        content_object_id = ObjectId.from_bytes(content_bytes)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            object_path = (
-                app_home
-                / "objects"
-                / "sha256"
-                / content_object_id.value[:2]
-                / content_object_id.value
-            )
-
-            def put_as_lost_race(_store: LocalObjectStore, content: bytes) -> LocalObjectPutResult:
-                object_path.parent.mkdir(parents=True, exist_ok=True)
-                object_path.write_bytes(content)
-                return LocalObjectPutResult(
-                    stored_object=StoredObject(
-                        object_id=ObjectId.from_bytes(content),
-                        size_bytes=len(content),
-                    ),
-                    created=False,
-                )
-
-            with (
-                patch(
-                    "branespace.app.services.conversations.commands.LocalObjectStore.put_with_status",
-                    autospec=True,
-                    side_effect=put_as_lost_race,
-                ),
-                patch(
-                    "branespace.app.services.conversations.commands.SQLiteRelationStore.create_relation",
-                    side_effect=BraneValidationError("forced relation failure."),
-                ),
-                self.assertRaisesRegex(
-                    ConversationCommandError,
-                    "conversation graph could not be recorded.",
-                ),
-            ):
-                create_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    text=text,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-
-            object_store = LocalObjectStore(root=app_home / "objects")
-            branes = read_branes(database_path(app_home), limit=10)
-            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
-
-            self.assertEqual(object_store.get(content_object_id), content_bytes)
             self.assertEqual(branes, ())
             self.assertEqual(events, ())
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing, suppress
+from contextlib import closing
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
@@ -99,13 +99,12 @@ def create_text_message(
 
     object_store = LocalObjectStore(root=app_home / "objects")
     try:
-        object_put_result = object_store.put_with_status(content_bytes)
+        stored_object = object_store.put(content_bytes)
     except (
         OSError,
         ObjectStoreIntegrityError,
     ):
         raise ConversationCommandError("message content object could not be stored.") from None
-    stored_object = object_put_result.stored_object
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
@@ -161,9 +160,6 @@ def create_text_message(
                     actor_id=actor_id,
                 )
     except CONVERSATION_COMMAND_OPERATION_ERRORS:
-        if object_put_result.created:
-            with suppress(OSError):
-                object_store.delete_if_exists(stored_object.object_id)
         raise ConversationCommandError("conversation graph could not be recorded.") from None
 
     return TextMessageCreationResult(
