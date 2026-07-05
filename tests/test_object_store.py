@@ -4,6 +4,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.objects import (
@@ -65,6 +66,44 @@ class LocalObjectStoreTests(unittest.TestCase):
             self.assertEqual(stored_object.size_bytes, len(content))
             self.assertTrue(store.exists(stored_object.object_id))
             self.assertEqual(store.get(stored_object.object_id), content)
+
+    def test_put_with_status_reports_creation_ownership(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = LocalObjectStore(root=root)
+            content = b"owned bytes"
+
+            first = store.put_with_status(content)
+            second = store.put_with_status(content)
+
+            self.assertTrue(first.created)
+            self.assertFalse(second.created)
+            self.assertEqual(second.stored_object, first.stored_object)
+            self.assertEqual(count_files(root), 1)
+
+    def test_put_with_status_reports_existing_when_object_appears_during_create(
+        self,
+    ) -> None:
+        content = b"race bytes"
+        object_id = ObjectId.from_bytes(content)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            store = LocalObjectStore(root=root)
+
+            def create_destination_then_fail(_source: object, destination: object) -> None:
+                Path(destination).write_bytes(content)
+                raise FileExistsError
+
+            with patch(
+                "branespace.bootstrap.adapters.object_store.local.store.os.link",
+                side_effect=create_destination_then_fail,
+            ):
+                result = store.put_with_status(content)
+
+            self.assertFalse(result.created)
+            self.assertEqual(result.stored_object.object_id, object_id)
+            self.assertEqual(store.get(object_id), content)
+            self.assertEqual(count_files(root), 1)
 
     def test_duplicate_put_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
