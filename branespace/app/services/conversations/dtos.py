@@ -88,6 +88,37 @@ class MessageContentObjectResult:
 
 
 @dataclass(frozen=True)
+class ConversationWindowMessageResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    source_event_sequence: int
+    message_id: str | None
+    relation_error: str | None
+    content_object_count: int
+    content_objects: tuple[MessageContentObjectResult, ...]
+
+
+@dataclass(frozen=True)
+class ConversationMessageWindowResult:
+    app_home: Path
+    database_error: str | None
+    conversation_id: str
+    found: bool
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    type_error: str | None
+    limit: int
+    after_cursor: int | None
+    returned_count: int
+    next_cursor: int | None
+    has_more: bool
+    include_content: bool
+    messages: tuple[ConversationWindowMessageResult, ...]
+
+
+@dataclass(frozen=True)
 class MessageInspectResult:
     app_home: Path
     database_error: str | None

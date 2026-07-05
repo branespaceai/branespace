@@ -10,12 +10,19 @@ from .dtos import (
     ConversationListEntryResult,
     ConversationListResult,
     ConversationMessageLinkResult,
+    ConversationMessageWindowResult,
+    ConversationWindowMessageResult,
     MessageContentObjectResult,
     MessageInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
 )
-from .queries import inspect_conversation, inspect_message, list_conversations
+from .queries import (
+    inspect_conversation,
+    inspect_message,
+    list_conversations,
+    window_conversation_messages,
+)
 
 __all__ = [
     "CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND",
@@ -24,7 +31,9 @@ __all__ = [
     "ConversationInspectResult",
     "ConversationListEntryResult",
     "ConversationListResult",
+    "ConversationMessageWindowResult",
     "ConversationMessageLinkResult",
+    "ConversationWindowMessageResult",
     "MessageContentObjectResult",
     "MessageInspectResult",
     "TextMessageAppendResult",
@@ -34,4 +43,5 @@ __all__ = [
     "inspect_conversation",
     "inspect_message",
     "list_conversations",
+    "window_conversation_messages",
 ]

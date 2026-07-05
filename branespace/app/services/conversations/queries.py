@@ -12,7 +12,9 @@ from branespace.data_layer.sqlite.branes.store import (
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.relations.store import (
+    RelationAdjacencyEntry,
     RelationReadError,
+    read_relation_adjacency_window,
     read_relations_for_target,
 )
 from branespace.kernel.domain.branes import (
@@ -45,6 +47,8 @@ from .dtos import (
     ConversationListEntryResult,
     ConversationListResult,
     ConversationMessageLinkResult,
+    ConversationMessageWindowResult,
+    ConversationWindowMessageResult,
     MessageContentObjectResult,
     MessageInspectResult,
 )
@@ -251,6 +255,119 @@ def inspect_message(
     )
 
 
+def window_conversation_messages(
+    *,
+    home: Path | None,
+    conversation_id: str,
+    limit: int = DEFAULT_CONVERSATION_LIMIT,
+    after_cursor: int | None = None,
+    include_content: bool = False,
+) -> ConversationMessageWindowResult:
+    app_home = resolve_home(home)
+    normalized_conversation_id = require_non_empty("conversation_id", conversation_id)
+    normalized_limit = validate_limit(limit)
+    normalized_cursor = validate_cursor(after_cursor)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        return empty_conversation_message_window(
+            app_home=app_home,
+            conversation_id=normalized_conversation_id,
+            limit=normalized_limit,
+            after_cursor=normalized_cursor,
+            include_content=include_content,
+            database_error="database missing",
+        )
+
+    try:
+        brane = read_brane(db_path, normalized_conversation_id)
+    except BraneReadError as exc:
+        return empty_conversation_message_window(
+            app_home=app_home,
+            conversation_id=normalized_conversation_id,
+            limit=normalized_limit,
+            after_cursor=normalized_cursor,
+            include_content=include_content,
+            database_error=str(exc),
+        )
+    if brane is None:
+        return empty_conversation_message_window(
+            app_home=app_home,
+            conversation_id=normalized_conversation_id,
+            limit=normalized_limit,
+            after_cursor=normalized_cursor,
+            include_content=include_content,
+            database_error=None,
+        )
+    if brane.brane_type != CORE_CONVERSATION_BRANE_TYPE:
+        return conversation_message_window_type_mismatch(
+            app_home=app_home,
+            brane=brane,
+            expected_type=CORE_CONVERSATION_BRANE_TYPE,
+            limit=normalized_limit,
+            after_cursor=normalized_cursor,
+            include_content=include_content,
+        )
+
+    try:
+        entries = read_relation_adjacency_window(
+            db_path,
+            anchor_target_type=RelationTargetType.BRANE.value,
+            anchor_target_id=normalized_conversation_id,
+            relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+            after_sequence=normalized_cursor or 0,
+            limit=normalized_limit + 1,
+        )
+    except RelationReadError as exc:
+        return ConversationMessageWindowResult(
+            app_home=app_home,
+            database_error=str(exc),
+            conversation_id=normalized_conversation_id,
+            found=True,
+            brane_type=brane.brane_type,
+            source_event_id=brane.source_event_id,
+            created_at=brane.created_at,
+            type_error=None,
+            limit=normalized_limit,
+            after_cursor=normalized_cursor,
+            returned_count=0,
+            next_cursor=normalized_cursor,
+            has_more=False,
+            include_content=include_content,
+            messages=(),
+        )
+
+    visible_entries = entries[:normalized_limit]
+    object_store = LocalObjectStore(root=app_home / "objects")
+    messages = tuple(
+        conversation_window_message(
+            entry,
+            db_path=db_path,
+            object_store=object_store,
+            include_content=include_content,
+        )
+        for entry in visible_entries
+    )
+    return ConversationMessageWindowResult(
+        app_home=app_home,
+        database_error=None,
+        conversation_id=normalized_conversation_id,
+        found=True,
+        brane_type=brane.brane_type,
+        source_event_id=brane.source_event_id,
+        created_at=brane.created_at,
+        type_error=None,
+        limit=normalized_limit,
+        after_cursor=normalized_cursor,
+        returned_count=len(messages),
+        next_cursor=(
+            visible_entries[-1].source_event_sequence if visible_entries else normalized_cursor
+        ),
+        has_more=len(entries) > normalized_limit,
+        include_content=include_content,
+        messages=messages,
+    )
+
+
 def validate_limit(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("limit must be an integer.")
@@ -258,6 +375,16 @@ def validate_limit(value: int) -> int:
         raise ValueError("limit must be positive.")
     if value > MAX_CONVERSATION_LIMIT:
         raise ValueError(f"limit must not exceed {MAX_CONVERSATION_LIMIT}.")
+    return value
+
+
+def validate_cursor(value: int | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("after_cursor must be an integer.")
+    if value < 0:
+        raise ValueError("after_cursor must not be negative.")
     return value
 
 
@@ -303,6 +430,67 @@ def conversation_message_link(
         created_at=relation.created_at,
         message_id=None if participant is None else participant.target_id,
         relation_error=None if participant is not None else "message participant missing",
+    )
+
+
+def conversation_window_message(
+    entry: RelationAdjacencyEntry,
+    *,
+    db_path: Path,
+    object_store: LocalObjectStore,
+    include_content: bool,
+) -> ConversationWindowMessageResult:
+    if entry.peer_role != "message" or entry.peer_target_type != RelationTargetType.BRANE.value:
+        return ConversationWindowMessageResult(
+            relation_id=entry.relation_id,
+            relation_type=entry.relation_type,
+            source_event_id=entry.source_event_id,
+            source_event_sequence=entry.source_event_sequence,
+            message_id=None,
+            relation_error="message participant missing",
+            content_object_count=0,
+            content_objects=(),
+        )
+
+    message_id = entry.peer_target_id
+    try:
+        relations = read_relations_for_target(
+            db_path,
+            target_type=RelationTargetType.BRANE.value,
+            target_id=message_id,
+            limit=MAX_CONVERSATION_LIMIT,
+        )
+    except RelationReadError:
+        return ConversationWindowMessageResult(
+            relation_id=entry.relation_id,
+            relation_type=entry.relation_type,
+            source_event_id=entry.source_event_id,
+            source_event_sequence=entry.source_event_sequence,
+            message_id=message_id,
+            relation_error="message content relations unavailable",
+            content_object_count=0,
+            content_objects=(),
+        )
+
+    content_objects = tuple(
+        message_content_object(
+            relation,
+            object_store,
+            message_id=message_id,
+            include_content=include_content,
+        )
+        for relation in relations
+        if relation.relation_type == CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE
+    )
+    return ConversationWindowMessageResult(
+        relation_id=entry.relation_id,
+        relation_type=entry.relation_type,
+        source_event_id=entry.source_event_id,
+        source_event_sequence=entry.source_event_sequence,
+        message_id=message_id,
+        relation_error=None,
+        content_object_count=len(content_objects),
+        content_objects=content_objects,
     )
 
 
@@ -499,6 +687,62 @@ def conversation_type_mismatch(
         created_at=brane.created_at,
         type_error=f"expected {expected_type}",
         message_count=0,
+        messages=(),
+    )
+
+
+def empty_conversation_message_window(
+    *,
+    app_home: Path,
+    conversation_id: str,
+    limit: int,
+    after_cursor: int | None,
+    include_content: bool,
+    database_error: str | None,
+) -> ConversationMessageWindowResult:
+    return ConversationMessageWindowResult(
+        app_home=app_home,
+        database_error=database_error,
+        conversation_id=conversation_id,
+        found=False,
+        brane_type=None,
+        source_event_id=None,
+        created_at=None,
+        type_error=None,
+        limit=limit,
+        after_cursor=after_cursor,
+        returned_count=0,
+        next_cursor=after_cursor,
+        has_more=False,
+        include_content=include_content,
+        messages=(),
+    )
+
+
+def conversation_message_window_type_mismatch(
+    *,
+    app_home: Path,
+    brane: Brane,
+    expected_type: str,
+    limit: int,
+    after_cursor: int | None,
+    include_content: bool,
+) -> ConversationMessageWindowResult:
+    return ConversationMessageWindowResult(
+        app_home=app_home,
+        database_error=None,
+        conversation_id=brane.id,
+        found=True,
+        brane_type=brane.brane_type,
+        source_event_id=brane.source_event_id,
+        created_at=brane.created_at,
+        type_error=f"expected {expected_type}",
+        limit=limit,
+        after_cursor=after_cursor,
+        returned_count=0,
+        next_cursor=after_cursor,
+        has_more=False,
+        include_content=include_content,
         messages=(),
     )
 

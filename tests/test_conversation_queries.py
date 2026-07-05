@@ -6,9 +6,11 @@ import unittest
 from pathlib import Path
 
 from branespace.app.services.conversations import (
+    append_text_message,
     inspect_conversation,
     inspect_message,
     list_conversations,
+    window_conversation_messages,
 )
 from branespace.app.services.conversations.commands import create_text_message
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
@@ -150,6 +152,109 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(content.content_state, "valid")
         self.assertEqual(content.content_schema_id, "core.message.content.v1")
         self.assertEqual(content.text_blocks, ("explicit reveal text",))
+
+    def test_window_conversation_messages_pages_by_strict_cursor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            first = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="first window text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            second = append_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                conversation_id=first.conversation_id,
+                text="second window text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            third = append_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                conversation_id=first.conversation_id,
+                text="third window text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            first_page = window_conversation_messages(
+                home=app_home,
+                conversation_id=first.conversation_id,
+                limit=2,
+                after_cursor=None,
+                include_content=False,
+            )
+            second_page = window_conversation_messages(
+                home=app_home,
+                conversation_id=first.conversation_id,
+                limit=2,
+                after_cursor=first_page.next_cursor,
+                include_content=False,
+            )
+
+        self.assertEqual(
+            [message.message_id for message in first_page.messages],
+            [first.message_id, second.message_id],
+        )
+        self.assertTrue(first_page.has_more)
+        self.assertEqual(
+            [message.message_id for message in second_page.messages],
+            [third.message_id],
+        )
+        self.assertFalse(second_page.has_more)
+        self.assertNotIn("first window text", repr(first_page))
+        self.assertNotIn("second window text", repr(first_page))
+        self.assertNotIn("third window text", repr(second_page))
+
+    def test_window_conversation_messages_reveals_content_only_when_requested(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="explicit window reveal text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            metadata_only = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                include_content=False,
+            )
+            with_content = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                include_content=True,
+            )
+
+        self.assertEqual(metadata_only.messages[0].content_objects[0].text_blocks, ())
+        self.assertEqual(
+            with_content.messages[0].content_objects[0].text_blocks,
+            ("explicit window reveal text",),
+        )
+
+    def test_window_conversation_messages_rejects_invalid_limit_and_cursor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="invalid window cursor text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            with self.assertRaisesRegex(ValueError, "limit must be positive."):
+                window_conversation_messages(
+                    home=app_home,
+                    conversation_id=created.conversation_id,
+                    limit=0,
+                )
+            with self.assertRaisesRegex(ValueError, "after_cursor must not be negative."):
+                window_conversation_messages(
+                    home=app_home,
+                    conversation_id=created.conversation_id,
+                    after_cursor=-1,
+                )
 
     def test_inspect_message_does_not_reveal_content_for_wrong_anchor_relation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
