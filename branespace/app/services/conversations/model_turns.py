@@ -72,7 +72,7 @@ def run_conversation_model_turn(
     conversation_id: str,
     input_text: str,
     caller_plugin_id: str,
-    provider_id: str | None,
+    provider_id: str,
     model_id: str,
     command_origin: str | None,
     actor_id: str | None = None,
@@ -112,12 +112,22 @@ def run_conversation_model_turn(
             selected_model_id=model_id,
         )
 
+    explicit_provider_id = _explicit_provider_id(provider_id)
+    if explicit_provider_id is None:
+        return _failed_result(
+            app_home=app_home,
+            command_origin=effective_command_origin,
+            reason=CONVERSATION_MODEL_TURN_PRE_ADMISSION_FAILED_REASON,
+            conversation_id=conversation_id,
+            selected_model_id=model_id,
+        )
+
     prepared = prepare_model_inference_provider_invocation(
         home=app_home,
         caller_plugin_id=caller_plugin_id,
         command_origin=effective_command_origin,
         payload=payload,
-        provider_id=provider_id,
+        provider_id=explicit_provider_id,
         plugin_source_roots=source_roots,
         vault=vault,
     )
@@ -444,3 +454,11 @@ def _optional_str_attribute(source: Any, name: str) -> str | None:
     if isinstance(value, str):
         return value
     return None
+
+
+def _explicit_provider_id(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if value == "" or value.strip() != value:
+        return None
+    return value

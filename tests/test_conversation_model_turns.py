@@ -151,6 +151,90 @@ class ConversationModelTurnTests(unittest.TestCase):
         self.assertEqual(window.returned_count, 1)
         self.assertEqual(message_text_blocks(window), ("seed",))
 
+    def test_missing_provider_id_fails_before_user_message_append(self) -> None:
+        input_text = "implicit provider must not route"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                text="seed",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = run_conversation_model_turn(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                conversation_id=seed.conversation_id,
+                input_text=input_text,
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                provider_id=None,  # type: ignore[arg-type]
+                model_id="deterministic.echo",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                reveal_output=True,
+            )
+
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=seed.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(
+            result.reason,
+            "conversation model turn pre-admission failed.",
+        )
+        self.assertIsNone(result.user_message_id)
+        self.assertIsNone(result.model_output_message_id)
+        self.assertEqual(window.returned_count, 1)
+        self.assertEqual(message_text_blocks(window), ("seed",))
+        self.assertNotIn(input_text, str(result))
+
+    def test_empty_or_padded_provider_id_fails_before_user_message_append(self) -> None:
+        for provider_id in ("", " " + SCOPED_MODEL_PROVIDER_ID):
+            with self.subTest(provider_id=provider_id), tempfile.TemporaryDirectory() as tmpdir:
+                app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+                plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+                grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+                seed = create_text_message(
+                    home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    text="seed",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+                result = run_conversation_model_turn(
+                    home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    conversation_id=seed.conversation_id,
+                    input_text="invalid provider id must not append",
+                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    provider_id=provider_id,
+                    model_id="deterministic.echo",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+                window = window_conversation_messages(
+                    home=app_home,
+                    conversation_id=seed.conversation_id,
+                    limit=10,
+                    include_content=True,
+                )
+
+            self.assertEqual(result.state, "failed")
+            self.assertEqual(
+                result.reason,
+                "conversation model turn pre-admission failed.",
+            )
+            self.assertIsNone(result.user_message_id)
+            self.assertIsNone(result.model_output_message_id)
+            self.assertEqual(window.returned_count, 1)
+            self.assertEqual(message_text_blocks(window), ("seed",))
+
     def test_missing_provenance_source_contract_appends_no_user_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
