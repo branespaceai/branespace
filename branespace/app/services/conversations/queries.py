@@ -363,7 +363,7 @@ def message_content_object(
             size_bytes=None,
             content_error="content object is unavailable",
         )
-    except (OSError, ObjectStoreIntegrityError):
+    except OSError, ObjectStoreIntegrityError:
         return content_result(
             relation,
             object_id=object_id.value,
@@ -399,7 +399,7 @@ def message_content_object(
             size_bytes=stored_object.size_bytes,
             content_error="message content envelope is invalid",
         )
-    except (OSError, ObjectStoreIntegrityError):
+    except OSError, ObjectStoreIntegrityError:
         return content_result(
             relation,
             object_id=stored_object.object_id.value,
