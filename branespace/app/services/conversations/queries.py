@@ -24,6 +24,7 @@ from branespace.data_layer.sqlite.relations.store import (
 )
 from branespace.kernel.domain.branes import (
     Brane,
+    BraneValidationError,
     Relation,
     RelationParticipant,
     RelationTargetType,
@@ -476,7 +477,7 @@ def conversation_window_message(
 
     try:
         message_brane = read_brane(db_path, message_id)
-    except BraneReadError:
+    except BraneReadError, BraneValidationError:
         return conversation_window_relation_error(
             entry,
             message_id=None,
@@ -496,7 +497,7 @@ def conversation_window_message(
             target_id=message_id,
             limit=MAX_CONVERSATION_LIMIT,
         )
-    except RelationReadError:
+    except RelationReadError, BraneValidationError:
         return ConversationWindowMessageResult(
             relation_id=entry.relation_id,
             relation_type=entry.relation_type,
@@ -537,7 +538,7 @@ def read_relation(db_path: Path, relation_id: str) -> Relation | None:
             return SQLiteRelationStore(connection).get_relation(relation_id)
         finally:
             connection.close()
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (BraneValidationError, *DATABASE_OPERATION_ERRORS) as exc:
         raise RelationReadError(str(exc)) from exc
 
 

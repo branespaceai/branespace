@@ -272,6 +272,70 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(result.messages[0].content_objects, ())
         self.assertNotIn("other message must not leak", repr(result))
 
+    def test_window_conversation_messages_bounds_malformed_membership_relation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="malformed membership text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            delete_relation_participant(
+                app_home,
+                created.conversation_message_relation_id,
+                role="message",
+            )
+
+            result = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                include_content=True,
+            )
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertIsNone(result.messages[0].message_id)
+        self.assertEqual(
+            result.messages[0].relation_error,
+            "conversation membership relation unavailable",
+        )
+        self.assertEqual(result.messages[0].content_objects, ())
+        self.assertNotIn("malformed membership text", repr(result))
+
+    def test_window_conversation_messages_bounds_malformed_content_relation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="malformed content text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            delete_relation_participant(
+                app_home,
+                created.message_content_relation_id,
+                role="content",
+            )
+
+            result = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                include_content=True,
+            )
+
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.messages[0].message_id, created.message_id)
+        self.assertEqual(
+            result.messages[0].relation_error,
+            "message content relations unavailable",
+        )
+        self.assertEqual(result.messages[0].content_objects, ())
+        self.assertNotIn("malformed content text", repr(result))
+
     def test_window_conversation_messages_rejects_invalid_limit_and_cursor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -457,6 +521,24 @@ def replace_relation_participant_target(
                 AND role = ?
             """,
             (target_type, target_id, relation_id, role),
+        )
+        connection.commit()
+
+
+def delete_relation_participant(
+    app_home: Path,
+    relation_id: str,
+    *,
+    role: str,
+) -> None:
+    with sqlite3.connect(database_path(app_home)) as connection:
+        connection.execute(
+            """
+            DELETE FROM relation_participants
+            WHERE relation_id = ?
+                AND role = ?
+            """,
+            (relation_id, role),
         )
         connection.commit()
 
