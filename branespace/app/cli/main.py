@@ -65,8 +65,14 @@ from branespace.app.services.connections import (
 )
 from branespace.app.services.conversations import (
     ConversationCommandError,
+    ConversationInspectResult,
+    ConversationListResult,
+    MessageInspectResult,
     TextMessageCreationResult,
     create_text_message,
+    inspect_conversation,
+    inspect_message,
+    list_conversations,
 )
 from branespace.app.services.model_inference import (
     LocalModelInferenceInvocationResult,
@@ -712,13 +718,61 @@ def build_parser() -> argparse.ArgumentParser:
 
     conversations_parser = subcommands.add_parser(
         "conversations",
-        description="Create trusted local conversation graph entries.",
-        help="Create trusted local conversation graph entries.",
+        description="Inspect and create trusted local conversation graph entries.",
+        help="Inspect and create trusted local conversation graph entries.",
     )
     conversation_subcommands = conversations_parser.add_subparsers(
         dest="conversations_command",
         required=True,
     )
+    conversations_list_parser = conversation_subcommands.add_parser(
+        "list",
+        help="List trusted local conversation graph metadata.",
+    )
+    add_home_argument(conversations_list_parser)
+    conversations_list_parser.add_argument(
+        "--limit",
+        type=int,
+        default=50,
+        help="Maximum conversations to return. Defaults to 50.",
+    )
+    conversations_list_parser.set_defaults(func=run_conversations_list)
+
+    conversations_inspect_parser = conversation_subcommands.add_parser(
+        "inspect",
+        help="Inspect one trusted local conversation graph entry.",
+    )
+    conversations_inspect_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to inspect.",
+    )
+    add_home_argument(conversations_inspect_parser)
+    conversations_inspect_parser.set_defaults(func=run_conversations_inspect)
+
+    conversations_messages_parser = conversation_subcommands.add_parser(
+        "messages",
+        help="Inspect trusted local conversation message graph entries.",
+    )
+    conversation_message_subcommands = conversations_messages_parser.add_subparsers(
+        dest="conversations_messages_command",
+        required=True,
+    )
+    conversations_messages_inspect_parser = conversation_message_subcommands.add_parser(
+        "inspect",
+        help="Inspect one trusted local message graph entry.",
+    )
+    conversations_messages_inspect_parser.add_argument(
+        "message_id",
+        help="Message brane id to inspect.",
+    )
+    add_home_argument(conversations_messages_inspect_parser)
+    conversations_messages_inspect_parser.add_argument(
+        "--include-content",
+        action="store_true",
+        help="Reveal valid text blocks from referenced message content objects.",
+    )
+    conversations_messages_inspect_parser.set_defaults(func=run_conversations_message_inspect)
+
     conversations_create_text_parser = conversation_subcommands.add_parser(
         "create-text-message",
         help="Create one conversation, one message, and one text content object.",
@@ -999,7 +1053,11 @@ def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
 def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
     if not is_conversation_command_argv(argv) or len(argv) < 2:
         return False
-    return argv[1] not in {"create-text-message", "-h", "--help"}
+    if argv[1] not in {"list", "inspect", "messages", "create-text-message", "-h", "--help"}:
+        return True
+    if argv[1] != "messages" or len(argv) < 3:
+        return False
+    return argv[2] not in {"inspect", "-h", "--help"}
 
 
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
@@ -1759,6 +1817,46 @@ def run_conversations_create_text_message(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_list(args: argparse.Namespace) -> int:
+    try:
+        result = list_conversations(home=args.home, limit=args.limit)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_conversation_list_result(result)
+    return 0
+
+
+def run_conversations_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_conversation(
+            home=args.home,
+            conversation_id=args.conversation_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_conversation_inspect_result(result)
+    return 0
+
+
+def run_conversations_message_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_message(
+            home=args.home,
+            message_id=args.message_id,
+            include_content=args.include_content,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_message_inspect_result(result)
+    return 0
+
+
 def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
@@ -2357,6 +2455,97 @@ def print_text_message_creation_result(result: TextMessageCreationResult) -> Non
                 "content_size_bytes": result.content_size_bytes,
                 "conversation_message_relation_id": result.conversation_message_relation_id,
                 "message_content_relation_id": result.message_content_relation_id,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_conversation_list_result(result: ConversationListResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "limit": result.limit,
+                "returned_count": result.returned_count,
+                "conversations": [
+                    {
+                        "conversation_id": conversation.conversation_id,
+                        "brane_type": conversation.brane_type,
+                        "source_event_id": conversation.source_event_id,
+                        "created_at": conversation.created_at,
+                    }
+                    for conversation in result.conversations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_conversation_inspect_result(result: ConversationInspectResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "conversation_id": result.conversation_id,
+                "found": result.found,
+                "brane_type": result.brane_type,
+                "source_event_id": result.source_event_id,
+                "created_at": result.created_at,
+                "type_error": result.type_error,
+                "message_count": result.message_count,
+                "messages": [
+                    {
+                        "relation_id": message.relation_id,
+                        "relation_type": message.relation_type,
+                        "source_event_id": message.source_event_id,
+                        "created_at": message.created_at,
+                        "message_id": message.message_id,
+                        "relation_error": message.relation_error,
+                    }
+                    for message in result.messages
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_message_inspect_result(result: MessageInspectResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "message_id": result.message_id,
+                "include_content": result.include_content,
+                "found": result.found,
+                "brane_type": result.brane_type,
+                "source_event_id": result.source_event_id,
+                "created_at": result.created_at,
+                "type_error": result.type_error,
+                "content_object_count": result.content_object_count,
+                "content_objects": [
+                    {
+                        "relation_id": content.relation_id,
+                        "relation_type": content.relation_type,
+                        "source_event_id": content.source_event_id,
+                        "created_at": content.created_at,
+                        "object_id": content.object_id,
+                        "content_state": content.content_state,
+                        "size_bytes": content.size_bytes,
+                        "content_error": content.content_error,
+                        "content_schema_id": content.content_schema_id,
+                        "text_blocks": list(content.text_blocks),
+                    }
+                    for content in result.content_objects
+                ],
             },
             sort_keys=True,
             separators=(",", ":"),

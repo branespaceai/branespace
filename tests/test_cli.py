@@ -2123,12 +2123,14 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("grant", stdout)
         self.assertIn("revoke", stdout)
 
-    def test_conversations_help_describes_trusted_local_text_message_creation(self) -> None:
+    def test_conversations_help_describes_trusted_local_graph_inspect_and_create(self) -> None:
         code, stdout, stderr = self.run_cli(["conversations", "--help"])
 
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
-        self.assertIn("Create trusted local conversation graph entries.", stdout)
+        self.assertIn("Inspect and create trusted local conversation graph entries.", stdout)
+        self.assertIn("list", stdout)
+        self.assertIn("inspect", stdout)
         self.assertIn("create-text-message", stdout)
 
     def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
@@ -2260,6 +2262,144 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("unrecognized arguments for sensitive command", stderr)
         self.assertNotIn("do not echo this message", stderr)
         self.assertNotIn("do not echo this argument", stderr)
+
+    def test_conversations_list_reports_metadata_without_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "cli list hidden text",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+
+            code, stdout, stderr = self.run_cli(["conversations", "list", "--home", str(app_home)])
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(payload["returned_count"], 1)
+        self.assertEqual(payload["conversations"][0]["brane_type"], "core.conversation")
+        self.assertNotIn("cli list hidden text", stdout)
+
+    def test_conversations_inspect_reports_message_link_without_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "cli inspect hidden text",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "inspect",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertTrue(payload["found"])
+        self.assertEqual(payload["conversation_id"], created["conversation_id"])
+        self.assertEqual(payload["messages"][0]["message_id"], created["message_id"])
+        self.assertNotIn("cli inspect hidden text", stdout)
+
+    def test_conversations_message_inspect_requires_explicit_content_reveal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "cli reveal text",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            metadata_code, metadata_stdout, metadata_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "messages",
+                    "inspect",
+                    created["message_id"],
+                    "--home",
+                    str(app_home),
+                ]
+            )
+            reveal_code, reveal_stdout, reveal_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "messages",
+                    "inspect",
+                    created["message_id"],
+                    "--home",
+                    str(app_home),
+                    "--include-content",
+                ]
+            )
+
+        self.assertEqual(metadata_code, 0, metadata_stdout + metadata_stderr)
+        self.assertEqual(metadata_stderr, "")
+        self.assertNotIn("cli reveal text", metadata_stdout)
+        metadata = loads(metadata_stdout)
+        self.assertEqual(metadata["content_objects"][0]["content_state"], "available")
+        self.assertEqual(metadata["content_objects"][0]["text_blocks"], [])
+
+        self.assertEqual(reveal_code, 0, reveal_stdout + reveal_stderr)
+        self.assertEqual(reveal_stderr, "")
+        reveal = loads(reveal_stdout)
+        self.assertEqual(reveal["content_objects"][0]["content_state"], "valid")
+        self.assertEqual(reveal["content_objects"][0]["text_blocks"], ["cli reveal text"])
+
+    def test_conversations_message_inspect_parse_errors_do_not_echo_values(self) -> None:
+        code, stdout, stderr = self.run_cli(
+            [
+                "conversations",
+                "messages",
+                "inspect",
+                "do-not-echo-message-id",
+                "--include-content",
+                "--unexpected",
+                "do-not-echo-argument",
+            ]
+        )
+
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout, "")
+        self.assertIn("unrecognized arguments for sensitive command", stderr)
+        self.assertNotIn("do-not-echo-message-id", stderr)
+        self.assertNotIn("do-not-echo-argument", stderr)
 
     def test_conversations_print_text_message_creation_result_omits_text(self) -> None:
         result = TextMessageCreationResult(
