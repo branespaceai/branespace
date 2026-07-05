@@ -6,8 +6,11 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.branes.store import read_brane, read_branes_by_type
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.branes.store import (
+    SQLiteBraneStore,
+    read_brane,
+    read_branes_by_type,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,

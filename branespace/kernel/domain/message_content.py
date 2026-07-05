@@ -44,7 +44,7 @@ def message_content_payload_from_bytes(content: bytes) -> Mapping[str, Any]:
         raise TypeError("message content bytes must be bytes.")
     try:
         payload = json.loads(content.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except UnicodeDecodeError, json.JSONDecodeError:
         raise MessageContentValidationError("message content bytes are invalid.") from None
     return validate_message_content_payload(payload)
 
