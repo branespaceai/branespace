@@ -8,8 +8,10 @@ from branespace.kernel.domain.message_content import (
     MessageContentValidationError,
     encode_message_content_payload,
     message_content_bytes_from_text,
+    message_content_bytes_from_text_blocks,
     message_content_payload_from_bytes,
     message_content_payload_from_text,
+    message_content_payload_from_text_blocks,
     validate_message_content_payload,
 )
 
@@ -58,6 +60,58 @@ class MessageContentEnvelopeTests(unittest.TestCase):
             encoded,
             b'{"blocks":[{"text":"  Hello \\n","type":"text"}],"schema_id":"core.message.content.v1"}',
         )
+
+    def test_message_content_payload_from_text_blocks_preserves_block_order(self) -> None:
+        payload = message_content_payload_from_text_blocks(("first", "second"))
+
+        self.assertEqual(payload["schema_id"], "core.message.content.v1")
+        self.assertEqual(
+            payload["blocks"],
+            (
+                {"type": "text", "text": "first"},
+                {"type": "text", "text": "second"},
+            ),
+        )
+
+    def test_message_content_bytes_from_text_blocks_preserves_block_order(self) -> None:
+        content = message_content_bytes_from_text_blocks(("first", "second"))
+
+        payload = message_content_payload_from_bytes(content)
+
+        self.assertEqual(payload["schema_id"], "core.message.content.v1")
+        self.assertEqual(
+            payload["blocks"],
+            (
+                {"type": "text", "text": "first"},
+                {"type": "text", "text": "second"},
+            ),
+        )
+        self.assertEqual(
+            content,
+            (
+                b'{"blocks":[{"text":"first","type":"text"},'
+                b'{"text":"second","type":"text"}],"schema_id":"core.message.content.v1"}'
+            ),
+        )
+
+    def test_message_content_bytes_from_text_blocks_rejects_empty_blocks(self) -> None:
+        with self.assertRaises(MessageContentValidationError):
+            message_content_bytes_from_text_blocks(("valid", ""))
+
+    def test_message_content_payload_from_text_blocks_rejects_non_array_text_blocks(
+        self,
+    ) -> None:
+        invalid_blocks = ("text", b"text", bytearray(b"text"))
+
+        for text_blocks in invalid_blocks:
+            with (
+                self.subTest(text_blocks=text_blocks),
+                self.assertRaisesRegex(
+                    MessageContentValidationError,
+                    "text blocks must be a non-empty array.",
+                ),
+            ):
+                message_content_payload_from_text_blocks(text_blocks)
 
     def test_validate_accepts_multiple_ordered_text_blocks(self) -> None:
         payload = validate_message_content_payload(

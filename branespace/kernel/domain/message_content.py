@@ -22,6 +22,18 @@ class MessageContentValidationError(ValueError):
 
 
 def message_content_payload_from_text(text: str) -> Mapping[str, Any]:
+    return message_content_payload_from_text_blocks((text,))
+
+
+def message_content_payload_from_text_blocks(text_blocks: Sequence[str]) -> Mapping[str, Any]:
+    if not isinstance(text_blocks, Sequence) or isinstance(
+        text_blocks,
+        str | bytes | bytearray,
+    ):
+        raise MessageContentValidationError("text blocks must be a non-empty array.")
+    if not text_blocks:
+        raise MessageContentValidationError("text blocks must be a non-empty array.")
+
     return validate_message_content_payload(
         {
             "schema_id": MESSAGE_CONTENT_SCHEMA_ID,
@@ -30,13 +42,20 @@ def message_content_payload_from_text(text: str) -> Mapping[str, Any]:
                     "type": MESSAGE_CONTENT_TEXT_BLOCK_TYPE,
                     "text": text,
                 }
+                for text in text_blocks
             ],
         }
     )
 
 
 def message_content_bytes_from_text(text: str) -> bytes:
-    return encode_message_content_payload(message_content_payload_from_text(text))
+    return message_content_bytes_from_text_blocks((text,))
+
+
+def message_content_bytes_from_text_blocks(text_blocks: Sequence[str]) -> bytes:
+    return encode_message_content_payload(
+        message_content_payload_from_text_blocks(text_blocks),
+    )
 
 
 def message_content_payload_from_bytes(content: bytes) -> Mapping[str, Any]:

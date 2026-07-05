@@ -5,3 +5,9 @@ CORE_CONVERSATION_BRANE_TYPE = "core.conversation"
 CORE_MESSAGE_BRANE_TYPE = "core.message"
 CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE = "core.conversation.has_message"
 CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.message.has_content_object"
+CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE = (
+    "core.message.used_as_model_invocation_input"
+)
+CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE = (
+    "core.message.generated_by_model_invocation"
+)
