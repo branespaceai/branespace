@@ -9,13 +9,14 @@ from json import dumps
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli.main import main, print_json_map
+from branespace.app.cli.main import main, print_json_map, print_text_message_creation_result
 from branespace.app.services.capability_invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
 from branespace.app.services.capability_invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
+from branespace.app.services.conversations import TextMessageCreationResult
 from branespace.app.services.model_inference import LocalModelInferenceInvocationResult
 from branespace.bootstrap.home.paths import BRANESPACE_HOME_DIRS, ensure_home, resolve_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -2121,6 +2122,151 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(stderr, "")
         self.assertIn("grant", stdout)
         self.assertIn("revoke", stdout)
+
+    def test_conversations_help_describes_trusted_local_text_message_creation(self) -> None:
+        code, stdout, stderr = self.run_cli(["conversations", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("Create trusted local conversation graph entries.", stdout)
+        self.assertIn("create-text-message", stdout)
+
+    def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "hello cli graph",
+                    "--actor-id",
+                    "local-user",
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertEqual(stdout.splitlines()[0], "Created text message")
+            self.assertIn(f"app_home: {resolve_home(app_home)}", stdout)
+            self.assertIn("command_name: kernel.conversations.create_text_message", stdout)
+            self.assertIn("command_origin: local.cli", stdout)
+            self.assertIn("content_schema_id: core.message.content.v1", stdout)
+            self.assertRegex(stdout, r"(?m)^conversation_id: [0-9a-f-]{36}$")
+            self.assertRegex(stdout, r"(?m)^message_id: [0-9a-f-]{36}$")
+            self.assertRegex(stdout, r"(?m)^content_object_id: [0-9a-f]{64}$")
+            self.assertRegex(stdout, r"(?m)^content_size_bytes: [1-9][0-9]*$")
+            self.assertRegex(
+                stdout,
+                r"(?m)^conversation_message_relation_id: [0-9a-f-]{36}$",
+            )
+            self.assertRegex(stdout, r"(?m)^message_content_relation_id: [0-9a-f-]{36}$")
+            self.assertNotIn("hello cli graph", stdout)
+
+    def test_conversations_create_text_message_reads_stdin_when_text_is_omitted(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+
+            with patch("sys.stdin", io.StringIO("hello stdin graph")):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "conversations",
+                        "create-text-message",
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(PROJECT_ROOT / "plugins"),
+                    ]
+                )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("Created text message", stdout)
+            self.assertNotIn("hello stdin graph", stdout)
+
+    def test_conversations_create_text_message_rejects_empty_text_before_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("message content is invalid.", stderr)
+            self.assertNotIn("block text", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_conversations_create_text_message_parse_errors_do_not_echo_text(
+        self,
+    ) -> None:
+        code, stdout, stderr = self.run_cli(
+            [
+                "conversations",
+                "create-text-message",
+                "--text",
+                "do not echo this message",
+                "--unexpected",
+                "do not echo this argument",
+            ]
+        )
+
+        self.assertEqual(code, 2)
+        self.assertEqual(stdout, "")
+        self.assertIn("unrecognized arguments for sensitive command", stderr)
+        self.assertNotIn("do not echo this message", stderr)
+        self.assertNotIn("do not echo this argument", stderr)
+
+    def test_conversations_print_text_message_creation_result_omits_text(self) -> None:
+        result = TextMessageCreationResult(
+            app_home=Path("/tmp/branespace-test-home"),
+            command_name="kernel.conversations.create_text_message",
+            command_origin="local.cli",
+            content_schema_id="core.message.content.v1",
+            conversation_id="11111111-1111-4111-8111-111111111111",
+            message_id="22222222-2222-4222-8222-222222222222",
+            content_object_id="a" * 64,
+            content_size_bytes=91,
+            conversation_message_relation_id="33333333-3333-4333-8333-333333333333",
+            message_content_relation_id="44444444-4444-4444-8444-444444444444",
+        )
+        stdout = io.StringIO()
+
+        with patch("sys.stdout", stdout):
+            print_text_message_creation_result(result)
+
+        output = stdout.getvalue()
+        self.assertEqual(output.splitlines()[0], "Created text message")
+        self.assertIn("content_schema_id: core.message.content.v1", output)
+        self.assertIn("content_object_id: " + "a" * 64, output)
+        self.assertNotIn("text:", output)
 
     def test_model_inference_authority_grant_authorizes_matching_model_invoke(
         self,

@@ -63,6 +63,11 @@ from branespace.app.services.connections import (
     set_global_default_connection,
     update_connection,
 )
+from branespace.app.services.conversations import (
+    ConversationCommandError,
+    TextMessageCreationResult,
+    create_text_message,
+)
 from branespace.app.services.model_inference import (
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandError,
@@ -705,6 +710,33 @@ def build_parser() -> argparse.ArgumentParser:
     )
     capability_admissions_inspect_parser.set_defaults(func=run_capability_admissions_inspect)
 
+    conversations_parser = subcommands.add_parser(
+        "conversations",
+        description="Create trusted local conversation graph entries.",
+        help="Create trusted local conversation graph entries.",
+    )
+    conversation_subcommands = conversations_parser.add_subparsers(
+        dest="conversations_command",
+        required=True,
+    )
+    conversations_create_text_parser = conversation_subcommands.add_parser(
+        "create-text-message",
+        help="Create one conversation, one message, and one text content object.",
+    )
+    add_home_argument(conversations_create_text_parser)
+    add_plugin_source_roots_argument(conversations_create_text_parser)
+    conversations_create_text_parser.add_argument(
+        "--text",
+        default=None,
+        help="Text content to store. If omitted, stdin is read.",
+    )
+    conversations_create_text_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who created the message.",
+    )
+    conversations_create_text_parser.set_defaults(func=run_conversations_create_text_message)
+
     model_inference_parser = subcommands.add_parser(
         "model-inference",
         description="Invoke models through trusted local model inference commands.",
@@ -954,14 +986,28 @@ def is_model_inference_authority_command_argv(argv: Sequence[str]) -> bool:
     return command == "model-inference" and group == "authority"
 
 
+def is_conversation_command_argv(argv: Sequence[str]) -> bool:
+    return bool(argv) and argv[0] == "conversations"
+
+
 def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
     if not is_model_inference_authority_command_argv(argv) or len(argv) < 3:
         return False
     return argv[2] not in {"grant", "revoke", "-h", "--help"}
 
 
+def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
+    if not is_conversation_command_argv(argv) or len(argv) < 2:
+        return False
+    return argv[1] not in {"create-text-message", "-h", "--help"}
+
+
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
-    return is_secret_bearing_command_argv(argv) or is_model_inference_authority_command_argv(argv)
+    return (
+        is_secret_bearing_command_argv(argv)
+        or is_model_inference_authority_command_argv(argv)
+        or is_conversation_command_argv(argv)
+    )
 
 
 def has_inline_secret_stdin_value(argv: Sequence[str]) -> bool:
@@ -985,6 +1031,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
     if requires_sanitized_parse_errors(argv):
         if has_malformed_model_inference_authority_leaf(argv):
+            raise_sanitized_parse_error()
+        if has_malformed_conversation_leaf(argv):
             raise_sanitized_parse_error()
         if has_inline_secret_stdin_value(argv):
             raise_sanitized_parse_error()
@@ -1694,9 +1742,32 @@ def run_model_inference_authority_revoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_create_text_message(args: argparse.Namespace) -> int:
+    try:
+        result = create_text_message(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            text=conversation_text_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except ConversationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_text_message_creation_result(result)
+    return 0
+
+
 def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
+    return sys.stdin.read()
+
+
+def conversation_text_from_args(args: argparse.Namespace) -> str:
+    if args.text is not None:
+        return args.text
     return sys.stdin.read()
 
 
@@ -2270,6 +2341,20 @@ def print_model_inference_authority_command_result(
     elif result.operation == "revoke":
         print(f"grant_found: {yes_no(result.grant_found)}")
         print(f"already_revoked: {yes_no(result.already_revoked)}")
+
+
+def print_text_message_creation_result(result: TextMessageCreationResult) -> None:
+    print("Created text message")
+    print(f"app_home: {result.app_home}")
+    print(f"command_name: {result.command_name}")
+    print(f"command_origin: {result.command_origin}")
+    print(f"content_schema_id: {result.content_schema_id}")
+    print(f"conversation_id: {result.conversation_id}")
+    print(f"message_id: {result.message_id}")
+    print(f"content_object_id: {result.content_object_id}")
+    print(f"content_size_bytes: {result.content_size_bytes}")
+    print(f"conversation_message_relation_id: {result.conversation_message_relation_id}")
+    print(f"message_content_relation_id: {result.message_content_relation_id}")
 
 
 def print_capability_provider_traced_invocation_result(
