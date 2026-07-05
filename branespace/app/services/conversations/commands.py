@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
@@ -37,7 +37,7 @@ from branespace.kernel.domain.message_content import (
     MessageContentValidationError,
     message_content_bytes_from_text,
 )
-from branespace.kernel.domain.objects import ObjectStoreIntegrityError
+from branespace.kernel.domain.objects import ObjectId, ObjectStoreIntegrityError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.plugins.contract_catalog import (
@@ -97,8 +97,11 @@ def create_text_message(
     _require_initialized_database(app_home)
     _require_core_conversations_source_contract(plugin_source_roots)
 
+    object_store = LocalObjectStore(root=app_home / "objects")
+    content_object_id = ObjectId.from_bytes(content_bytes)
+    content_object_preexisted = object_store.exists(content_object_id)
     try:
-        stored_object = LocalObjectStore(root=app_home / "objects").put(content_bytes)
+        stored_object = object_store.put(content_bytes)
     except OSError, ObjectStoreIntegrityError:
         raise ConversationCommandError("message content object could not be stored.") from None
 
@@ -156,6 +159,9 @@ def create_text_message(
                     actor_id=actor_id,
                 )
     except CONVERSATION_COMMAND_OPERATION_ERRORS:
+        if not content_object_preexisted:
+            with suppress(OSError):
+                object_store.delete_if_exists(stored_object.object_id)
         raise ConversationCommandError("conversation graph could not be recorded.") from None
 
     return TextMessageCreationResult(

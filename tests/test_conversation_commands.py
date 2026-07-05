@@ -3,6 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.conversations import (
     ConversationCommandError,
@@ -14,8 +15,9 @@ from branespace.data_layer.sqlite.branes.store import read_branes
 from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.data_layer.sqlite.events.store import read_events_after
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
-from branespace.kernel.domain.branes import RelationTargetType
+from branespace.kernel.domain.branes import BraneValidationError, RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.message_content import message_content_bytes_from_text
 from branespace.kernel.domain.objects import ObjectId
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -174,6 +176,76 @@ class ConversationCommandTests(unittest.TestCase):
             object_files = tuple((app_home / "objects").rglob("*"))
 
         self.assertEqual([path for path in object_files if path.is_file()], [])
+
+    def test_create_text_message_removes_new_content_object_when_graph_write_fails(
+        self,
+    ) -> None:
+        text = "cleanup after graph failure"
+        content_object_id = ObjectId.from_bytes(message_content_bytes_from_text(text))
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with (
+                patch(
+                    "branespace.app.services.conversations.commands.SQLiteRelationStore.create_relation",
+                    side_effect=BraneValidationError("forced relation failure."),
+                ),
+                self.assertRaisesRegex(
+                    ConversationCommandError,
+                    "conversation graph could not be recorded.",
+                ) as raised,
+            ):
+                create_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    text=text,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            object_store = LocalObjectStore(root=app_home / "objects")
+            branes = read_branes(database_path(app_home), limit=10)
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+
+            self.assertFalse(object_store.exists(content_object_id))
+            self.assertEqual(branes, ())
+            self.assertEqual(events, ())
+            self.assertNotIn(text, str(raised.exception))
+
+    def test_create_text_message_preserves_existing_content_object_when_graph_write_fails(
+        self,
+    ) -> None:
+        text = "preexisting graph failure content"
+        content_bytes = message_content_bytes_from_text(text)
+        content_object_id = ObjectId.from_bytes(content_bytes)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            object_store = LocalObjectStore(root=app_home / "objects")
+            object_store.put(content_bytes)
+
+            with (
+                patch(
+                    "branespace.app.services.conversations.commands.SQLiteRelationStore.create_relation",
+                    side_effect=BraneValidationError("forced relation failure."),
+                ),
+                self.assertRaisesRegex(
+                    ConversationCommandError,
+                    "conversation graph could not be recorded.",
+                ),
+            ):
+                create_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    text=text,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            still_stored = object_store.get(content_object_id)
+            branes = read_branes(database_path(app_home), limit=10)
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+
+            self.assertEqual(still_stored, content_bytes)
+            self.assertEqual(branes, ())
+            self.assertEqual(events, ())
 
     def test_create_text_message_allows_whitespace_only_text_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

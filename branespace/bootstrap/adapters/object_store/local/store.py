@@ -58,6 +58,14 @@ class LocalObjectStore:
     def exists(self, object_id: ObjectId) -> bool:
         return self._path_for(object_id).is_file()
 
+    def delete_if_exists(self, object_id: ObjectId) -> bool:
+        object_path = self._path_for(object_id)
+        try:
+            object_path.unlink()
+        except FileNotFoundError:
+            return False
+        return True
+
     def _path_for(self, object_id: ObjectId) -> Path:
         digest = object_id.value
         return self._sha256_root / digest[:2] / digest

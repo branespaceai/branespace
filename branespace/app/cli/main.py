@@ -2344,17 +2344,24 @@ def print_model_inference_authority_command_result(
 
 
 def print_text_message_creation_result(result: TextMessageCreationResult) -> None:
-    print("Created text message")
-    print(f"app_home: {result.app_home}")
-    print(f"command_name: {result.command_name}")
-    print(f"command_origin: {result.command_origin}")
-    print(f"content_schema_id: {result.content_schema_id}")
-    print(f"conversation_id: {result.conversation_id}")
-    print(f"message_id: {result.message_id}")
-    print(f"content_object_id: {result.content_object_id}")
-    print(f"content_size_bytes: {result.content_size_bytes}")
-    print(f"conversation_message_relation_id: {result.conversation_message_relation_id}")
-    print(f"message_content_relation_id: {result.message_content_relation_id}")
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "content_schema_id": result.content_schema_id,
+                "conversation_id": result.conversation_id,
+                "message_id": result.message_id,
+                "content_object_id": result.content_object_id,
+                "content_size_bytes": result.content_size_bytes,
+                "conversation_message_relation_id": result.conversation_message_relation_id,
+                "message_content_relation_id": result.message_content_relation_id,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
 
 
 def print_capability_provider_traced_invocation_result(

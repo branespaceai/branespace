@@ -113,6 +113,18 @@ class LocalObjectStoreTests(unittest.TestCase):
             with self.assertRaises(ObjectNotFoundError):
                 store.inspect(missing_object_id)
 
+    def test_delete_if_exists_removes_object_and_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = LocalObjectStore(root=Path(tmpdir))
+            stored_object = store.put(b"temporary bytes")
+
+            self.assertTrue(store.delete_if_exists(stored_object.object_id))
+
+            self.assertFalse(store.exists(stored_object.object_id))
+            with self.assertRaises(ObjectNotFoundError):
+                store.get(stored_object.object_id)
+            self.assertFalse(store.delete_if_exists(stored_object.object_id))
+
 
 def count_files(path: Path) -> int:
     return sum(1 for item in path.rglob("*") if item.is_file())

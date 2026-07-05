@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
-from json import dumps
+from json import dumps, loads
 from pathlib import Path
 from unittest.mock import patch
 
@@ -2157,20 +2157,35 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(code, 0, stdout + stderr)
             self.assertEqual(stderr, "")
-            self.assertEqual(stdout.splitlines()[0], "Created text message")
-            self.assertIn(f"app_home: {resolve_home(app_home)}", stdout)
-            self.assertIn("command_name: kernel.conversations.create_text_message", stdout)
-            self.assertIn("command_origin: local.cli", stdout)
-            self.assertIn("content_schema_id: core.message.content.v1", stdout)
-            self.assertRegex(stdout, r"(?m)^conversation_id: [0-9a-f-]{36}$")
-            self.assertRegex(stdout, r"(?m)^message_id: [0-9a-f-]{36}$")
-            self.assertRegex(stdout, r"(?m)^content_object_id: [0-9a-f]{64}$")
-            self.assertRegex(stdout, r"(?m)^content_size_bytes: [1-9][0-9]*$")
-            self.assertRegex(
-                stdout,
-                r"(?m)^conversation_message_relation_id: [0-9a-f-]{36}$",
+            payload = loads(stdout)
+            self.assertEqual(
+                set(payload),
+                {
+                    "app_home",
+                    "command_name",
+                    "command_origin",
+                    "content_schema_id",
+                    "conversation_id",
+                    "message_id",
+                    "content_object_id",
+                    "content_size_bytes",
+                    "conversation_message_relation_id",
+                    "message_content_relation_id",
+                },
             )
-            self.assertRegex(stdout, r"(?m)^message_content_relation_id: [0-9a-f-]{36}$")
+            self.assertEqual(payload["app_home"], str(resolve_home(app_home)))
+            self.assertEqual(payload["command_name"], "kernel.conversations.create_text_message")
+            self.assertEqual(payload["command_origin"], "local.cli")
+            self.assertEqual(payload["content_schema_id"], "core.message.content.v1")
+            self.assertRegex(payload["conversation_id"], r"^[0-9a-f-]{36}$")
+            self.assertRegex(payload["message_id"], r"^[0-9a-f-]{36}$")
+            self.assertRegex(payload["content_object_id"], r"^[0-9a-f]{64}$")
+            self.assertGreater(payload["content_size_bytes"], 0)
+            self.assertRegex(
+                payload["conversation_message_relation_id"],
+                r"^[0-9a-f-]{36}$",
+            )
+            self.assertRegex(payload["message_content_relation_id"], r"^[0-9a-f-]{36}$")
             self.assertNotIn("hello cli graph", stdout)
 
     def test_conversations_create_text_message_reads_stdin_when_text_is_omitted(
@@ -2196,7 +2211,9 @@ class BranespaceCliTests(unittest.TestCase):
 
             self.assertEqual(code, 0, stdout + stderr)
             self.assertEqual(stderr, "")
-            self.assertIn("Created text message", stdout)
+            self.assertEqual(
+                loads(stdout)["command_name"], "kernel.conversations.create_text_message"
+            )
             self.assertNotIn("hello stdin graph", stdout)
 
     def test_conversations_create_text_message_rejects_empty_text_before_home_creation(
@@ -2263,9 +2280,10 @@ class BranespaceCliTests(unittest.TestCase):
             print_text_message_creation_result(result)
 
         output = stdout.getvalue()
-        self.assertEqual(output.splitlines()[0], "Created text message")
-        self.assertIn("content_schema_id: core.message.content.v1", output)
-        self.assertIn("content_object_id: " + "a" * 64, output)
+        payload = loads(output)
+        self.assertEqual(payload["content_schema_id"], "core.message.content.v1")
+        self.assertEqual(payload["content_object_id"], "a" * 64)
+        self.assertEqual(payload["app_home"], "/tmp/branespace-test-home")
         self.assertNotIn("text:", output)
 
     def test_model_inference_authority_grant_authorizes_matching_model_invoke(
