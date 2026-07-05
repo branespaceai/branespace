@@ -33,6 +33,31 @@ class TextMessageAppendResult:
 
 
 @dataclass(frozen=True)
+class ConversationModelTurnResult:
+    app_home: Path
+    command_name: str
+    command_origin: str
+    state: str
+    reason: str
+    conversation_id: str
+    user_message_id: str | None
+    user_content_object_id: str | None
+    model_invocation_id: str | None
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_model_id: str
+    terminal_event_id: str | None
+    terminal_event_type: str | None
+    trace_state: str | None
+    trace_event_id: str | None
+    model_output_message_id: str | None
+    output_content_object_id: str | None
+    input_provenance_relation_id: str | None
+    output_provenance_relation_id: str | None
+    output_text_blocks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ConversationListEntryResult:
     conversation_id: str
     brane_type: str
