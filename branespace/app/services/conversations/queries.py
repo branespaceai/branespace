@@ -149,7 +149,7 @@ def inspect_conversation(
         )
 
     messages = tuple(
-        conversation_message_link(relation)
+        conversation_message_link(relation, conversation_id=normalized_conversation_id)
         for relation in relations
         if relation.relation_type == CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE
     )
@@ -227,7 +227,12 @@ def inspect_message(
 
     object_store = LocalObjectStore(root=app_home / "objects")
     content_objects = tuple(
-        message_content_object(relation, object_store, include_content=include_content)
+        message_content_object(
+            relation,
+            object_store,
+            message_id=normalized_message_id,
+            include_content=include_content,
+        )
         for relation in relations
         if relation.relation_type == CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE
     )
@@ -265,7 +270,27 @@ def conversation_list_entry(brane: Brane) -> ConversationListEntryResult:
     )
 
 
-def conversation_message_link(relation: Relation) -> ConversationMessageLinkResult:
+def conversation_message_link(
+    relation: Relation,
+    *,
+    conversation_id: str,
+) -> ConversationMessageLinkResult:
+    anchor = participant_for(
+        relation,
+        role="conversation",
+        target_type=RelationTargetType.BRANE.value,
+        target_id=conversation_id,
+    )
+    if anchor is None:
+        return ConversationMessageLinkResult(
+            relation_id=relation.id,
+            relation_type=relation.relation_type,
+            source_event_id=relation.source_event_id,
+            created_at=relation.created_at,
+            message_id=None,
+            relation_error="conversation participant missing",
+        )
+
     participant = participant_for(
         relation,
         role="message",
@@ -285,8 +310,24 @@ def message_content_object(
     relation: Relation,
     object_store: LocalObjectStore,
     *,
+    message_id: str,
     include_content: bool,
 ) -> MessageContentObjectResult:
+    anchor = participant_for(
+        relation,
+        role="message",
+        target_type=RelationTargetType.BRANE.value,
+        target_id=message_id,
+    )
+    if anchor is None:
+        return content_result(
+            relation,
+            object_id=None,
+            content_state="relation_invalid",
+            size_bytes=None,
+            content_error="message participant missing",
+        )
+
     participant = participant_for(
         relation,
         role="content",
@@ -407,9 +448,14 @@ def participant_for(
     *,
     role: str,
     target_type: str,
+    target_id: str | None = None,
 ) -> RelationParticipant | None:
     for participant in relation.participants:
-        if participant.role == role and participant.target_type.value == target_type:
+        if (
+            participant.role == role
+            and participant.target_type.value == target_type
+            and (target_id is None or participant.target_id == target_id)
+        ):
             return participant
     return None
 

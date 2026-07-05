@@ -65,6 +65,43 @@ class ConversationQueryTests(unittest.TestCase):
         )
         self.assertNotIn("conversation inspect text", str(result))
 
+    def test_inspect_conversation_marks_wrong_anchor_relation_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="wrong conversation anchor text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            other = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="other conversation anchor text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            replace_relation_participant_target(
+                app_home,
+                created.conversation_message_relation_id,
+                role="conversation",
+                target_type="brane",
+                target_id=other.conversation_id,
+            )
+            replace_relation_participant_target(
+                app_home,
+                created.conversation_message_relation_id,
+                role="message",
+                target_type="brane",
+                target_id=created.conversation_id,
+            )
+
+            result = inspect_conversation(home=app_home, conversation_id=created.conversation_id)
+
+        self.assertEqual(result.message_count, 1)
+        self.assertIsNone(result.messages[0].message_id)
+        self.assertEqual(result.messages[0].relation_error, "conversation participant missing")
+        self.assertNotIn("wrong conversation anchor text", str(result))
+
     def test_inspect_message_metadata_does_not_decode_or_echo_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -113,6 +150,45 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(content.content_state, "valid")
         self.assertEqual(content.content_schema_id, "core.message.content.v1")
         self.assertEqual(content.text_blocks, ("explicit reveal text",))
+
+    def test_inspect_message_does_not_reveal_content_for_wrong_anchor_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="wrong message anchor text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            replace_relation_participant_target(
+                app_home,
+                created.message_content_relation_id,
+                role="message",
+                target_type="brane",
+                target_id=created.conversation_id,
+            )
+            add_relation_participant(
+                app_home,
+                created.message_content_relation_id,
+                position=3,
+                role="not_message",
+                target_type="brane",
+                target_id=created.message_id,
+            )
+
+            result = inspect_message(
+                home=app_home,
+                message_id=created.message_id,
+                include_content=True,
+            )
+
+        self.assertEqual(result.content_object_count, 1)
+        content = result.content_objects[0]
+        self.assertEqual(content.content_state, "relation_invalid")
+        self.assertEqual(content.content_error, "message participant missing")
+        self.assertIsNone(content.content_schema_id)
+        self.assertEqual(content.text_blocks, ())
+        self.assertNotIn("wrong message anchor text", str(result))
 
     def test_reads_append_no_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -210,6 +286,54 @@ def replace_content_target(app_home: Path, relation_id: str, object_id: str) -> 
                 AND role = 'content'
             """,
             (object_id, relation_id),
+        )
+        connection.commit()
+
+
+def replace_relation_participant_target(
+    app_home: Path,
+    relation_id: str,
+    *,
+    role: str,
+    target_type: str,
+    target_id: str,
+) -> None:
+    with sqlite3.connect(database_path(app_home)) as connection:
+        connection.execute(
+            """
+            UPDATE relation_participants
+            SET target_type = ?,
+                target_id = ?
+            WHERE relation_id = ?
+                AND role = ?
+            """,
+            (target_type, target_id, relation_id, role),
+        )
+        connection.commit()
+
+
+def add_relation_participant(
+    app_home: Path,
+    relation_id: str,
+    *,
+    position: int,
+    role: str,
+    target_type: str,
+    target_id: str,
+) -> None:
+    with sqlite3.connect(database_path(app_home)) as connection:
+        connection.execute(
+            """
+            INSERT INTO relation_participants (
+                relation_id,
+                position,
+                role,
+                target_type,
+                target_id
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (relation_id, position, role, target_type, target_id),
         )
         connection.commit()
 
