@@ -100,7 +100,10 @@ def create_text_message(
     object_store = LocalObjectStore(root=app_home / "objects")
     try:
         object_put_result = object_store.put_with_status(content_bytes)
-    except OSError, ObjectStoreIntegrityError:
+    except (
+        OSError,
+        ObjectStoreIntegrityError,
+    ):
         raise ConversationCommandError("message content object could not be stored.") from None
     stored_object = object_put_result.stored_object
 
