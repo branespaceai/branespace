@@ -122,10 +122,7 @@ def run_conversation_model_turn(
         vault=vault,
     )
     prepared_selected = _selected_metadata_from_prepared(prepared)
-    if (
-        prepared.preparation.preparation_state != "ready"
-        or prepared.request_envelope is None
-    ):
+    if prepared.preparation.preparation_state != "ready" or prepared.request_envelope is None:
         return _failed_result(
             app_home=app_home,
             command_origin=effective_command_origin,
@@ -269,9 +266,7 @@ def run_conversation_model_turn(
         )
 
     try:
-        response = ModelInferenceResponse.from_payload(
-            invocation_result.response_envelope.data
-        )
+        response = ModelInferenceResponse.from_payload(invocation_result.response_envelope.data)
     except ModelInferenceContractValidationError:
         return _failed_result(
             app_home=app_home,

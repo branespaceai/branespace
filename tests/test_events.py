@@ -18,9 +18,9 @@ from branespace.data_layer.sqlite.events.store import (
     SQLiteEventStore,
     read_event_results_by_type_after,
     read_event_results_by_types_after,
-    read_latest_event_sequence,
     read_events_by_type,
     read_events_by_type_after,
+    read_latest_event_sequence,
 )
 from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.secrets import (

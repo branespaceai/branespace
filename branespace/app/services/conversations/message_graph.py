@@ -189,8 +189,6 @@ def record_message_model_invocation_relation(
                     actor_id=actor_id,
                 )
     except MESSAGE_GRAPH_OPERATION_ERRORS:
-        raise MessageGraphWriteError(
-            "message provenance relation could not be recorded."
-        ) from None
+        raise MessageGraphWriteError("message provenance relation could not be recorded.") from None
 
     return relation.id
