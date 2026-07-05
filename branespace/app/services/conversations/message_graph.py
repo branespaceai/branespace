@@ -1,0 +1,196 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_OPERATION_ERRORS,
+    connect_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import (
+    SQLiteUnitOfWork,
+    TransactionError,
+)
+from branespace.kernel.domain.branes import (
+    BraneValidationError,
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.events import EventValidationError
+from branespace.kernel.domain.message_content import (
+    MESSAGE_CONTENT_SCHEMA_ID,
+    MessageContentValidationError,
+    message_content_bytes_from_text_blocks,
+)
+from branespace.kernel.domain.objects import ObjectStoreIntegrityError
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+from .contracts import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+    CORE_MESSAGE_BRANE_TYPE,
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+)
+
+MESSAGE_GRAPH_OPERATION_ERRORS = (
+    BraneValidationError,
+    EventValidationError,
+    TransactionError,
+    *DATABASE_OPERATION_ERRORS,
+)
+
+
+class MessageGraphWriteError(RuntimeError):
+    """Raised when trusted local message graph facts cannot be recorded."""
+
+
+@dataclass(frozen=True)
+class MessageGraphRecord:
+    message_id: str
+    content_object_id: str
+    content_size_bytes: int
+    conversation_message_relation_id: str
+    message_content_relation_id: str
+    content_schema_id: str = MESSAGE_CONTENT_SCHEMA_ID
+
+
+def record_text_blocks_message_for_conversation(
+    *,
+    app_home: Path,
+    conversation_id: str,
+    text_blocks: Sequence[str],
+    actor_id: str | None,
+) -> MessageGraphRecord:
+    try:
+        content_bytes = message_content_bytes_from_text_blocks(tuple(text_blocks))
+    except MessageContentValidationError:
+        raise MessageGraphWriteError("message content is invalid.") from None
+
+    object_store = LocalObjectStore(root=app_home / "objects")
+    try:
+        stored_object = object_store.put(content_bytes)
+    except (
+        OSError,
+        ObjectStoreIntegrityError,
+    ):
+        raise MessageGraphWriteError("message content object could not be stored.") from None
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            registry = BraneRegistryService(
+                branes=SQLiteBraneStore(connection),
+                relations=SQLiteRelationStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            with SQLiteUnitOfWork(connection).transaction():
+                conversation = registry.get_brane(conversation_id)
+                if conversation is None:
+                    raise BraneValidationError("conversation was not found.")
+                if conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
+                    raise BraneValidationError("expected core.conversation.")
+
+                message = registry.create_brane_in_current_transaction(
+                    brane_type=CORE_MESSAGE_BRANE_TYPE,
+                    actor_id=actor_id,
+                )
+                conversation_message_relation = registry.create_relation_in_current_transaction(
+                    relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                    participants=(
+                        RelationParticipant(
+                            role="conversation",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=conversation.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=message.id,
+                            position=2,
+                        ),
+                    ),
+                    actor_id=actor_id,
+                )
+                message_content_relation = registry.create_relation_in_current_transaction(
+                    relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                    participants=(
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=message.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="content",
+                            target_type=RelationTargetType.OBJECT,
+                            target_id=stored_object.object_id.value,
+                            position=2,
+                        ),
+                    ),
+                    actor_id=actor_id,
+                )
+    except MESSAGE_GRAPH_OPERATION_ERRORS:
+        raise MessageGraphWriteError("conversation graph could not be recorded.") from None
+
+    return MessageGraphRecord(
+        message_id=message.id,
+        content_object_id=stored_object.object_id.value,
+        content_size_bytes=stored_object.size_bytes,
+        conversation_message_relation_id=conversation_message_relation.id,
+        message_content_relation_id=message_content_relation.id,
+    )
+
+
+def record_message_model_invocation_relation(
+    *,
+    app_home: Path,
+    message_id: str,
+    terminal_event_id: str,
+    relation_type: str,
+    actor_id: str | None,
+) -> str:
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            registry = BraneRegistryService(
+                branes=SQLiteBraneStore(connection),
+                relations=SQLiteRelationStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            with SQLiteUnitOfWork(connection).transaction():
+                message = registry.get_brane(message_id)
+                if message is None or message.brane_type != CORE_MESSAGE_BRANE_TYPE:
+                    raise BraneValidationError("expected core.message.")
+
+                relation = registry.create_relation_in_current_transaction(
+                    relation_type=relation_type,
+                    participants=(
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=message_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=terminal_event_id,
+                            position=2,
+                        ),
+                    ),
+                    actor_id=actor_id,
+                )
+    except MESSAGE_GRAPH_OPERATION_ERRORS:
+        raise MessageGraphWriteError(
+            "message provenance relation could not be recorded."
+        ) from None
+
+    return relation.id

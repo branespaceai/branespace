@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,14 +11,25 @@ from branespace.app.services.conversations import (
     append_text_message,
     create_text_message,
 )
+from branespace.app.services.conversations.contracts import (
+    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+)
+from branespace.app.services.conversations.message_graph import (
+    record_message_model_invocation_relation,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.branes.store import read_branes
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
-from branespace.data_layer.sqlite.events.store import read_events_after
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_after
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
 from branespace.kernel.domain.branes import BraneValidationError, RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.message_content import message_content_bytes_from_text
 from branespace.kernel.domain.objects import ObjectId
 
@@ -29,6 +41,39 @@ CANONICAL_HELLO_BYTES = (
 
 
 class ConversationCommandTests(unittest.TestCase):
+    def test_record_message_model_invocation_relation_links_message_to_terminal_event(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="Input message",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            terminal_event = append_fixture_event(
+                app_home,
+                "kernel.model.invocation.completed",
+            )
+
+            relation_id = record_message_model_invocation_relation(
+                app_home=app_home,
+                message_id=created.message_id,
+                terminal_event_id=terminal_event.id,
+                relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+                actor_id="ai.branespace.core.local_model_caller",
+            )
+
+            message_relations = read_relations_for_target(
+                database_path(app_home),
+                target_type="brane",
+                target_id=created.message_id,
+                limit=10,
+            )
+
+        self.assertIn(relation_id, {relation.id for relation in message_relations})
+
     def test_append_text_message_adds_message_to_existing_conversation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -412,6 +457,16 @@ def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
     initialize_database(app_home)
     return app_home
+
+
+def append_fixture_event(app_home: Path, event_type: str) -> Event:
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=event_type,
+            actor_id=None,
+            source="test.fixture",
+            payload={},
+        )
 
 
 if __name__ == "__main__":

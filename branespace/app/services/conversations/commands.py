@@ -53,6 +53,7 @@ from .contracts import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 from .dtos import TextMessageAppendResult, TextMessageCreationResult
+from .message_graph import MessageGraphWriteError, record_text_blocks_message_for_conversation
 
 CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND = "kernel.conversations.create_text_message"
 CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND = "kernel.conversations.append_text_message"
@@ -310,81 +311,19 @@ def _record_text_message_for_conversation(
     actor_id: str | None,
 ) -> tuple[str, str, int, str, str]:
     try:
-        content_bytes = message_content_bytes_from_text(text)
-    except MessageContentValidationError:
-        raise ConversationCommandError("message content is invalid.") from None
-
-    object_store = LocalObjectStore(root=app_home / "objects")
-    try:
-        stored_object = object_store.put(content_bytes)
-    except (
-        OSError,
-        ObjectStoreIntegrityError,
-    ):
-        raise ConversationCommandError("message content object could not be stored.") from None
-
-    try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=SQLiteRelationStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            )
-            with SQLiteUnitOfWork(connection).transaction():
-                conversation = registry.get_brane(conversation_id)
-                if conversation is None:
-                    raise BraneValidationError("conversation was not found.")
-                if conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
-                    raise BraneValidationError("expected core.conversation.")
-
-                message = registry.create_brane_in_current_transaction(
-                    brane_type=CORE_MESSAGE_BRANE_TYPE,
-                    actor_id=actor_id,
-                )
-                conversation_message_relation = registry.create_relation_in_current_transaction(
-                    relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-                    participants=(
-                        RelationParticipant(
-                            role="conversation",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=conversation.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=message.id,
-                            position=2,
-                        ),
-                    ),
-                    actor_id=actor_id,
-                )
-                message_content_relation = registry.create_relation_in_current_transaction(
-                    relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                    participants=(
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=message.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="content",
-                            target_type=RelationTargetType.OBJECT,
-                            target_id=stored_object.object_id.value,
-                            position=2,
-                        ),
-                    ),
-                    actor_id=actor_id,
-                )
-    except CONVERSATION_COMMAND_OPERATION_ERRORS:
-        raise ConversationCommandError("conversation graph could not be recorded.") from None
+        record = record_text_blocks_message_for_conversation(
+            app_home=app_home,
+            conversation_id=conversation_id,
+            text_blocks=(text,),
+            actor_id=actor_id,
+        )
+    except MessageGraphWriteError as exc:
+        raise ConversationCommandError(str(exc)) from None
 
     return (
-        message.id,
-        stored_object.object_id.value,
-        stored_object.size_bytes,
-        conversation_message_relation.id,
-        message_content_relation.id,
+        record.message_id,
+        record.content_object_id,
+        record.content_size_bytes,
+        record.conversation_message_relation_id,
+        record.message_content_relation_id,
     )
