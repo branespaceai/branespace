@@ -1,0 +1,189 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from branespace.app.services.conversations import (
+    ConversationCommandError,
+    create_text_message,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.branes.store import read_branes
+from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.events.store import read_events_after
+from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.objects import ObjectId
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+CANONICAL_HELLO_BYTES = (
+    b'{"blocks":[{"text":"Hello graph","type":"text"}],'
+    b'"schema_id":"core.message.content.v1"}'
+)
+
+
+class ConversationCommandTests(unittest.TestCase):
+    def test_create_text_message_writes_content_object_and_generic_graph_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            result = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="Hello graph",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local-user",
+            )
+
+            object_store = LocalObjectStore(root=app_home / "objects")
+            content_bytes = object_store.get(ObjectId(result.content_object_id))
+            branes = read_branes(database_path(app_home), limit=10)
+            conversation_relations = read_relations_for_target(
+                database_path(app_home),
+                target_type="brane",
+                target_id=result.conversation_id,
+                limit=10,
+            )
+            message_relations = read_relations_for_target(
+                database_path(app_home),
+                target_type="brane",
+                target_id=result.message_id,
+                limit=10,
+            )
+            object_relations = read_relations_for_target(
+                database_path(app_home),
+                target_type="object",
+                target_id=result.content_object_id,
+                limit=10,
+            )
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+
+        self.assertEqual(result.command_name, "kernel.conversations.create_text_message")
+        self.assertEqual(result.command_origin, LOCAL_CLI_COMMAND_ORIGIN)
+        self.assertEqual(result.content_schema_id, "core.message.content.v1")
+        self.assertEqual(result.content_size_bytes, len(CANONICAL_HELLO_BYTES))
+        self.assertEqual(content_bytes, CANONICAL_HELLO_BYTES)
+        branes_by_id = {brane.id: brane for brane in branes}
+        self.assertEqual(set(branes_by_id), {result.conversation_id, result.message_id})
+        self.assertEqual(branes_by_id[result.conversation_id].brane_type, "core.conversation")
+        self.assertEqual(branes_by_id[result.message_id].brane_type, "core.message")
+        self.assertEqual(
+            [relation.relation_type for relation in conversation_relations],
+            ["core.conversation.has_message"],
+        )
+        self.assertEqual(
+            [relation.relation_type for relation in object_relations],
+            ["core.message.has_content_object"],
+        )
+        self.assertEqual(
+            sorted(relation.relation_type for relation in message_relations),
+            [
+                "core.conversation.has_message",
+                "core.message.has_content_object",
+            ],
+        )
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                "kernel.brane.created",
+                "kernel.brane.created",
+                "kernel.relation.created",
+                "kernel.relation.created",
+            ],
+        )
+        self.assertTrue(all(event.actor_id == "local-user" for event in events))
+        for event in events:
+            self.assertNotIn("Hello graph", str(event.payload))
+
+    def test_create_text_message_rejects_missing_source_contract_before_object_write(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "core conversations source contract is unavailable.",
+            ):
+                create_text_message(
+                    home=app_home,
+                    plugin_source_roots=(),
+                    text="Hello graph",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            branes = read_branes(database_path(app_home), limit=10)
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+            object_files = tuple((app_home / "objects").rglob("*"))
+
+        self.assertEqual(branes, ())
+        self.assertEqual(events, ())
+        self.assertEqual([path for path in object_files if path.is_file()], [])
+
+    def test_create_text_message_allows_whitespace_only_text_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            result = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text=" \n\t ",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            content_bytes = LocalObjectStore(root=app_home / "objects").get(
+                ObjectId(result.content_object_id)
+            )
+
+        self.assertEqual(
+            content_bytes,
+            b'{"blocks":[{"text":" \\n\\t ","type":"text"}],"schema_id":"core.message.content.v1"}',
+        )
+
+    def test_create_text_message_rejects_empty_text_without_echoing_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "message content is invalid.",
+            ) as raised:
+                create_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    text="",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+        self.assertFalse(app_home.exists())
+        self.assertNotIn("text", str(raised.exception).lower())
+
+    def test_create_text_message_denies_local_http_origin_before_home_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "conversation command is not allowed from this origin.",
+            ):
+                create_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    text="Hello graph",
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                )
+
+        self.assertFalse(app_home.exists())
+
+
+def initialized_home(tmpdir: str) -> Path:
+    app_home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+if __name__ == "__main__":
+    unittest.main()
