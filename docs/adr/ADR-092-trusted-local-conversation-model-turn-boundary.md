@@ -4,7 +4,7 @@ Date: 2026-07-05
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -117,13 +117,13 @@ model output message only after a validated successful model response and
 successful required tracing. Link the output message to the successful model
 invocation terminal event through an explicit relation contract.
 
-This is the chosen direction for the proposed boundary.
+This is the chosen option.
 
 ## Decision
 
 Use Option D.
 
-branespace adopts this proposed boundary:
+branespace adopts this boundary:
 
 > A trusted local conversation model turn is a transport-neutral app-service
 > composition that appends a user text message to an existing conversation,
@@ -135,10 +135,10 @@ branespace adopts this proposed boundary:
 > terminal event and, on success, an explicit output relation from the
 > generated message to the successful model invocation terminal event.
 
-The first implementation, if accepted later, should expose this as a trusted
-local CLI/app-service operation only. It must not add HTTP routes, Web Shell
-behavior, streaming, context assembly from prior messages, memory, agents,
-tool calls, provider defaults, model defaults, or assistant identity.
+The first implementation should expose this as a trusted local CLI/app-service
+operation only. It must not add HTTP routes, Web Shell behavior, streaming,
+context assembly from prior messages, memory, agents, tool calls, provider
+defaults, model defaults, or assistant identity.
 
 ## Boundary Rules
 
@@ -408,9 +408,9 @@ ADR-092 does not add or accept:
 
 ## Consequences
 
-The project gains a clean proposed bridge between the real model-provider
-loop and the durable conversation graph without turning branespace into a
-chat transcript app.
+The project gains a clean accepted bridge between the real model-provider loop
+and the durable conversation graph without turning branespace into a chat
+transcript app.
 
 The next step after accepting this ADR is a focused implementation plan. That
 plan should first make any required model invocation terminal event ids

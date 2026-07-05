@@ -4,7 +4,7 @@ Date: 2026-07-05
 
 ## Status
 
-Draft for review. Intended companion to proposed ADR-092.
+Accepted as design. Intended companion to ADR-092.
 
 ## Target ADR
 
@@ -337,9 +337,8 @@ The following need later ADRs:
 - multimodal message content blocks;
 - agentic harness integration;
 - HTTP/Web Shell conversation turn surfaces;
-- projection repair for provenance queries if needed.
+- projection repair for provenance queries.
 
 ## Next Step
 
-Review and accept or revise ADR-092. Only after acceptance should we write an
-implementation plan.
+Write a focused implementation plan for ADR-092 before changing runtime code.
