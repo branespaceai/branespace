@@ -275,7 +275,11 @@ def _require_existing_conversation(app_home: Path, conversation_id: str) -> None
         raise ConversationCommandError("expected core.conversation.")
 
 
-def _require_core_conversations_source_contract(plugin_source_roots: Iterable[Path]) -> None:
+def _require_core_conversations_source_contract(
+    plugin_source_roots: Iterable[Path],
+    *,
+    extra_required_relation_types: Iterable[str] = (),
+) -> None:
     discovery = discover_source_plugins(plugin_source_roots)
     if discovery.errors or discovery.conflicts:
         raise ConversationCommandError("core conversations source contract is unavailable.")
@@ -301,10 +305,12 @@ def _require_core_conversations_source_contract(plugin_source_roots: Iterable[Pa
         CORE_MESSAGE_BRANE_TYPE,
     }.issubset(brane_types):
         raise ConversationCommandError("core conversations source contract is unavailable.")
-    if not {
+    required_relation_types = {
         CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
         CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-    }.issubset(relation_types):
+        *tuple(extra_required_relation_types),
+    }
+    if not required_relation_types.issubset(relation_types):
         raise ConversationCommandError("core conversations source contract is unavailable.")
 
 

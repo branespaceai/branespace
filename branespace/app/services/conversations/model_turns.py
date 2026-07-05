@@ -89,7 +89,13 @@ def run_conversation_model_turn(
     source_roots = tuple(plugin_source_roots)
 
     _require_initialized_database(app_home)
-    _require_core_conversations_source_contract(source_roots)
+    _require_core_conversations_source_contract(
+        source_roots,
+        extra_required_relation_types=(
+            CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+            CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
+        ),
+    )
     _require_existing_conversation(app_home, conversation_id)
 
     try:

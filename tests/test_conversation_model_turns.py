@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,12 +8,18 @@ from pathlib import Path
 from branespace.app.services.conversations import (
     CONVERSATION_MODEL_TURN_COMMAND,
     CONVERSATION_MODEL_TURN_COMPLETED_REASON,
+    ConversationCommandError,
     create_text_message,
     run_conversation_model_turn,
     window_conversation_messages,
 )
 from branespace.app.services.conversations.contracts import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+    CORE_CONVERSATIONS_PLUGIN_ID,
+    CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_events_after
@@ -144,6 +151,46 @@ class ConversationModelTurnTests(unittest.TestCase):
         self.assertEqual(window.returned_count, 1)
         self.assertEqual(message_text_blocks(window), ("seed",))
 
+    def test_missing_provenance_source_contract_appends_no_user_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            full_plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            stale_core_source_root = write_stale_core_conversations_manifest(root)
+            stale_plugin_source_roots = (stale_core_source_root, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=full_plugin_source_roots,
+                text="seed",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "core conversations source contract is unavailable.",
+            ):
+                run_conversation_model_turn(
+                    home=app_home,
+                    plugin_source_roots=stale_plugin_source_roots,
+                    conversation_id=seed.conversation_id,
+                    input_text="must not append",
+                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    provider_id=SCOPED_MODEL_PROVIDER_ID,
+                    model_id="deterministic.echo",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=seed.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        self.assertEqual(window.returned_count, 1)
+        self.assertEqual(message_text_blocks(window), ("seed",))
+
     def test_provider_failure_keeps_user_message_without_output_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(
@@ -209,6 +256,41 @@ class ConversationModelTurnTests(unittest.TestCase):
 
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(result.output_text_blocks, ("scoped: hello reveal",))
+
+
+def write_stale_core_conversations_manifest(root: Path) -> Path:
+    source_root = root / "stale-core-conversations"
+    plugin_dir = source_root / "core.conversations"
+    plugin_dir.mkdir(parents=True)
+    manifest = {
+        "id": CORE_CONVERSATIONS_PLUGIN_ID,
+        "name": "Core Conversations",
+        "version": "0.1.0",
+        "type": "feature",
+        "entrypoints": {},
+        "capabilities": {
+            "provides": [],
+            "requires": [],
+        },
+        "brane_types": [
+            CORE_CONVERSATION_BRANE_TYPE,
+            CORE_MESSAGE_BRANE_TYPE,
+        ],
+        "relation_types": [
+            CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+            CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+        ],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+    (plugin_dir / "plugin.json").write_text(
+        json.dumps(manifest, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return source_root
 
 
 def message_text_blocks(window: object) -> tuple[str, ...]:
