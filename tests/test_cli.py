@@ -2218,6 +2218,104 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertNotIn("hello stdin graph", stdout)
 
+    def test_conversations_append_text_message_appends_to_existing_conversation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "first cli message",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "append-text-message",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "second cli message",
+                ]
+            )
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            payload = loads(stdout)
+            self.assertEqual(payload["command_name"], "kernel.conversations.append_text_message")
+            self.assertEqual(payload["conversation_id"], created["conversation_id"])
+            self.assertNotEqual(payload["message_id"], created["message_id"])
+            self.assertNotIn("second cli message", stdout)
+
+    def test_conversations_window_pages_without_content_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "first cli message",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+            append_code, append_stdout, append_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "append-text-message",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "second cli message",
+                ]
+            )
+            self.assertEqual(append_code, 0, append_stdout + append_stderr)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "window",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--limit",
+                    "1",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(payload["returned_count"], 1)
+        self.assertTrue(payload["has_more"])
+        self.assertNotIn("first cli message", stdout)
+        self.assertNotIn("second cli message", stdout)
+
     def test_conversations_create_text_message_rejects_empty_text_before_home_creation(
         self,
     ) -> None:

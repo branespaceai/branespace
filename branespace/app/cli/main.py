@@ -67,12 +67,16 @@ from branespace.app.services.conversations import (
     ConversationCommandError,
     ConversationInspectResult,
     ConversationListResult,
+    ConversationMessageWindowResult,
     MessageInspectResult,
+    TextMessageAppendResult,
     TextMessageCreationResult,
+    append_text_message,
     create_text_message,
     inspect_conversation,
     inspect_message,
     list_conversations,
+    window_conversation_messages,
 )
 from branespace.app.services.model_inference import (
     LocalModelInferenceInvocationResult,
@@ -790,6 +794,54 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_create_text_parser.set_defaults(func=run_conversations_create_text_message)
 
+    conversations_append_text_parser = conversation_subcommands.add_parser(
+        "append-text-message",
+        help="Append one text message to an existing trusted local conversation.",
+    )
+    conversations_append_text_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to append to.",
+    )
+    add_home_argument(conversations_append_text_parser)
+    add_plugin_source_roots_argument(conversations_append_text_parser)
+    conversations_append_text_parser.add_argument(
+        "--text",
+        default=None,
+        help="Text content to store. If omitted, stdin is read.",
+    )
+    conversations_append_text_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who appended the message.",
+    )
+    conversations_append_text_parser.set_defaults(func=run_conversations_append_text_message)
+
+    conversations_window_parser = conversation_subcommands.add_parser(
+        "window",
+        help="Fetch a bounded trusted local conversation message window.",
+    )
+    conversations_window_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to window.",
+    )
+    add_home_argument(conversations_window_parser)
+    conversations_window_parser.add_argument(
+        "--limit",
+        default="50",
+        help="Maximum messages to return. Defaults to 50.",
+    )
+    conversations_window_parser.add_argument(
+        "--after-cursor",
+        default=None,
+        help="Return messages after this relation source event sequence.",
+    )
+    conversations_window_parser.add_argument(
+        "--include-content",
+        action="store_true",
+        help="Reveal valid text blocks from referenced message content objects.",
+    )
+    conversations_window_parser.set_defaults(func=run_conversations_window)
+
     model_inference_parser = subcommands.add_parser(
         "model-inference",
         description="Invoke models through trusted local model inference commands.",
@@ -1052,7 +1104,16 @@ def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
 def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
     if not is_conversation_command_argv(argv) or len(argv) < 2:
         return False
-    if argv[1] not in {"list", "inspect", "messages", "create-text-message", "-h", "--help"}:
+    if argv[1] not in {
+        "list",
+        "inspect",
+        "messages",
+        "create-text-message",
+        "append-text-message",
+        "window",
+        "-h",
+        "--help",
+    }:
         return True
     if argv[1] != "messages" or len(argv) < 3:
         return False
@@ -1816,6 +1877,53 @@ def run_conversations_create_text_message(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_append_text_message(args: argparse.Namespace) -> int:
+    try:
+        result = append_text_message(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            conversation_id=args.conversation_id,
+            text=conversation_text_from_args(args),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except ConversationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_text_message_append_result(result)
+    return 0
+
+
+def run_conversations_window(args: argparse.Namespace) -> int:
+    try:
+        limit = int(args.limit)
+    except ValueError:
+        print("limit must be an integer.", file=sys.stderr)
+        return 1
+
+    try:
+        after_cursor = None if args.after_cursor is None else int(args.after_cursor)
+    except ValueError:
+        print("after_cursor must be an integer.", file=sys.stderr)
+        return 1
+
+    try:
+        result = window_conversation_messages(
+            home=args.home,
+            conversation_id=args.conversation_id,
+            limit=limit,
+            after_cursor=after_cursor,
+            include_content=args.include_content,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_conversation_message_window_result(result)
+    return 0
+
+
 def run_conversations_list(args: argparse.Namespace) -> int:
     try:
         limit = int(args.limit)
@@ -2467,6 +2575,27 @@ def print_text_message_creation_result(result: TextMessageCreationResult) -> Non
     )
 
 
+def print_text_message_append_result(result: TextMessageAppendResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "content_schema_id": result.content_schema_id,
+                "conversation_id": result.conversation_id,
+                "message_id": result.message_id,
+                "content_object_id": result.content_object_id,
+                "content_size_bytes": result.content_size_bytes,
+                "conversation_message_relation_id": result.conversation_message_relation_id,
+                "message_content_relation_id": result.message_content_relation_id,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
 def print_conversation_list_result(result: ConversationListResult) -> None:
     print(
         json.dumps(
@@ -2483,6 +2612,58 @@ def print_conversation_list_result(result: ConversationListResult) -> None:
                         "created_at": conversation.created_at,
                     }
                     for conversation in result.conversations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_conversation_message_window_result(result: ConversationMessageWindowResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "conversation_id": result.conversation_id,
+                "found": result.found,
+                "brane_type": result.brane_type,
+                "source_event_id": result.source_event_id,
+                "created_at": result.created_at,
+                "type_error": result.type_error,
+                "limit": result.limit,
+                "after_cursor": result.after_cursor,
+                "returned_count": result.returned_count,
+                "next_cursor": result.next_cursor,
+                "has_more": result.has_more,
+                "include_content": result.include_content,
+                "messages": [
+                    {
+                        "relation_id": message.relation_id,
+                        "relation_type": message.relation_type,
+                        "source_event_id": message.source_event_id,
+                        "source_event_sequence": message.source_event_sequence,
+                        "message_id": message.message_id,
+                        "relation_error": message.relation_error,
+                        "content_object_count": message.content_object_count,
+                        "content_objects": [
+                            {
+                                "relation_id": content.relation_id,
+                                "relation_type": content.relation_type,
+                                "source_event_id": content.source_event_id,
+                                "created_at": content.created_at,
+                                "object_id": content.object_id,
+                                "content_state": content.content_state,
+                                "size_bytes": content.size_bytes,
+                                "content_error": content.content_error,
+                                "content_schema_id": content.content_schema_id,
+                                "text_blocks": list(content.text_blocks),
+                            }
+                            for content in message.content_objects
+                        ],
+                    }
+                    for message in result.messages
                 ],
             },
             sort_keys=True,
