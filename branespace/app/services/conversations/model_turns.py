@@ -42,6 +42,7 @@ from .message_graph import (
     MessageGraphWriteError,
     record_message_model_invocation_relation,
     record_text_blocks_message_for_conversation,
+    record_text_blocks_message_with_model_invocation_relation_for_conversation,
 )
 
 CONVERSATION_MODEL_TURN_COMPLETED_REASON = "conversation model turn completed."
@@ -297,34 +298,13 @@ def run_conversation_model_turn(
 
     text_outputs = response.text_outputs
     try:
-        output_record = record_text_blocks_message_for_conversation(
+        (
+            output_record,
+            output_provenance_relation_id,
+        ) = record_text_blocks_message_with_model_invocation_relation_for_conversation(
             app_home=app_home,
             conversation_id=conversation_id,
             text_blocks=text_outputs,
-            actor_id=caller_plugin_id,
-        )
-    except MessageGraphWriteError:
-        return _failed_result(
-            app_home=app_home,
-            command_origin=effective_command_origin,
-            reason=CONVERSATION_MODEL_TURN_OUTPUT_MESSAGE_COULD_NOT_BE_RECORDED_REASON,
-            conversation_id=conversation_id,
-            selected_model_id=model_id,
-            user_record=user_record,
-            model_invocation_id=invocation_id,
-            selected_provider_id=selected["selected_provider_id"],
-            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-            terminal_event_id=terminal.event_id,
-            terminal_event_type=terminal.event_type,
-            trace_state=traced.trace_state,
-            trace_event_id=traced.trace_event_id,
-            input_provenance_relation_id=input_provenance_relation_id,
-        )
-
-    try:
-        output_provenance_relation_id = record_message_model_invocation_relation(
-            app_home=app_home,
-            message_id=output_record.message_id,
             terminal_event_id=terminal.event_id,
             relation_type=CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
             actor_id=caller_plugin_id,
@@ -344,8 +324,6 @@ def run_conversation_model_turn(
             terminal_event_type=terminal.event_type,
             trace_state=traced.trace_state,
             trace_event_id=traced.trace_event_id,
-            model_output_message_id=output_record.message_id,
-            output_content_object_id=output_record.content_object_id,
             input_provenance_relation_id=input_provenance_relation_id,
         )
 

@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.conversations import (
     CONVERSATION_MODEL_TURN_COMMAND,
@@ -24,6 +25,7 @@ from branespace.app.services.conversations.contracts import (
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_events_after
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.kernel.domain.branes import BraneValidationError
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -313,6 +315,85 @@ class ConversationModelTurnTests(unittest.TestCase):
         self.assertIsNone(result.model_output_message_id)
         self.assertEqual(window.returned_count, 2)
         self.assertEqual(message_text_blocks(window), ("seed", "provider fails"))
+
+    def test_generated_output_provenance_failure_rolls_back_model_output_message(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                text="seed",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            from branespace.app.services.conversations.message_graph import (
+                SQLiteRelationStore,
+            )
+
+            original_create_relation = SQLiteRelationStore.create_relation
+
+            def fail_generated_relation(
+                self: SQLiteRelationStore,
+                *,
+                relation_id: str,
+                relation_type: str,
+                participants: object,
+                source_event_id: str,
+                weight: float = 1.0,
+                schema_version: int = 1,
+            ) -> object:
+                if relation_type == CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE:
+                    raise BraneValidationError("forced generated relation failure.")
+                return original_create_relation(
+                    self,
+                    relation_id=relation_id,
+                    relation_type=relation_type,
+                    participants=participants,  # type: ignore[arg-type]
+                    source_event_id=source_event_id,
+                    weight=weight,
+                    schema_version=schema_version,
+                )
+
+            with patch(
+                "branespace.app.services.conversations.message_graph."
+                "SQLiteRelationStore.create_relation",
+                autospec=True,
+                side_effect=fail_generated_relation,
+            ):
+                result = run_conversation_model_turn(
+                    home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    conversation_id=seed.conversation_id,
+                    input_text="relation failure",
+                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    provider_id=SCOPED_MODEL_PROVIDER_ID,
+                    model_id="deterministic.echo",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=seed.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(
+            result.reason,
+            "conversation model turn output message could not be recorded.",
+        )
+        self.assertIsNotNone(result.user_message_id)
+        self.assertEqual(window.returned_count, 2)
+        self.assertEqual(message_text_blocks(window), ("seed", "relation failure"))
+        self.assertNotIn("scoped: relation failure", message_text_blocks(window))
+        self.assertIsNone(result.model_output_message_id)
+        self.assertIsNone(result.output_content_object_id)
+        self.assertIsNone(result.output_provenance_relation_id)
 
     def test_reveal_output_returns_text_blocks_when_explicitly_requested(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
