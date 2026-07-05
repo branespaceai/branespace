@@ -1,0 +1,218 @@
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from branespace.app.services.conversations import (
+    inspect_conversation,
+    inspect_message,
+    list_conversations,
+)
+from branespace.app.services.conversations.commands import create_text_message
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.events.store import read_events_after
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+
+
+class ConversationQueryTests(unittest.TestCase):
+    def test_list_conversations_returns_metadata_without_content(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="list query secret text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                actor_id="local-user",
+            )
+
+            result = list_conversations(home=app_home)
+
+        self.assertIsNone(result.database_error)
+        self.assertEqual(result.returned_count, 1)
+        self.assertEqual(result.conversations[0].conversation_id, created.conversation_id)
+        self.assertEqual(result.conversations[0].brane_type, "core.conversation")
+        self.assertNotIn("list query secret text", str(result))
+
+    def test_inspect_conversation_returns_membership_relation_and_message_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="conversation inspect text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = inspect_conversation(home=app_home, conversation_id=created.conversation_id)
+
+        self.assertIsNone(result.database_error)
+        self.assertTrue(result.found)
+        self.assertIsNone(result.type_error)
+        self.assertEqual(result.conversation_id, created.conversation_id)
+        self.assertEqual(result.message_count, 1)
+        self.assertEqual(result.messages[0].message_id, created.message_id)
+        self.assertEqual(
+            result.messages[0].relation_id,
+            created.conversation_message_relation_id,
+        )
+        self.assertNotIn("conversation inspect text", str(result))
+
+    def test_inspect_message_metadata_does_not_decode_or_echo_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="metadata should not echo",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = inspect_message(
+                home=app_home,
+                message_id=created.message_id,
+                include_content=False,
+            )
+
+        self.assertIsNone(result.database_error)
+        self.assertTrue(result.found)
+        self.assertFalse(result.include_content)
+        self.assertEqual(result.content_object_count, 1)
+        content = result.content_objects[0]
+        self.assertEqual(content.object_id, created.content_object_id)
+        self.assertEqual(content.content_state, "available")
+        self.assertIsNone(content.content_schema_id)
+        self.assertEqual(content.text_blocks, ())
+        self.assertNotIn("metadata should not echo", str(result))
+
+    def test_inspect_message_with_content_reveals_valid_text_blocks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="explicit reveal text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = inspect_message(
+                home=app_home,
+                message_id=created.message_id,
+                include_content=True,
+            )
+
+        self.assertTrue(result.include_content)
+        content = result.content_objects[0]
+        self.assertEqual(content.content_state, "valid")
+        self.assertEqual(content.content_schema_id, "core.message.content.v1")
+        self.assertEqual(content.text_blocks, ("explicit reveal text",))
+
+    def test_reads_append_no_events(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="read only text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            before = read_events_after(database_path(app_home), after_sequence=0, limit=20)
+
+            list_conversations(home=app_home)
+            inspect_conversation(home=app_home, conversation_id=created.conversation_id)
+            inspect_message(home=app_home, message_id=created.message_id, include_content=True)
+            after = read_events_after(database_path(app_home), after_sequence=0, limit=20)
+
+        self.assertEqual(after, before)
+
+    def test_missing_database_returns_diagnostic_without_creating_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            result = list_conversations(home=app_home)
+
+        self.assertEqual(result.database_error, "database missing")
+        self.assertFalse(app_home.exists())
+
+    def test_missing_content_object_reports_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="missing object text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            replace_content_target(app_home, created.message_content_relation_id, "0" * 64)
+
+            result = inspect_message(
+                home=app_home,
+                message_id=created.message_id,
+                include_content=True,
+            )
+
+        content = result.content_objects[0]
+        self.assertEqual(content.content_state, "unavailable")
+        self.assertEqual(content.object_id, "0" * 64)
+        self.assertEqual(content.text_blocks, ())
+        self.assertNotIn("missing object text", str(result))
+
+    def test_invalid_content_bytes_do_not_echo_raw_bytes(self) -> None:
+        invalid_bytes = b"not-json-content"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="old valid text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            invalid_object = LocalObjectStore(root=app_home / "objects").put(invalid_bytes)
+            replace_content_target(
+                app_home,
+                created.message_content_relation_id,
+                invalid_object.object_id.value,
+            )
+
+            result = inspect_message(
+                home=app_home,
+                message_id=created.message_id,
+                include_content=True,
+            )
+
+        content = result.content_objects[0]
+        self.assertEqual(content.content_state, "invalid")
+        self.assertEqual(content.text_blocks, ())
+        self.assertNotIn("not-json-content", str(result))
+        self.assertNotIn("old valid text", str(result))
+
+
+def initialized_home(tmpdir: str) -> Path:
+    app_home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def replace_content_target(app_home: Path, relation_id: str, object_id: str) -> None:
+    with sqlite3.connect(database_path(app_home)) as connection:
+        connection.execute(
+            """
+            UPDATE relation_participants
+            SET target_id = ?
+            WHERE relation_id = ?
+                AND role = 'content'
+            """,
+            (object_id, relation_id),
+        )
+        connection.commit()
+
+
+if __name__ == "__main__":
+    unittest.main()

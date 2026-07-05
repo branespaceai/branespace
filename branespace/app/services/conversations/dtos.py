@@ -16,3 +16,73 @@ class TextMessageCreationResult:
     content_size_bytes: int
     conversation_message_relation_id: str
     message_content_relation_id: str
+
+
+@dataclass(frozen=True)
+class ConversationListEntryResult:
+    conversation_id: str
+    brane_type: str
+    source_event_id: str
+    created_at: str
+
+
+@dataclass(frozen=True)
+class ConversationListResult:
+    app_home: Path
+    database_error: str | None
+    limit: int
+    returned_count: int
+    conversations: tuple[ConversationListEntryResult, ...]
+
+
+@dataclass(frozen=True)
+class ConversationMessageLinkResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    message_id: str | None
+    relation_error: str | None
+
+
+@dataclass(frozen=True)
+class ConversationInspectResult:
+    app_home: Path
+    database_error: str | None
+    conversation_id: str
+    found: bool
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    type_error: str | None
+    message_count: int
+    messages: tuple[ConversationMessageLinkResult, ...]
+
+
+@dataclass(frozen=True)
+class MessageContentObjectResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    object_id: str | None
+    content_state: str
+    size_bytes: int | None
+    content_error: str | None
+    content_schema_id: str | None
+    text_blocks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class MessageInspectResult:
+    app_home: Path
+    database_error: str | None
+    message_id: str
+    include_content: bool
+    found: bool
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    type_error: str | None
+    content_object_count: int
+    content_objects: tuple[MessageContentObjectResult, ...]

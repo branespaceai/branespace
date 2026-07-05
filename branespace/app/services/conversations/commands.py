@@ -45,14 +45,16 @@ from branespace.kernel.services.plugins.contract_catalog import (
     PluginContractKind,
 )
 
+from .contracts import (
+    CORE_CONVERSATION_BRANE_TYPE,
+    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+    CORE_CONVERSATIONS_PLUGIN_ID,
+    CORE_MESSAGE_BRANE_TYPE,
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+)
 from .dtos import TextMessageCreationResult
 
 CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND = "kernel.conversations.create_text_message"
-CORE_CONVERSATIONS_PLUGIN_ID = "ai.branespace.core.conversations"
-CORE_CONVERSATION_BRANE_TYPE = "core.conversation"
-CORE_MESSAGE_BRANE_TYPE = "core.message"
-CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE = "core.conversation.has_message"
-CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.message.has_content_object"
 
 CONVERSATION_COMMAND_POLICY = CommandPolicy(
     descriptors=(

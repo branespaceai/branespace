@@ -1,0 +1,7 @@
+from __future__ import annotations
+
+CORE_CONVERSATIONS_PLUGIN_ID = "ai.branespace.core.conversations"
+CORE_CONVERSATION_BRANE_TYPE = "core.conversation"
+CORE_MESSAGE_BRANE_TYPE = "core.message"
+CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE = "core.conversation.has_message"
+CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE = "core.message.has_content_object"
