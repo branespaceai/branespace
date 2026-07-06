@@ -228,6 +228,110 @@ def read_relation_adjacency_window(
         raise RelationReadError(str(exc)) from exc
 
 
+def read_relation_adjacency_latest_window(
+    path: Path,
+    *,
+    anchor_target_type: str,
+    anchor_target_id: str,
+    relation_type: str,
+    limit: int,
+) -> tuple[RelationAdjacencyEntry, ...]:
+    normalized_anchor_target_type = require_non_empty("anchor_target_type", anchor_target_type)
+    normalized_anchor_target_id = require_non_empty("anchor_target_id", anchor_target_id)
+    normalized_relation_type = require_non_empty("relation_type", relation_type)
+    normalized_limit = validate_positive_integer("limit", limit)
+
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT
+                    anchor_target_type,
+                    anchor_target_id,
+                    relation_type,
+                    source_event_sequence,
+                    relation_id,
+                    peer_role,
+                    peer_target_type,
+                    peer_target_id,
+                    relation_created_at,
+                    source_event_id
+                FROM relation_adjacency
+                WHERE anchor_target_type = ?
+                    AND anchor_target_id = ?
+                    AND relation_type = ?
+                ORDER BY source_event_sequence DESC, relation_id DESC
+                LIMIT ?
+                """,
+                (
+                    normalized_anchor_target_type,
+                    normalized_anchor_target_id,
+                    normalized_relation_type,
+                    normalized_limit,
+                ),
+            ).fetchall()
+            return tuple(relation_adjacency_entry_from_row(row) for row in rows)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
+def read_relation_adjacency_before_window(
+    path: Path,
+    *,
+    anchor_target_type: str,
+    anchor_target_id: str,
+    relation_type: str,
+    before_sequence: int,
+    limit: int,
+) -> tuple[RelationAdjacencyEntry, ...]:
+    normalized_anchor_target_type = require_non_empty("anchor_target_type", anchor_target_type)
+    normalized_anchor_target_id = require_non_empty("anchor_target_id", anchor_target_id)
+    normalized_relation_type = require_non_empty("relation_type", relation_type)
+    normalized_before_sequence = validate_positive_integer("before_sequence", before_sequence)
+    normalized_limit = validate_positive_integer("limit", limit)
+
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT
+                    anchor_target_type,
+                    anchor_target_id,
+                    relation_type,
+                    source_event_sequence,
+                    relation_id,
+                    peer_role,
+                    peer_target_type,
+                    peer_target_id,
+                    relation_created_at,
+                    source_event_id
+                FROM relation_adjacency
+                WHERE anchor_target_type = ?
+                    AND anchor_target_id = ?
+                    AND relation_type = ?
+                    AND source_event_sequence < ?
+                ORDER BY source_event_sequence DESC, relation_id DESC
+                LIMIT ?
+                """,
+                (
+                    normalized_anchor_target_type,
+                    normalized_anchor_target_id,
+                    normalized_relation_type,
+                    normalized_before_sequence,
+                    normalized_limit,
+                ),
+            ).fetchall()
+            return tuple(relation_adjacency_entry_from_row(row) for row in rows)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
 def read_relations_for_target(
     path: Path,
     *,

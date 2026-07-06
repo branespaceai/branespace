@@ -15,6 +15,8 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import (
     SQLiteRelationStore,
+    read_relation_adjacency_before_window,
+    read_relation_adjacency_latest_window,
     read_relation_adjacency_window,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -158,6 +160,146 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             plan_detail = " ".join(row["detail"] for row in plan_rows)
 
         self.assertIn("relation_adjacency_anchor_cursor_idx", plan_detail)
+
+    def test_read_relation_adjacency_latest_window_returns_descending_bounded_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = brane_service(connection)
+                conversation = service.create_brane(
+                    brane_type="core.conversation",
+                    actor_id="user",
+                )
+                first_message, _first_relation = append_message(service, conversation.id)
+                second_message, _second_relation = append_message(service, conversation.id)
+                third_message, _third_relation = append_message(service, conversation.id)
+
+            latest = read_relation_adjacency_latest_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                limit=2,
+            )
+
+        self.assertEqual(len(latest), 2)
+        self.assertEqual(
+            [entry.peer_target_id for entry in latest],
+            [third_message.id, second_message.id],
+        )
+        self.assertGreater(latest[0].source_event_sequence, latest[1].source_event_sequence)
+        self.assertNotIn(first_message.id, [entry.peer_target_id for entry in latest])
+
+    def test_read_relation_adjacency_before_window_returns_rows_older_than_cursor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = brane_service(connection)
+                conversation = service.create_brane(
+                    brane_type="core.conversation",
+                    actor_id="user",
+                )
+                first_message, _first_relation = append_message(service, conversation.id)
+                second_message, _second_relation = append_message(service, conversation.id)
+                third_message, _third_relation = append_message(service, conversation.id)
+
+            latest = read_relation_adjacency_latest_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                limit=1,
+            )
+            older = read_relation_adjacency_before_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                before_sequence=latest[0].source_event_sequence,
+                limit=10,
+            )
+
+        self.assertEqual(
+            [entry.peer_target_id for entry in older],
+            [second_message.id, first_message.id],
+        )
+        self.assertNotIn(third_message.id, [entry.peer_target_id for entry in older])
+        self.assertGreater(older[0].source_event_sequence, older[1].source_event_sequence)
+        self.assertLess(older[0].source_event_sequence, latest[0].source_event_sequence)
+
+    def test_relation_adjacency_latest_and_before_queries_use_anchor_cursor_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, _message, _relation = create_conversation_message_relation(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                latest_plan = " ".join(
+                    row["detail"]
+                    for row in connection.execute(
+                        """
+                        EXPLAIN QUERY PLAN
+                        SELECT
+                            anchor_target_type,
+                            anchor_target_id,
+                            relation_type,
+                            source_event_sequence,
+                            relation_id,
+                            peer_role,
+                            peer_target_type,
+                            peer_target_id,
+                            relation_created_at,
+                            source_event_id
+                        FROM relation_adjacency
+                        WHERE anchor_target_type = ?
+                          AND anchor_target_id = ?
+                          AND relation_type = ?
+                        ORDER BY source_event_sequence DESC, relation_id DESC
+                        LIMIT ?
+                        """,
+                        (
+                            RelationTargetType.BRANE.value,
+                            conversation.id,
+                            CONVERSATION_MESSAGE_RELATION,
+                            10,
+                        ),
+                    ).fetchall()
+                )
+                before_plan = " ".join(
+                    row["detail"]
+                    for row in connection.execute(
+                        """
+                        EXPLAIN QUERY PLAN
+                        SELECT
+                            anchor_target_type,
+                            anchor_target_id,
+                            relation_type,
+                            source_event_sequence,
+                            relation_id,
+                            peer_role,
+                            peer_target_type,
+                            peer_target_id,
+                            relation_created_at,
+                            source_event_id
+                        FROM relation_adjacency
+                        WHERE anchor_target_type = ?
+                          AND anchor_target_id = ?
+                          AND relation_type = ?
+                          AND source_event_sequence < ?
+                        ORDER BY source_event_sequence DESC, relation_id DESC
+                        LIMIT ?
+                        """,
+                        (
+                            RelationTargetType.BRANE.value,
+                            conversation.id,
+                            CONVERSATION_MESSAGE_RELATION,
+                            999999,
+                            10,
+                        ),
+                    ).fetchall()
+                )
+
+        self.assertIn("relation_adjacency_anchor_cursor_idx", latest_plan)
+        self.assertIn("relation_adjacency_anchor_cursor_idx", before_plan)
 
 
 def initialized_home(tmpdir: str) -> Path:
