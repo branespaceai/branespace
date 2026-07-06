@@ -218,11 +218,20 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                 before_sequence=latest[0].source_event_sequence,
                 limit=10,
             )
+            bounded_older = read_relation_adjacency_before_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type=CONVERSATION_MESSAGE_RELATION,
+                before_sequence=latest[0].source_event_sequence,
+                limit=1,
+            )
 
         self.assertEqual(
             [entry.peer_target_id for entry in older],
             [second_message.id, first_message.id],
         )
+        self.assertEqual([entry.peer_target_id for entry in bounded_older], [second_message.id])
         self.assertNotIn(third_message.id, [entry.peer_target_id for entry in older])
         self.assertGreater(older[0].source_event_sequence, older[1].source_event_sequence)
         self.assertLess(older[0].source_event_sequence, latest[0].source_event_sequence)
