@@ -167,6 +167,28 @@ def read_event_results_by_type_after(
     return tuple(_event_read_result_from_row(row) for row in rows)
 
 
+def read_event_result_by_id(path: Path, *, event_id: str) -> EventReadResult | None:
+    normalized_event_id = require_non_empty("event_id", event_id)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            row = connection.execute(
+                """
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE id = ?
+                """,
+                (normalized_event_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    if row is None:
+        return None
+    return _event_read_result_from_row(row)
+
+
 def read_event_results_by_types_after(
     path: Path,
     *,

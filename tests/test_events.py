@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import (
     EventReadError,
     SQLiteEventStore,
+    read_event_result_by_id,
     read_event_results_by_type_after,
     read_event_results_by_types_after,
     read_events_by_type,
@@ -521,6 +522,63 @@ class EventRepositoryTests(unittest.TestCase):
                 )
             self.assertFalse(db_path.exists())
 
+    def test_read_event_result_by_id_returns_materialized_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = initialized_database_path(tmpdir)
+            with closing(connect_database(db_path)) as connection:
+                event = SQLiteEventStore(connection).append(
+                    event_type="kernel.test.event",
+                    actor_id="tester",
+                    source="tests",
+                    payload={"ok": True},
+                )
+
+            result = read_event_result_by_id(db_path, event_id=event.id)
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertEqual(result.event_id, event.id)
+        self.assertEqual(result.event_type, "kernel.test.event")
+        self.assertEqual(result.sequence, event.sequence)
+        self.assertIsNotNone(result.event)
+        self.assertIsNone(result.error)
+
+    def test_read_event_result_by_id_returns_bounded_error_for_invalid_payload(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = initialized_database_path(tmpdir)
+            invalid_event_id = "invalid-payload-event"
+            raw_payload_json = '{"token":"never-print-this"}'
+            with closing(connect_database(db_path)) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        invalid_event_id,
+                        "kernel.test.event",
+                        "tester",
+                        "tests",
+                        raw_payload_json,
+                    ),
+                )
+
+            result = read_event_result_by_id(db_path, event_id=invalid_event_id)
+
+        self.assertIsNotNone(result)
+        assert result is not None
+        self.assertIsNone(result.event)
+        self.assertIsNotNone(result.error)
+        self.assertNotIn("{", result.error or "")
+
+    def test_read_event_result_by_id_returns_none_for_missing_event(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = initialized_database_path(tmpdir)
+
+            result = read_event_result_by_id(db_path, event_id="missing-event")
+
+        self.assertIsNone(result)
+
     def test_store_lists_events_by_type_on_existing_connection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)
@@ -786,6 +844,13 @@ class EventRepositoryTests(unittest.TestCase):
         app_home = ensure_home(Path(tmpdir) / ".branespace")
         initialize_database(app_home)
         return connect_database(database_path(app_home))
+
+
+def initialized_database_path(tmpdir: str) -> Path:
+    app_home = Path(tmpdir) / "home"
+    ensure_home(app_home)
+    initialize_database(app_home)
+    return database_path(app_home)
 
 
 if __name__ == "__main__":
