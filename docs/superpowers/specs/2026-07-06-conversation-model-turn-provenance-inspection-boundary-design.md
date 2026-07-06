@@ -327,3 +327,26 @@ The phase is complete when:
 - a manual local dogfood pass proves a model-turn result can be inspected from
   both message and terminal-event anchors;
 - no HTTP/Web Shell/mutation/provider-routing/context/role behavior is added.
+
+## Manual Dogfood Checklist
+
+After implementation and automated verification, run an isolated local smoke
+unless a stable home is explicitly requested:
+
+- create temporary home;
+- initialize branespace;
+- install, enable, and activate required source plugins;
+- configure one provider connection;
+- grant exact provider/model authority;
+- create one seed conversation;
+- run one `conversations model-turn`;
+- inspect provenance from the user message;
+- inspect provenance from the output message;
+- inspect message links from the terminal event;
+- verify no command output reveals submitted text or model output unless using
+  the existing separate message/window content reveal commands.
+
+The dogfood result is evidence for ADR-093 only. It does not accept HTTP,
+Web Shell behavior, provider defaults, model defaults, assistant identity,
+roles, history assembly, memory, agents, streaming, or main conversation
+semantics.

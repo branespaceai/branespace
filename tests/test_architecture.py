@@ -160,6 +160,8 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_list",
             "run_conversations_inspect",
             "run_conversations_message_inspect",
+            "run_conversations_provenance_message",
+            "run_conversations_provenance_invocation",
             "run_conversations_window",
             "run_conversations_model_turn",
             "print_text_message_creation_result",
@@ -167,6 +169,9 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "print_conversation_list_result",
             "print_conversation_inspect_result",
             "print_message_inspect_result",
+            "print_message_model_provenance_result",
+            "print_model_invocation_message_links_result",
+            "provenance_relation_payload",
             "print_conversation_message_window_result",
             "print_conversation_model_turn_result",
         ),
@@ -1519,6 +1524,15 @@ class TextSymbolReferenceTests(unittest.TestCase):
                 "    print(result.conversation_id)",
                 "    print(result.message_id)",
                 "",
+                "def run_conversations_provenance_message(args):",
+                "    print(args.message_id)",
+                "",
+                "def print_message_model_provenance_result(result):",
+                "    print(result.message_id)",
+                "",
+                "def provenance_relation_payload(relation):",
+                "    return {'message_id': relation.message_id}",
+                "",
                 "def unrelated(result):",
                 "    print(result.conversation_id)",
             )
@@ -1529,6 +1543,8 @@ class TextSymbolReferenceTests(unittest.TestCase):
         self.assertNotIn("args.conversation_id", cleaned)
         self.assertNotIn("args.message_id", cleaned)
         self.assertNotIn("result.conversation_id)\n    print(result.message_id)", cleaned)
+        self.assertNotIn("result.message_id", cleaned)
+        self.assertNotIn("relation.message_id", cleaned)
         self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
 
 
@@ -2491,6 +2507,39 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_conversation_model_turn_provenance_inspection_has_no_http_or_web_shell_surface(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "conversations/provenance",
+            "inspect_message_model_provenance",
+            "inspect_model_invocation_message_links",
+            "MessageModelProvenanceInspectResult",
+            "ModelInvocationMessageLinksInspectResult",
+        )
+        offenders = []
+
+        http_root = PACKAGE_ROOT / "surfaces" / "http"
+        for path in python_source_and_plugin_manifest_files_under(http_root):
+            relative = path.relative_to(PROJECT_ROOT)
+            source = path.read_text(encoding="utf-8")
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                if any(term.casefold() in route_path.casefold() for term in forbidden_terms):
+                    offenders.append(f"{relative} registers {method} {route_path}")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            relative = Path("shell") / "web" / "src" / relative_path
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
     def test_active_capability_registry_does_not_accept_plugin_manifests(self) -> None:
         registry_path = PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py"
         text = registry_path.read_text(encoding="utf-8")
@@ -2726,6 +2775,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "conversation_timeline",
             "message_content",
             "current_conversation",
+            "conversation_turns",
+            "model_turns",
+            "message_model_provenance",
+            "model_invocation_message_links",
         )
         for term in forbidden_terms:
             with self.subTest(term=term):
