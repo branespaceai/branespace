@@ -2617,11 +2617,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             relative = Path("shell") / "web" / "src" / relative_path
             if "generated" in relative.parts:
                 continue
+            normalized_relative = str(relative).casefold()
             if local_main_relation_type in source:
                 relation_reference_paths.add(relative)
             for term in forbidden_terms:
                 if term == local_main_relation_type:
                     continue
+                if term.casefold() in normalized_relative:
+                    offenders.append(f"{relative} path contains {term}")
                 if term in source:
                     offenders.append(f"{relative} contains {term}")
 
@@ -2647,6 +2650,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for route_path, method in sorted(registered_http_route_path_methods(path)):
                 normalized_route_path = route_path.casefold()
                 normalized_route_path_kebab = normalized_route_path.replace("_", "-")
+                normalized_route_path_compact = (
+                    normalized_route_path.replace("/", "")
+                    .replace("-", "")
+                    .replace("_", "")
+                )
                 if (
                     "conversation" in normalized_route_path
                     and "main" in normalized_route_path
@@ -2659,6 +2667,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     or "/local-main" in normalized_route_path_kebab
                     or "/main-conversation" in normalized_route_path_kebab
                     or "/conversations/default" in normalized_route_path_kebab
+                    or "/conversation/default" in normalized_route_path_kebab
+                    or any(
+                        term in normalized_route_path_compact
+                        for term in (
+                            "localmain",
+                            "mainconversation",
+                            "defaultconversation",
+                            "conversationdefault",
+                            "conversationsdefault",
+                        )
+                    )
                 ):
                     offenders.append(f"{relative} registers {method} {route_path}")
 
