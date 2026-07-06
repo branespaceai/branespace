@@ -2327,6 +2327,35 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertNotIn(str(app_home), stderr)
         self.assertNotIn(bad_mode, stderr)
 
+    def test_conversations_main_window_rejects_large_limit_without_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with patch(
+                "branespace.app.cli.main.read_local_main_conversation_latest_window",
+                side_effect=ValueError("limit must not exceed 100."),
+            ) as read_latest_window:
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "conversations",
+                        "main",
+                        "window",
+                        "--limit",
+                        "101",
+                        "--home",
+                        str(app_home),
+                    ]
+                )
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertFalse(app_home.exists())
+        self.assertNotIn(str(app_home), stderr)
+        self.assertIn("limit must not exceed 100.", stderr)
+        read_latest_window.assert_not_called()
+
     def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
         self,
     ) -> None:

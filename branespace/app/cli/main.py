@@ -1325,13 +1325,15 @@ def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
     return parsed
 
 
-def parse_positive_cli_int(label: str, value: str) -> int:
+def parse_positive_cli_int(label: str, value: str, *, max_value: int | None = None) -> int:
     try:
         parsed = int(value)
     except ValueError as exc:
         raise ValueError(f"{label} must be an integer.") from exc
     if parsed < 1:
         raise ValueError(f"{label} must be greater than zero.")
+    if max_value is not None and parsed > max_value:
+        raise ValueError(f"{label} must not exceed {max_value}.")
     return parsed
 
 
@@ -2043,7 +2045,7 @@ def run_conversations_main_inspect(args: argparse.Namespace) -> int:
 
 def run_conversations_main_window(args: argparse.Namespace) -> int:
     try:
-        limit = parse_positive_cli_int("limit", args.limit)
+        limit = parse_positive_cli_int("limit", args.limit, max_value=100)
         if args.mode not in {"latest", "older-before"}:
             print("mode must be latest or older-before.", file=sys.stderr)
             return 2
