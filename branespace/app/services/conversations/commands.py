@@ -59,6 +59,7 @@ CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND = "kernel.conversations.create_text_mes
 CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND = "kernel.conversations.append_text_message"
 CONVERSATION_MODEL_TURN_COMMAND = "kernel.conversations.model_turn"
 CONVERSATION_MAIN_ENSURE_COMMAND = "kernel.conversations.main.ensure"
+CONVERSATION_CONTEXT_PREVIEW_COMMAND = "kernel.conversations.context.preview"
 
 CONVERSATION_COMMAND_POLICY = CommandPolicy(
     descriptors=(
@@ -76,6 +77,10 @@ CONVERSATION_COMMAND_POLICY = CommandPolicy(
         ),
         CommandDescriptor(
             name=CONVERSATION_MAIN_ENSURE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONVERSATION_CONTEXT_PREVIEW_COMMAND,
             allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
         ),
     )

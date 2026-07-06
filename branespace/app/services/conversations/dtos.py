@@ -249,3 +249,57 @@ class ModelInvocationMessageLinksInspectResult:
     terminal_event: TerminalModelInvocationEventInspectResult
     relation_count: int
     relations: tuple[MessageModelProvenanceRelationResult, ...]
+
+
+@dataclass(frozen=True)
+class ContextPreviewContentResult:
+    relation_id: str
+    object_id: str | None
+    content_state: str
+    content_schema_id: str | None
+    text_block_count: int
+    text_character_count: int
+    content_error: str | None
+    text_blocks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ContextPreviewMessageResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    source_event_sequence: int
+    message_id: str | None
+    relation_error: str | None
+    included: bool
+    omission_reason: str | None
+    text_character_count: int
+    content_objects: tuple[ContextPreviewContentResult, ...]
+
+
+@dataclass(frozen=True)
+class ContextPreviewResult:
+    app_home: Path
+    command_name: str
+    command_origin: str
+    database_error: str | None
+    conversation_id: str
+    found: bool
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    type_error: str | None
+    mode: str
+    requested_message_limit: int
+    effective_message_limit: int
+    requested_text_character_budget: int
+    effective_text_character_budget: int
+    fetched_count: int
+    candidate_count: int
+    included_count: int
+    omitted_count: int
+    oldest_cursor: int | None
+    newest_cursor: int | None
+    has_older: bool
+    reveal_selected_text: bool
+    messages: tuple[ContextPreviewMessageResult, ...]
