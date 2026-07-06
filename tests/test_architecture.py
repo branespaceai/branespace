@@ -2651,14 +2651,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 normalized_route_path = route_path.casefold()
                 normalized_route_path_kebab = normalized_route_path.replace("_", "-")
                 normalized_route_path_compact = (
-                    normalized_route_path.replace("/", "")
-                    .replace("-", "")
-                    .replace("_", "")
+                    normalized_route_path.replace("/", "").replace("-", "").replace("_", "")
                 )
-                if (
-                    "conversation" in normalized_route_path
-                    and "main" in normalized_route_path
-                ):
+                if "conversation" in normalized_route_path and "main" in normalized_route_path:
                     offenders.append(f"{relative} registers {method} {route_path}")
                 if (
                     normalized_route_path_kebab in {"/api/v1/main", "/main"}

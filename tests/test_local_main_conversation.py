@@ -308,17 +308,11 @@ class LocalMainConversationTests(unittest.TestCase):
             )
 
         self.assertEqual(
-            [
-                message.content_objects[0].text_blocks[0]
-                for message in latest.messages
-            ],
+            [message.content_objects[0].text_blocks[0] for message in latest.messages],
             ["message 3", "message 4"],
         )
         self.assertEqual(
-            [
-                message.content_objects[0].text_blocks[0]
-                for message in older.messages
-            ],
+            [message.content_objects[0].text_blocks[0] for message in older.messages],
             ["message 1", "message 2"],
         )
         self.assertTrue(latest.has_older)

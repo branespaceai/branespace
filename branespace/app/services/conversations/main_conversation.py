@@ -80,9 +80,7 @@ def ensure_local_main_conversation(
     _require_initialized_database(app_home)
     _require_core_conversations_source_contract(
         plugin_source_roots,
-        extra_required_relation_types=(
-            CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
-        ),
+        extra_required_relation_types=(CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,),
     )
 
     try:
@@ -403,7 +401,7 @@ def _conversation_for_designation(db_path: Path, relation: Relation) -> tuple[st
     conversation = conversations[0]
     try:
         brane = read_brane(db_path, conversation.target_id)
-    except (BraneReadError, BraneValidationError):
+    except BraneReadError, BraneValidationError:
         return ("designation_invalid", None)
 
     if brane is None:
@@ -458,14 +456,10 @@ def _window_from_descending_entries(
         for entry in chronological_entries
     )
     oldest_cursor = (
-        chronological_entries[0].source_event_sequence
-        if chronological_entries
-        else before_cursor
+        chronological_entries[0].source_event_sequence if chronological_entries else before_cursor
     )
     newest_cursor = (
-        chronological_entries[-1].source_event_sequence
-        if chronological_entries
-        else before_cursor
+        chronological_entries[-1].source_event_sequence if chronological_entries else before_cursor
     )
     return LocalMainConversationWindowResult(
         app_home=app_home,
