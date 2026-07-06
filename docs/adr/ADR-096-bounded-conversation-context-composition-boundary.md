@@ -4,7 +4,7 @@ Date: 2026-07-06
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context
 
@@ -338,7 +338,7 @@ The project gains a narrow, reviewable boundary for the first context
 composition work without turning the kernel, Web Shell, or existing model-turn
 command into a chat runtime.
 
-The next implementation plan, if this ADR is accepted, should start with a
-read-only trusted local context preview. A later ADR should define
-context-backed model turns and durable context provenance before any selected
-prior messages are sent to a provider.
+The next implementation plan should start with a read-only trusted local
+context preview. A later ADR should define context-backed model turns and
+durable context provenance before any selected prior messages are sent to a
+provider.

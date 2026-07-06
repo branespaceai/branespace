@@ -4,7 +4,7 @@ Date: 2026-07-06
 
 ## Status
 
-Draft for review. Intended companion to ADR-096.
+Accepted as design. Intended companion to ADR-096.
 
 ## Target ADR
 
@@ -239,6 +239,5 @@ This design does not add:
 
 ## Next Step
 
-After review, accept or revise ADR-096. If accepted, the implementation plan
-should target a read-only trusted local context preview before any
-context-backed model turn.
+With ADR-096 accepted, the implementation plan should target a read-only
+trusted local context preview before any context-backed model turn.
