@@ -165,6 +165,61 @@ class LocalMainConversationTests(unittest.TestCase):
         self.assertIsNone(ensured.conversation_id)
         self.assertEqual(ensured.designation_count, 1)
 
+    def test_inspect_reports_duplicate_conversation_participants_without_repairing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = brane_service(connection)
+                with SQLiteUnitOfWork(connection).transaction():
+                    conversation_a = registry.create_brane_in_current_transaction(
+                        brane_type="core.conversation",
+                        actor_id=None,
+                    )
+                    conversation_b = registry.create_brane_in_current_transaction(
+                        brane_type="core.conversation",
+                        actor_id=None,
+                    )
+                    registry.create_relation_in_current_transaction(
+                        relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+                        participants=(
+                            RelationParticipant(
+                                role="scope",
+                                target_type=RelationTargetType.PLUGIN,
+                                target_id="ai.branespace.core.conversations",
+                                position=1,
+                            ),
+                            RelationParticipant(
+                                role="conversation",
+                                target_type=RelationTargetType.BRANE,
+                                target_id=conversation_a.id,
+                                position=2,
+                            ),
+                            RelationParticipant(
+                                role="conversation",
+                                target_type=RelationTargetType.BRANE,
+                                target_id=conversation_b.id,
+                                position=3,
+                            ),
+                        ),
+                        actor_id=None,
+                    )
+
+            inspected = inspect_local_main_conversation(home=app_home)
+            ensured = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(inspected.state, "designation_invalid")
+        self.assertIsNone(inspected.conversation_id)
+        self.assertEqual(inspected.designation_count, 1)
+        self.assertEqual(ensured.state, "designation_invalid")
+        self.assertIsNone(ensured.conversation_id)
+        self.assertEqual(ensured.designation_count, 1)
+
     def test_latest_and_older_windows_return_bounded_main_messages_oldest_to_newest(
         self,
     ) -> None:

@@ -383,20 +383,24 @@ def _inspect_local_main_conversation(app_home: Path) -> LocalMainConversationRes
 
 
 def _conversation_for_designation(db_path: Path, relation: Relation) -> tuple[str, Brane | None]:
-    scope = _participant(
+    if len(relation.participants) != 2:
+        return ("designation_invalid", None)
+
+    scopes = _participants(
         relation,
         role="scope",
         target_type=RelationTargetType.PLUGIN,
         target_id=CORE_CONVERSATIONS_PLUGIN_ID,
     )
-    conversation = _participant(
+    conversations = _participants(
         relation,
         role="conversation",
         target_type=RelationTargetType.BRANE,
     )
-    if scope is None or conversation is None:
+    if len(scopes) != 1 or len(conversations) != 1:
         return ("designation_invalid", None)
 
+    conversation = conversations[0]
     try:
         brane = read_brane(db_path, conversation.target_id)
     except (BraneReadError, BraneValidationError):
@@ -409,21 +413,22 @@ def _conversation_for_designation(db_path: Path, relation: Relation) -> tuple[st
     return ("found", brane)
 
 
-def _participant(
+def _participants(
     relation: Relation,
     *,
     role: str,
     target_type: RelationTargetType,
     target_id: str | None = None,
-) -> RelationParticipant | None:
-    for participant in relation.participants:
+) -> tuple[RelationParticipant, ...]:
+    return tuple(
+        participant
+        for participant in relation.participants
         if (
             participant.role == role
             and participant.target_type is target_type
             and (target_id is None or participant.target_id == target_id)
-        ):
-            return participant
-    return None
+        )
+    )
 
 
 def _window_from_descending_entries(
