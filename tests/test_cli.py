@@ -74,6 +74,7 @@ PERMISSION_GATE_CAPABILITY_NAME = "system.permission_gate_probe.observe"
 CLI_BINDING_CAPABILITY_NAME = "context.composer"
 CLI_BINDING_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.cli_context_composer"
 CLI_BINDING_PROVIDER_ID = "ai.branespace.fixture.cli_context_composer.default"
+CLI_BINDING_AUDITOR_CAPABILITY_NAME = "context.auditor"
 
 
 def expected_migration_status_line() -> str:
@@ -4590,6 +4591,58 @@ class BranespaceCliTests(unittest.TestCase):
             )
             self.assertIn("    selected_provider_id: none", stdout)
 
+    def test_capability_bindings_inspect_accepts_multi_role_requirements_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugins"
+            write_cli_binding_provider_fixture(plugin_source_root)
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                CLI_BINDING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            requirements_json = dumps(
+                [
+                    {
+                        "capability_name": CLI_BINDING_CAPABILITY_NAME,
+                        "provider_id": CLI_BINDING_PROVIDER_ID,
+                    },
+                    {
+                        "capability_name": CLI_BINDING_AUDITOR_CAPABILITY_NAME,
+                        "required": False,
+                    },
+                ]
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--requirements-json",
+                    requirements_json,
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability binding plan: ready", stdout)
+            self.assertIn("binding_count: 2", stdout)
+            self.assertIn(f"  capability: {CLI_BINDING_CAPABILITY_NAME}", stdout)
+            self.assertIn("    binding_state: selected", stdout)
+            self.assertIn(f"    selected_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
+            self.assertIn(f"  capability: {CLI_BINDING_AUDITOR_CAPABILITY_NAME}", stdout)
+            self.assertIn("    required: no", stdout)
+            self.assertIn("    binding_state: omitted", stdout)
+            self.assertIn("    reason: optional capability role was not explicitly bound.", stdout)
+
     def test_capability_bindings_inspect_reports_missing_database_unavailable(
         self,
     ) -> None:
@@ -4637,6 +4690,60 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
             self.assertIn("capability_name must not be empty or padded.", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_capability_bindings_inspect_rejects_invalid_requirements_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            invalid_values = (
+                "{}",
+                dumps([{"capability_name": CLI_BINDING_CAPABILITY_NAME, "extra": True}]),
+                dumps([{"capability_name": CLI_BINDING_CAPABILITY_NAME, "required": "yes"}]),
+            )
+            for requirements_json in invalid_values:
+                with self.subTest(requirements_json=requirements_json):
+                    code, stdout, stderr = self.run_cli(
+                        [
+                            "capability-bindings",
+                            "inspect",
+                            "--home",
+                            str(app_home),
+                            "--requirements-json",
+                            requirements_json,
+                        ]
+                    )
+
+                    self.assertEqual(code, 1)
+                    self.assertEqual(stdout, "")
+                    self.assertIn("requirements-json", stderr)
+                    self.assertFalse(app_home.exists())
+
+    def test_capability_bindings_inspect_rejects_ambiguous_requirement_sources(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    CLI_BINDING_CAPABILITY_NAME,
+                    "--requirements-json",
+                    "[]",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn(
+                "provide either --capability-name or --requirements-json, not both.",
+                stderr,
+            )
             self.assertFalse(app_home.exists())
 
     def test_capability_bindings_help_describes_read_only_inspection(self) -> None:

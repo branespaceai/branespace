@@ -763,13 +763,21 @@ def build_parser() -> argparse.ArgumentParser:
     add_plugin_source_roots_argument(capability_bindings_inspect_parser)
     capability_bindings_inspect_parser.add_argument(
         "--capability-name",
-        required=True,
+        default=None,
         help="Capability role name to bind.",
     )
     capability_bindings_inspect_parser.add_argument(
         "--provider-id",
         default=None,
         help="Optional explicit active provider id for the role.",
+    )
+    capability_bindings_inspect_parser.add_argument(
+        "--requirements-json",
+        default=None,
+        help=(
+            "JSON array of role requirements with capability_name, optional provider_id, "
+            "and optional required."
+        ),
     )
     capability_bindings_inspect_parser.set_defaults(func=run_capability_bindings_inspect)
 
@@ -1405,6 +1413,79 @@ def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
     return parsed
 
 
+def parse_capability_binding_requirements_json(
+    value: str,
+) -> tuple[CapabilityRoleBindingRequirement, ...]:
+    try:
+        parsed = json.loads(
+            value,
+            object_pairs_hook=json_object_without_duplicate_keys,
+            parse_constant=reject_json_constant,
+        )
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("requirements-json must be a JSON array of objects.") from exc
+    if not isinstance(parsed, list):
+        raise ValueError("requirements-json must be a JSON array of objects.")
+    if not parsed:
+        raise ValueError("requirements-json must contain at least one requirement.")
+
+    return tuple(
+        capability_binding_requirement_from_json_item(item, index=index)
+        for index, item in enumerate(parsed)
+    )
+
+
+def capability_binding_requirement_from_json_item(
+    item: object,
+    *,
+    index: int,
+) -> CapabilityRoleBindingRequirement:
+    if not isinstance(item, dict):
+        raise ValueError(f"requirements-json item {index} must be a JSON object.")
+    allowed_fields = frozenset(("capability_name", "provider_id", "required"))
+    unsupported_fields = sorted(str(field) for field in set(item) - allowed_fields)
+    if unsupported_fields:
+        raise ValueError(
+            f"requirements-json item {index} has unsupported field: {unsupported_fields[0]}."
+        )
+    if "capability_name" not in item:
+        raise ValueError(f"requirements-json item {index} requires capability_name.")
+    capability_name = item["capability_name"]
+    if not isinstance(capability_name, str):
+        raise ValueError(f"requirements-json item {index} capability_name must be a string.")
+    provider_id = item.get("provider_id")
+    if provider_id is not None and not isinstance(provider_id, str):
+        raise ValueError(f"requirements-json item {index} provider_id must be a string.")
+    required = item.get("required", True)
+    if not isinstance(required, bool):
+        raise ValueError(f"requirements-json item {index} required must be a bool.")
+    try:
+        return CapabilityRoleBindingRequirement(
+            capability_name=capability_name,
+            provider_id=provider_id,
+            required=required,
+        )
+    except ValueError as exc:
+        raise ValueError(f"requirements-json item {index}: {exc}") from exc
+
+
+def capability_binding_requirements_from_args(
+    args: argparse.Namespace,
+) -> tuple[CapabilityRoleBindingRequirement, ...]:
+    if args.requirements_json is not None:
+        if args.capability_name is not None or args.provider_id is not None:
+            raise ValueError("provide either --capability-name or --requirements-json, not both.")
+        return parse_capability_binding_requirements_json(args.requirements_json)
+    if args.capability_name is None:
+        raise ValueError("provide --capability-name or --requirements-json.")
+    return (
+        CapabilityRoleBindingRequirement(
+            capability_name=args.capability_name,
+            provider_id=args.provider_id,
+        ),
+    )
+
+
 def parse_positive_cli_int(label: str, value: str, *, max_value: int | None = None) -> int:
     try:
         parsed = int(value)
@@ -2029,13 +2110,10 @@ def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
 
 def run_capability_bindings_inspect(args: argparse.Namespace) -> int:
     try:
-        requirement = CapabilityRoleBindingRequirement(
-            capability_name=args.capability_name,
-            provider_id=args.provider_id,
-        )
+        requirements = capability_binding_requirements_from_args(args)
         result = inspect_capability_bindings(
             home=args.home,
-            requirements=(requirement,),
+            requirements=requirements,
             plugin_source_roots=plugin_source_roots_from_args(args),
         )
     except ValueError as exc:
