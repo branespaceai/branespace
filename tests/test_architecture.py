@@ -2562,28 +2562,37 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "memory_retrieval",
             "agent_inbox",
         )
-        allowed_relation_reference_paths = frozenset(
+        expected_relation_reference_paths = frozenset(
             {
                 Path("branespace/app/services/conversations/contracts.py"),
-                Path("branespace/app/services/conversations/main_conversation.py"),
-                Path("branespace/app/services/conversations/__init__.py"),
-                Path("branespace/app/services/conversations/dtos.py"),
-                Path("branespace/app/cli/main.py"),
                 Path("plugins/core.conversations/plugin.json"),
             }
         )
+        http_web_shell_api_terms = (
+            "LocalMainConversation",
+            "MainConversation",
+            "ensure_local_main_conversation",
+            "localMainConversation",
+            "localMainConversationClient",
+            "local-main",
+            "local_main_conversation",
+            "main-conversation",
+            "mainConversation",
+            "read_local_main_conversation_latest_window",
+            "read_local_main_conversation_older_window",
+        )
         offenders = []
+        relation_reference_paths = set()
 
         for path in python_source_files():
             relative = path.relative_to(PROJECT_ROOT)
             if "generated" in relative.parts:
                 continue
             source = path.read_text(encoding="utf-8")
+            if local_main_relation_type in source:
+                relation_reference_paths.add(relative)
             for term in forbidden_terms:
-                if (
-                    term == local_main_relation_type
-                    and relative in allowed_relation_reference_paths
-                ):
+                if term == local_main_relation_type:
                     continue
                 if term in source:
                     offenders.append(f"{relative} contains {term}")
@@ -2596,25 +2605,60 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if "__pycache__" in relative.parts or "generated" in relative.parts:
                 continue
             source = path.read_text(encoding="utf-8")
+            if local_main_relation_type in source:
+                relation_reference_paths.add(relative)
             for term in forbidden_terms:
-                if (
-                    term == local_main_relation_type
-                    and relative in allowed_relation_reference_paths
-                ):
+                if term == local_main_relation_type:
                     continue
                 if term in source:
                     offenders.append(f"{relative} contains {term}")
 
-        http_root = PACKAGE_ROOT / "surfaces" / "http"
-        for path in sorted(http_root.rglob("*.py")):
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            relative = Path("shell") / "web" / "src" / relative_path
+            if "generated" in relative.parts:
+                continue
+            if local_main_relation_type in source:
+                relation_reference_paths.add(relative)
+            for term in forbidden_terms:
+                if term == local_main_relation_type:
+                    continue
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(frozenset(relation_reference_paths), expected_relation_reference_paths)
+
+        http_roots = (
+            PACKAGE_ROOT / "surfaces" / "http",
+            PACKAGE_ROOT / "app" / "server",
+        )
+        for path in sorted(
+            path for root in http_roots if root.exists() for path in root.rglob("*.py")
+        ):
             relative = path.relative_to(PROJECT_ROOT)
             if "__pycache__" in relative.parts or "generated" in relative.parts:
                 continue
+            normalized_relative = str(relative).casefold()
+            source = path.read_text(encoding="utf-8")
+            for term in http_web_shell_api_terms:
+                if term.casefold() in normalized_relative:
+                    offenders.append(f"{relative} path contains {term}")
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
             for route_path, method in sorted(registered_http_route_path_methods(path)):
                 normalized_route_path = route_path.casefold()
+                normalized_route_path_kebab = normalized_route_path.replace("_", "-")
                 if (
                     "conversation" in normalized_route_path
                     and "main" in normalized_route_path
+                ):
+                    offenders.append(f"{relative} registers {method} {route_path}")
+                if (
+                    normalized_route_path_kebab in {"/api/v1/main", "/main"}
+                    or normalized_route_path_kebab.startswith("/api/v1/main/")
+                    or normalized_route_path_kebab.startswith("/main/")
+                    or "/local-main" in normalized_route_path_kebab
+                    or "/main-conversation" in normalized_route_path_kebab
+                    or "/conversations/default" in normalized_route_path_kebab
                 ):
                     offenders.append(f"{relative} registers {method} {route_path}")
 
@@ -2622,7 +2666,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             relative = Path("shell") / "web" / "src" / relative_path
             if "generated" in relative.parts:
                 continue
-            for term in forbidden_terms:
+            normalized_relative = str(relative).casefold()
+            for term in http_web_shell_api_terms:
+                if term.casefold() in normalized_relative:
+                    offenders.append(f"{relative} path contains {term}")
                 if term in source:
                     offenders.append(f"{relative} contains {term}")
 
