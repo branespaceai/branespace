@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
+from unittest.mock import patch
 
+import branespace.app.services.conversations.main_conversation as main_conversation_service
 from branespace.app.services.conversations import (
     CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
     ensure_local_main_conversation,
@@ -32,6 +35,51 @@ PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 
 
 class LocalMainConversationTests(unittest.TestCase):
+    def test_concurrent_ensure_rechecks_missing_inside_write_transaction(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            original_inspect = main_conversation_service._inspect_local_main_conversation
+            missing_barrier = threading.Barrier(2)
+            results = []
+            errors = []
+
+            def delayed_missing_inspect(home: Path):
+                result = original_inspect(home)
+                if result.state == "missing":
+                    with suppress(threading.BrokenBarrierError):
+                        missing_barrier.wait(timeout=0.2)
+                return result
+
+            def ensure_main() -> None:
+                try:
+                    results.append(
+                        ensure_local_main_conversation(
+                            home=app_home,
+                            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        )
+                    )
+                except Exception as exc:  # pragma: no cover - reported by assertion
+                    errors.append(exc)
+
+            with patch.object(
+                main_conversation_service,
+                "_inspect_local_main_conversation",
+                side_effect=delayed_missing_inspect,
+            ):
+                threads = [threading.Thread(target=ensure_main) for _ in range(2)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+
+            inspected = inspect_local_main_conversation(home=app_home)
+
+        self.assertEqual(errors, [])
+        self.assertEqual([result.state for result in results], ["created", "found"])
+        self.assertEqual(inspected.state, "found")
+        self.assertEqual(inspected.designation_count, 1)
+
     def test_ensure_creates_local_main_once_and_reuses_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -251,6 +299,10 @@ class LocalMainConversationTests(unittest.TestCase):
                 limit=2,
                 include_content=True,
             )
+            metadata_only = read_local_main_conversation_latest_window(
+                home=app_home,
+                limit=1,
+            )
 
         self.assertEqual(
             [
@@ -271,6 +323,9 @@ class LocalMainConversationTests(unittest.TestCase):
         self.assertIsNotNone(latest.oldest_cursor)
         self.assertIsNotNone(older.newest_cursor)
         self.assertLess(older.newest_cursor, latest.oldest_cursor)
+        self.assertEqual(metadata_only.returned_count, 1)
+        self.assertEqual(metadata_only.messages[0].content_object_count, 1)
+        self.assertEqual(metadata_only.messages[0].content_objects[0].text_blocks, ())
 
 
 def initialized_home(tmpdir: str) -> Path:

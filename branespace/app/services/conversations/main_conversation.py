@@ -85,24 +85,6 @@ def ensure_local_main_conversation(
         ),
     )
 
-    current = _inspect_local_main_conversation(app_home)
-    if current.state != "missing":
-        return _main_result(
-            app_home=app_home,
-            command_name=CONVERSATION_MAIN_ENSURE_COMMAND,
-            command_origin=command_origin,
-            state=current.state,
-            database_error=current.database_error,
-            conversation_id=current.conversation_id,
-            brane_type=current.brane_type,
-            source_event_id=current.source_event_id,
-            created_at=current.created_at,
-            designation_relation_id=current.designation_relation_id,
-            relation_type=current.relation_type,
-            designation_count=current.designation_count,
-            diagnostic=current.diagnostic,
-        )
-
     try:
         with closing(connect_database(database_path(app_home))) as connection:
             registry = BraneRegistryService(
@@ -112,6 +94,24 @@ def ensure_local_main_conversation(
                 transactions=SQLiteUnitOfWork(connection),
             )
             with SQLiteUnitOfWork(connection).transaction():
+                current = _inspect_local_main_conversation(app_home)
+                if current.state != "missing":
+                    return _main_result(
+                        app_home=app_home,
+                        command_name=CONVERSATION_MAIN_ENSURE_COMMAND,
+                        command_origin=command_origin,
+                        state=current.state,
+                        database_error=current.database_error,
+                        conversation_id=current.conversation_id,
+                        brane_type=current.brane_type,
+                        source_event_id=current.source_event_id,
+                        created_at=current.created_at,
+                        designation_relation_id=current.designation_relation_id,
+                        relation_type=current.relation_type,
+                        designation_count=current.designation_count,
+                        diagnostic=current.diagnostic,
+                    )
+
                 conversation = registry.create_brane_in_current_transaction(
                     brane_type=CORE_CONVERSATION_BRANE_TYPE,
                     actor_id=actor_id,
