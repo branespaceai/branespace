@@ -13,6 +13,7 @@ from branespace.kernel.domain.branes import (
     require_non_empty,
     validate_relation_participants,
     validate_relation_schema_version,
+    validate_relation_target_type,
     validate_relation_weight,
 )
 
@@ -31,6 +32,16 @@ class RelationAdjacencyEntry:
     peer_target_id: str
     relation_created_at: str
     source_event_id: str
+
+
+@dataclass(frozen=True)
+class RelationReadResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    relation: Relation | None
+    error: str | None
 
 
 class SQLiteRelationStore:
@@ -254,6 +265,58 @@ def read_relations_for_target(
         raise RelationReadError(str(exc)) from exc
 
 
+def read_relation_results_for_target_by_types(
+    path: Path,
+    *,
+    target_type: str,
+    target_id: str,
+    relation_types: Sequence[str],
+    limit: int,
+) -> tuple[RelationReadResult, ...]:
+    normalized_target_type = validate_relation_target_type(target_type).value
+    normalized_target_id = require_non_empty("target_id", target_id)
+    normalized_relation_types = tuple(
+        require_non_empty("relation_type", relation_type) for relation_type in relation_types
+    )
+    normalized_limit = validate_positive_integer("limit", limit)
+    if not normalized_relation_types:
+        return ()
+
+    placeholders = ", ".join("?" for _ in normalized_relation_types)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT DISTINCT
+                    r.id,
+                    r.relation_type,
+                    r.source_event_id,
+                    r.created_at,
+                    r.weight,
+                    r.schema_version
+                FROM relations AS r
+                JOIN relation_participants AS rp ON rp.relation_id = r.id
+                WHERE rp.target_type = ?
+                    AND rp.target_id = ?
+                    AND r.relation_type IN ({placeholders})
+                ORDER BY r.created_at, r.id
+                LIMIT ?
+                """,
+                (
+                    normalized_target_type,
+                    normalized_target_id,
+                    *normalized_relation_types,
+                    normalized_limit,
+                ),
+            ).fetchall()
+            return tuple(relation_read_result_from_row(connection, row) for row in rows)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
 def project_relation_adjacency(
     connection: sqlite3.Connection,
     *,
@@ -347,6 +410,31 @@ def relation_adjacency_entry_from_row(row: sqlite3.Row) -> RelationAdjacencyEntr
         peer_target_id=row["peer_target_id"],
         relation_created_at=row["relation_created_at"],
         source_event_id=row["source_event_id"],
+    )
+
+
+def relation_read_result_from_row(
+    connection: sqlite3.Connection,
+    row: sqlite3.Row,
+) -> RelationReadResult:
+    try:
+        relation = relation_from_rows(row, participant_rows(connection, row["id"]))
+    except BraneValidationError:
+        return RelationReadResult(
+            relation_id=row["id"],
+            relation_type=row["relation_type"],
+            source_event_id=row["source_event_id"],
+            created_at=row["created_at"],
+            relation=None,
+            error="relation invalid",
+        )
+    return RelationReadResult(
+        relation_id=row["id"],
+        relation_type=row["relation_type"],
+        source_event_id=row["source_event_id"],
+        created_at=row["created_at"],
+        relation=relation,
+        error=None,
     )
 
 

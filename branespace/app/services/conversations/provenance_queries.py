@@ -13,7 +13,8 @@ from branespace.data_layer.sqlite.events.store import (
 )
 from branespace.data_layer.sqlite.relations.store import (
     RelationReadError,
-    read_relations_for_target,
+    RelationReadResult,
+    read_relation_results_for_target_by_types,
 )
 from branespace.kernel.domain.branes import Brane, Relation, RelationTargetType
 from branespace.kernel.domain.events import require_non_empty
@@ -83,10 +84,11 @@ def inspect_message_model_provenance(
         return message_model_provenance_type_mismatch(app_home, brane, CORE_MESSAGE_BRANE_TYPE)
 
     try:
-        relations = read_relations_for_target(
+        relation_results = read_relation_results_for_target_by_types(
             db_path,
             target_type=RelationTargetType.BRANE.value,
             target_id=normalized_message_id,
+            relation_types=PROVENANCE_RELATION_TYPES,
             limit=MAX_CONVERSATION_LIMIT,
         )
     except RelationReadError as exc:
@@ -104,13 +106,12 @@ def inspect_message_model_provenance(
         )
 
     provenance_relations = tuple(
-        message_anchor_provenance_relation(
-            relation,
+        message_anchor_provenance_relation_result(
+            result,
             db_path=db_path,
             message_id=normalized_message_id,
         )
-        for relation in relations
-        if relation.relation_type in PROVENANCE_RELATION_TYPES
+        for result in relation_results
     )
     return MessageModelProvenanceInspectResult(
         app_home=app_home,
@@ -149,10 +150,11 @@ def inspect_model_invocation_message_links(
         event_id=normalized_terminal_event_id,
     )
     try:
-        relations = read_relations_for_target(
+        relation_results = read_relation_results_for_target_by_types(
             db_path,
             target_type=RelationTargetType.EVENT.value,
             target_id=normalized_terminal_event_id,
+            relation_types=PROVENANCE_RELATION_TYPES,
             limit=MAX_CONVERSATION_LIMIT,
         )
     except RelationReadError as exc:
@@ -166,13 +168,12 @@ def inspect_model_invocation_message_links(
         )
 
     provenance_relations = tuple(
-        invocation_anchor_provenance_relation(
-            relation,
+        invocation_anchor_provenance_relation_result(
+            result,
             terminal_event=terminal_event,
             terminal_event_id=normalized_terminal_event_id,
         )
-        for relation in relations
-        if relation.relation_type in PROVENANCE_RELATION_TYPES
+        for result in relation_results
     )
     return ModelInvocationMessageLinksInspectResult(
         app_home=app_home,
@@ -181,6 +182,24 @@ def inspect_model_invocation_message_links(
         terminal_event=terminal_event,
         relation_count=len(provenance_relations),
         relations=provenance_relations,
+    )
+
+
+def message_anchor_provenance_relation_result(
+    result: RelationReadResult,
+    *,
+    db_path: Path,
+    message_id: str,
+) -> MessageModelProvenanceRelationResult:
+    if result.relation is None:
+        return invalid_message_anchor_provenance_relation(
+            result,
+            message_id=message_id,
+        )
+    return message_anchor_provenance_relation(
+        result.relation,
+        db_path=db_path,
+        message_id=message_id,
     )
 
 
@@ -225,6 +244,25 @@ def message_anchor_provenance_relation(
     )
 
 
+def invocation_anchor_provenance_relation_result(
+    result: RelationReadResult,
+    *,
+    terminal_event: TerminalModelInvocationEventInspectResult,
+    terminal_event_id: str,
+) -> MessageModelProvenanceRelationResult:
+    if result.relation is None:
+        return invalid_invocation_anchor_provenance_relation(
+            result,
+            terminal_event=terminal_event,
+            terminal_event_id=terminal_event_id,
+        )
+    return invocation_anchor_provenance_relation(
+        result.relation,
+        terminal_event=terminal_event,
+        terminal_event_id=terminal_event_id,
+    )
+
+
 def invocation_anchor_provenance_relation(
     relation: Relation,
     *,
@@ -260,6 +298,41 @@ def invocation_anchor_provenance_relation(
         terminal_event_id=terminal_event_id if event_participant is not None else None,
         relation_error=relation_error,
         terminal_event=relation_terminal_event,
+    )
+
+
+def invalid_message_anchor_provenance_relation(
+    result: RelationReadResult,
+    *,
+    message_id: str,
+) -> MessageModelProvenanceRelationResult:
+    return MessageModelProvenanceRelationResult(
+        relation_id=result.relation_id,
+        relation_type=result.relation_type,
+        source_event_id=result.source_event_id,
+        created_at=result.created_at,
+        message_id=message_id,
+        terminal_event_id=None,
+        relation_error=result.error or "relation invalid",
+        terminal_event=terminal_event_not_found(""),
+    )
+
+
+def invalid_invocation_anchor_provenance_relation(
+    result: RelationReadResult,
+    *,
+    terminal_event: TerminalModelInvocationEventInspectResult,
+    terminal_event_id: str,
+) -> MessageModelProvenanceRelationResult:
+    return MessageModelProvenanceRelationResult(
+        relation_id=result.relation_id,
+        relation_type=result.relation_type,
+        source_event_id=result.source_event_id,
+        created_at=result.created_at,
+        message_id=None,
+        terminal_event_id=terminal_event_id,
+        relation_error=result.error or "relation invalid",
+        terminal_event=terminal_event,
     )
 
 
