@@ -164,6 +164,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_provenance_invocation",
             "run_conversations_window",
             "run_conversations_model_turn",
+            "run_conversations_context_preview",
             "run_conversations_main_ensure",
             "run_conversations_main_inspect",
             "run_conversations_main_window",
@@ -177,6 +178,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "provenance_relation_payload",
             "print_conversation_message_window_result",
             "print_conversation_model_turn_result",
+            "print_context_preview_result",
             "print_local_main_conversation_result",
             "print_local_main_conversation_window_result",
             "conversation_window_messages_to_json",
@@ -1530,6 +1532,13 @@ class TextSymbolReferenceTests(unittest.TestCase):
                 "    print(result.conversation_id)",
                 "    print(result.message_id)",
                 "",
+                "def run_conversations_context_preview(args):",
+                "    print(args.conversation_id)",
+                "",
+                "def print_context_preview_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "",
                 "def run_conversations_provenance_message(args):",
                 "    print(args.message_id)",
                 "",
@@ -2686,6 +2695,80 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(f"{relative} path contains {term}")
                 if term in source:
                     offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_context_preview_adds_no_kernel_http_shell_provider_or_model_turn_drift(
+        self,
+    ) -> None:
+        forbidden_kernel_terms = (
+            "context_preview",
+            "preview_context_for_conversation",
+            "ContextPreviewResult",
+            "CONVERSATION_CONTEXT_PREVIEW_COMMAND",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            if (PACKAGE_ROOT / "kernel") not in path.parents:
+                continue
+            source = path.read_text(encoding="utf-8")
+            for term in forbidden_kernel_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        http_roots = (
+            PACKAGE_ROOT / "surfaces" / "http",
+            PACKAGE_ROOT / "app" / "server",
+        )
+        http_terms = (
+            "context_preview",
+            "preview_context_for_conversation",
+            "ContextPreviewResult",
+            "CONVERSATION_CONTEXT_PREVIEW_COMMAND",
+            "conversations/context",
+            "context/preview",
+        )
+        for path in sorted(
+            path for root in http_roots if root.exists() for path in root.rglob("*.py")
+        ):
+            source = path.read_text(encoding="utf-8")
+            for term in http_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                normalized_route_path = route_path.casefold()
+                if "conversation" in normalized_route_path and "context" in normalized_route_path:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            relative = Path("shell") / "web" / "src" / relative_path
+            for term in http_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        model_turn_source = (
+            PACKAGE_ROOT / "app" / "services" / "conversations" / "model_turns.py"
+        ).read_text(encoding="utf-8")
+        for term in (
+            "context_preview",
+            "preview_context_for_conversation",
+            "ContextPreviewResult",
+        ):
+            if term in model_turn_source:
+                offenders.append(f"model_turns.py contains {term}")
+
+        provider_terms = (
+            "invoke_prepared_model_inference_provider",
+            "invoke_local_model_inference",
+            "prepare_model_inference_provider_invocation",
+        )
+        context_preview_source = (
+            PACKAGE_ROOT / "app" / "services" / "conversations" / "context_preview.py"
+        ).read_text(encoding="utf-8")
+        for term in provider_terms:
+            if term in context_preview_source:
+                offenders.append(f"context_preview.py contains {term}")
 
         self.assertEqual(offenders, [])
 
