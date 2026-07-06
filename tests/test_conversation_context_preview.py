@@ -46,12 +46,16 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertEqual(result.included_count, 2)
         self.assertEqual(result.omitted_count, 2)
         self.assertTrue(result.has_older is False)
-        self.assertEqual([message.included for message in result.messages], [False, False, True, True])
+        self.assertEqual(
+            [message.included for message in result.messages], [False, False, True, True]
+        )
         self.assertEqual(
             [message.omission_reason for message in result.messages],
             ["text_budget_exceeded", "text_budget_exceeded", None, None],
         )
-        self.assertEqual([message.text_character_count for message in result.messages], [2, 2, 2, 2])
+        self.assertEqual(
+            [message.text_character_count for message in result.messages], [2, 2, 2, 2]
+        )
         self.assertEqual(
             [
                 content.text_blocks

@@ -6,6 +6,9 @@ Date: 2026-07-06
 
 Accepted as design. Intended companion to ADR-096.
 
+Implementation status: implemented as a trusted local read-only context
+preview. Provider execution and durable context provenance remain deferred.
+
 ## Target ADR
 
 ADR-096: Bounded Conversation Context Composition Boundary

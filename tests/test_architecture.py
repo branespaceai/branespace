@@ -2739,7 +2739,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for route_path, method in sorted(registered_http_route_path_methods(path)):
                 normalized_route_path = route_path.casefold()
                 if "conversation" in normalized_route_path and "context" in normalized_route_path:
-                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}")
+                    offenders.append(
+                        f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                    )
 
         for relative_path, source in shell_web_source_map(include_tests=False).items():
             relative = Path("shell") / "web" / "src" / relative_path

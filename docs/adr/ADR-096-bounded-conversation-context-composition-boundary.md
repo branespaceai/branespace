@@ -6,6 +6,9 @@ Date: 2026-07-06
 
 Accepted
 
+Implementation status: implemented as a trusted local read-only app-service
+and CLI context preview. Context-backed model turns remain deferred.
+
 ## Context
 
 ADR-091 accepted bounded conversation windows over the generic

@@ -228,9 +228,7 @@ def context_candidate_from_entry(
         relation_error=message.relation_error,
         included=False,
         omission_reason=None,
-        text_character_count=sum(
-            content.text_character_count for content in content_objects
-        ),
+        text_character_count=sum(content.text_character_count for content in content_objects),
         content_objects=content_objects,
     )
 
@@ -273,8 +271,7 @@ def candidate_omission_reason(candidate: ContextPreviewMessageResult) -> str | N
     if not candidate.content_objects:
         return "content_unavailable"
     if any(
-        content.content_state != "valid"
-        or content.content_schema_id != MESSAGE_CONTENT_SCHEMA_ID
+        content.content_state != "valid" or content.content_schema_id != MESSAGE_CONTENT_SCHEMA_ID
         for content in candidate.content_objects
     ):
         return "content_unavailable"
