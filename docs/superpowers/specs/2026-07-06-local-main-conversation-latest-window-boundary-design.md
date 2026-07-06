@@ -4,7 +4,7 @@ Date: 2026-07-06
 
 ## Status
 
-Draft for review. Intended companion to proposed ADR-094.
+Accepted as design. Intended companion to ADR-094.
 
 ## Target ADR
 
