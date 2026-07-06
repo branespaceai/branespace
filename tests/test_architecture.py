@@ -2754,9 +2754,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "context_preview",
             "preview_context_for_conversation",
             "ContextPreviewResult",
+            "CONVERSATION_CONTEXT_PREVIEW_COMMAND",
         ):
             if term in model_turn_source:
                 offenders.append(f"model_turns.py contains {term}")
+
+        model_inference_root = PACKAGE_ROOT / "app" / "services" / "model_inference"
+        for path in sorted(model_inference_root.rglob("*.py")):
+            source = path.read_text(encoding="utf-8")
+            for term in forbidden_kernel_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
 
         provider_terms = (
             "invoke_prepared_model_inference_provider",
