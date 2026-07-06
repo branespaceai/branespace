@@ -16,12 +16,20 @@ from .dtos import (
     ConversationWindowMessageResult,
     MessageContentObjectResult,
     MessageInspectResult,
+    MessageModelProvenanceInspectResult,
+    MessageModelProvenanceRelationResult,
+    ModelInvocationMessageLinksInspectResult,
+    TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
 )
 from .model_turns import (
     CONVERSATION_MODEL_TURN_COMPLETED_REASON,
     run_conversation_model_turn,
+)
+from .provenance_queries import (
+    inspect_message_model_provenance,
+    inspect_model_invocation_message_links,
 )
 from .queries import (
     inspect_conversation,
@@ -45,12 +53,18 @@ __all__ = [
     "ConversationWindowMessageResult",
     "MessageContentObjectResult",
     "MessageInspectResult",
+    "MessageModelProvenanceInspectResult",
+    "MessageModelProvenanceRelationResult",
+    "ModelInvocationMessageLinksInspectResult",
+    "TerminalModelInvocationEventInspectResult",
     "TextMessageAppendResult",
     "TextMessageCreationResult",
     "append_text_message",
     "create_text_message",
     "inspect_conversation",
     "inspect_message",
+    "inspect_message_model_provenance",
+    "inspect_model_invocation_message_links",
     "list_conversations",
     "run_conversation_model_turn",
     "window_conversation_messages",

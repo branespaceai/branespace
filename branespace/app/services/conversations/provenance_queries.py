@@ -1,0 +1,427 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.branes.store import BraneReadError, read_brane
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.events.store import (
+    EventReadError,
+    EventReadResult,
+    read_event_result_by_id,
+)
+from branespace.data_layer.sqlite.relations.store import (
+    RelationReadError,
+    read_relations_for_target,
+)
+from branespace.kernel.domain.branes import Brane, Relation, RelationTargetType
+from branespace.kernel.domain.events import require_non_empty
+from branespace.kernel.domain.model_invocations import (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    MODEL_INVOCATION_EVENT_SOURCE,
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+    ModelInvocationValidationError,
+    parse_model_invocation_terminal_payload,
+)
+
+from .contracts import (
+    CORE_MESSAGE_BRANE_TYPE,
+    CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
+    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+)
+from .dtos import (
+    MessageModelProvenanceInspectResult,
+    MessageModelProvenanceRelationResult,
+    ModelInvocationMessageLinksInspectResult,
+    TerminalModelInvocationEventInspectResult,
+)
+from .queries import MAX_CONVERSATION_LIMIT, participant_for
+
+PROVENANCE_RELATION_TYPES = (
+    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+    CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
+)
+TERMINAL_MODEL_INVOCATION_EVENT_TYPES = (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+)
+
+
+def inspect_message_model_provenance(
+    *,
+    home: Path | None,
+    message_id: str,
+) -> MessageModelProvenanceInspectResult:
+    app_home = resolve_home(home)
+    normalized_message_id = require_non_empty("message_id", message_id)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        return empty_message_model_provenance(
+            app_home=app_home,
+            message_id=normalized_message_id,
+            database_error="database missing",
+        )
+
+    try:
+        brane = read_brane(db_path, normalized_message_id)
+    except BraneReadError as exc:
+        return empty_message_model_provenance(
+            app_home=app_home,
+            message_id=normalized_message_id,
+            database_error=str(exc),
+        )
+    if brane is None:
+        return empty_message_model_provenance(
+            app_home=app_home,
+            message_id=normalized_message_id,
+            database_error=None,
+        )
+    if brane.brane_type != CORE_MESSAGE_BRANE_TYPE:
+        return message_model_provenance_type_mismatch(app_home, brane, CORE_MESSAGE_BRANE_TYPE)
+
+    try:
+        relations = read_relations_for_target(
+            db_path,
+            target_type=RelationTargetType.BRANE.value,
+            target_id=normalized_message_id,
+            limit=MAX_CONVERSATION_LIMIT,
+        )
+    except RelationReadError as exc:
+        return MessageModelProvenanceInspectResult(
+            app_home=app_home,
+            database_error=str(exc),
+            message_id=normalized_message_id,
+            found=True,
+            brane_type=brane.brane_type,
+            source_event_id=brane.source_event_id,
+            created_at=brane.created_at,
+            type_error=None,
+            relation_count=0,
+            relations=(),
+        )
+
+    provenance_relations = tuple(
+        message_anchor_provenance_relation(
+            relation,
+            db_path=db_path,
+            message_id=normalized_message_id,
+        )
+        for relation in relations
+        if relation.relation_type in PROVENANCE_RELATION_TYPES
+    )
+    return MessageModelProvenanceInspectResult(
+        app_home=app_home,
+        database_error=None,
+        message_id=normalized_message_id,
+        found=True,
+        brane_type=brane.brane_type,
+        source_event_id=brane.source_event_id,
+        created_at=brane.created_at,
+        type_error=None,
+        relation_count=len(provenance_relations),
+        relations=provenance_relations,
+    )
+
+
+def inspect_model_invocation_message_links(
+    *,
+    home: Path | None,
+    terminal_event_id: str,
+) -> ModelInvocationMessageLinksInspectResult:
+    app_home = resolve_home(home)
+    normalized_terminal_event_id = require_non_empty("terminal_event_id", terminal_event_id)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        return ModelInvocationMessageLinksInspectResult(
+            app_home=app_home,
+            database_error="database missing",
+            terminal_event_id=normalized_terminal_event_id,
+            terminal_event=terminal_event_not_found(normalized_terminal_event_id),
+            relation_count=0,
+            relations=(),
+        )
+
+    terminal_event = inspect_terminal_model_invocation_event(
+        db_path,
+        event_id=normalized_terminal_event_id,
+    )
+    try:
+        relations = read_relations_for_target(
+            db_path,
+            target_type=RelationTargetType.EVENT.value,
+            target_id=normalized_terminal_event_id,
+            limit=MAX_CONVERSATION_LIMIT,
+        )
+    except RelationReadError as exc:
+        return ModelInvocationMessageLinksInspectResult(
+            app_home=app_home,
+            database_error=str(exc),
+            terminal_event_id=normalized_terminal_event_id,
+            terminal_event=terminal_event,
+            relation_count=0,
+            relations=(),
+        )
+
+    provenance_relations = tuple(
+        invocation_anchor_provenance_relation(
+            relation,
+            terminal_event=terminal_event,
+            terminal_event_id=normalized_terminal_event_id,
+        )
+        for relation in relations
+        if relation.relation_type in PROVENANCE_RELATION_TYPES
+    )
+    return ModelInvocationMessageLinksInspectResult(
+        app_home=app_home,
+        database_error=None,
+        terminal_event_id=normalized_terminal_event_id,
+        terminal_event=terminal_event,
+        relation_count=len(provenance_relations),
+        relations=provenance_relations,
+    )
+
+
+def message_anchor_provenance_relation(
+    relation: Relation,
+    *,
+    db_path: Path,
+    message_id: str,
+) -> MessageModelProvenanceRelationResult:
+    message_participant = participant_for(
+        relation,
+        role="message",
+        target_type=RelationTargetType.BRANE.value,
+        target_id=message_id,
+    )
+    event_participant = participant_for(
+        relation,
+        role="model_invocation_event",
+        target_type=RelationTargetType.EVENT.value,
+    )
+    relation_error = None
+    if message_participant is None:
+        relation_error = "message participant missing"
+    elif event_participant is None:
+        relation_error = "model invocation event participant missing"
+
+    terminal_event_id = None if event_participant is None else event_participant.target_id
+    terminal_event = (
+        terminal_event_not_found("")
+        if terminal_event_id is None
+        else inspect_terminal_model_invocation_event(db_path, event_id=terminal_event_id)
+    )
+    return MessageModelProvenanceRelationResult(
+        relation_id=relation.id,
+        relation_type=relation.relation_type,
+        source_event_id=relation.source_event_id,
+        created_at=relation.created_at,
+        message_id=message_id if message_participant is not None else None,
+        terminal_event_id=terminal_event_id,
+        relation_error=relation_error,
+        terminal_event=terminal_event,
+    )
+
+
+def invocation_anchor_provenance_relation(
+    relation: Relation,
+    *,
+    terminal_event: TerminalModelInvocationEventInspectResult,
+    terminal_event_id: str,
+) -> MessageModelProvenanceRelationResult:
+    event_participant = participant_for(
+        relation,
+        role="model_invocation_event",
+        target_type=RelationTargetType.EVENT.value,
+        target_id=terminal_event_id,
+    )
+    message_participant = participant_for(
+        relation,
+        role="message",
+        target_type=RelationTargetType.BRANE.value,
+    )
+    relation_error = None
+    if event_participant is None:
+        relation_error = "model invocation event participant missing"
+    elif message_participant is None:
+        relation_error = "message participant missing"
+
+    return MessageModelProvenanceRelationResult(
+        relation_id=relation.id,
+        relation_type=relation.relation_type,
+        source_event_id=relation.source_event_id,
+        created_at=relation.created_at,
+        message_id=None if message_participant is None else message_participant.target_id,
+        terminal_event_id=terminal_event_id if event_participant is not None else None,
+        relation_error=relation_error,
+        terminal_event=terminal_event,
+    )
+
+
+def inspect_terminal_model_invocation_event(
+    db_path: Path,
+    *,
+    event_id: str,
+) -> TerminalModelInvocationEventInspectResult:
+    try:
+        result = read_event_result_by_id(db_path, event_id=event_id)
+    except EventReadError:
+        return terminal_event_error(
+            event_id=event_id,
+            found=False,
+            event_error="terminal event unavailable",
+        )
+    if result is None:
+        return terminal_event_not_found(event_id)
+    return terminal_event_from_read_result(result)
+
+
+def terminal_event_from_read_result(
+    result: EventReadResult,
+) -> TerminalModelInvocationEventInspectResult:
+    event = result.event
+    if event is None:
+        return terminal_event_error(
+            event_id=result.event_id,
+            found=True,
+            event_type=result.event_type,
+            sequence=result.sequence,
+            created_at=result.created_at,
+            event_error="terminal event invalid",
+        )
+    if event.event_type not in TERMINAL_MODEL_INVOCATION_EVENT_TYPES:
+        return terminal_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            event_error="terminal event type unsupported",
+        )
+    if event.source != MODEL_INVOCATION_EVENT_SOURCE:
+        return terminal_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            event_error="terminal event source unsupported",
+        )
+    try:
+        payload = parse_model_invocation_terminal_payload(event.payload)
+    except ModelInvocationValidationError:
+        return terminal_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            event_error="terminal event payload invalid",
+        )
+
+    return TerminalModelInvocationEventInspectResult(
+        event_id=event.id,
+        found=True,
+        event_type=event.event_type,
+        sequence=event.sequence,
+        created_at=event.created_at,
+        terminal_state=text_or_none(payload["terminal_state"]),
+        caller_plugin_id=text_or_none(payload["caller_plugin_id"]),
+        selected_provider_id=text_or_none(payload["selected_provider_id"]),
+        selected_provider_plugin_id=text_or_none(payload["selected_provider_plugin_id"]),
+        selected_model_id=text_or_none(payload["selected_model_id"]),
+        request_schema_id=text_or_none(payload["request_schema_id"]),
+        response_schema_id=text_or_none(payload["response_schema_id"]),
+        provider_class=text_or_none(payload["provider_class"]),
+        data_egress_class=text_or_none(payload["data_egress_class"]),
+        connection_type_id=text_or_none(payload["connection_type_id"]),
+        authority_scope_schema_id=text_or_none(payload["authority_scope_schema_id"]),
+        authority_scope_digest=text_or_none(payload["authority_scope_digest"]),
+        terminal_reason=text_or_none(payload["terminal_reason"]),
+        event_error=None,
+    )
+
+
+def terminal_event_not_found(event_id: str) -> TerminalModelInvocationEventInspectResult:
+    return terminal_event_error(
+        event_id=event_id,
+        found=False,
+        event_error="terminal event not found",
+    )
+
+
+def terminal_event_error(
+    *,
+    event_id: str,
+    found: bool,
+    event_error: str,
+    event_type: str | None = None,
+    sequence: int | None = None,
+    created_at: str | None = None,
+) -> TerminalModelInvocationEventInspectResult:
+    return TerminalModelInvocationEventInspectResult(
+        event_id=event_id,
+        found=found,
+        event_type=event_type,
+        sequence=sequence,
+        created_at=created_at,
+        terminal_state=None,
+        caller_plugin_id=None,
+        selected_provider_id=None,
+        selected_provider_plugin_id=None,
+        selected_model_id=None,
+        request_schema_id=None,
+        response_schema_id=None,
+        provider_class=None,
+        data_egress_class=None,
+        connection_type_id=None,
+        authority_scope_schema_id=None,
+        authority_scope_digest=None,
+        terminal_reason=None,
+        event_error=event_error,
+    )
+
+
+def empty_message_model_provenance(
+    *,
+    app_home: Path,
+    message_id: str,
+    database_error: str | None,
+) -> MessageModelProvenanceInspectResult:
+    return MessageModelProvenanceInspectResult(
+        app_home=app_home,
+        database_error=database_error,
+        message_id=message_id,
+        found=False,
+        brane_type=None,
+        source_event_id=None,
+        created_at=None,
+        type_error=None,
+        relation_count=0,
+        relations=(),
+    )
+
+
+def message_model_provenance_type_mismatch(
+    app_home: Path,
+    brane: Brane,
+    expected_type: str,
+) -> MessageModelProvenanceInspectResult:
+    return MessageModelProvenanceInspectResult(
+        app_home=app_home,
+        database_error=None,
+        message_id=brane.id,
+        found=True,
+        brane_type=brane.brane_type,
+        source_event_id=brane.source_event_id,
+        created_at=brane.created_at,
+        type_error=f"expected {expected_type}",
+        relation_count=0,
+        relations=(),
+    )
+
+
+def text_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None

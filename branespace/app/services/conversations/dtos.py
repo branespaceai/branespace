@@ -156,3 +156,62 @@ class MessageInspectResult:
     type_error: str | None
     content_object_count: int
     content_objects: tuple[MessageContentObjectResult, ...]
+
+
+@dataclass(frozen=True)
+class TerminalModelInvocationEventInspectResult:
+    event_id: str
+    found: bool
+    event_type: str | None
+    sequence: int | None
+    created_at: str | None
+    terminal_state: str | None
+    caller_plugin_id: str | None
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_model_id: str | None
+    request_schema_id: str | None
+    response_schema_id: str | None
+    provider_class: str | None
+    data_egress_class: str | None
+    connection_type_id: str | None
+    authority_scope_schema_id: str | None
+    authority_scope_digest: str | None
+    terminal_reason: str | None
+    event_error: str | None
+
+
+@dataclass(frozen=True)
+class MessageModelProvenanceRelationResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    message_id: str | None
+    terminal_event_id: str | None
+    relation_error: str | None
+    terminal_event: TerminalModelInvocationEventInspectResult
+
+
+@dataclass(frozen=True)
+class MessageModelProvenanceInspectResult:
+    app_home: Path
+    database_error: str | None
+    message_id: str
+    found: bool
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    type_error: str | None
+    relation_count: int
+    relations: tuple[MessageModelProvenanceRelationResult, ...]
+
+
+@dataclass(frozen=True)
+class ModelInvocationMessageLinksInspectResult:
+    app_home: Path
+    database_error: str | None
+    terminal_event_id: str
+    terminal_event: TerminalModelInvocationEventInspectResult
+    relation_count: int
+    relations: tuple[MessageModelProvenanceRelationResult, ...]
