@@ -372,7 +372,7 @@ class LocalMainConversationTests(unittest.TestCase):
         self.assertIsNotNone(older.newest_cursor)
         self.assertLess(older.newest_cursor, latest.oldest_cursor)
         for message in (*latest.messages, *older.messages):
-            self.assertGreaterEqual(message.content_object_count, 0)
+            self.assertEqual(message.content_object_count, 1)
             for content_object in message.content_objects:
                 self.assertEqual(content_object.text_blocks, ())
 
