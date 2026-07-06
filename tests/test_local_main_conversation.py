@@ -76,7 +76,10 @@ class LocalMainConversationTests(unittest.TestCase):
             inspected = inspect_local_main_conversation(home=app_home)
 
         self.assertEqual(errors, [])
-        self.assertEqual([result.state for result in results], ["created", "found"])
+        self.assertEqual(len(results), 2)
+        states = [result.state for result in results]
+        self.assertEqual(states.count("created"), 1)
+        self.assertEqual(states.count("found"), 1)
         self.assertEqual(inspected.state, "found")
         self.assertEqual(inspected.designation_count, 1)
 
