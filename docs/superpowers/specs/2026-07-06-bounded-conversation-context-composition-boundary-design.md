@@ -203,7 +203,7 @@ It must not:
 
 ## Testing Shape For Later Implementation
 
-If ADR-096 is accepted, implementation tests should prove:
+Implementation tests should prove:
 
 - full transcripts are not fetched;
 - database reads are bounded by `message_limit + 1`;
