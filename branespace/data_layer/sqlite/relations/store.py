@@ -421,6 +421,49 @@ def read_relation_results_for_target_by_types(
         raise RelationReadError(str(exc)) from exc
 
 
+def read_relation_results_by_types(
+    path: Path,
+    *,
+    relation_types: Sequence[str],
+    limit: int,
+) -> tuple[RelationReadResult, ...]:
+    normalized_relation_types = tuple(
+        require_non_empty("relation_type", relation_type) for relation_type in relation_types
+    )
+    normalized_limit = validate_positive_integer("limit", limit)
+    if not normalized_relation_types:
+        return ()
+
+    placeholders = ", ".join("?" for _ in normalized_relation_types)
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                f"""
+                SELECT
+                    r.id,
+                    r.relation_type,
+                    r.source_event_id,
+                    r.created_at,
+                    r.weight,
+                    r.schema_version
+                FROM relations AS r
+                WHERE r.relation_type IN ({placeholders})
+                ORDER BY r.created_at, r.id
+                LIMIT ?
+                """,
+                (
+                    *normalized_relation_types,
+                    normalized_limit,
+                ),
+            ).fetchall()
+            return tuple(relation_read_result_from_row(connection, row) for row in rows)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
 def project_relation_adjacency(
     connection: sqlite3.Connection,
     *,

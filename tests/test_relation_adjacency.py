@@ -18,6 +18,7 @@ from branespace.data_layer.sqlite.relations.store import (
     read_relation_adjacency_before_window,
     read_relation_adjacency_latest_window,
     read_relation_adjacency_window,
+    read_relation_results_by_types,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
@@ -309,6 +310,67 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
 
         self.assertIn("relation_adjacency_anchor_cursor_idx", latest_plan)
         self.assertIn("relation_adjacency_anchor_cursor_idx", before_plan)
+
+    def test_read_relation_results_by_types_returns_bounded_type_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = brane_service(connection)
+                conversation = service.create_brane(
+                    brane_type="core.conversation",
+                    actor_id="user",
+                )
+                _first_message, first_relation = append_message(service, conversation.id)
+                _second_message, second_relation = append_message(service, conversation.id)
+
+            results = read_relation_results_by_types(
+                database_path(app_home),
+                relation_types=(CONVERSATION_MESSAGE_RELATION,),
+                limit=1,
+            )
+            all_results = read_relation_results_by_types(
+                database_path(app_home),
+                relation_types=(CONVERSATION_MESSAGE_RELATION,),
+                limit=10,
+            )
+
+        self.assertEqual(len(results), 1)
+        self.assertIn(results[0].relation_id, {first_relation.id, second_relation.id})
+        self.assertIsNotNone(results[0].relation)
+        self.assertIsNone(results[0].error)
+        self.assertEqual(results[0].relation_id, all_results[0].relation_id)
+        self.assertEqual(
+            {result.relation_id for result in all_results},
+            {first_relation.id, second_relation.id},
+        )
+
+    def test_relation_results_by_types_query_uses_type_created_index(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            create_conversation_message_relation(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                plan_rows = connection.execute(
+                    """
+                    EXPLAIN QUERY PLAN
+                    SELECT
+                        r.id,
+                        r.relation_type,
+                        r.source_event_id,
+                        r.created_at,
+                        r.weight,
+                        r.schema_version
+                    FROM relations AS r
+                    WHERE r.relation_type IN (?)
+                    ORDER BY r.created_at, r.id
+                    LIMIT ?
+                    """,
+                    (CONVERSATION_MESSAGE_RELATION, 10),
+                ).fetchall()
+
+            plan_detail = " ".join(row["detail"] for row in plan_rows)
+
+        self.assertIn("relations_type_created_idx", plan_detail)
 
 
 def initialized_home(tmpdir: str) -> Path:

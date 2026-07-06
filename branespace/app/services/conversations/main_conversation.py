@@ -20,7 +20,7 @@ from branespace.data_layer.sqlite.relations.store import (
     SQLiteRelationStore,
     read_relation_adjacency_before_window,
     read_relation_adjacency_latest_window,
-    read_relation_results_for_target_by_types,
+    read_relation_results_by_types,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
@@ -298,10 +298,8 @@ def _require_initialized_database(app_home: Path) -> None:
 def _inspect_local_main_conversation(app_home: Path) -> LocalMainConversationResult:
     db_path = database_path(app_home)
     try:
-        results = read_relation_results_for_target_by_types(
+        results = read_relation_results_by_types(
             db_path,
-            target_type=RelationTargetType.PLUGIN.value,
-            target_id=CORE_CONVERSATIONS_PLUGIN_ID,
             relation_types=(CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,),
             limit=LOCAL_MAIN_DESIGNATION_READ_LIMIT,
         )
@@ -402,7 +400,7 @@ def _conversation_for_designation(db_path: Path, relation: Relation) -> tuple[st
     try:
         brane = read_brane(db_path, conversation.target_id)
     except (BraneReadError, BraneValidationError):
-        return ("relation_read_error", None)
+        return ("designation_invalid", None)
 
     if brane is None:
         return ("designation_target_missing", None)

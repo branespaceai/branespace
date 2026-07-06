@@ -120,6 +120,51 @@ class LocalMainConversationTests(unittest.TestCase):
         self.assertEqual(ensured.state, "designation_target_wrong_type")
         self.assertIsNone(ensured.conversation_id)
 
+    def test_inspect_reports_missing_scope_designation_without_repairing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = brane_service(connection)
+                with SQLiteUnitOfWork(connection).transaction():
+                    conversation = registry.create_brane_in_current_transaction(
+                        brane_type="core.conversation",
+                        actor_id=None,
+                    )
+                    registry.create_relation_in_current_transaction(
+                        relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+                        participants=(
+                            RelationParticipant(
+                                role="conversation",
+                                target_type=RelationTargetType.BRANE,
+                                target_id=conversation.id,
+                                position=1,
+                            ),
+                            RelationParticipant(
+                                role="not_scope",
+                                target_type=RelationTargetType.OBJECT,
+                                target_id="local-main-drift-marker",
+                                position=2,
+                            ),
+                        ),
+                        actor_id=None,
+                    )
+
+            inspected = inspect_local_main_conversation(home=app_home)
+            ensured = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(inspected.state, "designation_invalid")
+        self.assertIsNone(inspected.conversation_id)
+        self.assertEqual(inspected.designation_count, 1)
+        self.assertEqual(ensured.state, "designation_invalid")
+        self.assertIsNone(ensured.conversation_id)
+        self.assertEqual(ensured.designation_count, 1)
+
     def test_latest_and_older_windows_return_bounded_main_messages_oldest_to_newest(
         self,
     ) -> None:
