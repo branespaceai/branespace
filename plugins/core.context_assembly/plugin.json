@@ -1,0 +1,51 @@
+{
+  "id": "ai.branespace.core.context_assembly",
+  "name": "Core Context Assembly",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [
+      {
+        "name": "context.contributor",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.filter",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.scorer",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.ranker",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.packer",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.compactor",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.composer",
+        "risk_class": "high"
+      },
+      {
+        "name": "context.auditor",
+        "risk_class": "high"
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

@@ -3005,6 +3005,70 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
 
+    def test_core_context_assembly_manifest_remains_source_only_context_contract_data(
+        self,
+    ) -> None:
+        manifest_path = PROJECT_ROOT / "plugins" / "core.context_assembly" / "plugin.json"
+        self.assertTrue(manifest_path.is_file())
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        plugin_files = sorted(
+            str(path.relative_to(manifest_path.parent))
+            for path in manifest_path.parent.rglob("*")
+            if path.is_file()
+        )
+        expected_capabilities = [
+            "context.contributor",
+            "context.filter",
+            "context.scorer",
+            "context.ranker",
+            "context.packer",
+            "context.compactor",
+            "context.composer",
+            "context.auditor",
+        ]
+
+        self.assertEqual(plugin_files, ["plugin.json"])
+        self.assertEqual(
+            sorted(manifest),
+            [
+                "brane_types",
+                "capabilities",
+                "entrypoints",
+                "event_types",
+                "id",
+                "migrations",
+                "name",
+                "projections",
+                "relation_types",
+                "settings_schema",
+                "streams",
+                "type",
+                "version",
+            ],
+        )
+        self.assertEqual(manifest["id"], "ai.branespace.core.context_assembly")
+        self.assertEqual(manifest["name"], "Core Context Assembly")
+        self.assertEqual(manifest["version"], "0.1.0")
+        self.assertEqual(manifest["type"], "feature")
+        self.assertEqual(manifest["entrypoints"], {})
+        self.assertEqual(
+            manifest["capabilities"],
+            {
+                "provides": [
+                    {"name": capability_name, "risk_class": "high"}
+                    for capability_name in expected_capabilities
+                ],
+                "requires": [],
+            },
+        )
+        self.assertEqual(manifest["brane_types"], [])
+        self.assertEqual(manifest["relation_types"], [])
+        self.assertEqual(manifest["event_types"], [])
+        self.assertEqual(manifest["projections"], [])
+        self.assertEqual(manifest["streams"], [])
+        self.assertEqual(manifest["migrations"], [])
+        self.assertEqual(manifest["settings_schema"], {})
+
     def test_conversation_read_queries_add_no_conversation_specific_migrations(
         self,
     ) -> None:

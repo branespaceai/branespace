@@ -36,6 +36,17 @@ CORE_MODEL_PROVIDER_METADATA_FACET_SCHEMA = {
         "It declares no accepted facet value fields yet."
     ),
 }
+CORE_CONTEXT_ASSEMBLY_PLUGIN_ID = "ai.branespace.core.context_assembly"
+CORE_CONTEXT_ASSEMBLY_CAPABILITIES = (
+    "context.contributor",
+    "context.filter",
+    "context.scorer",
+    "context.ranker",
+    "context.packer",
+    "context.compactor",
+    "context.composer",
+    "context.auditor",
+)
 CORE_ARTIFACTS_PLUGIN_ID = "ai.branespace.core.artifacts"
 CORE_ARTIFACT_BRANE_TYPE = "core.artifact"
 CORE_ARTIFACT_VERSION_BRANE_TYPE = "core.artifact.version"
@@ -414,6 +425,55 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(declarations[0].plugin_id, CORE_MODELS_PLUGIN_ID)
         self.assertIs(declarations[0].risk_class, RiskClass.HIGH)
         self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
+
+    def test_repository_core_context_assembly_declares_source_only_context_contracts(
+        self,
+    ) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertIn(CORE_CONTEXT_ASSEMBLY_PLUGIN_ID, records_by_id)
+        manifest = records_by_id[CORE_CONTEXT_ASSEMBLY_PLUGIN_ID].manifest
+        capability_catalog = CapabilityCatalog.from_manifests([manifest])
+        active_registry = ActiveCapabilityRegistry()
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(
+            tuple(provided.name for provided in manifest.capabilities.provides),
+            CORE_CONTEXT_ASSEMBLY_CAPABILITIES,
+        )
+        self.assertTrue(
+            all(
+                provided.risk_class is RiskClass.HIGH for provided in manifest.capabilities.provides
+            )
+        )
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(manifest.brane_types, ())
+        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(manifest.event_types, ())
+        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+        self.assertEqual(manifest.settings_schema, {})
+        for capability_name in CORE_CONTEXT_ASSEMBLY_CAPABILITIES:
+            with self.subTest(capability_name=capability_name):
+                self.assertEqual(
+                    capability_catalog.providers_for(capability_name),
+                    (CORE_CONTEXT_ASSEMBLY_PLUGIN_ID,),
+                )
+                declarations = capability_catalog.provided_declarations_for(
+                    capability_name,
+                )
+                self.assertEqual(len(declarations), 1)
+                self.assertEqual(
+                    declarations[0].plugin_id,
+                    CORE_CONTEXT_ASSEMBLY_PLUGIN_ID,
+                )
+                self.assertIs(declarations[0].risk_class, RiskClass.HIGH)
+                self.assertEqual(active_registry.providers_for(capability_name), ())
 
     def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,
