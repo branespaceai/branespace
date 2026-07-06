@@ -2143,6 +2143,169 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("inspect", stdout)
         self.assertIn("window", stdout)
 
+    def test_conversations_context_help_describes_preview(self) -> None:
+        code, stdout, stderr = self.run_cli(["conversations", "context", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("preview", stdout)
+
+    def test_conversations_context_preview_returns_metadata_without_text_by_default(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "m0",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+            for text in ("m1", "m2", "m3"):
+                append_code, append_stdout, append_stderr = self.run_cli(
+                    [
+                        "conversations",
+                        "append-text-message",
+                        created["conversation_id"],
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(PROJECT_ROOT / "plugins"),
+                        "--text",
+                        text,
+                    ]
+                )
+                self.assertEqual(append_code, 0, append_stdout + append_stderr)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "context",
+                    "preview",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--message-limit",
+                    "4",
+                    "--text-character-budget",
+                    "4",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(payload["command_name"], "kernel.conversations.context.preview")
+        self.assertEqual(payload["conversation_id"], created["conversation_id"])
+        self.assertEqual(payload["included_count"], 2)
+        self.assertEqual(payload["omitted_count"], 2)
+        self.assertEqual(
+            [message["included"] for message in payload["messages"]],
+            [False, False, True, True],
+        )
+        self.assertNotIn("m0", stdout)
+        self.assertNotIn("m1", stdout)
+        self.assertNotIn("m2", stdout)
+        self.assertNotIn("m3", stdout)
+
+    def test_conversations_context_preview_reveals_selected_text_only_when_requested(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "m0",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+            for text in ("m1", "m2", "m3"):
+                append_code, append_stdout, append_stderr = self.run_cli(
+                    [
+                        "conversations",
+                        "append-text-message",
+                        created["conversation_id"],
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(PROJECT_ROOT / "plugins"),
+                        "--text",
+                        text,
+                    ]
+                )
+                self.assertEqual(append_code, 0, append_stdout + append_stderr)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "context",
+                    "preview",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--message-limit",
+                    "4",
+                    "--text-character-budget",
+                    "4",
+                    "--reveal-selected-text",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(
+            [
+                content["text_blocks"]
+                for message in payload["messages"]
+                for content in message["content_objects"]
+            ],
+            [[], [], ["m2"], ["m3"]],
+        )
+
+    def test_conversations_context_preview_rejects_invalid_budget_without_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "context",
+                    "preview",
+                    "missing",
+                    "--home",
+                    str(app_home),
+                    "--text-character-budget",
+                    "0",
+                ]
+            )
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertFalse(app_home.exists())
+        self.assertIn("text-character-budget must be greater than zero.", stderr)
+        self.assertNotIn(str(app_home), stderr)
+
     def test_conversations_main_ensure_creates_and_reuses_main(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

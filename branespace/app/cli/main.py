@@ -64,6 +64,11 @@ from branespace.app.services.connections import (
     update_connection,
 )
 from branespace.app.services.conversations import (
+    DEFAULT_CONTEXT_MESSAGE_LIMIT,
+    DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
+    MAX_CONTEXT_MESSAGE_LIMIT,
+    MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+    ContextPreviewResult,
     ConversationCommandError,
     ConversationInspectResult,
     ConversationListResult,
@@ -88,6 +93,7 @@ from branespace.app.services.conversations import (
     inspect_message_model_provenance,
     inspect_model_invocation_message_links,
     list_conversations,
+    preview_context_for_conversation,
     read_local_main_conversation_latest_window,
     read_local_main_conversation_older_window,
     run_conversation_model_turn,
@@ -877,6 +883,45 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_main_window_parser.set_defaults(func=run_conversations_main_window)
 
+    conversations_context_parser = conversation_subcommands.add_parser(
+        "context",
+        help="Preview bounded trusted local conversation context.",
+    )
+    conversations_context_subcommands = conversations_context_parser.add_subparsers(
+        dest="conversations_context_command",
+        required=True,
+    )
+    conversations_context_preview_parser = conversations_context_subcommands.add_parser(
+        "preview",
+        help="Preview selected conversation context without calling a provider.",
+    )
+    conversations_context_preview_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to preview.",
+    )
+    add_home_argument(conversations_context_preview_parser)
+    conversations_context_preview_parser.add_argument(
+        "--message-limit",
+        default=str(DEFAULT_CONTEXT_MESSAGE_LIMIT),
+        help=f"Maximum candidate messages. Defaults to {DEFAULT_CONTEXT_MESSAGE_LIMIT}.",
+    )
+    conversations_context_preview_parser.add_argument(
+        "--text-character-budget",
+        default=str(DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET),
+        help=(
+            "Maximum selected text characters. "
+            f"Defaults to {DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET}."
+        ),
+    )
+    conversations_context_preview_parser.add_argument(
+        "--reveal-selected-text",
+        action="store_true",
+        help="Reveal selected text blocks in trusted local CLI JSON.",
+    )
+    conversations_context_preview_parser.set_defaults(
+        func=run_conversations_context_preview,
+    )
+
     conversations_create_text_parser = conversation_subcommands.add_parser(
         "create-text-message",
         help="Create one conversation, one message, and one text content object.",
@@ -1253,6 +1298,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "messages",
         "provenance",
         "main",
+        "context",
         "create-text-message",
         "append-text-message",
         "model-turn",
@@ -1261,12 +1307,14 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "--help",
     }:
         return True
-    if argv[1] not in {"messages", "provenance", "main"} or len(argv) < 3:
+    if argv[1] not in {"messages", "provenance", "main", "context"} or len(argv) < 3:
         return False
     if argv[1] == "messages":
         return argv[2] not in {"inspect", "-h", "--help"}
     if argv[1] == "provenance":
         return argv[2] not in {"message", "invocation", "-h", "--help"}
+    if argv[1] == "context":
+        return argv[2] not in {"preview", "-h", "--help"}
     return argv[2] not in {"ensure", "inspect", "window", "-h", "--help"}
 
 
@@ -2073,6 +2121,34 @@ def run_conversations_main_window(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 2
     print_local_main_conversation_window_result(result)
+    return 0
+
+
+def run_conversations_context_preview(args: argparse.Namespace) -> int:
+    try:
+        message_limit = parse_positive_cli_int(
+            "message-limit",
+            args.message_limit,
+            max_value=MAX_CONTEXT_MESSAGE_LIMIT,
+        )
+        text_character_budget = parse_positive_cli_int(
+            "text-character-budget",
+            args.text_character_budget,
+            max_value=MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+        )
+        result = preview_context_for_conversation(
+            home=args.home,
+            conversation_id=args.conversation_id,
+            message_limit=message_limit,
+            text_character_budget=text_character_budget,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            reveal_selected_text=args.reveal_selected_text,
+        )
+    except (ConversationCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_context_preview_result(result)
     return 0
 
 
@@ -2993,6 +3069,67 @@ def print_local_main_conversation_window_result(
                 "has_older": result.has_older,
                 "include_content": result.include_content,
                 "messages": conversation_window_messages_to_json(result.messages),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_context_preview_result(result: ContextPreviewResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "database_error": result.database_error,
+                "conversation_id": result.conversation_id,
+                "found": result.found,
+                "brane_type": result.brane_type,
+                "source_event_id": result.source_event_id,
+                "created_at": result.created_at,
+                "type_error": result.type_error,
+                "mode": result.mode,
+                "requested_message_limit": result.requested_message_limit,
+                "effective_message_limit": result.effective_message_limit,
+                "requested_text_character_budget": result.requested_text_character_budget,
+                "effective_text_character_budget": result.effective_text_character_budget,
+                "fetched_count": result.fetched_count,
+                "candidate_count": result.candidate_count,
+                "included_count": result.included_count,
+                "omitted_count": result.omitted_count,
+                "oldest_cursor": result.oldest_cursor,
+                "newest_cursor": result.newest_cursor,
+                "has_older": result.has_older,
+                "reveal_selected_text": result.reveal_selected_text,
+                "messages": [
+                    {
+                        "relation_id": message.relation_id,
+                        "relation_type": message.relation_type,
+                        "source_event_id": message.source_event_id,
+                        "source_event_sequence": message.source_event_sequence,
+                        "message_id": message.message_id,
+                        "relation_error": message.relation_error,
+                        "included": message.included,
+                        "omission_reason": message.omission_reason,
+                        "text_character_count": message.text_character_count,
+                        "content_objects": [
+                            {
+                                "relation_id": content.relation_id,
+                                "object_id": content.object_id,
+                                "content_state": content.content_state,
+                                "content_schema_id": content.content_schema_id,
+                                "text_block_count": content.text_block_count,
+                                "text_character_count": content.text_character_count,
+                                "content_error": content.content_error,
+                                "text_blocks": list(content.text_blocks),
+                            }
+                            for content in message.content_objects
+                        ],
+                    }
+                    for message in result.messages
+                ],
             },
             sort_keys=True,
             separators=(",", ":"),
