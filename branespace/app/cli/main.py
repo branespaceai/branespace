@@ -70,12 +70,18 @@ from branespace.app.services.conversations import (
     ConversationMessageWindowResult,
     ConversationModelTurnResult,
     MessageInspectResult,
+    MessageModelProvenanceInspectResult,
+    MessageModelProvenanceRelationResult,
+    ModelInvocationMessageLinksInspectResult,
+    TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
     append_text_message,
     create_text_message,
     inspect_conversation,
     inspect_message,
+    inspect_message_model_provenance,
+    inspect_model_invocation_message_links,
     list_conversations,
     run_conversation_model_turn,
     window_conversation_messages,
@@ -778,6 +784,37 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_messages_inspect_parser.set_defaults(func=run_conversations_message_inspect)
 
+    conversations_provenance_parser = conversation_subcommands.add_parser(
+        "provenance",
+        help="Inspect trusted local conversation model-turn provenance metadata.",
+    )
+    conversations_provenance_subcommands = conversations_provenance_parser.add_subparsers(
+        dest="conversations_provenance_command",
+        required=True,
+    )
+    conversations_provenance_message_parser = conversations_provenance_subcommands.add_parser(
+        "message",
+        help="Inspect model invocation provenance for one message brane.",
+    )
+    conversations_provenance_message_parser.add_argument(
+        "message_id",
+        help="Message brane id to inspect.",
+    )
+    add_home_argument(conversations_provenance_message_parser)
+    conversations_provenance_message_parser.set_defaults(func=run_conversations_provenance_message)
+    conversations_provenance_invocation_parser = conversations_provenance_subcommands.add_parser(
+        "invocation",
+        help="Inspect linked messages for one terminal model invocation event.",
+    )
+    conversations_provenance_invocation_parser.add_argument(
+        "terminal_event_id",
+        help="Terminal model invocation event id to inspect.",
+    )
+    add_home_argument(conversations_provenance_invocation_parser)
+    conversations_provenance_invocation_parser.set_defaults(
+        func=run_conversations_provenance_invocation
+    )
+
     conversations_create_text_parser = conversation_subcommands.add_parser(
         "create-text-message",
         help="Create one conversation, one message, and one text content object.",
@@ -1152,6 +1189,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "list",
         "inspect",
         "messages",
+        "provenance",
         "create-text-message",
         "append-text-message",
         "model-turn",
@@ -1160,9 +1198,11 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "--help",
     }:
         return True
-    if argv[1] != "messages" or len(argv) < 3:
+    if argv[1] not in {"messages", "provenance"} or len(argv) < 3:
         return False
-    return argv[2] not in {"inspect", "-h", "--help"}
+    if argv[1] == "messages":
+        return argv[2] not in {"inspect", "-h", "--help"}
+    return argv[2] not in {"message", "invocation", "-h", "--help"}
 
 
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
@@ -2037,6 +2077,34 @@ def run_conversations_message_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_provenance_message(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_message_model_provenance(
+            home=args.home,
+            message_id=args.message_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_message_model_provenance_result(result)
+    return 0
+
+
+def run_conversations_provenance_invocation(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_model_invocation_message_links(
+            home=args.home,
+            terminal_event_id=args.terminal_event_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_invocation_message_links_result(result)
+    return 0
+
+
 def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
@@ -2836,6 +2904,97 @@ def print_message_inspect_result(result: MessageInspectResult) -> None:
             separators=(",", ":"),
         )
     )
+
+
+def print_message_model_provenance_result(
+    result: MessageModelProvenanceInspectResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "message_id": result.message_id,
+                "found": result.found,
+                "brane_type": result.brane_type,
+                "source_event_id": result.source_event_id,
+                "created_at": result.created_at,
+                "type_error": result.type_error,
+                "relation_count": result.relation_count,
+                "relations": [
+                    provenance_relation_payload(relation) for relation in result.relations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_model_invocation_message_links_result(
+    result: ModelInvocationMessageLinksInspectResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "terminal_event_id": result.terminal_event_id,
+                "terminal_event": terminal_model_invocation_event_payload(
+                    result.terminal_event,
+                ),
+                "relation_count": result.relation_count,
+                "relations": [
+                    provenance_relation_payload(relation) for relation in result.relations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def provenance_relation_payload(
+    relation: MessageModelProvenanceRelationResult,
+) -> dict[str, object]:
+    return {
+        "relation_id": relation.relation_id,
+        "relation_type": relation.relation_type,
+        "source_event_id": relation.source_event_id,
+        "created_at": relation.created_at,
+        "message_id": relation.message_id,
+        "terminal_event_id": relation.terminal_event_id,
+        "relation_error": relation.relation_error,
+        "terminal_event": terminal_model_invocation_event_payload(
+            relation.terminal_event,
+        ),
+    }
+
+
+def terminal_model_invocation_event_payload(
+    event: TerminalModelInvocationEventInspectResult,
+) -> dict[str, object]:
+    return {
+        "event_id": event.event_id,
+        "found": event.found,
+        "event_type": event.event_type,
+        "sequence": event.sequence,
+        "created_at": event.created_at,
+        "terminal_state": event.terminal_state,
+        "caller_plugin_id": event.caller_plugin_id,
+        "selected_provider_id": event.selected_provider_id,
+        "selected_provider_plugin_id": event.selected_provider_plugin_id,
+        "selected_model_id": event.selected_model_id,
+        "request_schema_id": event.request_schema_id,
+        "response_schema_id": event.response_schema_id,
+        "provider_class": event.provider_class,
+        "data_egress_class": event.data_egress_class,
+        "connection_type_id": event.connection_type_id,
+        "authority_scope_schema_id": event.authority_scope_schema_id,
+        "authority_scope_digest": event.authority_scope_digest,
+        "terminal_reason": event.terminal_reason,
+        "event_error": event.event_error,
+    }
 
 
 def print_capability_provider_traced_invocation_result(
