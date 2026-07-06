@@ -95,6 +95,18 @@ ADR_075_CONCRETE_VAULT_FORBIDDEN_PREFIXES = (
     "win32cred",
 )
 ADR_075_TOP_LEVEL_PLUGIN_FORBIDDEN_PREFIXES = ("plugins", "branespace.plugins")
+CONTEXT_ASSEMBLY_ROLE_CAPABILITY_NAMES = frozenset(
+    {
+        "context.contributor",
+        "context.filter",
+        "context.scorer",
+        "context.ranker",
+        "context.packer",
+        "context.compactor",
+        "context.composer",
+        "context.auditor",
+    }
+)
 
 
 def find_function_definition(
@@ -1494,6 +1506,42 @@ class TextSymbolReferenceTests(unittest.TestCase):
             ),
         )
 
+    def test_runtime_context_assembly_role_claim_offenders_detect_runtime_manifest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin_dir = root / "context_runtime"
+            plugin_dir.mkdir()
+            (plugin_dir / "plugin.json").write_text(
+                json.dumps(
+                    {
+                        "id": "fixture.context_runtime",
+                        "entrypoints": {"python": "runtime:register"},
+                        "capabilities": {
+                            "provides": [
+                                {
+                                    "name": "context.composer",
+                                    "risk_class": "high",
+                                }
+                            ],
+                            "requires": [],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = runtime_context_assembly_role_claim_offenders(root)
+
+        self.assertEqual(
+            offenders,
+            (
+                "context_runtime/plugin.json declares runtime entrypoints for "
+                "context assembly roles: context.composer",
+            ),
+        )
+
     def test_source_without_function_symbols_removes_only_named_symbols(
         self,
     ) -> None:
@@ -2444,6 +2492,18 @@ class CapabilityBindingArchitectureTests(unittest.TestCase):
                     offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
 
         self.assertEqual(offenders, [])
+
+    def test_context_assembly_role_capabilities_have_no_runtime_provider_claims(
+        self,
+    ) -> None:
+        offenders = runtime_context_assembly_role_claim_offenders(
+            PROJECT_ROOT / "plugins",
+            allowed_source_manifest_paths={
+                PROJECT_ROOT / "plugins" / "core.context_assembly" / "plugin.json",
+            },
+        )
+
+        self.assertEqual(offenders, ())
 
     def test_capability_binding_inspection_service_remains_read_only(
         self,
@@ -10354,6 +10414,86 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def runtime_context_assembly_role_claim_offenders(
+    root: Path,
+    *,
+    allowed_source_manifest_paths: Iterable[Path] = (),
+) -> tuple[str, ...]:
+    allowed_manifest_paths = {
+        allowed_path.resolve() for allowed_path in allowed_source_manifest_paths
+    }
+    offenders: list[str] = []
+
+    for manifest_path in sorted(root.rglob("plugin.json")):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        context_role_names = tuple(
+            sorted(
+                set(manifest_provided_capability_names(manifest))
+                & CONTEXT_ASSEMBLY_ROLE_CAPABILITY_NAMES
+            )
+        )
+        if not context_role_names:
+            continue
+
+        relative_manifest_path = relative_display_path(manifest_path, root)
+        entrypoints = manifest.get("entrypoints")
+        if manifest_path.resolve() in allowed_manifest_paths and entrypoints == {}:
+            continue
+        if entrypoints != {}:
+            offenders.append(
+                f"{relative_manifest_path} declares runtime entrypoints for "
+                "context assembly roles: "
+                f"{', '.join(context_role_names)}"
+            )
+            continue
+        offenders.append(
+            f"{relative_manifest_path} declares context assembly roles outside "
+            "the accepted source contract: "
+            f"{', '.join(context_role_names)}"
+        )
+
+    for source_path in sorted(root.rglob("*.py")):
+        if "__pycache__" in source_path.parts:
+            continue
+        source = source_path.read_text(encoding="utf-8", errors="ignore")
+        for context_role_name in sorted(CONTEXT_ASSEMBLY_ROLE_CAPABILITY_NAMES):
+            if context_role_name in source:
+                offenders.append(
+                    f"{relative_display_path(source_path, root)} references "
+                    f"context assembly role {context_role_name}"
+                )
+
+    return tuple(offenders)
+
+
+def manifest_provided_capability_names(manifest: Mapping[str, object]) -> tuple[str, ...]:
+    capabilities = manifest.get("capabilities")
+    if not isinstance(capabilities, Mapping):
+        return ()
+    provides = capabilities.get("provides")
+    if not isinstance(provides, list):
+        return ()
+
+    names: list[str] = []
+    for capability in provides:
+        if isinstance(capability, str):
+            names.append(capability)
+            continue
+        if not isinstance(capability, Mapping):
+            continue
+        name = capability.get("name")
+        if isinstance(name, str):
+            names.append(name)
+    return tuple(names)
+
+
+def relative_display_path(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return display_path(path)
 
 
 @dataclass(frozen=True)
