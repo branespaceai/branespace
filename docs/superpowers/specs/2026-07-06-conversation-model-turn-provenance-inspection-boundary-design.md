@@ -4,7 +4,7 @@ Date: 2026-07-06
 
 ## Status
 
-Draft for review. Intended companion to ADR-093.
+Accepted as design. Intended companion to ADR-093.
 
 ## Target ADR
 
@@ -116,7 +116,7 @@ table.
 Rejected for this phase. Product UI and local HTTP authority need separate
 design, especially around content reveal and onboarding.
 
-## Proposed App-Service Shape
+## App-Service Shape
 
 Create a small query module under the existing conversation app-service
 package, for example:
@@ -155,7 +155,7 @@ They should not:
 - reveal message content;
 - append events or mutate projections.
 
-## Proposed DTO Shape
+## DTO Shape
 
 The first DTOs should be boring and explicit. Conceptually:
 
@@ -212,7 +212,7 @@ TerminalModelInvocationEventResult
 The implementation can choose exact class names, but the shape should remain
 metadata-first and closed.
 
-## Proposed CLI Shape
+## CLI Shape
 
 Add one read-only trusted local CLI command family. A clean shape is:
 
@@ -321,9 +321,6 @@ Plugins:
 
 The phase is complete when:
 
-- ADR-093 is accepted;
-- this companion design no longer contains draft/review wording after
-  acceptance;
 - an implementation plan exists;
 - read-only provenance inspection is covered by focused tests;
 - full test, lint, format, and whitespace checks pass;
