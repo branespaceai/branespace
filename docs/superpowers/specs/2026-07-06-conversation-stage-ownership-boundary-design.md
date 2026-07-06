@@ -4,7 +4,7 @@ Date: 2026-07-06
 
 ## Status
 
-Draft for review. Intended companion to ADR-095.
+Accepted as design. Intended companion to ADR-095.
 
 ## Target ADR
 
@@ -209,7 +209,7 @@ This design does not add:
 - provider/model defaults;
 - migrations.
 
-## Proposed Next Step
+## Next Step
 
-After ADR-095 is reviewed and accepted, the next design should be a bounded
-conversation context-composition ADR that follows this ownership split.
+With ADR-095 accepted, the next design should be a bounded conversation
+context-composition ADR that follows this ownership split.
