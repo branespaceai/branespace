@@ -164,6 +164,9 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_provenance_invocation",
             "run_conversations_window",
             "run_conversations_model_turn",
+            "run_conversations_main_ensure",
+            "run_conversations_main_inspect",
+            "run_conversations_main_window",
             "print_text_message_creation_result",
             "print_text_message_append_result",
             "print_conversation_list_result",
@@ -174,6 +177,9 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "provenance_relation_payload",
             "print_conversation_message_window_result",
             "print_conversation_model_turn_result",
+            "print_local_main_conversation_result",
+            "print_local_main_conversation_window_result",
+            "conversation_window_messages_to_json",
         ),
         {"conversation_id", "message_id"},
     )
@@ -2534,6 +2540,88 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if "generated" in Path(relative_path).parts:
                 continue
             relative = Path("shell") / "web" / "src" / relative_path
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_local_main_conversation_adds_no_http_shell_context_or_transcript_surface(
+        self,
+    ) -> None:
+        local_main_relation_type = "core.conversations.local_main_conversation"
+        forbidden_terms = (
+            local_main_relation_type,
+            "main_conversation_messages",
+            "conversation_messages_latest",
+            "current_conversation_id",
+            "active_conversation_id",
+            "context_composition",
+            "compose_context",
+            "conversation_context",
+            "memory_retrieval",
+            "agent_inbox",
+        )
+        allowed_relation_reference_paths = frozenset(
+            {
+                Path("branespace/app/services/conversations/contracts.py"),
+                Path("branespace/app/services/conversations/main_conversation.py"),
+                Path("branespace/app/services/conversations/__init__.py"),
+                Path("branespace/app/services/conversations/dtos.py"),
+                Path("branespace/app/cli/main.py"),
+                Path("plugins/core.conversations/plugin.json"),
+            }
+        )
+        offenders = []
+
+        for path in python_source_files():
+            relative = path.relative_to(PROJECT_ROOT)
+            if "generated" in relative.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            for term in forbidden_terms:
+                if (
+                    term == local_main_relation_type
+                    and relative in allowed_relation_reference_paths
+                ):
+                    continue
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        plugin_root = PROJECT_ROOT / "plugins"
+        for path in sorted(plugin_root.rglob("*")):
+            if not path.is_file() or path.suffix not in {".py", ".json"}:
+                continue
+            relative = path.relative_to(PROJECT_ROOT)
+            if "__pycache__" in relative.parts or "generated" in relative.parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            for term in forbidden_terms:
+                if (
+                    term == local_main_relation_type
+                    and relative in allowed_relation_reference_paths
+                ):
+                    continue
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        http_root = PACKAGE_ROOT / "surfaces" / "http"
+        for path in sorted(http_root.rglob("*.py")):
+            relative = path.relative_to(PROJECT_ROOT)
+            if "__pycache__" in relative.parts or "generated" in relative.parts:
+                continue
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                normalized_route_path = route_path.casefold()
+                if (
+                    "conversation" in normalized_route_path
+                    and "main" in normalized_route_path
+                ):
+                    offenders.append(f"{relative} registers {method} {route_path}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            relative = Path("shell") / "web" / "src" / relative_path
+            if "generated" in relative.parts:
+                continue
             for term in forbidden_terms:
                 if term in source:
                     offenders.append(f"{relative} contains {term}")

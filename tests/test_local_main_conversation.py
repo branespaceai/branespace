@@ -330,6 +330,52 @@ class LocalMainConversationTests(unittest.TestCase):
         self.assertEqual(metadata_only.messages[0].content_object_count, 1)
         self.assertEqual(metadata_only.messages[0].content_objects[0].text_blocks, ())
 
+    def test_latest_and_older_windows_are_bounded_for_long_main_conversation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            main = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            assert main.conversation_id is not None
+            for message_number in range(150):
+                append_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    conversation_id=main.conversation_id,
+                    text=f"long message {message_number}",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            latest = read_local_main_conversation_latest_window(
+                home=app_home,
+                limit=5,
+                include_content=False,
+            )
+            older = read_local_main_conversation_older_window(
+                home=app_home,
+                before_cursor=latest.oldest_cursor,
+                limit=5,
+                include_content=False,
+            )
+
+        self.assertEqual(latest.returned_count, 5)
+        self.assertEqual(len(latest.messages), 5)
+        self.assertEqual(older.returned_count, 5)
+        self.assertEqual(len(older.messages), 5)
+        self.assertTrue(latest.has_older)
+        self.assertTrue(older.has_older)
+        self.assertIsNotNone(latest.oldest_cursor)
+        self.assertIsNotNone(older.newest_cursor)
+        self.assertLess(older.newest_cursor, latest.oldest_cursor)
+        for message in (*latest.messages, *older.messages):
+            self.assertGreaterEqual(message.content_object_count, 0)
+            for content_object in message.content_objects:
+                self.assertEqual(content_object.text_blocks, ())
+
 
 def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
