@@ -88,6 +88,53 @@ class ConversationContextPreviewTests(unittest.TestCase):
             [(), (), ("m2",), ("m3",)],
         )
 
+    def test_preview_blocks_older_text_when_newest_valid_message_exceeds_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="old",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            appended = append_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                conversation_id=created.conversation_id,
+                text="newest-too-long",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+            result = preview_context_for_conversation(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                message_limit=2,
+                text_character_budget=3,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                reveal_selected_text=True,
+            )
+
+        self.assertEqual(result.included_count, 0)
+        self.assertEqual(result.omitted_count, 2)
+        self.assertEqual(
+            [message.message_id for message in result.messages],
+            [created.message_id, appended.message_id],
+        )
+        self.assertEqual(
+            [message.omission_reason for message in result.messages],
+            ["text_budget_exceeded", "text_budget_exceeded"],
+        )
+        self.assertEqual(
+            [
+                content.text_blocks
+                for message in result.messages
+                for content in message.content_objects
+            ],
+            [(), ()],
+        )
+        self.assertIsNone(result.oldest_cursor)
+        self.assertIsNone(result.newest_cursor)
+
     def test_preview_uses_bounded_latest_adjacency_read_and_remains_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)

@@ -242,16 +242,20 @@ def select_candidates_newest_first(
     reveal_selected_text: bool,
 ) -> tuple[ContextPreviewMessageResult, ...]:
     remaining_budget = validate_text_character_budget(text_character_budget)
+    budget_blocked = False
     selected: list[ContextPreviewMessageResult] = []
     for candidate in candidates:
         omission_reason = candidate_omission_reason(candidate)
         included = False
         if omission_reason is None:
-            if candidate.text_character_count <= remaining_budget:
+            if budget_blocked:
+                omission_reason = "text_budget_exceeded"
+            elif candidate.text_character_count <= remaining_budget:
                 included = True
                 remaining_budget -= candidate.text_character_count
             else:
                 omission_reason = "text_budget_exceeded"
+                budget_blocked = True
         selected.append(
             context_message_result(
                 candidate,
