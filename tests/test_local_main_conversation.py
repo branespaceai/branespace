@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.app.services.conversations import (
+    CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+    ensure_local_main_conversation,
+    inspect_local_main_conversation,
+    read_local_main_conversation_latest_window,
+    read_local_main_conversation_older_window,
+)
+from branespace.app.services.conversations.commands import append_text_message
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.services.branes.service import BraneRegistryService
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+
+
+class LocalMainConversationTests(unittest.TestCase):
+    def test_ensure_creates_local_main_once_and_reuses_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            first = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            second = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(first.state, "created")
+        self.assertEqual(second.state, "found")
+        self.assertIsNone(first.database_error)
+        self.assertIsNone(second.database_error)
+        self.assertIsNotNone(first.conversation_id)
+        self.assertEqual(first.conversation_id, second.conversation_id)
+        self.assertEqual(
+            first.relation_type,
+            CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+        )
+        self.assertEqual(
+            second.relation_type,
+            CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+        )
+
+    def test_ensure_requires_trusted_local_origin_and_initialized_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with self.assertRaisesRegex(RuntimeError, "not allowed"):
+                ensure_local_main_conversation(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    command_origin="local_http",
+                )
+
+            with self.assertRaisesRegex(RuntimeError, "not initialized"):
+                ensure_local_main_conversation(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+        self.assertFalse(app_home.exists())
+
+    def test_inspect_reports_ambiguous_valid_designations_without_selecting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            create_manual_main_designation(app_home)
+            create_manual_main_designation(app_home)
+
+            result = inspect_local_main_conversation(home=app_home)
+
+        self.assertEqual(result.state, "ambiguous_main_conversation")
+        self.assertIsNone(result.conversation_id)
+        self.assertEqual(result.designation_count, 2)
+
+    def test_inspect_reports_missing_or_wrong_type_designation_without_repairing(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = brane_service(connection)
+                with SQLiteUnitOfWork(connection).transaction():
+                    message = registry.create_brane_in_current_transaction(
+                        brane_type="core.message",
+                        actor_id=None,
+                    )
+                    create_main_designation_relation(registry, message.id)
+
+            inspected = inspect_local_main_conversation(home=app_home)
+            ensured = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(inspected.state, "designation_target_wrong_type")
+        self.assertIsNone(inspected.conversation_id)
+        self.assertEqual(ensured.state, "designation_target_wrong_type")
+        self.assertIsNone(ensured.conversation_id)
+
+    def test_latest_and_older_windows_return_bounded_main_messages_oldest_to_newest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            main = ensure_local_main_conversation(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            assert main.conversation_id is not None
+            for message_number in range(5):
+                append_text_message(
+                    home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    conversation_id=main.conversation_id,
+                    text=f"message {message_number}",
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            latest = read_local_main_conversation_latest_window(
+                home=app_home,
+                limit=2,
+                include_content=True,
+            )
+            older = read_local_main_conversation_older_window(
+                home=app_home,
+                before_cursor=latest.oldest_cursor,
+                limit=2,
+                include_content=True,
+            )
+
+        self.assertEqual(
+            [
+                message.content_objects[0].text_blocks[0]
+                for message in latest.messages
+            ],
+            ["message 3", "message 4"],
+        )
+        self.assertEqual(
+            [
+                message.content_objects[0].text_blocks[0]
+                for message in older.messages
+            ],
+            ["message 1", "message 2"],
+        )
+        self.assertTrue(latest.has_older)
+        self.assertTrue(older.has_older)
+        self.assertIsNotNone(latest.oldest_cursor)
+        self.assertIsNotNone(older.newest_cursor)
+        self.assertLess(older.newest_cursor, latest.oldest_cursor)
+
+
+def initialized_home(tmpdir: str) -> Path:
+    app_home = ensure_home(Path(tmpdir) / ".branespace")
+    initialize_database(app_home)
+    return app_home
+
+
+def brane_service(connection) -> BraneRegistryService:
+    return BraneRegistryService(
+        branes=SQLiteBraneStore(connection),
+        relations=SQLiteRelationStore(connection),
+        events=SQLiteEventStore(connection),
+        transactions=SQLiteUnitOfWork(connection),
+    )
+
+
+def create_manual_main_designation(app_home: Path) -> None:
+    with closing(connect_database(database_path(app_home))) as connection:
+        registry = brane_service(connection)
+        with SQLiteUnitOfWork(connection).transaction():
+            conversation = registry.create_brane_in_current_transaction(
+                brane_type="core.conversation",
+                actor_id=None,
+            )
+            create_main_designation_relation(registry, conversation.id)
+
+
+def create_main_designation_relation(
+    registry: BraneRegistryService,
+    conversation_id: str,
+) -> None:
+    registry.create_relation_in_current_transaction(
+        relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+        participants=(
+            RelationParticipant(
+                role="scope",
+                target_type=RelationTargetType.PLUGIN,
+                target_id="ai.branespace.core.conversations",
+                position=1,
+            ),
+            RelationParticipant(
+                role="conversation",
+                target_type=RelationTargetType.BRANE,
+                target_id=conversation_id,
+                position=2,
+            ),
+        ),
+        actor_id=None,
+    )
+
+
+if __name__ == "__main__":
+    unittest.main()

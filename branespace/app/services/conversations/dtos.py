@@ -144,6 +144,40 @@ class ConversationMessageWindowResult:
 
 
 @dataclass(frozen=True)
+class LocalMainConversationResult:
+    app_home: Path
+    command_name: str | None
+    command_origin: str | None
+    state: str
+    database_error: str | None
+    conversation_id: str | None
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    designation_relation_id: str | None
+    relation_type: str | None
+    designation_count: int
+    diagnostic: str | None
+
+
+@dataclass(frozen=True)
+class LocalMainConversationWindowResult:
+    app_home: Path
+    database_error: str | None
+    state: str
+    conversation_id: str | None
+    mode: str
+    limit: int
+    before_cursor: int | None
+    returned_count: int
+    oldest_cursor: int | None
+    newest_cursor: int | None
+    has_older: bool
+    include_content: bool
+    messages: tuple[ConversationWindowMessageResult, ...]
+
+
+@dataclass(frozen=True)
 class MessageInspectResult:
     app_home: Path
     database_error: str | None

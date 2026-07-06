@@ -1,11 +1,13 @@
 from .commands import (
     CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
     CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND,
+    CONVERSATION_MAIN_ENSURE_COMMAND,
     CONVERSATION_MODEL_TURN_COMMAND,
     ConversationCommandError,
     append_text_message,
     create_text_message,
 )
+from .contracts import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
 from .dtos import (
     ConversationInspectResult,
     ConversationListEntryResult,
@@ -14,6 +16,8 @@ from .dtos import (
     ConversationMessageWindowResult,
     ConversationModelTurnResult,
     ConversationWindowMessageResult,
+    LocalMainConversationResult,
+    LocalMainConversationWindowResult,
     MessageContentObjectResult,
     MessageInspectResult,
     MessageModelProvenanceInspectResult,
@@ -22,6 +26,12 @@ from .dtos import (
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
+)
+from .main_conversation import (
+    ensure_local_main_conversation,
+    inspect_local_main_conversation,
+    read_local_main_conversation_latest_window,
+    read_local_main_conversation_older_window,
 )
 from .model_turns import (
     CONVERSATION_MODEL_TURN_COMPLETED_REASON,
@@ -41,8 +51,10 @@ from .queries import (
 __all__ = [
     "CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND",
     "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
+    "CONVERSATION_MAIN_ENSURE_COMMAND",
     "CONVERSATION_MODEL_TURN_COMMAND",
     "CONVERSATION_MODEL_TURN_COMPLETED_REASON",
+    "CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE",
     "ConversationCommandError",
     "ConversationInspectResult",
     "ConversationListEntryResult",
@@ -51,6 +63,8 @@ __all__ = [
     "ConversationMessageLinkResult",
     "ConversationModelTurnResult",
     "ConversationWindowMessageResult",
+    "LocalMainConversationResult",
+    "LocalMainConversationWindowResult",
     "MessageContentObjectResult",
     "MessageInspectResult",
     "MessageModelProvenanceInspectResult",
@@ -61,11 +75,15 @@ __all__ = [
     "TextMessageCreationResult",
     "append_text_message",
     "create_text_message",
+    "ensure_local_main_conversation",
     "inspect_conversation",
+    "inspect_local_main_conversation",
     "inspect_message",
     "inspect_message_model_provenance",
     "inspect_model_invocation_message_links",
     "list_conversations",
+    "read_local_main_conversation_latest_window",
+    "read_local_main_conversation_older_window",
     "run_conversation_model_turn",
     "window_conversation_messages",
 ]
