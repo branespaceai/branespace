@@ -2251,6 +2251,11 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(latest_code, 0, latest_stdout + latest_stderr)
         self.assertEqual(older_code, 0, older_stdout + older_stderr)
         older_payload = loads(older_stdout)
+        self.assertEqual(latest_payload["mode"], "latest")
+        self.assertIsNone(latest_payload["before_cursor"])
+        self.assertEqual(older_payload["mode"], "older_before")
+        self.assertEqual(older_payload["before_cursor"], latest_payload["oldest_cursor"])
+        self.assertLess(older_payload["newest_cursor"], latest_payload["oldest_cursor"])
         self.assertEqual(latest_payload["returned_count"], 2)
         self.assertEqual(older_payload["returned_count"], 2)
         self.assertEqual(
@@ -2296,6 +2301,31 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertFalse(app_home.exists())
         self.assertNotIn(str(app_home), stderr)
+
+    def test_conversations_main_window_rejects_invalid_mode_without_echoing_value_or_home(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            bad_mode = f"{app_home}/older-before"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "window",
+                    "--mode",
+                    bad_mode,
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertFalse(app_home.exists())
+        self.assertNotIn(str(app_home), stderr)
+        self.assertNotIn(bad_mode, stderr)
 
     def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
         self,

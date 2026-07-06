@@ -857,7 +857,6 @@ def build_parser() -> argparse.ArgumentParser:
     add_home_argument(conversations_main_window_parser)
     conversations_main_window_parser.add_argument(
         "--mode",
-        choices=("latest", "older-before"),
         default="latest",
         help="Window mode. Defaults to latest.",
     )
@@ -2045,6 +2044,9 @@ def run_conversations_main_inspect(args: argparse.Namespace) -> int:
 def run_conversations_main_window(args: argparse.Namespace) -> int:
     try:
         limit = parse_positive_cli_int("limit", args.limit)
+        if args.mode not in {"latest", "older-before"}:
+            print("mode must be latest or older-before.", file=sys.stderr)
+            return 2
         if args.mode == "older-before":
             if args.before_cursor is None:
                 print("before-cursor is required for older-before mode.", file=sys.stderr)
