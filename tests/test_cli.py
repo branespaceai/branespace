@@ -2134,6 +2134,169 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("create-text-message", stdout)
         self.assertIn("model-turn", stdout)
 
+    def test_conversations_main_help_describes_ensure_inspect_and_window(self) -> None:
+        code, stdout, stderr = self.run_cli(["conversations", "main", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("ensure", stdout)
+        self.assertIn("inspect", stdout)
+        self.assertIn("window", stdout)
+
+    def test_conversations_main_ensure_creates_and_reuses_main(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+
+            created_code, created_stdout, created_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "ensure",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                ]
+            )
+            reused_code, reused_stdout, reused_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "ensure",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                ]
+            )
+
+        self.assertEqual(created_code, 0, created_stdout + created_stderr)
+        self.assertEqual(reused_code, 0, reused_stdout + reused_stderr)
+        created_payload = loads(created_stdout)
+        reused_payload = loads(reused_stdout)
+        self.assertEqual(created_payload["state"], "created")
+        self.assertEqual(reused_payload["state"], "found")
+        self.assertEqual(created_payload["conversation_id"], reused_payload["conversation_id"])
+        self.assertEqual(
+            created_payload["relation_type"],
+            "core.conversations.local_main_conversation",
+        )
+
+    def test_conversations_main_window_latest_and_older_before(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            self.run_cli(["init", "--home", str(app_home)])
+            ensured_code, ensured_stdout, ensured_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "ensure",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                ]
+            )
+            self.assertEqual(ensured_code, 0, ensured_stdout + ensured_stderr)
+            conversation_id = loads(ensured_stdout)["conversation_id"]
+            for index in range(4):
+                append_code, append_stdout, append_stderr = self.run_cli(
+                    [
+                        "conversations",
+                        "append-text-message",
+                        conversation_id,
+                        "--home",
+                        str(app_home),
+                        "--plugin-source-root",
+                        str(PROJECT_ROOT / "plugins"),
+                        "--text",
+                        f"message {index}",
+                    ]
+                )
+                self.assertEqual(append_code, 0, append_stdout + append_stderr)
+
+            latest_code, latest_stdout, latest_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "window",
+                    "--mode",
+                    "latest",
+                    "--limit",
+                    "2",
+                    "--include-content",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+            latest_payload = loads(latest_stdout)
+            older_code, older_stdout, older_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "window",
+                    "--mode",
+                    "older-before",
+                    "--before-cursor",
+                    str(latest_payload["oldest_cursor"]),
+                    "--limit",
+                    "2",
+                    "--include-content",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(latest_code, 0, latest_stdout + latest_stderr)
+        self.assertEqual(older_code, 0, older_stdout + older_stderr)
+        older_payload = loads(older_stdout)
+        self.assertEqual(latest_payload["returned_count"], 2)
+        self.assertEqual(older_payload["returned_count"], 2)
+        self.assertEqual(
+            [
+                content["text_blocks"][0]
+                for message in latest_payload["messages"]
+                for content in message["content_objects"]
+            ],
+            ["message 2", "message 3"],
+        )
+        self.assertEqual(
+            [
+                content["text_blocks"][0]
+                for message in older_payload["messages"]
+                for content in message["content_objects"]
+            ],
+            ["message 0", "message 1"],
+        )
+        self.assertTrue(latest_payload["has_older"])
+        self.assertFalse(older_payload["has_older"])
+
+    def test_conversations_main_window_rejects_invalid_older_before_cursor_without_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "main",
+                    "window",
+                    "--mode",
+                    "older-before",
+                    "--before-cursor",
+                    "0",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertFalse(app_home.exists())
+        self.assertNotIn(str(app_home), stderr)
+
     def test_conversations_create_text_message_reports_graph_ids_without_echoing_text(
         self,
     ) -> None:
