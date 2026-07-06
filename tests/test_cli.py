@@ -71,6 +71,9 @@ PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe
 PERMISSION_GATE_PROVIDER_ID = "ai.branespace.system.permission_gate_probe.default"
 PERMISSION_GATE_CALLER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe_caller"
 PERMISSION_GATE_CAPABILITY_NAME = "system.permission_gate_probe.observe"
+CLI_BINDING_CAPABILITY_NAME = "context.composer"
+CLI_BINDING_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.cli_context_composer"
+CLI_BINDING_PROVIDER_ID = "ai.branespace.fixture.cli_context_composer.default"
 
 
 def expected_migration_status_line() -> str:
@@ -4499,6 +4502,151 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertNotIn("token", stdout)
         self.assertNotIn(raw_payload_json, stdout)
 
+    def test_capability_bindings_inspect_reports_explicit_provider_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugins"
+            write_cli_binding_provider_fixture(plugin_source_root)
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                CLI_BINDING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    CLI_BINDING_CAPABILITY_NAME,
+                    "--provider-id",
+                    CLI_BINDING_PROVIDER_ID,
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability binding plan: ready", stdout)
+            self.assertIn("reason: all required capability roles are bound.", stdout)
+            self.assertIn("binding_count: 1", stdout)
+            self.assertIn(f"  capability: {CLI_BINDING_CAPABILITY_NAME}", stdout)
+            self.assertIn("    required: yes", stdout)
+            self.assertIn("    binding_state: selected", stdout)
+            self.assertIn("    reason: explicit provider matched capability.", stdout)
+            self.assertIn(f"    requested_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
+            self.assertIn(f"    selected_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
+            self.assertIn(
+                f"    selected_provider_plugin_id: {CLI_BINDING_PROVIDER_PLUGIN_ID}",
+                stdout,
+            )
+            self.assertIn("    selected_risk_class: low", stdout)
+            self.assertIn("source_error_count: 0", stdout)
+            self.assertIn("runtime_failed_import_count: 0", stdout)
+
+    def test_capability_bindings_inspect_blocks_unbound_required_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugins"
+            write_cli_binding_provider_fixture(plugin_source_root)
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            self.assertEqual(init_stderr, "")
+            self.install_enable_activate(
+                app_home,
+                CLI_BINDING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    CLI_BINDING_CAPABILITY_NAME,
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability binding plan: blocked", stdout)
+            self.assertIn("reason: one or more capability roles could not be bound.", stdout)
+            self.assertIn("    binding_state: unbound_required", stdout)
+            self.assertIn(
+                "    reason: required capability role has available providers but no binding.",
+                stdout,
+            )
+            self.assertIn("    selected_provider_id: none", stdout)
+
+    def test_capability_bindings_inspect_reports_missing_database_unavailable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_source_root = PROJECT_ROOT / "plugins"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    CLI_BINDING_CAPABILITY_NAME,
+                    "--provider-id",
+                    CLI_BINDING_PROVIDER_ID,
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(code, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("Capability binding plan: unavailable", stdout)
+            self.assertIn("reason: database unavailable (database missing)", stdout)
+            self.assertIn("binding_count: 0", stdout)
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_capability_bindings_inspect_rejects_invalid_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--capability-name",
+                    " padded ",
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("capability_name must not be empty or padded.", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_capability_bindings_help_describes_read_only_inspection(self) -> None:
+        code, stdout, stderr = self.run_cli(["capability-bindings", "--help"])
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("Inspect deterministic capability role bindings.", stdout)
+        self.assertIn("inspect", stdout)
+
     def test_capability_routes_inspect_reports_selected_probe_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -6045,6 +6193,35 @@ def write_cli_low_risk_handlerless_fixture(source_root: Path) -> tuple[str, str,
     )
 
     return provider_plugin_id, caller_plugin_id, capability_name, provider_id
+
+
+def write_cli_binding_provider_fixture(source_root: Path) -> Path:
+    provider_dir = source_root / "cli-context-composer"
+    write_manifest(
+        provider_dir / "plugin.json",
+        plugin_id=CLI_BINDING_PROVIDER_PLUGIN_ID,
+        name="CLI Context Composer",
+        provides=(CLI_BINDING_CAPABILITY_NAME,),
+        entrypoints={"python": "composer_runtime:register"},
+    )
+    (provider_dir / "composer_runtime.py").write_text(
+        "\n".join(
+            (
+                "from __future__ import annotations",
+                "",
+                "",
+                "def register(context):",
+                "    context.provide_capability(",
+                f"        provider_id={CLI_BINDING_PROVIDER_ID!r},",
+                f"        capability_name={CLI_BINDING_CAPABILITY_NAME!r},",
+                "        risk_class='low',",
+                "    )",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return provider_dir / "plugin.json"
 
 
 def append_malformed_activation_event(app_home: Path, *, plugin_id: str) -> None:

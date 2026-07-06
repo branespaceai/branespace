@@ -29,6 +29,10 @@ from branespace.app.services.capability_admissions import (
     CapabilityAdmissionInspectionResult,
     inspect_capability_admission,
 )
+from branespace.app.services.capability_bindings import (
+    CapabilityBindingInspectionResult,
+    inspect_capability_bindings,
+)
 from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
@@ -164,6 +168,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database_with_result,
 )
+from branespace.kernel.domain.capability_binding import CapabilityRoleBindingRequirement
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.json_values import to_json_compatible
 
@@ -740,6 +745,33 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional active provider id to inspect.",
     )
     capability_admissions_inspect_parser.set_defaults(func=run_capability_admissions_inspect)
+
+    capability_bindings_parser = subcommands.add_parser(
+        "capability-bindings",
+        description="Inspect deterministic capability role bindings.",
+        help="Inspect deterministic capability role bindings.",
+    )
+    capability_binding_subcommands = capability_bindings_parser.add_subparsers(
+        dest="capability_bindings_command",
+        required=True,
+    )
+    capability_bindings_inspect_parser = capability_binding_subcommands.add_parser(
+        "inspect",
+        help="Inspect one operation role binding without executing it.",
+    )
+    add_home_argument(capability_bindings_inspect_parser)
+    add_plugin_source_roots_argument(capability_bindings_inspect_parser)
+    capability_bindings_inspect_parser.add_argument(
+        "--capability-name",
+        required=True,
+        help="Capability role name to bind.",
+    )
+    capability_bindings_inspect_parser.add_argument(
+        "--provider-id",
+        default=None,
+        help="Optional explicit active provider id for the role.",
+    )
+    capability_bindings_inspect_parser.set_defaults(func=run_capability_bindings_inspect)
 
     conversations_parser = subcommands.add_parser(
         "conversations",
@@ -1995,6 +2027,25 @@ def run_capability_admissions_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_capability_bindings_inspect(args: argparse.Namespace) -> int:
+    try:
+        requirement = CapabilityRoleBindingRequirement(
+            capability_name=args.capability_name,
+            provider_id=args.provider_id,
+        )
+        result = inspect_capability_bindings(
+            home=args.home,
+            requirements=(requirement,),
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_binding_inspection_result(result)
+    return 0
+
+
 def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
     try:
         result = inspect_capability_invocation_preflight(
@@ -2787,6 +2838,58 @@ def print_capability_admission_inspection_result(
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
 
 
+def print_capability_binding_inspection_result(
+    result: CapabilityBindingInspectionResult,
+) -> None:
+    print(f"Branespace home: {result.app_home}")
+    if not result.binding_available:
+        print("Capability binding plan: unavailable")
+        print(f"reason: {capability_binding_unavailable_reason(result)}")
+    else:
+        print(f"Capability binding plan: {result.plan_state}")
+        print(f"reason: {result.reason}")
+
+    print(f"binding_count: {result.binding_count}")
+    if result.bindings:
+        print("bindings:")
+        for binding in result.bindings:
+            print(f"  capability: {binding.capability_name}")
+            print(f"    required: {yes_no(binding.required)}")
+            print(f"    requested_provider_id: {binding.requested_provider_id or 'none'}")
+            print(f"    binding_state: {binding.binding_state}")
+            print(f"    reason: {binding.reason}")
+            print(f"    provider_count: {binding.provider_count}")
+            print(f"    provider_omitted_count: {binding.provider_omitted_count}")
+            print(f"    selected_provider_id: {binding.selected_provider_id or 'none'}")
+            print(
+                "    selected_provider_plugin_id: "
+                f"{binding.selected_provider_plugin_id or 'none'}"
+            )
+            print(f"    selected_capability: {binding.selected_capability_name or 'none'}")
+            print(f"    selected_risk_class: {binding.selected_risk_class or 'none'}")
+            if binding.providers:
+                print("    providers:")
+                for provider in binding.providers:
+                    print(f"      id: {provider.provider_id}")
+                    print(f"        plugin_id: {provider.provider_plugin_id}")
+                    print(f"        capability: {provider.capability_name}")
+                    print(f"        risk_class: {provider.risk_class}")
+            else:
+                print("    providers: none")
+    else:
+        print("bindings: none")
+    print(f"source_error_count: {result.source_error_count}")
+    print(f"source_conflict_count: {result.source_conflict_count}")
+    print(f"runtime_lifecycle_error: {result.runtime_lifecycle_error or 'none'}")
+    print(f"runtime_activation_error: {result.runtime_activation_error or 'none'}")
+    print(f"runtime_failed_import_count: {result.runtime_failed_import_count}")
+    print(f"runtime_failed_entrypoint_count: {result.runtime_failed_entrypoint_count}")
+    print(
+        "runtime_failed_provider_validation_count: "
+        f"{result.runtime_failed_provider_validation_count}"
+    )
+
+
 def print_capability_invocation_preflight_result(
     result: CapabilityInvocationPreflightInspectionResult,
 ) -> None:
@@ -3504,6 +3607,36 @@ def capability_admission_unavailable_reason(
     if result.grant_read_error is not None:
         return f"permission grants unavailable ({result.grant_read_error})"
     return "admission unavailable"
+
+
+def capability_binding_unavailable_reason(
+    result: CapabilityBindingInspectionResult,
+) -> str:
+    if result.database_error is not None:
+        return f"database unavailable ({result.database_error})"
+    if result.source_error_count > 0 or result.source_conflict_count > 0:
+        return (
+            "source discovery unavailable "
+            f"(source_error_count={result.source_error_count}, "
+            f"source_conflict_count={result.source_conflict_count})"
+        )
+    if result.runtime_lifecycle_error is not None:
+        return f"runtime lifecycle unavailable ({result.runtime_lifecycle_error})"
+    if result.runtime_activation_error is not None:
+        return f"runtime activation unavailable ({result.runtime_activation_error})"
+    if (
+        result.runtime_failed_import_count
+        + result.runtime_failed_entrypoint_count
+        + result.runtime_failed_provider_validation_count
+    ) > 0:
+        return (
+            "runtime loading unavailable "
+            f"(failed_import_count={result.runtime_failed_import_count}, "
+            f"failed_entrypoint_count={result.runtime_failed_entrypoint_count}, "
+            "failed_provider_validation_count="
+            f"{result.runtime_failed_provider_validation_count})"
+        )
+    return "binding unavailable"
 
 
 def print_capability_route_inspection_result(
