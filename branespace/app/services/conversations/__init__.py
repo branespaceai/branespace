@@ -1,5 +1,6 @@
 from .commands import (
     CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
+    CONVERSATION_CONTEXT_PREVIEW_COMMAND,
     CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND,
     CONVERSATION_MAIN_ENSURE_COMMAND,
     CONVERSATION_MODEL_TURN_COMMAND,
@@ -7,8 +8,18 @@ from .commands import (
     append_text_message,
     create_text_message,
 )
+from .context_preview import (
+    DEFAULT_CONTEXT_MESSAGE_LIMIT,
+    DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
+    MAX_CONTEXT_MESSAGE_LIMIT,
+    MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+    preview_context_for_conversation,
+)
 from .contracts import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
 from .dtos import (
+    ContextPreviewContentResult,
+    ContextPreviewMessageResult,
+    ContextPreviewResult,
     ConversationInspectResult,
     ConversationListEntryResult,
     ConversationListResult,
@@ -50,11 +61,15 @@ from .queries import (
 
 __all__ = [
     "CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND",
+    "CONVERSATION_CONTEXT_PREVIEW_COMMAND",
     "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
     "CONVERSATION_MAIN_ENSURE_COMMAND",
     "CONVERSATION_MODEL_TURN_COMMAND",
     "CONVERSATION_MODEL_TURN_COMPLETED_REASON",
     "CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE",
+    "ContextPreviewContentResult",
+    "ContextPreviewMessageResult",
+    "ContextPreviewResult",
     "ConversationCommandError",
     "ConversationInspectResult",
     "ConversationListEntryResult",
@@ -63,8 +78,12 @@ __all__ = [
     "ConversationMessageLinkResult",
     "ConversationModelTurnResult",
     "ConversationWindowMessageResult",
+    "DEFAULT_CONTEXT_MESSAGE_LIMIT",
+    "DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET",
     "LocalMainConversationResult",
     "LocalMainConversationWindowResult",
+    "MAX_CONTEXT_MESSAGE_LIMIT",
+    "MAX_CONTEXT_TEXT_CHARACTER_BUDGET",
     "MessageContentObjectResult",
     "MessageInspectResult",
     "MessageModelProvenanceInspectResult",
@@ -82,6 +101,7 @@ __all__ = [
     "inspect_message_model_provenance",
     "inspect_model_invocation_message_links",
     "list_conversations",
+    "preview_context_for_conversation",
     "read_local_main_conversation_latest_window",
     "read_local_main_conversation_older_window",
     "run_conversation_model_turn",
