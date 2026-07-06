@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.conversations import (
@@ -166,7 +167,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 model_id="deterministic.echo",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            with connect_database(database_path(app_home)) as connection:
+            with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
                     """
                     UPDATE relation_participants
@@ -212,7 +213,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 model_id="deterministic.echo",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            with connect_database(database_path(app_home)) as connection:
+            with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
                     """
                     UPDATE relation_participants
@@ -263,7 +264,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 model_id="deterministic.echo",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            with connect_database(database_path(app_home)) as connection:
+            with closing(connect_database(database_path(app_home))) as connection:
                 invalid_terminal_event_id = "invalid-terminal-event"
                 connection.execute(
                     """
