@@ -2344,6 +2344,136 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
+class CapabilityBindingArchitectureTests(unittest.TestCase):
+    def test_capability_binding_inspection_has_no_http_or_web_shell_surface(
+        self,
+    ) -> None:
+        route_terms = (
+            "capability-binding",
+            "capability_bind",
+            "capability/binding",
+            "capability-bindings",
+        )
+        source_terms = (
+            "CapabilityBindingInspection",
+            "capability_bindings",
+            "capability-bindings",
+            "requirements-json",
+        )
+        offenders = []
+
+        for path in sorted((PACKAGE_ROOT / "surfaces" / "http").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                if any(term in route_path for term in route_terms):
+                    offenders.append(
+                        f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                    )
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in source_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        for path in sorted((PACKAGE_ROOT / "app" / "server").glob("*.py")):
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in source_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            for term in (*route_terms, *source_terms):
+                if term in source:
+                    offenders.append(
+                        f"{Path('shell') / 'web' / 'src' / relative_path} contains {term}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_binding_inspection_adds_no_profile_or_plan_persistence(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "capability_binding",
+            "capability-bindings",
+            "binding_plan",
+            "context_profile",
+            "context_binding",
+            "ContextAssemblyProfile",
+            "ContextBindingPlan",
+        )
+        offenders = []
+
+        for root in (
+            PACKAGE_ROOT / "data_layer",
+            PACKAGE_ROOT / "kernel" / "ports",
+        ):
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                if path.suffix not in {".py", ".sql"}:
+                    continue
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_context_binding_profile_runtime_terms_stay_out_of_python_runtime(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "ContextAssemblyProfile",
+            "ContextBindingPlan",
+            "ContextPacket",
+            "ContextTrace",
+            "context_profile",
+            "context_binding_plan",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_binding_inspection_service_remains_read_only(
+        self,
+    ) -> None:
+        service_root = PACKAGE_ROOT / "app" / "services" / "capability_bindings"
+        forbidden_terms = (
+            "append(",
+            ".append(",
+            "initialize_database",
+            "initialize_database_with_result",
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "install_plugin",
+            "enable_plugin",
+            "activate_plugin",
+            "invoke_capability_provider",
+            "invoke_local_model_inference",
+            "run_conversation_model_turn",
+        )
+        offenders = []
+
+        for path in sorted(service_root.glob("*.py")):
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
         offenders = []
