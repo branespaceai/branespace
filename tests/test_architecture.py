@@ -2754,6 +2754,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "core.message.has_content_object",
                 "core.message.used_as_model_invocation_input",
                 "core.message.generated_by_model_invocation",
+                "core.conversations.local_main_conversation",
             ],
         )
         self.assertEqual(manifest["event_types"], [])

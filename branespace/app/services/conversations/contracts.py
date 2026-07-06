@@ -11,3 +11,6 @@ CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE = (
 CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE = (
     "core.message.generated_by_model_invocation"
 )
+CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE = (
+    "core.conversations.local_main_conversation"
+)
