@@ -3499,6 +3499,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "contracts.py",
                 "message_graph.py",
                 "model_turns.py",
+                "provenance_queries.py",
             },
             Path("app/services/connections"): {
                 "contract_resolution.py",

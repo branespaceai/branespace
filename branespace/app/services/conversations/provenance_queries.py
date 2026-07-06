@@ -248,6 +248,9 @@ def invocation_anchor_provenance_relation(
     elif message_participant is None:
         relation_error = "message participant missing"
 
+    relation_terminal_event = (
+        terminal_event_not_found("") if event_participant is None else terminal_event
+    )
     return MessageModelProvenanceRelationResult(
         relation_id=relation.id,
         relation_type=relation.relation_type,
@@ -256,7 +259,7 @@ def invocation_anchor_provenance_relation(
         message_id=None if message_participant is None else message_participant.target_id,
         terminal_event_id=terminal_event_id if event_participant is not None else None,
         relation_error=relation_error,
-        terminal_event=terminal_event,
+        terminal_event=relation_terminal_event,
     )
 
 

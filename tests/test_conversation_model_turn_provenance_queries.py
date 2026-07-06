@@ -189,6 +189,59 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
         self.assertEqual(broken.relation_error, "message participant missing")
         self.assertNotIn("malformed relation text", repr(result))
 
+    def test_malformed_invocation_event_participant_uses_per_relation_missing_event(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                text="seed malformed event participant",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            turn = run_conversation_model_turn(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                conversation_id=seed.conversation_id,
+                input_text="malformed invocation anchor text",
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                provider_id=SCOPED_MODEL_PROVIDER_ID,
+                model_id="deterministic.echo",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            with connect_database(database_path(app_home)) as connection:
+                connection.execute(
+                    """
+                    UPDATE relation_participants
+                    SET role = 'not_model_invocation_event'
+                    WHERE relation_id = ? AND role = 'model_invocation_event'
+                    """,
+                    (turn.input_provenance_relation_id,),
+                )
+
+            result = inspect_model_invocation_message_links(
+                home=app_home,
+                terminal_event_id=turn.terminal_event_id or "",
+            )
+
+        broken = [
+            relation
+            for relation in result.relations
+            if relation.relation_id == turn.input_provenance_relation_id
+        ][0]
+        self.assertEqual(
+            broken.relation_error,
+            "model invocation event participant missing",
+        )
+        self.assertIsNone(broken.terminal_event_id)
+        self.assertFalse(broken.terminal_event.found)
+        self.assertEqual(broken.terminal_event.event_error, "terminal event not found")
+        self.assertNotIn("malformed invocation anchor text", repr(result))
+        self.assertNotIn("scoped: malformed invocation anchor text", repr(result))
+
     def test_invalid_terminal_event_payload_is_bounded(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
