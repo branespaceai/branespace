@@ -52,6 +52,9 @@ CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE = (
 CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE = (
     "core.message.generated_by_model_invocation"
 )
+CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE = (
+    "core.conversations.local_main_conversation"
+)
 CORE_SETTINGS_SOURCE_ONLY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -515,6 +518,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
                 CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
                 CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
+                CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
             ),
         )
         self.assertEqual(manifest.event_types, ())
@@ -558,10 +562,15 @@ class PluginSourceCatalogTests(unittest.TestCase):
                     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
                     CORE_CONVERSATIONS_PLUGIN_ID,
                 ),
+                (
+                    PluginContractKind.RELATION_TYPE,
+                    CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+                    CORE_CONVERSATIONS_PLUGIN_ID,
+                ),
             ],
         )
         self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.BRANE_TYPE), 2)
-        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 4)
+        self.assertEqual(contract_catalog.count_for_kind(PluginContractKind.RELATION_TYPE), 5)
         for kind in (
             PluginContractKind.EVENT_TYPE,
             PluginContractKind.PROJECTION,
