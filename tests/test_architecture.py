@@ -3369,6 +3369,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "core.conversations.local_main_conversation",
                 "core.message.authored_by",
                 "core.message.generated_by_capability_invocation",
+                "core.model_invocation.requested_capability_invocation",
             ],
         )
         self.assertEqual(manifest["event_types"], [])
@@ -3414,6 +3415,27 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
             if path in {allowed_manifest_path, allowed_contract_path}:
+                continue
+            if relation_type in path.read_text(encoding="utf-8"):
+                offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+        self.assertEqual(offenders, [])
+
+    def test_model_capability_request_causality_relation_literal_stays_source_scoped(
+        self,
+    ) -> None:
+        relation_type = "core.model_invocation.requested_capability_invocation"
+        allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
+        allowed_non_runtime_roots = (
+            PROJECT_ROOT / "docs",
+            PROJECT_ROOT / "tests",
+        )
+
+        offenders: list[str] = []
+        for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
+            if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
+                continue
+            if path == allowed_manifest_path:
                 continue
             if relation_type in path.read_text(encoding="utf-8"):
                 offenders.append(str(path.relative_to(PROJECT_ROOT)))

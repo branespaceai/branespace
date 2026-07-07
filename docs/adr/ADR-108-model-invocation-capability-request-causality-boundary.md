@@ -4,12 +4,12 @@ Date: 2026-07-07
 
 ## Status
 
-Proposed
+Accepted
 
-Implementation status: documentation-only boundary for a future source-catalog
-slice. No source manifest changes, runtime relation creation, turn-step
-coordinator implementation, model-output parsing, provider tool-call APIs,
-automatic capability invocation, tool argument schemas, raw capability response
+Implementation status: source-catalog boundary implemented by manifest and
+architecture guards. No runtime relation creation, turn-step coordinator
+implementation, model-output parsing, provider tool-call APIs, automatic
+capability invocation, tool argument schemas, raw capability response
 persistence, context assembly behavior, agentic runtime behavior,
 jobs/runs/moves orchestration, streaming, retries, migrations, tables,
 projections, commands, routes, or Web Shell behavior are accepted by this ADR.
@@ -123,7 +123,7 @@ causality from existing provenance.
 
 ### Option B: Add A Source Relation For Model-Requested Capability Invocation
 
-Define one future source-only relation type:
+Define one source-only relation type:
 
 ```text
 core.model_invocation.requested_capability_invocation
@@ -165,7 +165,7 @@ needs one explicit causality edge between existing durable events.
 
 Use Option B.
 
-branespace accepts this future source relation type:
+branespace accepts this source relation type:
 
 ```text
 core.model_invocation.requested_capability_invocation
@@ -182,11 +182,11 @@ This relation is explicit causality. It is not chronological inference,
 provider tool-call proof, capability authorization, context eligibility, result
 truth, response safety, or a durable agent step.
 
-The first source-catalog implementation for this boundary should declare this
-relation type in `plugins/core.conversations/plugin.json` because it bridges the
-shared conversation/message/model/capability provenance vocabulary already
-stewarded by `ai.branespace.core.conversations`. It should not create a new
-source plugin only for this relation.
+The source-catalog implementation for this boundary declares this relation type
+in `plugins/core.conversations/plugin.json` because it bridges the shared
+conversation/message/model/capability provenance vocabulary already stewarded
+by `ai.branespace.core.conversations`. It does not create a new source plugin
+only for this relation.
 
 ## Relation Shape
 
@@ -330,32 +330,30 @@ relation, but they are not accepted here.
 
 ### 10. Stewardship Stays With Core Conversations
 
-The first source declaration should live in
-`ai.branespace.core.conversations`, not in model provider plugins, search
-plugins, integration plugins, the local model caller, or a new generic
-invocations plugin.
+The source declaration lives in `ai.branespace.core.conversations`, not in
+model provider plugins, search plugins, integration plugins, the local model
+caller, or a new generic invocations plugin.
 
 This keeps the bridge relation near the existing shared conversation
 provenance vocabulary and avoids introducing a new source-catalog steward
 before there is enough implementation pressure for one.
 
-## Implementation Requirements For The Source-Catalog Slice
+## Source-Catalog Implementation Boundary
 
-The next implementation for this boundary should be code-producing and bounded
-to source vocabulary and guards:
+The implementation for this boundary is code-producing and bounded to source
+vocabulary and guards:
 
-1. add `core.model_invocation.requested_capability_invocation` to the
+1. `core.model_invocation.requested_capability_invocation` is declared in the
    source-only `plugins/core.conversations/plugin.json` relation types;
-2. add or update tests that verify the source catalog exposes the relation;
-3. add or update architecture guards so the slice does not introduce runtime
+2. tests verify the source catalog exposes the relation;
+3. architecture guards verify the slice does not introduce runtime
    coordinator behavior, provider tool APIs, HTTP/Web Shell behavior, direct
    top-level plugin imports, migrations, tables, or context assembly runtime;
-4. keep relation literals out of runtime code until a later ADR accepts
+4. relation literals stay out of runtime code until a later ADR accepts
    relation creation.
 
-That source-catalog slice should be the next code step for this boundary. The
-project should not add more documentation-only causality ADRs before
-implementing this manifest and guard slice.
+The project should not add broader coordinator, provider-tool, or agent-runtime
+behavior by extending this source-catalog slice.
 
 ## Consequences
 
@@ -399,5 +397,6 @@ This ADR does not accept:
 
 ## Follow-Up
 
-Implement the source-catalog and architecture guard slice before drafting any
-broader coordinator, provider-tool, or agent-runtime ADR.
+The next implementation step should be a narrow runtime relation-recording
+operation only if a separate ADR accepts it. Broader coordinator,
+provider-tool, or agent-runtime behavior remains out of scope.

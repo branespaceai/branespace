@@ -19,7 +19,8 @@
     "core.message.generated_by_model_invocation",
     "core.conversations.local_main_conversation",
     "core.message.authored_by",
-    "core.message.generated_by_capability_invocation"
+    "core.message.generated_by_capability_invocation",
+    "core.model_invocation.requested_capability_invocation"
   ],
   "event_types": [],
   "projections": [],
