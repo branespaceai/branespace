@@ -67,6 +67,10 @@ from tests.test_model_inference_scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
+from tests.test_model_capability_request_causality import (
+    append_capability_trace_event,
+    append_model_invocation_event,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
@@ -2711,6 +2715,69 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIsNotNone(payload["message_id"])
         self.assertIsNotNone(payload["capability_result_provenance_relation_id"])
         self.assertNotIn("private cli result", stdout)
+
+    def test_conversations_record_model_capability_request_reports_metadata_and_is_idempotent(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            model_event = append_model_invocation_event(app_home, terminal_state="completed")
+            trace_event = append_capability_trace_event(app_home)
+
+            first_code, first_stdout, first_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "record-model-capability-request",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--model-invocation-event-id",
+                    model_event.id,
+                    "--capability-invocation-trace-event-id",
+                    trace_event.id,
+                ]
+            )
+            second_code, second_stdout, second_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "record-model-capability-request",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--model-invocation-event-id",
+                    model_event.id,
+                    "--capability-invocation-trace-event-id",
+                    trace_event.id,
+                ]
+            )
+
+        self.assertEqual(first_code, 0, first_stdout + first_stderr)
+        self.assertEqual(second_code, 0, second_stdout + second_stderr)
+        first_payload = loads(first_stdout)
+        second_payload = loads(second_stdout)
+        self.assertEqual(
+            first_payload["command_name"],
+            "kernel.conversations.record_model_capability_request",
+        )
+        self.assertEqual(first_payload["state"], "created")
+        self.assertEqual(second_payload["state"], "found")
+        self.assertEqual(second_payload["relation_id"], first_payload["relation_id"])
+        self.assertEqual(
+            first_payload["relation_type"],
+            "core.model_invocation.requested_capability_invocation",
+        )
+        self.assertEqual(first_payload["model_invocation_event_id"], model_event.id)
+        self.assertEqual(first_payload["capability_invocation_trace_event_id"], trace_event.id)
+        self.assertEqual(first_payload["model_invocation_id"], "model-invocation-1")
+        self.assertEqual(first_payload["trace_invocation_id"], "capability-invocation-1")
+        self.assertNotIn("private model output", first_stdout)
+        self.assertNotIn("private capability result", first_stdout)
+        self.assertEqual(first_stderr, "")
+        self.assertEqual(second_stderr, "")
 
     def test_conversations_provenance_capability_result_message_reports_metadata_only(
         self,

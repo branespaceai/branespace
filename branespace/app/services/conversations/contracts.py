@@ -14,6 +14,9 @@ CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE = (
 CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE = (
     "core.message.generated_by_capability_invocation"
 )
+CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE = (
+    "core.model_invocation.requested_capability_invocation"
+)
 CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE = (
     "core.conversations.local_main_conversation"
 )

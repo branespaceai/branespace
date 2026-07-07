@@ -3421,11 +3421,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_model_capability_request_causality_relation_literal_stays_source_scoped(
+    def test_model_capability_request_causality_relation_literal_stays_runtime_scoped(
         self,
     ) -> None:
         relation_type = "core.model_invocation.requested_capability_invocation"
         allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
+        allowed_contract_path = (
+            PROJECT_ROOT / "branespace" / "app" / "services" / "conversations" / "contracts.py"
+        )
         allowed_non_runtime_roots = (
             PROJECT_ROOT / "docs",
             PROJECT_ROOT / "tests",
@@ -3435,10 +3438,69 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
-            if path == allowed_manifest_path:
+            if path in {allowed_manifest_path, allowed_contract_path}:
                 continue
             if relation_type in path.read_text(encoding="utf-8"):
                 offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+        self.assertEqual(offenders, [])
+
+    def test_model_capability_request_causality_has_no_http_shell_or_tool_runtime(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "record-model-capability-request",
+            "record_model_capability_request_causality",
+            "CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND",
+            "kernel.conversations.record_model_capability_request",
+            "core.model_invocation.requested_capability_invocation",
+        )
+        checked_roots = (
+            PACKAGE_ROOT / "surfaces" / "http",
+            PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "app" / "services" / "model_inference",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocations",
+            PACKAGE_ROOT / "app" / "services" / "plugin_runtime",
+        )
+        offenders: list[str] = []
+
+        for root in checked_roots:
+            for path in python_source_and_plugin_manifest_files_under(root):
+                relative = path.relative_to(PROJECT_ROOT)
+                source = path.read_text(encoding="utf-8")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{relative} contains {term}")
+                if (PACKAGE_ROOT / "surfaces" / "http") in path.parents:
+                    for route_path, method in sorted(registered_http_route_path_methods(path)):
+                        normalized_route_path = route_path.casefold()
+                        if "conversation" in normalized_route_path and (
+                            "capability" in normalized_route_path
+                            or "model" in normalized_route_path
+                            or "causality" in normalized_route_path
+                        ):
+                            offenders.append(f"{relative} registers {method} {route_path}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            relative = Path("shell") / "web" / "src" / relative_path
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        migration_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+        )
+        for term in (
+            "model_capability_request",
+            "requested_capability_invocation",
+            "tool_calls",
+            "tool_results",
+        ):
+            if term in migration_text:
+                offenders.append(f"sqlite migration contains {term}")
 
         self.assertEqual(offenders, [])
 
@@ -4299,6 +4361,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "context_preview.py",
                 "main_conversation.py",
                 "message_graph.py",
+                "model_capability_causality.py",
                 "model_turns.py",
                 "provenance_queries.py",
             },

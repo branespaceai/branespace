@@ -60,6 +60,9 @@ CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND = "kernel.conversations.append_text_mes
 CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND = (
     "kernel.conversations.append_capability_result_message"
 )
+CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND = (
+    "kernel.conversations.record_model_capability_request"
+)
 CONVERSATION_MODEL_TURN_COMMAND = "kernel.conversations.model_turn"
 CONVERSATION_CONTEXT_MODEL_TURN_COMMAND = "kernel.conversations.context_model_turn"
 CONVERSATION_MAIN_ENSURE_COMMAND = "kernel.conversations.main.ensure"
@@ -77,6 +80,10 @@ CONVERSATION_COMMAND_POLICY = CommandPolicy(
         ),
         CommandDescriptor(
             name=CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
             allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
         ),
         CommandDescriptor(

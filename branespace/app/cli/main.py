@@ -90,6 +90,7 @@ from branespace.app.services.conversations import (
     MessageInspectResult,
     MessageModelProvenanceInspectResult,
     MessageModelProvenanceRelationResult,
+    ModelCapabilityRequestCausalityRecordResult,
     ModelInvocationMessageLinksInspectResult,
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
@@ -109,6 +110,7 @@ from branespace.app.services.conversations import (
     preview_context_for_conversation,
     read_local_main_conversation_latest_window,
     read_local_main_conversation_older_window,
+    record_model_capability_request_causality,
     run_context_bound_conversation_model_turn,
     run_conversation_model_turn,
     window_conversation_messages,
@@ -1069,6 +1071,31 @@ def build_parser() -> argparse.ArgumentParser:
         func=run_conversations_append_capability_result_message
     )
 
+    conversations_model_capability_request_parser = conversation_subcommands.add_parser(
+        "record-model-capability-request",
+        help="Record explicit model-to-capability request causality.",
+    )
+    add_home_argument(conversations_model_capability_request_parser)
+    add_plugin_source_roots_argument(conversations_model_capability_request_parser)
+    conversations_model_capability_request_parser.add_argument(
+        "--model-invocation-event-id",
+        required=True,
+        help="Existing completed kernel.model.invocation.completed event id.",
+    )
+    conversations_model_capability_request_parser.add_argument(
+        "--capability-invocation-trace-event-id",
+        required=True,
+        help="Existing kernel.capability.invocation.traced event id.",
+    )
+    conversations_model_capability_request_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who asserted the causality relation.",
+    )
+    conversations_model_capability_request_parser.set_defaults(
+        func=run_conversations_record_model_capability_request
+    )
+
     conversations_model_turn_parser = conversation_subcommands.add_parser(
         "model-turn",
         help="Run one trusted local conversation model turn.",
@@ -1463,6 +1490,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "create-text-message",
         "append-text-message",
         "append-capability-result-message",
+        "record-model-capability-request",
         "model-turn",
         "context-model-turn",
         "window",
@@ -2465,6 +2493,24 @@ def run_conversations_append_capability_result_message(args: argparse.Namespace)
     return 0
 
 
+def run_conversations_record_model_capability_request(args: argparse.Namespace) -> int:
+    try:
+        result = record_model_capability_request_causality(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            model_invocation_event_id=args.model_invocation_event_id,
+            capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except ConversationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_capability_request_causality_result(result)
+    return 0
+
+
 def run_conversations_model_turn(args: argparse.Namespace) -> int:
     try:
         result = run_conversation_model_turn(
@@ -3353,6 +3399,44 @@ def print_capability_result_message_append_result(
                     result.capability_result_provenance_relation_id
                 ),
                 "trace_event_id": result.trace_event_id,
+                "trace_event_type": result.trace_event_type,
+                "trace_invocation_id": result.trace_invocation_id,
+                "trace_invocation_state": result.trace_invocation_state,
+                "trace_capability_name": result.trace_capability_name,
+                "trace_selected_provider_id": result.trace_selected_provider_id,
+                "trace_selected_provider_plugin_id": (
+                    result.trace_selected_provider_plugin_id
+                ),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_model_capability_request_causality_result(
+    result: ModelCapabilityRequestCausalityRecordResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "state": result.state,
+                "relation_id": result.relation_id,
+                "relation_type": result.relation_type,
+                "relation_source_event_id": result.relation_source_event_id,
+                "relation_created_at": result.relation_created_at,
+                "model_invocation_event_id": result.model_invocation_event_id,
+                "model_invocation_event_type": result.model_invocation_event_type,
+                "model_invocation_id": result.model_invocation_id,
+                "selected_provider_id": result.selected_provider_id,
+                "selected_provider_plugin_id": result.selected_provider_plugin_id,
+                "selected_model_id": result.selected_model_id,
+                "capability_invocation_trace_event_id": (
+                    result.capability_invocation_trace_event_id
+                ),
                 "trace_event_type": result.trace_event_type,
                 "trace_invocation_id": result.trace_invocation_id,
                 "trace_invocation_state": result.trace_invocation_state,

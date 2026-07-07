@@ -55,6 +55,31 @@ class CapabilityResultMessageAppendResult:
 
 
 @dataclass(frozen=True)
+class ModelCapabilityRequestCausalityRecordResult:
+    app_home: Path
+    command_name: str
+    command_origin: str
+    state: str
+    relation_id: str
+    relation_type: str
+    relation_source_event_id: str
+    relation_created_at: str
+    model_invocation_event_id: str
+    model_invocation_event_type: str
+    model_invocation_id: str
+    selected_provider_id: str
+    selected_provider_plugin_id: str
+    selected_model_id: str
+    capability_invocation_trace_event_id: str
+    trace_event_type: str
+    trace_invocation_id: str | None
+    trace_invocation_state: str
+    trace_capability_name: str
+    trace_selected_provider_id: str | None
+    trace_selected_provider_plugin_id: str | None
+
+
+@dataclass(frozen=True)
 class ConversationModelTurnResult:
     app_home: Path
     command_name: str

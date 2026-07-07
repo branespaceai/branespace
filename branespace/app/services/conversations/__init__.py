@@ -7,6 +7,7 @@ from .commands import (
     CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND,
     CONVERSATION_MAIN_ENSURE_COMMAND,
     CONVERSATION_MODEL_TURN_COMMAND,
+    CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
     ConversationCommandError,
     append_text_message,
     create_text_message,
@@ -47,6 +48,7 @@ from .dtos import (
     MessageInspectResult,
     MessageModelProvenanceInspectResult,
     MessageModelProvenanceRelationResult,
+    ModelCapabilityRequestCausalityRecordResult,
     ModelInvocationMessageLinksInspectResult,
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
@@ -62,6 +64,7 @@ from .model_turns import (
     CONVERSATION_MODEL_TURN_COMPLETED_REASON,
     run_conversation_model_turn,
 )
+from .model_capability_causality import record_model_capability_request_causality
 from .provenance_queries import (
     inspect_capability_invocation_message_links,
     inspect_message_capability_result_provenance,
@@ -86,6 +89,7 @@ __all__ = [
     "CONVERSATION_MAIN_ENSURE_COMMAND",
     "CONVERSATION_MODEL_TURN_COMMAND",
     "CONVERSATION_MODEL_TURN_COMPLETED_REASON",
+    "CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND",
     "CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE",
     "CapabilityInvocationMessageLinksInspectResult",
     "CapabilityInvocationTraceInspectResult",
@@ -114,6 +118,7 @@ __all__ = [
     "MessageInspectResult",
     "MessageModelProvenanceInspectResult",
     "MessageModelProvenanceRelationResult",
+    "ModelCapabilityRequestCausalityRecordResult",
     "ModelInvocationMessageLinksInspectResult",
     "TerminalModelInvocationEventInspectResult",
     "TextMessageAppendResult",
@@ -133,6 +138,7 @@ __all__ = [
     "preview_context_for_conversation",
     "read_local_main_conversation_latest_window",
     "read_local_main_conversation_older_window",
+    "record_model_capability_request_causality",
     "run_context_bound_conversation_model_turn",
     "run_conversation_model_turn",
     "window_conversation_messages",
