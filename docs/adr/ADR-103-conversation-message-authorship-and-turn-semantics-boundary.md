@@ -4,13 +4,13 @@ Date: 2026-07-07
 
 ## Status
 
-Proposed
+Accepted
 
-Implementation status: proposed documentation-only boundary. No source
-manifest changes, brane types, relation types, event types, payload schemas,
-migrations, tables, commands, routes, Web Shell behavior, context assembly
-behavior, assistant identity, participant model, or runtime provider behavior
-are included in this proposal.
+Implementation status: documentation-only boundary. No source manifest changes,
+brane types, relation types, event types, payload schemas, migrations, tables,
+commands, routes, Web Shell behavior, context assembly behavior, assistant
+identity, participant model, or runtime provider behavior are accepted by this
+ADR.
 
 ## Context
 
@@ -142,13 +142,13 @@ as a future operation or interaction episode that can group messages, model
 invocations, tool results, agent moves, or other facts without relying on
 adjacent transcript rows.
 
-This is the proposed option.
+This is the chosen option.
 
 ## Decision
 
-This ADR proposes Option E.
+Use Option E.
 
-branespace should adopt this boundary:
+branespace adopts this boundary:
 
 > Message authorship is durable semantic identity, not event actor metadata,
 > provider role metadata, model invocation provenance, or content-envelope
