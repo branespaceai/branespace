@@ -273,6 +273,33 @@ class TerminalModelInvocationEventInspectResult:
 
 
 @dataclass(frozen=True)
+class CapabilityInvocationTraceInspectResult:
+    event_id: str
+    found: bool
+    event_type: str | None
+    sequence: int | None
+    created_at: str | None
+    invocation_id: str | None
+    command_name: str | None
+    command_origin: str | None
+    caller_plugin_id: str | None
+    capability_name: str | None
+    requested_provider_id: str | None
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_capability_name: str | None
+    selected_risk_class: str | None
+    invocation_state: str | None
+    invocation_reason: str | None
+    provider_error_type: str | None
+    provider_error_reason: str | None
+    response_error: str | None
+    payload_persisted: bool | None
+    response_data_persisted: bool | None
+    event_error: str | None
+
+
+@dataclass(frozen=True)
 class MessageModelProvenanceRelationResult:
     relation_id: str
     relation_type: str
@@ -306,6 +333,42 @@ class ModelInvocationMessageLinksInspectResult:
     terminal_event: TerminalModelInvocationEventInspectResult
     relation_count: int
     relations: tuple[MessageModelProvenanceRelationResult, ...]
+
+
+@dataclass(frozen=True)
+class MessageCapabilityResultProvenanceRelationResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    message_id: str | None
+    trace_event_id: str | None
+    relation_error: str | None
+    trace_event: CapabilityInvocationTraceInspectResult
+
+
+@dataclass(frozen=True)
+class MessageCapabilityResultProvenanceInspectResult:
+    app_home: Path
+    database_error: str | None
+    message_id: str
+    found: bool
+    brane_type: str | None
+    source_event_id: str | None
+    created_at: str | None
+    type_error: str | None
+    relation_count: int
+    relations: tuple[MessageCapabilityResultProvenanceRelationResult, ...]
+
+
+@dataclass(frozen=True)
+class CapabilityInvocationMessageLinksInspectResult:
+    app_home: Path
+    database_error: str | None
+    trace_event_id: str
+    trace_event: CapabilityInvocationTraceInspectResult
+    relation_count: int
+    relations: tuple[MessageCapabilityResultProvenanceRelationResult, ...]
 
 
 @dataclass(frozen=True)

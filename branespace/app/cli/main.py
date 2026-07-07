@@ -72,6 +72,8 @@ from branespace.app.services.conversations import (
     DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
     MAX_CONTEXT_MESSAGE_LIMIT,
     MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+    CapabilityInvocationMessageLinksInspectResult,
+    CapabilityInvocationTraceInspectResult,
     CapabilityResultMessageAppendResult,
     ContextBoundConversationModelTurnResult,
     ContextPreviewResult,
@@ -83,6 +85,8 @@ from branespace.app.services.conversations import (
     ConversationWindowMessageResult,
     LocalMainConversationResult,
     LocalMainConversationWindowResult,
+    MessageCapabilityResultProvenanceInspectResult,
+    MessageCapabilityResultProvenanceRelationResult,
     MessageInspectResult,
     MessageModelProvenanceInspectResult,
     MessageModelProvenanceRelationResult,
@@ -94,9 +98,11 @@ from branespace.app.services.conversations import (
     append_text_message,
     create_text_message,
     ensure_local_main_conversation,
+    inspect_capability_invocation_message_links,
     inspect_conversation,
     inspect_local_main_conversation,
     inspect_message,
+    inspect_message_capability_result_provenance,
     inspect_message_model_provenance,
     inspect_model_invocation_message_links,
     list_conversations,
@@ -871,6 +877,34 @@ def build_parser() -> argparse.ArgumentParser:
     conversations_provenance_invocation_parser.set_defaults(
         func=run_conversations_provenance_invocation
     )
+    conversations_provenance_capability_message_parser = (
+        conversations_provenance_subcommands.add_parser(
+            "capability-result-message",
+            help="Inspect capability result provenance for one message brane.",
+        )
+    )
+    conversations_provenance_capability_message_parser.add_argument(
+        "message_id",
+        help="Capability result message brane id to inspect.",
+    )
+    add_home_argument(conversations_provenance_capability_message_parser)
+    conversations_provenance_capability_message_parser.set_defaults(
+        func=run_conversations_provenance_capability_result_message
+    )
+    conversations_provenance_capability_invocation_parser = (
+        conversations_provenance_subcommands.add_parser(
+            "capability-invocation",
+            help="Inspect linked messages for one capability invocation trace event.",
+        )
+    )
+    conversations_provenance_capability_invocation_parser.add_argument(
+        "trace_event_id",
+        help="Capability invocation trace event id to inspect.",
+    )
+    add_home_argument(conversations_provenance_capability_invocation_parser)
+    conversations_provenance_capability_invocation_parser.set_defaults(
+        func=run_conversations_provenance_capability_invocation
+    )
 
     conversations_main_parser = conversation_subcommands.add_parser(
         "main",
@@ -1441,7 +1475,14 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
     if argv[1] == "messages":
         return argv[2] not in {"inspect", "-h", "--help"}
     if argv[1] == "provenance":
-        return argv[2] not in {"message", "invocation", "-h", "--help"}
+        return argv[2] not in {
+            "capability-invocation",
+            "capability-result-message",
+            "invocation",
+            "message",
+            "-h",
+            "--help",
+        }
     if argv[1] == "context":
         return argv[2] not in {"preview", "-h", "--help"}
     return argv[2] not in {"ensure", "inspect", "window", "-h", "--help"}
@@ -2586,6 +2627,34 @@ def run_conversations_provenance_invocation(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_provenance_capability_result_message(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_message_capability_result_provenance(
+            home=args.home,
+            message_id=args.message_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_message_capability_result_provenance_result(result)
+    return 0
+
+
+def run_conversations_provenance_capability_invocation(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_capability_invocation_message_links(
+            home=args.home,
+            trace_event_id=args.trace_event_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_invocation_message_links_result(result)
+    return 0
+
+
 def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
@@ -3687,6 +3756,73 @@ def print_model_invocation_message_links_result(
     )
 
 
+def print_message_capability_result_provenance_result(
+    result: MessageCapabilityResultProvenanceInspectResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "message_id": result.message_id,
+                "found": result.found,
+                "brane_type": result.brane_type,
+                "source_event_id": result.source_event_id,
+                "created_at": result.created_at,
+                "type_error": result.type_error,
+                "relation_count": result.relation_count,
+                "relations": [
+                    capability_result_provenance_relation_payload(relation)
+                    for relation in result.relations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_capability_invocation_message_links_result(
+    result: CapabilityInvocationMessageLinksInspectResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "trace_event_id": result.trace_event_id,
+                "trace_event": capability_invocation_trace_event_payload(
+                    result.trace_event,
+                ),
+                "relation_count": result.relation_count,
+                "relations": [
+                    capability_result_provenance_relation_payload(relation)
+                    for relation in result.relations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def capability_result_provenance_relation_payload(
+    relation: MessageCapabilityResultProvenanceRelationResult,
+) -> dict[str, object]:
+    return {
+        "relation_id": relation.relation_id,
+        "relation_type": relation.relation_type,
+        "source_event_id": relation.source_event_id,
+        "created_at": relation.created_at,
+        "message_id": relation.message_id,
+        "trace_event_id": relation.trace_event_id,
+        "relation_error": relation.relation_error,
+        "trace_event": capability_invocation_trace_event_payload(
+            relation.trace_event,
+        ),
+    }
+
+
 def provenance_relation_payload(
     relation: MessageModelProvenanceRelationResult,
 ) -> dict[str, object]:
@@ -3701,6 +3837,36 @@ def provenance_relation_payload(
         "terminal_event": terminal_model_invocation_event_payload(
             relation.terminal_event,
         ),
+    }
+
+
+def capability_invocation_trace_event_payload(
+    event: CapabilityInvocationTraceInspectResult,
+) -> dict[str, object]:
+    return {
+        "event_id": event.event_id,
+        "found": event.found,
+        "event_type": event.event_type,
+        "sequence": event.sequence,
+        "created_at": event.created_at,
+        "invocation_id": event.invocation_id,
+        "command_name": event.command_name,
+        "command_origin": event.command_origin,
+        "caller_plugin_id": event.caller_plugin_id,
+        "capability_name": event.capability_name,
+        "requested_provider_id": event.requested_provider_id,
+        "selected_provider_id": event.selected_provider_id,
+        "selected_provider_plugin_id": event.selected_provider_plugin_id,
+        "selected_capability_name": event.selected_capability_name,
+        "selected_risk_class": event.selected_risk_class,
+        "invocation_state": event.invocation_state,
+        "invocation_reason": event.invocation_reason,
+        "provider_error_type": event.provider_error_type,
+        "provider_error_reason": event.provider_error_reason,
+        "response_error": event.response_error,
+        "payload_persisted": event.payload_persisted,
+        "response_data_persisted": event.response_data_persisted,
+        "event_error": event.event_error,
     }
 
 

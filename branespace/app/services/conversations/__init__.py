@@ -25,6 +25,8 @@ from .context_preview import (
 )
 from .contracts import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
 from .dtos import (
+    CapabilityInvocationMessageLinksInspectResult,
+    CapabilityInvocationTraceInspectResult,
     CapabilityResultMessageAppendResult,
     ContextBoundConversationModelTurnResult,
     ContextPreviewContentResult,
@@ -39,6 +41,8 @@ from .dtos import (
     ConversationWindowMessageResult,
     LocalMainConversationResult,
     LocalMainConversationWindowResult,
+    MessageCapabilityResultProvenanceInspectResult,
+    MessageCapabilityResultProvenanceRelationResult,
     MessageContentObjectResult,
     MessageInspectResult,
     MessageModelProvenanceInspectResult,
@@ -59,6 +63,8 @@ from .model_turns import (
     run_conversation_model_turn,
 )
 from .provenance_queries import (
+    inspect_capability_invocation_message_links,
+    inspect_message_capability_result_provenance,
     inspect_message_model_provenance,
     inspect_model_invocation_message_links,
 )
@@ -81,6 +87,8 @@ __all__ = [
     "CONVERSATION_MODEL_TURN_COMMAND",
     "CONVERSATION_MODEL_TURN_COMPLETED_REASON",
     "CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE",
+    "CapabilityInvocationMessageLinksInspectResult",
+    "CapabilityInvocationTraceInspectResult",
     "CapabilityResultMessageAppendResult",
     "ContextBoundConversationModelTurnResult",
     "ContextPreviewContentResult",
@@ -100,6 +108,8 @@ __all__ = [
     "LocalMainConversationWindowResult",
     "MAX_CONTEXT_MESSAGE_LIMIT",
     "MAX_CONTEXT_TEXT_CHARACTER_BUDGET",
+    "MessageCapabilityResultProvenanceInspectResult",
+    "MessageCapabilityResultProvenanceRelationResult",
     "MessageContentObjectResult",
     "MessageInspectResult",
     "MessageModelProvenanceInspectResult",
@@ -113,8 +123,10 @@ __all__ = [
     "create_text_message",
     "ensure_local_main_conversation",
     "inspect_conversation",
+    "inspect_capability_invocation_message_links",
     "inspect_local_main_conversation",
     "inspect_message",
+    "inspect_message_capability_result_provenance",
     "inspect_message_model_provenance",
     "inspect_model_invocation_message_links",
     "list_conversations",
