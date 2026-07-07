@@ -40,7 +40,7 @@ from .dtos import ContextBoundConversationModelTurnResult
 from .message_graph import (
     MessageGraphRecord,
     MessageGraphWriteError,
-    record_message_model_invocation_relation,
+    record_message_model_invocation_relations,
     record_text_blocks_message_for_conversation,
     record_text_blocks_message_with_model_invocation_relation_for_conversation,
 )
@@ -231,33 +231,49 @@ def run_context_bound_conversation_model_turn(
             after_sequence=before_model_events,
         )
 
+    if terminal is None:
+        return _failed_result(
+            app_home=app_home,
+            command_origin=effective_command_origin,
+            reason=CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON,
+            conversation_id=conversation_id,
+            selected_model_id=model_id,
+            preview=preview,
+            selected_context_message_ids=selected_context_message_ids,
+            submitted_record=submitted_record,
+            model_invocation_id=invocation_id,
+            selected_provider_id=selected["selected_provider_id"],
+            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
+            trace_state=traced.trace_state,
+            trace_event_id=traced.trace_event_id,
+        )
+
     input_provenance_relation_ids: tuple[str, ...] = ()
-    if terminal is not None:
-        try:
-            input_provenance_relation_ids = _record_input_provenance_relations(
-                app_home=app_home,
-                message_ids=(*selected_context_message_ids, submitted_record.message_id),
-                terminal_event_id=terminal.event_id,
-                actor_id=actor_id,
-            )
-        except MessageGraphWriteError:
-            return _failed_result(
-                app_home=app_home,
-                command_origin=effective_command_origin,
-                reason=CONVERSATION_CONTEXT_MODEL_TURN_INPUT_PROVENANCE_NOT_RECORDED_REASON,
-                conversation_id=conversation_id,
-                selected_model_id=model_id,
-                preview=preview,
-                selected_context_message_ids=selected_context_message_ids,
-                submitted_record=submitted_record,
-                model_invocation_id=invocation_id,
-                selected_provider_id=selected["selected_provider_id"],
-                selected_provider_plugin_id=selected["selected_provider_plugin_id"],
-                terminal_event_id=terminal.event_id,
-                terminal_event_type=terminal.event_type,
-                trace_state=traced.trace_state,
-                trace_event_id=traced.trace_event_id,
-            )
+    try:
+        input_provenance_relation_ids = _record_input_provenance_relations(
+            app_home=app_home,
+            message_ids=(*selected_context_message_ids, submitted_record.message_id),
+            terminal_event_id=terminal.event_id,
+            actor_id=actor_id,
+        )
+    except MessageGraphWriteError:
+        return _failed_result(
+            app_home=app_home,
+            command_origin=effective_command_origin,
+            reason=CONVERSATION_CONTEXT_MODEL_TURN_INPUT_PROVENANCE_NOT_RECORDED_REASON,
+            conversation_id=conversation_id,
+            selected_model_id=model_id,
+            preview=preview,
+            selected_context_message_ids=selected_context_message_ids,
+            submitted_record=submitted_record,
+            model_invocation_id=invocation_id,
+            selected_provider_id=selected["selected_provider_id"],
+            selected_provider_plugin_id=selected["selected_provider_plugin_id"],
+            terminal_event_id=terminal.event_id,
+            terminal_event_type=terminal.event_type,
+            trace_state=traced.trace_state,
+            trace_event_id=traced.trace_event_id,
+        )
 
     if invocation_result.invocation_state != "succeeded":
         return _failed_result(
@@ -516,15 +532,10 @@ def _record_input_provenance_relations(
     terminal_event_id: str,
     actor_id: str | None,
 ) -> tuple[str, ...]:
-    relation_ids: list[str] = []
-    for message_id in message_ids:
-        relation_ids.append(
-            record_message_model_invocation_relation(
-                app_home=app_home,
-                message_id=message_id,
-                terminal_event_id=terminal_event_id,
-                relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-                actor_id=actor_id,
-            )
-        )
-    return tuple(relation_ids)
+    return record_message_model_invocation_relations(
+        app_home=app_home,
+        message_ids=message_ids,
+        terminal_event_id=terminal_event_id,
+        relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
+        actor_id=actor_id,
+    )

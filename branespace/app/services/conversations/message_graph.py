@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -245,6 +245,34 @@ def record_message_model_invocation_relation(
         raise MessageGraphWriteError("message provenance relation could not be recorded.") from None
 
     return relation.id
+
+
+def record_message_model_invocation_relations(
+    *,
+    app_home: Path,
+    message_ids: Iterable[str],
+    terminal_event_id: str,
+    relation_type: str,
+    actor_id: str | None,
+) -> tuple[str, ...]:
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            registry = _brane_registry(connection)
+            with SQLiteUnitOfWork(connection).transaction():
+                relation_ids: list[str] = []
+                for message_id in message_ids:
+                    relation = _record_message_model_invocation_relation_in_current_transaction(
+                        registry=registry,
+                        message_id=message_id,
+                        terminal_event_id=terminal_event_id,
+                        relation_type=relation_type,
+                        actor_id=actor_id,
+                    )
+                    relation_ids.append(relation.id)
+    except MESSAGE_GRAPH_OPERATION_ERRORS:
+        raise MessageGraphWriteError("message provenance relation could not be recorded.") from None
+
+    return tuple(relation_ids)
 
 
 def _record_message_model_invocation_relation_in_current_transaction(
