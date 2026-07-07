@@ -4,14 +4,14 @@ Date: 2026-07-07
 
 ## Status
 
-Proposed
+Accepted
 
-Implementation status: proposed boundary. No implementation code, commands,
+Implementation status: documentation-only boundary. No implementation code, commands,
 routes, Web Shell behavior, model-requested tool-call parsing, provider tool
 APIs, raw capability response persistence, capability invocation behavior,
 context assembly behavior, agentic runtime behavior, jobs/runs/moves
 orchestration, streaming, multimodal content schemas, migrations, tables, or
-projections are included in this proposal.
+projections are accepted by this ADR.
 
 ## Context
 
@@ -126,7 +126,7 @@ caller-supplied text representation of an existing capability invocation trace
 as a conversation message and links the message to the trace event through
 `core.message.generated_by_capability_invocation`.
 
-This is the proposed option.
+This is the chosen option.
 
 ### Option C: Auto-Append Every Capability Response
 
@@ -157,9 +157,9 @@ streaming boundaries that are not accepted yet.
 
 ## Decision
 
-This ADR proposes Option B.
+Use Option B.
 
-branespace should accept a trusted local capability result message recording
+branespace accepts a trusted local capability result message recording
 operation:
 
 > A trusted local caller may record an explicit text representation of an
