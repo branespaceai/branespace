@@ -4,7 +4,7 @@ Date: 2026-07-07
 
 ## Status
 
-Proposed
+Accepted
 
 Implementation status: documentation-only boundary. No implementation code,
 commands, routes, Web Shell behavior, model-requested tool-call parsing,
