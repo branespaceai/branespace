@@ -39,9 +39,9 @@ authoritative context assembly requires deterministic binding
 
 The repository now has enough substrate to run real model turns and preview
 bounded recent context, but not enough accepted machinery for full runtime
-context assembly. The next useful step is therefore a narrow trusted local
-bridge that can dogfood real context-bound model turns without pretending to
-be the final plugin context assembly runtime.
+context assembly. The accepted implemented step is therefore a narrow trusted
+local bridge that can dogfood real context-bound model turns without
+pretending to be the final plugin context assembly runtime.
 
 ## Problem Statement
 
@@ -98,10 +98,10 @@ clear ADR-092 invariant that only the submitted text enters the request.
 
 ### Option B: Add A Separate Trusted Local Context-Bound Command
 
-Add a separate future app-service and CLI operation that explicitly selects
-bounded prior context before appending the submitted message, sends selected
-prior text blocks plus the submitted text through `model.infer.request.v1`,
-and records input provenance for every message included in the model request.
+Add a separate app-service and CLI operation that explicitly selects bounded
+prior context before appending the submitted message, sends selected prior text
+blocks plus the submitted text through `model.infer.request.v1`, and records
+input provenance for every message included in the model request.
 
 This is the chosen option.
 
@@ -414,7 +414,7 @@ participation from source context assembly declarations.
 
 ADR-102 does not add or accept:
 
-- implementation code;
+- implementation outside the accepted app-service and CLI slice;
 - mutation of existing `conversations model-turn` behavior;
 - HTTP routes;
 - Web Shell behavior;
@@ -459,13 +459,13 @@ test whether the existing graph, object store, model invocation facts, and
 provenance relations are strong enough before adding profile and plugin
 runtime complexity.
 
-The next implementation plan should remain small and TDD-first:
+The implemented slice remains small and TDD-backed:
 
-1. extend model inference request construction to support multiple text input
+1. extends model inference request construction to support multiple text input
    blocks inside `model.infer.request.v1`;
-2. add a separate trusted local context-bound conversation model-turn
+2. adds a separate trusted local context-bound conversation model-turn
    app-service and CLI command;
-3. reuse bounded context preview selection before submitted-message append;
-4. record input provenance for every included message;
-5. add guards proving no HTTP/Web Shell/runtime context assembly/profile
+3. reuses bounded context preview selection before submitted-message append;
+4. records input provenance for every included message;
+5. adds guards proving no HTTP/Web Shell/runtime context assembly/profile
    behavior was introduced.
