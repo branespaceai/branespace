@@ -4,14 +4,14 @@ Date: 2026-07-07
 
 ## Status
 
-Proposed
+Accepted
 
-Implementation status: proposed documentation-only boundary. No source
+Implementation status: documentation-only boundary. No source
 manifest changes, runtime capability result message creation, tool-call
 schemas, model provider tool APIs, capability response persistence,
 multimodal content schemas, migrations, tables, commands, routes, Web Shell
 behavior, context assembly behavior, agentic runtime behavior, or tool
-execution behavior are included in this proposal.
+execution behavior are accepted by this ADR.
 
 ## Context
 
@@ -135,7 +135,7 @@ The relation links a `core.message` brane to a `kernel.capability.invocation.tra
 event that represents the completed capability invocation whose result the
 message represents.
 
-This is the proposed option.
+This is the chosen option.
 
 ### Option C: Add Tool-Call And Tool-Result Blocks To `model.infer`
 
@@ -169,9 +169,9 @@ model.
 
 ## Decision
 
-This ADR proposes Option B.
+Use Option B.
 
-branespace should accept this future source relation type:
+branespace accepts this future source relation type:
 
 ```text
 core.message.generated_by_capability_invocation
@@ -373,8 +373,7 @@ from generic capability invocation traces.
 
 ADR-088 through ADR-104 remain valid: messages are durable communication-unit
 branes with content references, model provenance relations, and authorship
-source vocabulary. This ADR adds only a proposed capability-result provenance
-relation.
+source vocabulary. This ADR adds only a capability-result provenance relation.
 
 ADR-098 through ADR-102 remain valid: capability result messages may later be
 candidate context, but context assembly and binding decide whether they enter
