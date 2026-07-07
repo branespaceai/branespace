@@ -6,12 +6,12 @@ Date: 2026-07-07
 
 Accepted
 
-Implementation status: documentation-only boundary. No implementation code,
-HTTP route, Web Shell behavior, runtime context assembly provider, profile
-brane, binding plan table, resolver, `ContextPacket`, `ContextTrace`, memory,
-search, compaction, tool use, agent runtime, prompt template, system prompt,
-assistant identity, message role model, or provider default is accepted by
-this ADR.
+Implementation status: implemented as a separate trusted local app-service
+and CLI command. No HTTP route, Web Shell behavior, runtime context assembly
+provider, profile brane, binding plan table, resolver, `ContextPacket`,
+`ContextTrace`, memory, search, compaction, tool use, agent runtime, prompt
+template, system prompt, assistant identity, message role model, or provider
+default is accepted by this ADR.
 
 ## Context
 

@@ -176,6 +176,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_provenance_invocation",
             "run_conversations_window",
             "run_conversations_model_turn",
+            "run_conversations_context_model_turn",
             "run_conversations_context_preview",
             "run_conversations_main_ensure",
             "run_conversations_main_inspect",
@@ -190,6 +191,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "provenance_relation_payload",
             "print_conversation_message_window_result",
             "print_conversation_model_turn_result",
+            "print_context_bound_conversation_model_turn_result",
             "print_context_preview_result",
             "print_local_main_conversation_result",
             "print_local_main_conversation_window_result",
@@ -1580,6 +1582,14 @@ class TextSymbolReferenceTests(unittest.TestCase):
                 "    print(result.conversation_id)",
                 "    print(result.message_id)",
                 "",
+                "def run_conversations_context_model_turn(args):",
+                "    print(args.conversation_id)",
+                "",
+                "def print_context_bound_conversation_model_turn_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.submitted_message_id)",
+                "    print(result.selected_context_message_ids)",
+                "",
                 "def run_conversations_context_preview(args):",
                 "    print(args.conversation_id)",
                 "",
@@ -2969,6 +2979,74 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for term in provider_terms:
             if term in context_preview_source:
                 offenders.append(f"context_preview.py contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_context_bound_conversation_model_turn_has_no_http_shell_or_runtime_context_surface(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "context-model-turn",
+            "run_context_bound_conversation_model_turn",
+            "CONVERSATION_CONTEXT_MODEL_TURN_COMMAND",
+            "kernel.conversations.context_model_turn",
+            "ContextBoundConversationModelTurnResult",
+        )
+        offenders = []
+
+        http_roots = (
+            PACKAGE_ROOT / "surfaces" / "http",
+            PACKAGE_ROOT / "app" / "server",
+        )
+        for path in sorted(
+            path for root in http_roots if root.exists() for path in root.rglob("*.py")
+        ):
+            source = path.read_text(encoding="utf-8")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                normalized_route_path = route_path.casefold()
+                if "conversation" in normalized_route_path and "context" in normalized_route_path:
+                    offenders.append(
+                        f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                    )
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            relative = Path("shell") / "web" / "src" / relative_path
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_context_bound_conversation_model_turn_does_not_add_profile_or_runtime_context_terms(
+        self,
+    ) -> None:
+        checked_paths = (
+            PACKAGE_ROOT / "app" / "services" / "conversations" / "context_model_turns.py",
+            PACKAGE_ROOT / "app" / "cli" / "main.py",
+        )
+        forbidden_terms = (
+            "ContextAssemblyProfile",
+            "ContextBindingPlan",
+            "ContextPacket",
+            "ContextTrace",
+            "context_profile",
+            "context_binding_plan",
+            "context.contributor",
+            "context.composer",
+            "load_plugin_runtime_providers",
+        )
+        offenders = []
+
+        for path in checked_paths:
+            source = path.read_text(encoding="utf-8")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
 
         self.assertEqual(offenders, [])
 
