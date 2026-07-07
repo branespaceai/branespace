@@ -58,6 +58,41 @@ class ConversationModelTurnResult:
 
 
 @dataclass(frozen=True)
+class ContextBoundConversationModelTurnResult:
+    app_home: Path
+    command_name: str
+    command_origin: str
+    state: str
+    reason: str
+    conversation_id: str
+    selected_context_message_ids: tuple[str, ...]
+    context_requested_message_limit: int
+    context_effective_message_limit: int
+    context_requested_text_character_budget: int
+    context_effective_text_character_budget: int
+    context_included_count: int
+    context_omitted_count: int
+    context_oldest_cursor: int | None
+    context_newest_cursor: int | None
+    context_has_older: bool
+    submitted_message_id: str | None
+    submitted_content_object_id: str | None
+    model_invocation_id: str | None
+    selected_provider_id: str | None
+    selected_provider_plugin_id: str | None
+    selected_model_id: str
+    terminal_event_id: str | None
+    terminal_event_type: str | None
+    trace_state: str | None
+    trace_event_id: str | None
+    model_output_message_id: str | None
+    output_content_object_id: str | None
+    input_provenance_relation_ids: tuple[str, ...]
+    output_provenance_relation_id: str | None
+    output_text_blocks: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ConversationListEntryResult:
     conversation_id: str
     brane_type: str

@@ -1,5 +1,6 @@
 from .commands import (
     CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
+    CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
     CONVERSATION_CONTEXT_PREVIEW_COMMAND,
     CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND,
     CONVERSATION_MAIN_ENSURE_COMMAND,
@@ -7,6 +8,11 @@ from .commands import (
     ConversationCommandError,
     append_text_message,
     create_text_message,
+)
+from .context_model_turns import (
+    CONVERSATION_CONTEXT_MODEL_TURN_COMPLETED_REASON,
+    CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON,
+    run_context_bound_conversation_model_turn,
 )
 from .context_preview import (
     DEFAULT_CONTEXT_MESSAGE_LIMIT,
@@ -17,6 +23,7 @@ from .context_preview import (
 )
 from .contracts import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
 from .dtos import (
+    ContextBoundConversationModelTurnResult,
     ContextPreviewContentResult,
     ContextPreviewMessageResult,
     ContextPreviewResult,
@@ -61,12 +68,16 @@ from .queries import (
 
 __all__ = [
     "CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND",
+    "CONVERSATION_CONTEXT_MODEL_TURN_COMMAND",
+    "CONVERSATION_CONTEXT_MODEL_TURN_COMPLETED_REASON",
+    "CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON",
     "CONVERSATION_CONTEXT_PREVIEW_COMMAND",
     "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
     "CONVERSATION_MAIN_ENSURE_COMMAND",
     "CONVERSATION_MODEL_TURN_COMMAND",
     "CONVERSATION_MODEL_TURN_COMPLETED_REASON",
     "CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE",
+    "ContextBoundConversationModelTurnResult",
     "ContextPreviewContentResult",
     "ContextPreviewMessageResult",
     "ContextPreviewResult",
@@ -104,6 +115,7 @@ __all__ = [
     "preview_context_for_conversation",
     "read_local_main_conversation_latest_window",
     "read_local_main_conversation_older_window",
+    "run_context_bound_conversation_model_turn",
     "run_conversation_model_turn",
     "window_conversation_messages",
 ]
