@@ -120,8 +120,8 @@ minimal context-bound model turn.
 Expose a conversation UI that sends recent history to providers.
 
 This is rejected. UI behavior should sit on top of already inspectable
-substrate. The next slice should prove durable selection and provenance before
-adding Web Shell workflows.
+substrate. The accepted app-service and CLI slice proves durable selection and
+provenance before adding Web Shell workflows.
 
 ## Decision
 
@@ -240,9 +240,9 @@ messages, developer messages, memory blocks, tool results, artifacts,
 multimodal objects, or provider-specific chat message schemas are accepted by
 this ADR.
 
-The implementation may need to add a small typed model-inference request
-builder that accepts multiple text input blocks while preserving the existing
-`model.infer.request.v1` schema. That builder must not add provider-specific
+The implemented slice adds a small typed model-inference request builder that
+accepts multiple text input blocks while preserving the existing
+`model.infer.request.v1` schema. That builder does not add provider-specific
 request semantics.
 
 ### 7. Durable Submitted Message Before Provider Execution
