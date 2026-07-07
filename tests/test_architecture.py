@@ -177,6 +177,8 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_provenance_invocation",
             "run_conversations_provenance_capability_result_message",
             "run_conversations_provenance_capability_invocation",
+            "run_conversations_causality_model_request",
+            "run_conversations_causality_capability_request",
             "run_conversations_window",
             "run_conversations_model_turn",
             "run_conversations_context_model_turn",
@@ -196,6 +198,9 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "print_message_capability_result_provenance_result",
             "print_capability_invocation_message_links_result",
             "capability_result_provenance_relation_payload",
+            "print_model_invocation_capability_request_links_result",
+            "print_capability_invocation_model_request_links_result",
+            "model_capability_request_relation_payload",
             "capability_invocation_trace_event_payload",
             "print_conversation_message_window_result",
             "print_conversation_model_turn_result",
@@ -205,7 +210,13 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "print_local_main_conversation_window_result",
             "conversation_window_messages_to_json",
         ),
-        {"conversation_id", "message_id", "trace_event_id"},
+        {
+            "capability_invocation_trace_event_id",
+            "conversation_id",
+            "message_id",
+            "model_invocation_event_id",
+            "trace_event_id",
+        },
     )
 
     parser_start_marker = "    conversations_parser = subcommands.add_parser("
@@ -3451,6 +3462,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         forbidden_terms = (
             "record-model-capability-request",
             "record_model_capability_request_causality",
+            "conversations causality",
+            "inspect_model_invocation_capability_request_links",
+            "inspect_capability_invocation_model_request_links",
             "CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND",
             "kernel.conversations.record_model_capability_request",
             "core.model_invocation.requested_capability_invocation",

@@ -397,6 +397,39 @@ class CapabilityInvocationMessageLinksInspectResult:
 
 
 @dataclass(frozen=True)
+class ModelCapabilityRequestCausalityRelationResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    model_invocation_event_id: str | None
+    capability_invocation_trace_event_id: str | None
+    relation_error: str | None
+    model_invocation_event: TerminalModelInvocationEventInspectResult
+    trace_event: CapabilityInvocationTraceInspectResult
+
+
+@dataclass(frozen=True)
+class ModelInvocationCapabilityRequestLinksInspectResult:
+    app_home: Path
+    database_error: str | None
+    model_invocation_event_id: str
+    model_invocation_event: TerminalModelInvocationEventInspectResult
+    relation_count: int
+    relations: tuple[ModelCapabilityRequestCausalityRelationResult, ...]
+
+
+@dataclass(frozen=True)
+class CapabilityInvocationModelRequestLinksInspectResult:
+    app_home: Path
+    database_error: str | None
+    capability_invocation_trace_event_id: str
+    trace_event: CapabilityInvocationTraceInspectResult
+    relation_count: int
+    relations: tuple[ModelCapabilityRequestCausalityRelationResult, ...]
+
+
+@dataclass(frozen=True)
 class ContextPreviewContentResult:
     relation_id: str
     object_id: str | None

@@ -151,7 +151,7 @@ def read_completed_model_invocation_for_causality(
 ) -> CompletedModelInvocationForCausality:
     try:
         result = read_event_result_by_id(database_path(app_home), event_id=event_id)
-    except (EventReadError, EventValidationError):
+    except EventReadError, EventValidationError:
         raise ConversationCommandError("model invocation event could not be read.") from None
 
     if result is None:
@@ -180,7 +180,7 @@ def read_capability_invocation_trace_for_causality(
 ) -> CapabilityTraceForCausality:
     try:
         result = read_event_result_by_id(database_path(app_home), event_id=trace_event_id)
-    except (EventReadError, EventValidationError):
+    except EventReadError, EventValidationError:
         raise ConversationCommandError(
             "capability invocation trace event could not be read."
         ) from None
@@ -217,7 +217,9 @@ def find_existing_model_capability_request_relation(
             limit=MAX_CONVERSATION_LIMIT,
         )
     except RelationReadError:
-        raise ConversationCommandError("model capability causality relation could not be read.")
+        raise ConversationCommandError(
+            "model capability causality relation could not be read."
+        ) from None
 
     for result in relation_results:
         relation = result.relation

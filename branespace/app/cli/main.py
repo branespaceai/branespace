@@ -73,6 +73,7 @@ from branespace.app.services.conversations import (
     MAX_CONTEXT_MESSAGE_LIMIT,
     MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
     CapabilityInvocationMessageLinksInspectResult,
+    CapabilityInvocationModelRequestLinksInspectResult,
     CapabilityInvocationTraceInspectResult,
     CapabilityResultMessageAppendResult,
     ContextBoundConversationModelTurnResult,
@@ -91,6 +92,8 @@ from branespace.app.services.conversations import (
     MessageModelProvenanceInspectResult,
     MessageModelProvenanceRelationResult,
     ModelCapabilityRequestCausalityRecordResult,
+    ModelCapabilityRequestCausalityRelationResult,
+    ModelInvocationCapabilityRequestLinksInspectResult,
     ModelInvocationMessageLinksInspectResult,
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
@@ -100,11 +103,13 @@ from branespace.app.services.conversations import (
     create_text_message,
     ensure_local_main_conversation,
     inspect_capability_invocation_message_links,
+    inspect_capability_invocation_model_request_links,
     inspect_conversation,
     inspect_local_main_conversation,
     inspect_message,
     inspect_message_capability_result_provenance,
     inspect_message_model_provenance,
+    inspect_model_invocation_capability_request_links,
     inspect_model_invocation_message_links,
     list_conversations,
     preview_context_for_conversation,
@@ -908,6 +913,41 @@ def build_parser() -> argparse.ArgumentParser:
         func=run_conversations_provenance_capability_invocation
     )
 
+    conversations_causality_parser = conversation_subcommands.add_parser(
+        "causality",
+        help="Inspect trusted local conversation causality metadata.",
+    )
+    conversations_causality_subcommands = conversations_causality_parser.add_subparsers(
+        dest="conversations_causality_command",
+        required=True,
+    )
+    conversations_causality_model_request_parser = conversations_causality_subcommands.add_parser(
+        "model-request",
+        help="Inspect capabilities requested by one terminal model invocation event.",
+    )
+    conversations_causality_model_request_parser.add_argument(
+        "model_invocation_event_id",
+        help="Terminal model invocation event id to inspect.",
+    )
+    add_home_argument(conversations_causality_model_request_parser)
+    conversations_causality_model_request_parser.set_defaults(
+        func=run_conversations_causality_model_request
+    )
+    conversations_causality_capability_request_parser = (
+        conversations_causality_subcommands.add_parser(
+            "capability-request",
+            help="Inspect model invocations that requested one capability invocation.",
+        )
+    )
+    conversations_causality_capability_request_parser.add_argument(
+        "capability_invocation_trace_event_id",
+        help="Capability invocation trace event id to inspect.",
+    )
+    add_home_argument(conversations_causality_capability_request_parser)
+    conversations_causality_capability_request_parser.set_defaults(
+        func=run_conversations_causality_capability_request
+    )
+
     conversations_main_parser = conversation_subcommands.add_parser(
         "main",
         help="Ensure and inspect the trusted local main conversation.",
@@ -1188,9 +1228,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Reveal model output text blocks in trusted local CLI JSON.",
     )
-    conversations_context_model_turn_parser.set_defaults(
-        func=run_conversations_context_model_turn
-    )
+    conversations_context_model_turn_parser.set_defaults(func=run_conversations_context_model_turn)
 
     conversations_window_parser = conversation_subcommands.add_parser(
         "window",
@@ -1485,6 +1523,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "inspect",
         "messages",
         "provenance",
+        "causality",
         "main",
         "context",
         "create-text-message",
@@ -1498,7 +1537,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "--help",
     }:
         return True
-    if argv[1] not in {"messages", "provenance", "main", "context"} or len(argv) < 3:
+    if argv[1] not in {"messages", "provenance", "causality", "main", "context"} or len(argv) < 3:
         return False
     if argv[1] == "messages":
         return argv[2] not in {"inspect", "-h", "--help"}
@@ -1511,6 +1550,8 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
             "-h",
             "--help",
         }
+    if argv[1] == "causality":
+        return argv[2] not in {"capability-request", "model-request", "-h", "--help"}
     if argv[1] == "context":
         return argv[2] not in {"preview", "-h", "--help"}
     return argv[2] not in {"ensure", "inspect", "window", "-h", "--help"}
@@ -2701,6 +2742,34 @@ def run_conversations_provenance_capability_invocation(args: argparse.Namespace)
     return 0
 
 
+def run_conversations_causality_model_request(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_model_invocation_capability_request_links(
+            home=args.home,
+            model_invocation_event_id=args.model_invocation_event_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_invocation_capability_request_links_result(result)
+    return 0
+
+
+def run_conversations_causality_capability_request(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_capability_invocation_model_request_links(
+            home=args.home,
+            capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_invocation_model_request_links_result(result)
+    return 0
+
+
 def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
@@ -3200,8 +3269,7 @@ def print_capability_binding_inspection_result(
             print(f"    provider_omitted_count: {binding.provider_omitted_count}")
             print(f"    selected_provider_id: {binding.selected_provider_id or 'none'}")
             print(
-                "    selected_provider_plugin_id: "
-                f"{binding.selected_provider_plugin_id or 'none'}"
+                f"    selected_provider_plugin_id: {binding.selected_provider_plugin_id or 'none'}"
             )
             print(f"    selected_capability: {binding.selected_capability_name or 'none'}")
             print(f"    selected_risk_class: {binding.selected_risk_class or 'none'}")
@@ -3404,9 +3472,7 @@ def print_capability_result_message_append_result(
                 "trace_invocation_state": result.trace_invocation_state,
                 "trace_capability_name": result.trace_capability_name,
                 "trace_selected_provider_id": result.trace_selected_provider_id,
-                "trace_selected_provider_plugin_id": (
-                    result.trace_selected_provider_plugin_id
-                ),
+                "trace_selected_provider_plugin_id": (result.trace_selected_provider_plugin_id),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -3442,9 +3508,7 @@ def print_model_capability_request_causality_result(
                 "trace_invocation_state": result.trace_invocation_state,
                 "trace_capability_name": result.trace_capability_name,
                 "trace_selected_provider_id": result.trace_selected_provider_id,
-                "trace_selected_provider_plugin_id": (
-                    result.trace_selected_provider_plugin_id
-                ),
+                "trace_selected_provider_plugin_id": (result.trace_selected_provider_plugin_id),
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -3888,6 +3952,76 @@ def print_capability_invocation_message_links_result(
             separators=(",", ":"),
         )
     )
+
+
+def print_model_invocation_capability_request_links_result(
+    result: ModelInvocationCapabilityRequestLinksInspectResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "model_invocation_event_id": result.model_invocation_event_id,
+                "model_invocation_event": terminal_model_invocation_event_payload(
+                    result.model_invocation_event,
+                ),
+                "relation_count": result.relation_count,
+                "relations": [
+                    model_capability_request_relation_payload(relation)
+                    for relation in result.relations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_capability_invocation_model_request_links_result(
+    result: CapabilityInvocationModelRequestLinksInspectResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "capability_invocation_trace_event_id": (
+                    result.capability_invocation_trace_event_id
+                ),
+                "trace_event": capability_invocation_trace_event_payload(
+                    result.trace_event,
+                ),
+                "relation_count": result.relation_count,
+                "relations": [
+                    model_capability_request_relation_payload(relation)
+                    for relation in result.relations
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def model_capability_request_relation_payload(
+    relation: ModelCapabilityRequestCausalityRelationResult,
+) -> dict[str, object]:
+    return {
+        "relation_id": relation.relation_id,
+        "relation_type": relation.relation_type,
+        "source_event_id": relation.source_event_id,
+        "created_at": relation.created_at,
+        "model_invocation_event_id": relation.model_invocation_event_id,
+        "capability_invocation_trace_event_id": relation.capability_invocation_trace_event_id,
+        "relation_error": relation.relation_error,
+        "model_invocation_event": terminal_model_invocation_event_payload(
+            relation.model_invocation_event,
+        ),
+        "trace_event": capability_invocation_trace_event_payload(
+            relation.trace_event,
+        ),
+    }
 
 
 def capability_result_provenance_relation_payload(

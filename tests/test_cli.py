@@ -56,6 +56,10 @@ from branespace.kernel.domain.permissions import (
 from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
 from branespace.kernel.domain.secrets import SecretRef, SecretValue
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.test_model_capability_request_causality import (
+    append_capability_trace_event,
+    append_model_invocation_event,
+)
 from tests.test_model_inference_invocation import model_request
 from tests.test_model_inference_scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
@@ -66,10 +70,6 @@ from tests.test_model_inference_scoped_authority import (
     SCOPED_MODEL_PROVIDER_PLUGIN_ID,
     grant_scoped_model_infer,
     scoped_fixture,
-)
-from tests.test_model_capability_request_causality import (
-    append_capability_trace_event,
-    append_model_invocation_event,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -2223,10 +2223,13 @@ class BranespaceCliTests(unittest.TestCase):
             [message["included"] for message in payload["messages"]],
             [False, False, True, True],
         )
-        self.assertNotIn("m0", stdout)
-        self.assertNotIn("m1", stdout)
-        self.assertNotIn("m2", stdout)
-        self.assertNotIn("m3", stdout)
+        text_blocks = [
+            text
+            for message in payload["messages"]
+            for content in message["content_objects"]
+            for text in content["text_blocks"]
+        ]
+        self.assertEqual(text_blocks, [])
 
     def test_conversations_context_preview_reveals_selected_text_only_when_requested(
         self,
@@ -2778,6 +2781,96 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertNotIn("private capability result", first_stdout)
         self.assertEqual(first_stderr, "")
         self.assertEqual(second_stderr, "")
+
+    def test_conversations_causality_inspects_model_capability_request_links(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            model_event = append_model_invocation_event(app_home, terminal_state="completed")
+            trace_event = append_capability_trace_event(app_home)
+            record_code, record_stdout, record_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "record-model-capability-request",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--model-invocation-event-id",
+                    model_event.id,
+                    "--capability-invocation-trace-event-id",
+                    trace_event.id,
+                ]
+            )
+            self.assertEqual(record_code, 0, record_stdout + record_stderr)
+            recorded = loads(record_stdout)
+
+            model_code, model_stdout, model_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "causality",
+                    "model-request",
+                    model_event.id,
+                    "--home",
+                    str(app_home),
+                ]
+            )
+            capability_code, capability_stdout, capability_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "causality",
+                    "capability-request",
+                    trace_event.id,
+                    "--home",
+                    str(app_home),
+                ]
+            )
+
+        self.assertEqual(model_code, 0, model_stdout + model_stderr)
+        self.assertEqual(capability_code, 0, capability_stdout + capability_stderr)
+        self.assertEqual(model_stderr, "")
+        self.assertEqual(capability_stderr, "")
+        model_payload = loads(model_stdout)
+        capability_payload = loads(capability_stdout)
+        self.assertEqual(model_payload["database_error"], None)
+        self.assertEqual(model_payload["model_invocation_event_id"], model_event.id)
+        self.assertEqual(model_payload["model_invocation_event"]["terminal_state"], "completed")
+        self.assertEqual(model_payload["relation_count"], 1)
+        model_relation = model_payload["relations"][0]
+        self.assertEqual(model_relation["relation_id"], recorded["relation_id"])
+        self.assertEqual(
+            model_relation["relation_type"],
+            "core.model_invocation.requested_capability_invocation",
+        )
+        self.assertEqual(model_relation["model_invocation_event_id"], model_event.id)
+        self.assertEqual(model_relation["capability_invocation_trace_event_id"], trace_event.id)
+        self.assertEqual(model_relation["relation_error"], None)
+        self.assertEqual(model_relation["trace_event"]["invocation_state"], "succeeded")
+        self.assertEqual(capability_payload["database_error"], None)
+        self.assertEqual(
+            capability_payload["capability_invocation_trace_event_id"],
+            trace_event.id,
+        )
+        self.assertEqual(capability_payload["trace_event"]["capability_name"], "fixture.search")
+        self.assertEqual(capability_payload["relation_count"], 1)
+        capability_relation = capability_payload["relations"][0]
+        self.assertEqual(capability_relation["relation_id"], recorded["relation_id"])
+        self.assertEqual(capability_relation["model_invocation_event_id"], model_event.id)
+        self.assertEqual(
+            capability_relation["capability_invocation_trace_event_id"],
+            trace_event.id,
+        )
+        self.assertEqual(
+            capability_relation["model_invocation_event"]["selected_model_id"],
+            "deterministic.echo",
+        )
+        self.assertNotIn("private model output", model_stdout)
+        self.assertNotIn("private capability result", model_stdout)
+        self.assertNotIn("private model output", capability_stdout)
+        self.assertNotIn("private capability result", capability_stdout)
 
     def test_conversations_provenance_capability_result_message_reports_metadata_only(
         self,
