@@ -1,4 +1,6 @@
+from .capability_result_messages import append_capability_result_message
 from .commands import (
+    CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
     CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
     CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
     CONVERSATION_CONTEXT_PREVIEW_COMMAND,
@@ -23,6 +25,7 @@ from .context_preview import (
 )
 from .contracts import CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE
 from .dtos import (
+    CapabilityResultMessageAppendResult,
     ContextBoundConversationModelTurnResult,
     ContextPreviewContentResult,
     ContextPreviewMessageResult,
@@ -67,6 +70,7 @@ from .queries import (
 )
 
 __all__ = [
+    "CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND",
     "CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND",
     "CONVERSATION_CONTEXT_MODEL_TURN_COMMAND",
     "CONVERSATION_CONTEXT_MODEL_TURN_COMPLETED_REASON",
@@ -77,6 +81,7 @@ __all__ = [
     "CONVERSATION_MODEL_TURN_COMMAND",
     "CONVERSATION_MODEL_TURN_COMPLETED_REASON",
     "CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE",
+    "CapabilityResultMessageAppendResult",
     "ContextBoundConversationModelTurnResult",
     "ContextPreviewContentResult",
     "ContextPreviewMessageResult",
@@ -103,6 +108,7 @@ __all__ = [
     "TerminalModelInvocationEventInspectResult",
     "TextMessageAppendResult",
     "TextMessageCreationResult",
+    "append_capability_result_message",
     "append_text_message",
     "create_text_message",
     "ensure_local_main_conversation",

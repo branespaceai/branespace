@@ -57,6 +57,9 @@ from .message_graph import MessageGraphWriteError, record_text_blocks_message_fo
 
 CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND = "kernel.conversations.create_text_message"
 CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND = "kernel.conversations.append_text_message"
+CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND = (
+    "kernel.conversations.append_capability_result_message"
+)
 CONVERSATION_MODEL_TURN_COMMAND = "kernel.conversations.model_turn"
 CONVERSATION_CONTEXT_MODEL_TURN_COMMAND = "kernel.conversations.context_model_turn"
 CONVERSATION_MAIN_ENSURE_COMMAND = "kernel.conversations.main.ensure"
@@ -70,6 +73,10 @@ CONVERSATION_COMMAND_POLICY = CommandPolicy(
         ),
         CommandDescriptor(
             name=CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
             allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
         ),
         CommandDescriptor(

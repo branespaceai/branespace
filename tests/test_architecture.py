@@ -169,6 +169,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
         (
             "run_conversations_create_text_message",
             "run_conversations_append_text_message",
+            "run_conversations_append_capability_result_message",
             "run_conversations_list",
             "run_conversations_inspect",
             "run_conversations_message_inspect",
@@ -183,6 +184,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_main_window",
             "print_text_message_creation_result",
             "print_text_message_append_result",
+            "print_capability_result_message_append_result",
             "print_conversation_list_result",
             "print_conversation_inspect_result",
             "print_message_inspect_result",
@@ -197,7 +199,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "print_local_main_conversation_window_result",
             "conversation_window_messages_to_json",
         ),
-        {"conversation_id", "message_id"},
+        {"conversation_id", "message_id", "trace_event_id"},
     )
 
     parser_start_marker = "    conversations_parser = subcommands.add_parser("
@@ -1585,10 +1587,19 @@ class TextSymbolReferenceTests(unittest.TestCase):
                 "def run_conversations_context_model_turn(args):",
                 "    print(args.conversation_id)",
                 "",
+                "def run_conversations_append_capability_result_message(args):",
+                "    print(args.conversation_id)",
+                "    print(args.trace_event_id)",
+                "",
                 "def print_context_bound_conversation_model_turn_result(result):",
                 "    print(result.conversation_id)",
                 "    print(result.submitted_message_id)",
                 "    print(result.selected_context_message_ids)",
+                "",
+                "def print_capability_result_message_append_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "    print(result.trace_event_id)",
                 "",
                 "def run_conversations_context_preview(args):",
                 "    print(args.conversation_id)",
@@ -1615,8 +1626,10 @@ class TextSymbolReferenceTests(unittest.TestCase):
 
         self.assertNotIn("args.conversation_id", cleaned)
         self.assertNotIn("args.message_id", cleaned)
+        self.assertNotIn("args.trace_event_id", cleaned)
         self.assertNotIn("result.conversation_id)\n    print(result.message_id)", cleaned)
         self.assertNotIn("result.message_id", cleaned)
+        self.assertNotIn("result.trace_event_id", cleaned)
         self.assertNotIn("relation.message_id", cleaned)
         self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
 
@@ -2755,6 +2768,66 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_capability_result_message_recording_has_no_http_shell_or_tool_runtime(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "append-capability-result-message",
+            "append_capability_result_message",
+            "CapabilityResultMessageAppendResult",
+            "CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND",
+            "kernel.conversations.append_capability_result_message",
+            "generated_by_capability_invocation",
+        )
+        checked_roots = (
+            PACKAGE_ROOT / "surfaces" / "http",
+            PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "app" / "services" / "model_inference",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocations",
+            PACKAGE_ROOT / "app" / "services" / "plugin_runtime",
+        )
+        offenders = []
+
+        for root in checked_roots:
+            for path in python_source_and_plugin_manifest_files_under(root):
+                relative = path.relative_to(PROJECT_ROOT)
+                source = path.read_text(encoding="utf-8")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{relative} contains {term}")
+                if (PACKAGE_ROOT / "surfaces" / "http") in path.parents:
+                    for route_path, method in sorted(registered_http_route_path_methods(path)):
+                        normalized_route_path = route_path.casefold()
+                        if "conversation" in normalized_route_path and (
+                            "capability" in normalized_route_path
+                            or "result" in normalized_route_path
+                            or "tool" in normalized_route_path
+                        ):
+                            offenders.append(f"{relative} registers {method} {route_path}")
+
+        migration_text = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").glob("*.sql")
+        )
+        for term in (
+            "capability_result_messages",
+            "tool_messages",
+            "tool_results",
+            "capability_result_provenance",
+        ):
+            if term in migration_text:
+                offenders.append(f"sqlite migrations contain {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            relative = Path("shell") / "web" / "src" / relative_path
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
     def test_local_main_conversation_adds_no_http_shell_context_or_transcript_surface(
         self,
     ) -> None:
@@ -3294,11 +3367,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_capability_result_message_source_contract_adds_no_runtime_behavior(
+    def test_capability_result_message_relation_literal_stays_contract_scoped(
         self,
     ) -> None:
         relation_type = "core.message.generated_by_capability_invocation"
         allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
+        allowed_contract_path = (
+            PROJECT_ROOT / "branespace" / "app" / "services" / "conversations" / "contracts.py"
+        )
         allowed_non_runtime_roots = (
             PROJECT_ROOT / "docs",
             PROJECT_ROOT / "tests",
@@ -3308,7 +3384,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
             if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
                 continue
-            if path == allowed_manifest_path:
+            if path in {allowed_manifest_path, allowed_contract_path}:
                 continue
             if relation_type in path.read_text(encoding="utf-8"):
                 offenders.append(str(path.relative_to(PROJECT_ROOT)))
@@ -4166,6 +4242,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
             Path("app/services/conversations"): {
+                "capability_result_messages.py",
                 "contracts.py",
                 "context_model_turns.py",
                 "context_preview.py",

@@ -72,6 +72,7 @@ from branespace.app.services.conversations import (
     DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
     MAX_CONTEXT_MESSAGE_LIMIT,
     MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+    CapabilityResultMessageAppendResult,
     ContextBoundConversationModelTurnResult,
     ContextPreviewResult,
     ConversationCommandError,
@@ -89,6 +90,7 @@ from branespace.app.services.conversations import (
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
+    append_capability_result_message,
     append_text_message,
     create_text_message,
     ensure_local_main_conversation,
@@ -1004,6 +1006,35 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_append_text_parser.set_defaults(func=run_conversations_append_text_message)
 
+    conversations_append_capability_result_parser = conversation_subcommands.add_parser(
+        "append-capability-result-message",
+        help="Append one trusted local capability result message to a conversation.",
+    )
+    conversations_append_capability_result_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to append to.",
+    )
+    add_home_argument(conversations_append_capability_result_parser)
+    add_plugin_source_roots_argument(conversations_append_capability_result_parser)
+    conversations_append_capability_result_parser.add_argument(
+        "--trace-event-id",
+        required=True,
+        help="Existing kernel.capability.invocation.traced event id to link.",
+    )
+    conversations_append_capability_result_parser.add_argument(
+        "--text",
+        default=None,
+        help="Sanitized result text to store. If omitted, stdin is read.",
+    )
+    conversations_append_capability_result_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who appended the message.",
+    )
+    conversations_append_capability_result_parser.set_defaults(
+        func=run_conversations_append_capability_result_message
+    )
+
     conversations_model_turn_parser = conversation_subcommands.add_parser(
         "model-turn",
         help="Run one trusted local conversation model turn.",
@@ -1397,6 +1428,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "context",
         "create-text-message",
         "append-text-message",
+        "append-capability-result-message",
         "model-turn",
         "context-model-turn",
         "window",
@@ -2373,6 +2405,25 @@ def run_conversations_append_text_message(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_conversations_append_capability_result_message(args: argparse.Namespace) -> int:
+    try:
+        result = append_capability_result_message(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            conversation_id=args.conversation_id,
+            trace_event_id=args.trace_event_id,
+            text_blocks=(conversation_text_from_args(args),),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except ConversationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_capability_result_message_append_result(result)
+    return 0
+
+
 def run_conversations_model_turn(args: argparse.Namespace) -> int:
     try:
         result = run_conversation_model_turn(
@@ -3206,6 +3257,41 @@ def print_text_message_append_result(result: TextMessageAppendResult) -> None:
                 "content_size_bytes": result.content_size_bytes,
                 "conversation_message_relation_id": result.conversation_message_relation_id,
                 "message_content_relation_id": result.message_content_relation_id,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_capability_result_message_append_result(
+    result: CapabilityResultMessageAppendResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "content_schema_id": result.content_schema_id,
+                "conversation_id": result.conversation_id,
+                "message_id": result.message_id,
+                "content_object_id": result.content_object_id,
+                "content_size_bytes": result.content_size_bytes,
+                "conversation_message_relation_id": result.conversation_message_relation_id,
+                "message_content_relation_id": result.message_content_relation_id,
+                "capability_result_provenance_relation_id": (
+                    result.capability_result_provenance_relation_id
+                ),
+                "trace_event_id": result.trace_event_id,
+                "trace_event_type": result.trace_event_type,
+                "trace_invocation_id": result.trace_invocation_id,
+                "trace_invocation_state": result.trace_invocation_state,
+                "trace_capability_name": result.trace_capability_name,
+                "trace_selected_provider_id": result.trace_selected_provider_id,
+                "trace_selected_provider_plugin_id": (
+                    result.trace_selected_provider_plugin_id
+                ),
             },
             sort_keys=True,
             separators=(",", ":"),

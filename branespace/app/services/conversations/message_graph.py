@@ -132,6 +132,49 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
     return record, provenance_relation.id
 
 
+def record_text_blocks_message_with_capability_invocation_relation_for_conversation(
+    *,
+    app_home: Path,
+    conversation_id: str,
+    text_blocks: Sequence[str],
+    trace_event_id: str,
+    relation_type: str,
+    actor_id: str | None,
+) -> tuple[MessageGraphRecord, str]:
+    stored_object = _store_text_blocks_content(app_home, text_blocks)
+
+    try:
+        with closing(connect_database(database_path(app_home))) as connection:
+            registry = _brane_registry(connection)
+            with SQLiteUnitOfWork(connection).transaction():
+                record = _record_message_graph_in_current_transaction(
+                    registry=registry,
+                    conversation_id=conversation_id,
+                    content_object_id=stored_object.object_id.value,
+                    content_size_bytes=stored_object.size_bytes,
+                    actor_id=actor_id,
+                )
+                try:
+                    provenance_relation = _record_message_event_relation_in_current_transaction(
+                        registry=registry,
+                        message_id=record.message_id,
+                        event_id=trace_event_id,
+                        event_role="capability_invocation_event",
+                        relation_type=relation_type,
+                        actor_id=actor_id,
+                    )
+                except MESSAGE_GRAPH_OPERATION_ERRORS:
+                    raise MessageGraphWriteError(
+                        "message provenance relation could not be recorded.",
+                    ) from None
+    except MessageGraphWriteError:
+        raise
+    except MESSAGE_GRAPH_OPERATION_ERRORS:
+        raise MessageGraphWriteError("conversation graph could not be recorded.") from None
+
+    return record, provenance_relation.id
+
+
 def _store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> StoredObject:
     try:
         content_bytes = message_content_bytes_from_text_blocks(tuple(text_blocks))
@@ -283,6 +326,25 @@ def _record_message_model_invocation_relation_in_current_transaction(
     relation_type: str,
     actor_id: str | None,
 ) -> Relation:
+    return _record_message_event_relation_in_current_transaction(
+        registry=registry,
+        message_id=message_id,
+        event_id=terminal_event_id,
+        event_role="model_invocation_event",
+        relation_type=relation_type,
+        actor_id=actor_id,
+    )
+
+
+def _record_message_event_relation_in_current_transaction(
+    *,
+    registry: BraneRegistryService,
+    message_id: str,
+    event_id: str,
+    event_role: str,
+    relation_type: str,
+    actor_id: str | None,
+) -> Relation:
     message = registry.get_brane(message_id)
     if message is None or message.brane_type != CORE_MESSAGE_BRANE_TYPE:
         raise BraneValidationError("expected core.message.")
@@ -297,9 +359,9 @@ def _record_message_model_invocation_relation_in_current_transaction(
                 position=1,
             ),
             RelationParticipant(
-                role="model_invocation_event",
+                role=event_role,
                 target_type=RelationTargetType.EVENT,
-                target_id=terminal_event_id,
+                target_id=event_id,
                 position=2,
             ),
         ),

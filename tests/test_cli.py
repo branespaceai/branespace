@@ -39,11 +39,13 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
 )
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import (
     PERMISSION_EVENT_SOURCE,
@@ -2136,6 +2138,7 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertIn("list", stdout)
         self.assertIn("inspect", stdout)
         self.assertIn("create-text-message", stdout)
+        self.assertIn("append-capability-result-message", stdout)
         self.assertIn("model-turn", stdout)
 
     def test_conversations_main_help_describes_ensure_inspect_and_window(self) -> None:
@@ -2652,6 +2655,62 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(payload["conversation_id"], created["conversation_id"])
             self.assertNotEqual(payload["message_id"], created["message_id"])
             self.assertNotIn("second cli message", stdout)
+
+    def test_conversations_append_capability_result_message_reports_metadata_without_text(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "first cli message",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+            trace_event = append_cli_capability_trace_event(app_home)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "append-capability-result-message",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--trace-event-id",
+                    trace_event.id,
+                    "--text",
+                    "private cli result",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(
+            payload["command_name"],
+            "kernel.conversations.append_capability_result_message",
+        )
+        self.assertEqual(payload["conversation_id"], created["conversation_id"])
+        self.assertEqual(payload["trace_event_id"], trace_event.id)
+        self.assertEqual(payload["trace_event_type"], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
+        self.assertEqual(payload["trace_invocation_id"], "cli-capability-invocation-1")
+        self.assertEqual(payload["trace_invocation_state"], "succeeded")
+        self.assertEqual(payload["trace_capability_name"], "fixture.search")
+        self.assertIsNotNone(payload["message_id"])
+        self.assertIsNotNone(payload["capability_result_provenance_relation_id"])
+        self.assertNotIn("private cli result", stdout)
 
     def test_conversations_model_turn_reports_metadata_without_revealing_output_by_default(
         self,
@@ -6557,6 +6616,32 @@ def grant_permission(
             capability_name=capability_name,
             risk_class=risk_class,
             actor_id="system",
+        )
+
+
+def append_cli_capability_trace_event(app_home: Path):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            actor_id="test",
+            source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+            payload=capability_invocation_trace_payload(
+                invocation_id="cli-capability-invocation-1",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id="ai.branespace.fixture.caller",
+                capability_name="fixture.search",
+                requested_provider_id="fixture.search.default",
+                selected_provider_id="fixture.search.default",
+                selected_provider_plugin_id="ai.branespace.fixture.search",
+                selected_capability_name="fixture.search",
+                selected_risk_class="low",
+                invocation_state="succeeded",
+                invocation_reason="provider handler returned a JSON object.",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            ),
         )
 
 

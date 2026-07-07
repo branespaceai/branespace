@@ -33,6 +33,28 @@ class TextMessageAppendResult:
 
 
 @dataclass(frozen=True)
+class CapabilityResultMessageAppendResult:
+    app_home: Path
+    command_name: str
+    command_origin: str
+    content_schema_id: str
+    conversation_id: str
+    message_id: str
+    content_object_id: str
+    content_size_bytes: int
+    conversation_message_relation_id: str
+    message_content_relation_id: str
+    capability_result_provenance_relation_id: str
+    trace_event_id: str
+    trace_event_type: str
+    trace_invocation_id: str | None
+    trace_invocation_state: str
+    trace_capability_name: str
+    trace_selected_provider_id: str | None
+    trace_selected_provider_plugin_id: str | None
+
+
+@dataclass(frozen=True)
 class ConversationModelTurnResult:
     app_home: Path
     command_name: str
