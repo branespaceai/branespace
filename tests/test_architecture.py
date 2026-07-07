@@ -4047,6 +4047,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_modules_by_package = {
             Path("app/services/conversations"): {
                 "contracts.py",
+                "context_model_turns.py",
                 "context_preview.py",
                 "main_conversation.py",
                 "message_graph.py",
