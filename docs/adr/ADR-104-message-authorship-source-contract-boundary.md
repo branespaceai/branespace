@@ -4,14 +4,13 @@ Date: 2026-07-07
 
 ## Status
 
-Proposed
+Accepted
 
-Implementation status: proposed documentation-only boundary for a future
-source-catalog slice. No source manifest changes, brane types, runtime
-authorship creation, author identity model, participant model, turn model,
-payload schema changes, migrations, commands, routes, Web Shell behavior,
-context assembly behavior, or provider-role mapping are included in this
-proposal.
+Implementation status: documentation-only boundary for a future source-catalog
+slice. No source manifest changes, brane types, runtime authorship creation,
+author identity model, participant model, turn model, payload schema changes,
+migrations, commands, routes, Web Shell behavior, context assembly behavior,
+or provider-role mapping are accepted by this ADR.
 
 ## Context
 
@@ -111,7 +110,7 @@ The relation links a message brane to a future author brane. It does not
 define author brane types, identity verification, participant semantics,
 runtime creation, or UI labels.
 
-This is the proposed option.
+This is the chosen option.
 
 ### Option C: Add Author Identity Brane Types Now
 
@@ -144,9 +143,9 @@ activity. That needs its own boundary.
 
 ## Decision
 
-This ADR proposes Option B.
+Use Option B.
 
-branespace should accept this future source relation type:
+branespace accepts this future source relation type:
 
 ```text
 core.message.authored_by
