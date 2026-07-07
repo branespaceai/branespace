@@ -59,6 +59,7 @@ MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
 GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON = "risk class high requires an explicit grant."
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
+LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
 
 
 @dataclass(frozen=True)
@@ -68,21 +69,25 @@ class ModelInferenceAuthorityDecision:
     scope: ModelInferenceAuthorityScope | None = None
 
 
-def local_model_inference_request_payload(
+def local_model_inference_request_payload_from_text_blocks(
     *,
-    input_text: str,
+    input_text_blocks: Iterable[str],
     model_id: str,
 ) -> dict[str, Any]:
-    if not isinstance(input_text, str) or not input_text.strip():
-        raise ValueError(LOCAL_MODEL_INPUT_EMPTY_REASON)
+    normalized_blocks = tuple(input_text_blocks)
+    if not normalized_blocks:
+        raise ValueError(LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON)
+    if any(not isinstance(text, str) or not text.strip() for text in normalized_blocks):
+        raise ValueError(LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON)
 
     payload = {
         "schema_version": MODEL_INFER_REQUEST_SCHEMA_VERSION,
         "input": [
             {
                 "type": "text",
-                "text": input_text,
-            },
+                "text": text,
+            }
+            for text in normalized_blocks
         ],
         "generation": {},
         "model": {
@@ -95,6 +100,19 @@ def local_model_inference_request_payload(
     if not isinstance(compatible_payload, dict):
         raise ValueError("model inference request payload must be a JSON object.")
     return compatible_payload
+
+
+def local_model_inference_request_payload(
+    *,
+    input_text: str,
+    model_id: str,
+) -> dict[str, Any]:
+    if not isinstance(input_text, str) or not input_text.strip():
+        raise ValueError(LOCAL_MODEL_INPUT_EMPTY_REASON)
+    return local_model_inference_request_payload_from_text_blocks(
+        input_text_blocks=(input_text,),
+        model_id=model_id,
+    )
 
 
 def invoke_local_model_inference(

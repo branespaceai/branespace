@@ -9,6 +9,7 @@ from branespace.app.services.model_inference.commands import (
     invoke_model_inference_with_trace,
     invoke_prepared_model_inference_provider,
     local_model_inference_request_payload,
+    local_model_inference_request_payload_from_text_blocks,
     prepare_model_inference_provider_invocation,
 )
 from branespace.app.services.model_inference.dtos import (
@@ -31,6 +32,7 @@ __all__ = [
     "invoke_model_inference_with_trace",
     "invoke_prepared_model_inference_provider",
     "local_model_inference_request_payload",
+    "local_model_inference_request_payload_from_text_blocks",
     "prepare_model_inference_provider_invocation",
     "read_model_invocation_terminal_event_after",
     "revoke_model_inference_authority",

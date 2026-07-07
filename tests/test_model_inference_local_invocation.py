@@ -51,6 +51,62 @@ class LocalModelInferenceInvocationTests(unittest.TestCase):
             },
         )
 
+    def test_request_payload_builds_multiple_text_blocks_contract(self) -> None:
+        from branespace.app.services.model_inference import (
+            local_model_inference_request_payload_from_text_blocks,
+        )
+
+        payload = local_model_inference_request_payload_from_text_blocks(
+            input_text_blocks=("prior context", "submitted text"),
+            model_id="deterministic.echo",
+        )
+
+        self.assertEqual(
+            payload,
+            {
+                "schema_version": 1,
+                "input": [
+                    {
+                        "type": "text",
+                        "text": "prior context",
+                    },
+                    {
+                        "type": "text",
+                        "text": "submitted text",
+                    },
+                ],
+                "generation": {},
+                "model": {
+                    "requested_model_id": "deterministic.echo",
+                },
+                "metadata": {},
+            },
+        )
+
+    def test_request_payload_rejects_empty_multiple_text_blocks_without_echoing(self) -> None:
+        from branespace.app.services.model_inference import (
+            local_model_inference_request_payload_from_text_blocks,
+        )
+
+        invalid_cases = (
+            (),
+            ("",),
+            ("valid", ""),
+            (" \n\t ",),
+        )
+        for input_text_blocks in invalid_cases:
+            with self.subTest(input_text_blocks=input_text_blocks):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "model input text blocks must be non-empty.",
+                ) as raised:
+                    local_model_inference_request_payload_from_text_blocks(
+                        input_text_blocks=input_text_blocks,
+                        model_id="deterministic.echo",
+                    )
+
+                self.assertNotIn("valid", str(raised.exception))
+
     def test_scoped_invocation_returns_text_outputs_and_metadata_only_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
