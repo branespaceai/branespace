@@ -72,6 +72,7 @@ from branespace.app.services.conversations import (
     DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
     MAX_CONTEXT_MESSAGE_LIMIT,
     MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+    ContextBoundConversationModelTurnResult,
     ContextPreviewResult,
     ConversationCommandError,
     ConversationInspectResult,
@@ -100,6 +101,7 @@ from branespace.app.services.conversations import (
     preview_context_for_conversation,
     read_local_main_conversation_latest_window,
     read_local_main_conversation_older_window,
+    run_context_bound_conversation_model_turn,
     run_conversation_model_turn,
     window_conversation_messages,
 )
@@ -1044,6 +1046,60 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_model_turn_parser.set_defaults(func=run_conversations_model_turn)
 
+    conversations_context_model_turn_parser = conversation_subcommands.add_parser(
+        "context-model-turn",
+        help="Run one trusted local context-bound conversation model turn.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "conversation_id",
+        help="Conversation brane id to append the trusted local context-bound model turn to.",
+    )
+    add_home_argument(conversations_context_model_turn_parser)
+    add_plugin_source_roots_argument(conversations_context_model_turn_parser)
+    conversations_context_model_turn_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id requesting trusted local model inference.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Explicit model provider id for the trusted local turn.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Explicit model id for the trusted local turn.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--message-limit",
+        default=str(DEFAULT_CONTEXT_MESSAGE_LIMIT),
+        help="Maximum prior messages to consider for context.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--text-character-budget",
+        default=str(DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET),
+        help="Maximum prior context text characters to include.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--text",
+        default=None,
+        help="Text content to submit. If omitted, stdin is read.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who submitted the input message.",
+    )
+    conversations_context_model_turn_parser.add_argument(
+        "--reveal-output",
+        action="store_true",
+        help="Reveal model output text blocks in trusted local CLI JSON.",
+    )
+    conversations_context_model_turn_parser.set_defaults(
+        func=run_conversations_context_model_turn
+    )
+
     conversations_window_parser = conversation_subcommands.add_parser(
         "window",
         help="Fetch a bounded trusted local conversation message window.",
@@ -1342,6 +1398,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "create-text-message",
         "append-text-message",
         "model-turn",
+        "context-model-turn",
         "window",
         "-h",
         "--help",
@@ -2338,6 +2395,43 @@ def run_conversations_model_turn(args: argparse.Namespace) -> int:
     return 0 if result.state == "succeeded" else 1
 
 
+def run_conversations_context_model_turn(args: argparse.Namespace) -> int:
+    try:
+        message_limit = parse_positive_cli_int(
+            "message-limit",
+            args.message_limit,
+            max_value=MAX_CONTEXT_MESSAGE_LIMIT,
+        )
+        text_character_budget = parse_positive_cli_int(
+            "text-character-budget",
+            args.text_character_budget,
+            max_value=MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
+        )
+        result = run_context_bound_conversation_model_turn(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            conversation_id=args.conversation_id,
+            input_text=conversation_text_from_args(args),
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            message_limit=message_limit,
+            text_character_budget=text_character_budget,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+            reveal_output=args.reveal_output,
+        )
+    except ConversationCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    print_context_bound_conversation_model_turn_result(result)
+    return 0 if result.state == "succeeded" else 1
+
+
 def run_conversations_window(args: argparse.Namespace) -> int:
     try:
         limit = int(args.limit)
@@ -3142,6 +3236,54 @@ def print_conversation_model_turn_result(result: ConversationModelTurnResult) ->
                 "model_output_message_id": result.model_output_message_id,
                 "output_content_object_id": result.output_content_object_id,
                 "input_provenance_relation_id": result.input_provenance_relation_id,
+                "output_provenance_relation_id": result.output_provenance_relation_id,
+                "output_text_blocks": list(result.output_text_blocks),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_context_bound_conversation_model_turn_result(
+    result: ContextBoundConversationModelTurnResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "command_name": result.command_name,
+                "command_origin": result.command_origin,
+                "state": result.state,
+                "reason": result.reason,
+                "conversation_id": result.conversation_id,
+                "selected_context_message_ids": list(result.selected_context_message_ids),
+                "context_requested_message_limit": result.context_requested_message_limit,
+                "context_effective_message_limit": result.context_effective_message_limit,
+                "context_requested_text_character_budget": (
+                    result.context_requested_text_character_budget
+                ),
+                "context_effective_text_character_budget": (
+                    result.context_effective_text_character_budget
+                ),
+                "context_included_count": result.context_included_count,
+                "context_omitted_count": result.context_omitted_count,
+                "context_oldest_cursor": result.context_oldest_cursor,
+                "context_newest_cursor": result.context_newest_cursor,
+                "context_has_older": result.context_has_older,
+                "submitted_message_id": result.submitted_message_id,
+                "submitted_content_object_id": result.submitted_content_object_id,
+                "model_invocation_id": result.model_invocation_id,
+                "selected_provider_id": result.selected_provider_id,
+                "selected_provider_plugin_id": result.selected_provider_plugin_id,
+                "selected_model_id": result.selected_model_id,
+                "terminal_event_id": result.terminal_event_id,
+                "terminal_event_type": result.terminal_event_type,
+                "trace_state": result.trace_state,
+                "trace_event_id": result.trace_event_id,
+                "model_output_message_id": result.model_output_message_id,
+                "output_content_object_id": result.output_content_object_id,
+                "input_provenance_relation_ids": list(result.input_provenance_relation_ids),
                 "output_provenance_relation_id": result.output_provenance_relation_id,
                 "output_text_blocks": list(result.output_text_blocks),
             },

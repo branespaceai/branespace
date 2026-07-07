@@ -2788,6 +2788,183 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(payload["state"], "succeeded")
             self.assertEqual(payload["output_text_blocks"], ["scoped: hello reveal"])
 
+    def test_conversations_context_model_turn_reports_metadata_without_context_text(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            core_plugin_source_root = PROJECT_ROOT / "plugins"
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--text",
+                    "cli prior context",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "context-model-turn",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--message-limit",
+                    "5",
+                    "--text-character-budget",
+                    "200",
+                    "--text",
+                    "cli current",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(payload["command_name"], "kernel.conversations.context_model_turn")
+        self.assertEqual(payload["state"], "succeeded")
+        self.assertEqual(payload["context_included_count"], 1)
+        self.assertEqual(len(payload["input_provenance_relation_ids"]), 2)
+        self.assertEqual(payload["output_text_blocks"], [])
+        self.assertNotIn("cli prior context", stdout)
+        self.assertNotIn("cli current", stdout)
+        self.assertNotIn("scoped:", stdout)
+
+    def test_conversations_context_model_turn_reveals_output_only_with_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            core_plugin_source_root = PROJECT_ROOT / "plugins"
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--text",
+                    "visible only through output composition",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "context-model-turn",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--text",
+                    "reveal current",
+                    "--reveal-output",
+                ]
+            )
+
+        self.assertEqual(code, 0, stdout + stderr)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(
+            payload["output_text_blocks"],
+            ["scoped: visible only through output composition reveal current"],
+        )
+
+    def test_conversations_context_model_turn_empty_context_returns_nonzero_without_append(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, plugin_source_root, _ = scoped_fixture(root)
+            core_plugin_source_root = PROJECT_ROOT / "plugins"
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--text",
+                    "too large",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "conversations",
+                    "context-model-turn",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                    "--plugin-source-root",
+                    str(core_plugin_source_root),
+                    "--caller-plugin-id",
+                    SCOPED_MODEL_CALLER_PLUGIN_ID,
+                    "--provider-id",
+                    SCOPED_MODEL_PROVIDER_ID,
+                    "--model-id",
+                    "deterministic.echo",
+                    "--text-character-budget",
+                    "1",
+                    "--text",
+                    "must not append",
+                ]
+            )
+
+        self.assertEqual(code, 1)
+        self.assertEqual(stderr, "")
+        payload = loads(stdout)
+        self.assertEqual(payload["state"], "failed")
+        self.assertEqual(
+            payload["reason"],
+            "context-bound conversation model turn selected no prior context.",
+        )
+        self.assertIsNone(payload["submitted_message_id"])
+        self.assertNotIn("must not append", stdout)
+
     def test_conversations_provenance_message_reports_metadata_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
