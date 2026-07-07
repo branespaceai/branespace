@@ -71,6 +71,7 @@ from tests.test_model_inference_scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
+from tests.test_turn_step_chain_inspection import create_model_input_relation
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PERMISSION_GATE_PROVIDER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe"
@@ -2871,6 +2872,112 @@ class BranespaceCliTests(unittest.TestCase):
         self.assertNotIn("private capability result", model_stdout)
         self.assertNotIn("private model output", capability_stdout)
         self.assertNotIn("private capability result", capability_stdout)
+
+    def test_conversations_turn_step_inspect_reports_existing_chain_metadata(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
+            self.assertEqual(init_code, 0, init_stdout + init_stderr)
+            model_event = append_model_invocation_event(app_home, terminal_state="completed")
+            trace_event = append_capability_trace_event(app_home)
+            record_code, record_stdout, record_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "record-model-capability-request",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--model-invocation-event-id",
+                    model_event.id,
+                    "--capability-invocation-trace-event-id",
+                    trace_event.id,
+                ]
+            )
+            self.assertEqual(record_code, 0, record_stdout + record_stderr)
+            recorded = loads(record_stdout)
+            create_code, create_stdout, create_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "create-text-message",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--text",
+                    "seed",
+                ]
+            )
+            self.assertEqual(create_code, 0, create_stdout + create_stderr)
+            created = loads(create_stdout)
+            result_code, result_stdout, result_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "append-capability-result-message",
+                    created["conversation_id"],
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(PROJECT_ROOT / "plugins"),
+                    "--trace-event-id",
+                    trace_event.id,
+                    "--text",
+                    "private capability result",
+                ]
+            )
+            self.assertEqual(result_code, 0, result_stdout + result_stderr)
+            result_message = loads(result_stdout)
+            follow_up_event = append_model_invocation_event(
+                app_home,
+                terminal_state="completed",
+            )
+            input_relation_id = create_model_input_relation(
+                app_home,
+                message_id=result_message["message_id"],
+                terminal_event_id=follow_up_event.id,
+            )
+
+            inspect_code, inspect_stdout, inspect_stderr = self.run_cli(
+                [
+                    "conversations",
+                    "turn-step",
+                    "inspect",
+                    "--home",
+                    str(app_home),
+                    "--model-invocation-event-id",
+                    model_event.id,
+                    "--capability-invocation-trace-event-id",
+                    trace_event.id,
+                    "--capability-result-message-id",
+                    result_message["message_id"],
+                    "--follow-up-model-invocation-event-id",
+                    follow_up_event.id,
+                ]
+            )
+
+        self.assertEqual(inspect_code, 0, inspect_stdout + inspect_stderr)
+        self.assertEqual(inspect_stderr, "")
+        payload = loads(inspect_stdout)
+        self.assertEqual(payload["database_error"], None)
+        self.assertEqual(payload["model_invocation_event_id"], model_event.id)
+        self.assertEqual(payload["capability_invocation_trace_event_id"], trace_event.id)
+        self.assertEqual(payload["causality_relation_count"], 1)
+        self.assertEqual(payload["causality_relations"][0]["relation_id"], recorded["relation_id"])
+        self.assertEqual(payload["causality_diagnostic"], None)
+        self.assertEqual(payload["capability_result_message_ids"], [result_message["message_id"]])
+        self.assertEqual(payload["capability_result_message_selected"], True)
+        self.assertEqual(payload["capability_result_message_diagnostic"], None)
+        self.assertEqual(payload["follow_up_model_invocation_event_id"], follow_up_event.id)
+        self.assertEqual(payload["follow_up_input_relation_ids"], [input_relation_id])
+        self.assertEqual(payload["follow_up_input_message_ids"], [result_message["message_id"]])
+        self.assertEqual(
+            payload["follow_up_result_input_message_ids"],
+            [result_message["message_id"]],
+        )
+        self.assertEqual(payload["follow_up_diagnostic"], None)
+        self.assertNotIn("private capability result", inspect_stdout)
 
     def test_conversations_provenance_capability_result_message_reports_metadata_only(
         self,

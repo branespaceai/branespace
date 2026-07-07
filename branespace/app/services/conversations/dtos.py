@@ -430,6 +430,29 @@ class CapabilityInvocationModelRequestLinksInspectResult:
 
 
 @dataclass(frozen=True)
+class TurnStepChainInspectResult:
+    app_home: Path
+    database_error: str | None
+    model_invocation_event_id: str
+    capability_invocation_trace_event_id: str
+    capability_result_message_id: str | None
+    follow_up_model_invocation_event_id: str | None
+    model_invocation_event: TerminalModelInvocationEventInspectResult
+    trace_event: CapabilityInvocationTraceInspectResult
+    causality_relation_count: int
+    causality_relations: tuple[ModelCapabilityRequestCausalityRelationResult, ...]
+    causality_diagnostic: str | None
+    capability_result_message_ids: tuple[str, ...]
+    capability_result_message_selected: bool | None
+    capability_result_message_diagnostic: str | None
+    follow_up_model_invocation_event: TerminalModelInvocationEventInspectResult | None
+    follow_up_input_relation_ids: tuple[str, ...]
+    follow_up_input_message_ids: tuple[str, ...]
+    follow_up_result_input_message_ids: tuple[str, ...]
+    follow_up_diagnostic: str | None
+
+
+@dataclass(frozen=True)
 class ContextPreviewContentResult:
     relation_id: str
     object_id: str | None

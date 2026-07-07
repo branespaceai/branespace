@@ -56,6 +56,7 @@ from .dtos import (
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
+    TurnStepChainInspectResult,
 )
 from .main_conversation import (
     ensure_local_main_conversation,
@@ -82,6 +83,7 @@ from .queries import (
     list_conversations,
     window_conversation_messages,
 )
+from .turn_step_chain import inspect_turn_step_chain
 
 __all__ = [
     "CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND",
@@ -131,6 +133,7 @@ __all__ = [
     "TerminalModelInvocationEventInspectResult",
     "TextMessageAppendResult",
     "TextMessageCreationResult",
+    "TurnStepChainInspectResult",
     "append_capability_result_message",
     "append_text_message",
     "create_text_message",
@@ -144,6 +147,7 @@ __all__ = [
     "inspect_message_model_provenance",
     "inspect_model_invocation_capability_request_links",
     "inspect_model_invocation_message_links",
+    "inspect_turn_step_chain",
     "list_conversations",
     "preview_context_for_conversation",
     "read_local_main_conversation_latest_window",

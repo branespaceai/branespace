@@ -179,6 +179,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "run_conversations_provenance_capability_invocation",
             "run_conversations_causality_model_request",
             "run_conversations_causality_capability_request",
+            "run_conversations_turn_step_inspect",
             "run_conversations_window",
             "run_conversations_model_turn",
             "run_conversations_context_model_turn",
@@ -201,6 +202,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
             "print_model_invocation_capability_request_links_result",
             "print_capability_invocation_model_request_links_result",
             "model_capability_request_relation_payload",
+            "print_turn_step_chain_inspect_result",
             "capability_invocation_trace_event_payload",
             "print_conversation_message_window_result",
             "print_conversation_model_turn_result",
@@ -213,6 +215,7 @@ def source_without_trusted_local_conversation_cli_blocks(source: str) -> str:
         {
             "capability_invocation_trace_event_id",
             "conversation_id",
+            "follow_up_model_invocation_event_id",
             "message_id",
             "model_invocation_event_id",
             "trace_event_id",
@@ -3463,6 +3466,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "record-model-capability-request",
             "record_model_capability_request_causality",
             "conversations causality",
+            "conversations turn-step",
+            "inspect_turn_step_chain",
             "inspect_model_invocation_capability_request_links",
             "inspect_capability_invocation_model_request_links",
             "CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND",
@@ -3492,6 +3497,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                             "capability" in normalized_route_path
                             or "model" in normalized_route_path
                             or "causality" in normalized_route_path
+                            or "turn-step" in normalized_route_path
+                            or "turn_step" in normalized_route_path
                         ):
                             offenders.append(f"{relative} registers {method} {route_path}")
 
@@ -3510,6 +3517,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for term in (
             "model_capability_request",
             "requested_capability_invocation",
+            "turn_step_chain",
             "tool_calls",
             "tool_results",
         ):
@@ -4378,6 +4386,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model_capability_causality.py",
                 "model_turns.py",
                 "provenance_queries.py",
+                "turn_step_chain.py",
             },
             Path("app/services/connections"): {
                 "contract_resolution.py",

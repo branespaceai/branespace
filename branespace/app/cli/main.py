@@ -98,6 +98,7 @@ from branespace.app.services.conversations import (
     TerminalModelInvocationEventInspectResult,
     TextMessageAppendResult,
     TextMessageCreationResult,
+    TurnStepChainInspectResult,
     append_capability_result_message,
     append_text_message,
     create_text_message,
@@ -111,6 +112,7 @@ from branespace.app.services.conversations import (
     inspect_message_model_provenance,
     inspect_model_invocation_capability_request_links,
     inspect_model_invocation_message_links,
+    inspect_turn_step_chain,
     list_conversations,
     preview_context_for_conversation,
     read_local_main_conversation_latest_window,
@@ -948,6 +950,41 @@ def build_parser() -> argparse.ArgumentParser:
         func=run_conversations_causality_capability_request
     )
 
+    conversations_turn_step_parser = conversation_subcommands.add_parser(
+        "turn-step",
+        help="Inspect trusted local turn-step chain metadata.",
+    )
+    conversations_turn_step_subcommands = conversations_turn_step_parser.add_subparsers(
+        dest="conversations_turn_step_command",
+        required=True,
+    )
+    conversations_turn_step_inspect_parser = conversations_turn_step_subcommands.add_parser(
+        "inspect",
+        help="Inspect an existing model-to-capability turn-step chain.",
+    )
+    add_home_argument(conversations_turn_step_inspect_parser)
+    conversations_turn_step_inspect_parser.add_argument(
+        "--model-invocation-event-id",
+        required=True,
+        help="Existing terminal model invocation event id.",
+    )
+    conversations_turn_step_inspect_parser.add_argument(
+        "--capability-invocation-trace-event-id",
+        required=True,
+        help="Existing capability invocation trace event id.",
+    )
+    conversations_turn_step_inspect_parser.add_argument(
+        "--capability-result-message-id",
+        default=None,
+        help="Optional capability result message brane id to verify in the chain.",
+    )
+    conversations_turn_step_inspect_parser.add_argument(
+        "--follow-up-model-invocation-event-id",
+        default=None,
+        help="Optional follow-up terminal model invocation event id to inspect.",
+    )
+    conversations_turn_step_inspect_parser.set_defaults(func=run_conversations_turn_step_inspect)
+
     conversations_main_parser = conversation_subcommands.add_parser(
         "main",
         help="Ensure and inspect the trusted local main conversation.",
@@ -1524,6 +1561,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "messages",
         "provenance",
         "causality",
+        "turn-step",
         "main",
         "context",
         "create-text-message",
@@ -1537,7 +1575,18 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         "--help",
     }:
         return True
-    if argv[1] not in {"messages", "provenance", "causality", "main", "context"} or len(argv) < 3:
+    if (
+        argv[1]
+        not in {
+            "messages",
+            "provenance",
+            "causality",
+            "turn-step",
+            "main",
+            "context",
+        }
+        or len(argv) < 3
+    ):
         return False
     if argv[1] == "messages":
         return argv[2] not in {"inspect", "-h", "--help"}
@@ -1552,6 +1601,8 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
         }
     if argv[1] == "causality":
         return argv[2] not in {"capability-request", "model-request", "-h", "--help"}
+    if argv[1] == "turn-step":
+        return argv[2] not in {"inspect", "-h", "--help"}
     if argv[1] == "context":
         return argv[2] not in {"preview", "-h", "--help"}
     return argv[2] not in {"ensure", "inspect", "window", "-h", "--help"}
@@ -2767,6 +2818,23 @@ def run_conversations_causality_capability_request(args: argparse.Namespace) -> 
         return 1
 
     print_capability_invocation_model_request_links_result(result)
+    return 0
+
+
+def run_conversations_turn_step_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_turn_step_chain(
+            home=args.home,
+            model_invocation_event_id=args.model_invocation_event_id,
+            capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,
+            capability_result_message_id=args.capability_result_message_id,
+            follow_up_model_invocation_event_id=args.follow_up_model_invocation_event_id,
+        )
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_turn_step_chain_inspect_result(result)
     return 0
 
 
@@ -4022,6 +4090,55 @@ def model_capability_request_relation_payload(
             relation.trace_event,
         ),
     }
+
+
+def print_turn_step_chain_inspect_result(result: TurnStepChainInspectResult) -> None:
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "database_error": result.database_error,
+                "model_invocation_event_id": result.model_invocation_event_id,
+                "capability_invocation_trace_event_id": (
+                    result.capability_invocation_trace_event_id
+                ),
+                "capability_result_message_id": result.capability_result_message_id,
+                "follow_up_model_invocation_event_id": (result.follow_up_model_invocation_event_id),
+                "model_invocation_event": terminal_model_invocation_event_payload(
+                    result.model_invocation_event,
+                ),
+                "trace_event": capability_invocation_trace_event_payload(
+                    result.trace_event,
+                ),
+                "causality_relation_count": result.causality_relation_count,
+                "causality_relations": [
+                    model_capability_request_relation_payload(relation)
+                    for relation in result.causality_relations
+                ],
+                "causality_diagnostic": result.causality_diagnostic,
+                "capability_result_message_ids": list(result.capability_result_message_ids),
+                "capability_result_message_selected": (result.capability_result_message_selected),
+                "capability_result_message_diagnostic": (
+                    result.capability_result_message_diagnostic
+                ),
+                "follow_up_model_invocation_event": (
+                    None
+                    if result.follow_up_model_invocation_event is None
+                    else terminal_model_invocation_event_payload(
+                        result.follow_up_model_invocation_event,
+                    )
+                ),
+                "follow_up_input_relation_ids": list(result.follow_up_input_relation_ids),
+                "follow_up_input_message_ids": list(result.follow_up_input_message_ids),
+                "follow_up_result_input_message_ids": list(
+                    result.follow_up_result_input_message_ids,
+                ),
+                "follow_up_diagnostic": result.follow_up_diagnostic,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
 
 
 def capability_result_provenance_relation_payload(
