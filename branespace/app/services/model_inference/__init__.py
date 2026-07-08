@@ -3,6 +3,10 @@ from branespace.app.services.model_inference.authority_commands import (
     grant_model_inference_authority,
     revoke_model_inference_authority,
 )
+from branespace.app.services.model_inference.binding_inspection import (
+    ModelInferenceDownstreamBindingInspectionResult,
+    inspect_model_inference_downstream_binding,
+)
 from branespace.app.services.model_inference.bindings import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
@@ -35,11 +39,13 @@ __all__ = [
     "MODEL_INFER_PRIMARY_PROVIDER_ROLE",
     "ModelInferenceAuthorityCommandError",
     "ModelInferenceAuthorityCommandResult",
+    "ModelInferenceDownstreamBindingInspectionResult",
     "ModelInferenceDownstreamBindingPlanResult",
     "ModelInvocationTerminalEventResult",
     "ModelInferenceProviderBindingProviderResult",
     "ModelInferenceProviderRoleBindingResult",
     "grant_model_inference_authority",
+    "inspect_model_inference_downstream_binding",
     "invoke_local_model_inference",
     "invoke_model_inference",
     "invoke_model_inference_with_trace",

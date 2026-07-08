@@ -4436,6 +4436,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/http_command_authority"): {"service.py"},
             Path("app/services/model_inference"): {
                 "authority_commands.py",
+                "binding_inspection.py",
                 "bindings.py",
                 "invocation_event_queries.py",
                 "invocation_events.py",
@@ -10713,6 +10714,86 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
                         offenders.append(f"{relative} contains {term}")
 
         self.assertEqual(offenders, [])
+
+
+class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
+    def test_adr_112_downstream_binding_inspection_stays_read_only_app_service(
+        self,
+    ) -> None:
+        service_path = (
+            PACKAGE_ROOT / "app" / "services" / "model_inference" / "binding_inspection.py"
+        )
+        allowed_data_layer_member_imports = (
+            "branespace.data_layer.sqlite.database.manager.database_path",
+        )
+        forbidden_import_prefixes = (
+            "branespace.app.cli",
+            "branespace.app.server",
+            "branespace.app.services.capability_invocation_traces",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.plugins.commands",
+            "branespace.data_layer.sqlite.capability_invocation_traces",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.surfaces",
+            "fastapi",
+            "starlette",
+            "uvicorn",
+        )
+        forbidden_symbols = (
+            "APIRouter",
+            "HTTPException",
+            "ProviderHandler",
+            "ProviderInvocationContext",
+            "ProviderRuntimeConnectionContext",
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "activate_plugin(",
+            "add_parser",
+            "append_event",
+            "argparse",
+            "brane_types",
+            "capability_invocation_trace",
+            "connection_types",
+            "connect_database",
+            "deactivate_plugin(",
+            "enable_plugin(",
+            "event_types",
+            "handler(",
+            "initialize_database",
+            "install_plugin(",
+            "invoke_capability_provider",
+            "invoke_local_model_inference",
+            "invoke_model_inference",
+            "invoke_prepared_model_inference_provider",
+            "migrations",
+            "plugin.json",
+            "provider_handlers",
+            "relation_types",
+            "settings_schema",
+            "trace_event",
+            "trace_id",
+        )
+        import_offenders = []
+
+        data_layer_member_imports = tuple(
+            reference.module_name for reference in data_layer_import_member_references(service_path)
+        )
+        for reference in broad_data_layer_import_references(service_path):
+            import_offenders.append(
+                f"{service_path.relative_to(PACKAGE_ROOT)} imports "
+                f"{reference.module_name} on line {reference.lineno}"
+            )
+        for reference in import_references_with_package_context(service_path, PACKAGE_ROOT):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_prefixes):
+                import_offenders.append(
+                    f"{service_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+
+        self.assertEqual(data_layer_member_imports, allowed_data_layer_member_imports)
+        self.assertEqual(import_offenders, [])
+        self.assertEqual(text_symbol_references(service_path, forbidden_symbols), ())
 
 
 class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
