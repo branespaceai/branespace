@@ -11,9 +11,11 @@ from branespace.app.services.model_inference.bindings import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
     ModelInferenceDownstreamBindingPlanResult,
+    ModelInferenceDownstreamProviderRequirementDeclaration,
     ModelInferenceProviderBindingProviderResult,
     ModelInferenceProviderRoleBindingResult,
     plan_model_inference_downstream_binding,
+    plan_model_inference_provider_bindings,
 )
 from branespace.app.services.model_inference.commands import (
     invoke_local_model_inference,
@@ -41,6 +43,7 @@ __all__ = [
     "ModelInferenceAuthorityCommandResult",
     "ModelInferenceDownstreamBindingInspectionResult",
     "ModelInferenceDownstreamBindingPlanResult",
+    "ModelInferenceDownstreamProviderRequirementDeclaration",
     "ModelInvocationTerminalEventResult",
     "ModelInferenceProviderBindingProviderResult",
     "ModelInferenceProviderRoleBindingResult",
@@ -53,6 +56,7 @@ __all__ = [
     "local_model_inference_request_payload",
     "local_model_inference_request_payload_from_text_blocks",
     "plan_model_inference_downstream_binding",
+    "plan_model_inference_provider_bindings",
     "prepare_model_inference_provider_invocation",
     "read_model_invocation_terminal_event_after",
     "revoke_model_inference_authority",

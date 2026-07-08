@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 
 from branespace.kernel.domain.capability_binding import (
+    CapabilityBindingValidationError,
     CapabilityRoleBinding,
     CapabilityRoleBindingProvider,
     CapabilityRoleBindingRequirement,
@@ -19,12 +21,54 @@ MODEL_INFER_PRIMARY_PROVIDER_ROLE = "model.infer.primary_provider"
 MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE = "model.infer.downstream_provider"
 
 READY_REASON = "model inference downstream binding plan is ready."
+PROVIDER_BINDING_READY_REASON = "model inference provider binding plan is ready."
 BLOCKED_REASON = "one or more model inference provider roles could not be bound."
 SELF_RECURSIVE_REASON = "downstream provider must be distinct from primary provider."
 SELF_RECURSIVE_BINDING_REASON = "downstream provider matches primary provider."
 NO_DISTINCT_DOWNSTREAM_REASON = (
     "required downstream provider role has no distinct active providers."
 )
+NO_DOWNSTREAM_REQUIREMENT_REASON = (
+    "primary provider did not declare downstream model inference requirement."
+)
+UNDECLARED_DOWNSTREAM_REASON = "downstream provider binding is not declared for primary provider."
+UNDECLARED_DOWNSTREAM_BINDING_REASON = (
+    "downstream provider binding supplied without declared downstream requirement."
+)
+
+
+@dataclass(frozen=True)
+class ModelInferenceDownstreamProviderRequirementDeclaration:
+    primary_provider_id: str
+    role: str = MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE
+    capability_name: str = MODEL_INFER_CAPABILITY_NAME
+    required: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "primary_provider_id",
+            require_non_empty_binding_field(
+                "primary_provider_id",
+                self.primary_provider_id,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "role",
+            require_non_empty_binding_field("role", self.role),
+        )
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty_binding_field("capability_name", self.capability_name),
+        )
+        if self.role != MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE:
+            raise CapabilityBindingValidationError("role must be model.infer.downstream_provider.")
+        if self.capability_name != MODEL_INFER_CAPABILITY_NAME:
+            raise CapabilityBindingValidationError("capability_name must be model.infer.")
+        if self.required is not True:
+            raise CapabilityBindingValidationError("downstream provider requirement is required.")
 
 
 @dataclass(frozen=True)
@@ -55,9 +99,80 @@ class ModelInferenceProviderRoleBindingResult:
 class ModelInferenceDownstreamBindingPlanResult:
     state: str
     reason: str
+    downstream_required: bool
     primary: ModelInferenceProviderRoleBindingResult
     downstream: ModelInferenceProviderRoleBindingResult
     bindings: tuple[ModelInferenceProviderRoleBindingResult, ...]
+
+
+def plan_model_inference_provider_bindings(
+    *,
+    active_capabilities: ActiveCapabilityRegistry,
+    primary_provider_id: str | None,
+    downstream_provider_id: str | None,
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ] = (),
+) -> ModelInferenceDownstreamBindingPlanResult:
+    declarations = downstream_requirement_declarations_by_provider(
+        downstream_requirement_declarations
+    )
+    primary_binding = bind_model_infer_provider_role(
+        active_capabilities=active_capabilities,
+        provider_id=primary_provider_id,
+    )
+    primary = binding_result(
+        role=MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+        binding=primary_binding,
+    )
+
+    if primary.binding_state != CapabilityRoleBindingState.SELECTED.value:
+        downstream = downstream_not_required_result(
+            active_capabilities=active_capabilities,
+            primary=primary,
+            downstream_provider_id=downstream_provider_id,
+            binding_state=CapabilityRoleBindingState.OMITTED.value,
+            reason=NO_DOWNSTREAM_REQUIREMENT_REASON,
+        )
+        return plan_result(
+            state="blocked",
+            reason=BLOCKED_REASON,
+            primary=primary,
+            downstream=downstream,
+            downstream_required=False,
+        )
+
+    downstream_required = primary.selected_provider_id in declarations
+    if not downstream_required:
+        binding_state = CapabilityRoleBindingState.OMITTED.value
+        reason = NO_DOWNSTREAM_REQUIREMENT_REASON
+        plan_state = "ready"
+        plan_reason = PROVIDER_BINDING_READY_REASON
+        if downstream_provider_id is not None:
+            binding_state = "undeclared"
+            reason = UNDECLARED_DOWNSTREAM_BINDING_REASON
+            plan_state = "blocked"
+            plan_reason = UNDECLARED_DOWNSTREAM_REASON
+        downstream = downstream_not_required_result(
+            active_capabilities=active_capabilities,
+            primary=primary,
+            downstream_provider_id=downstream_provider_id,
+            binding_state=binding_state,
+            reason=reason,
+        )
+        return plan_result(
+            state=plan_state,
+            reason=plan_reason,
+            primary=primary,
+            downstream=downstream,
+            downstream_required=False,
+        )
+
+    return plan_required_model_inference_downstream_binding(
+        active_capabilities=active_capabilities,
+        primary=primary,
+        downstream_provider_id=downstream_provider_id,
+    )
 
 
 def plan_model_inference_downstream_binding(
@@ -75,6 +190,19 @@ def plan_model_inference_downstream_binding(
         binding=primary_binding,
     )
 
+    return plan_required_model_inference_downstream_binding(
+        active_capabilities=active_capabilities,
+        primary=primary,
+        downstream_provider_id=downstream_provider_id,
+    )
+
+
+def plan_required_model_inference_downstream_binding(
+    *,
+    active_capabilities: ActiveCapabilityRegistry,
+    primary: ModelInferenceProviderRoleBindingResult,
+    downstream_provider_id: str | None,
+) -> ModelInferenceDownstreamBindingPlanResult:
     downstream_capabilities = downstream_active_capabilities(
         active_capabilities=active_capabilities,
         primary=primary,
@@ -107,12 +235,14 @@ def plan_model_inference_downstream_binding(
                 reason=SELF_RECURSIVE_REASON,
                 primary=primary,
                 downstream=downstream,
+                downstream_required=True,
             )
         return plan_result(
             state="ready",
             reason=READY_REASON,
             primary=primary,
             downstream=downstream,
+            downstream_required=True,
         )
 
     return plan_result(
@@ -120,6 +250,7 @@ def plan_model_inference_downstream_binding(
         reason=BLOCKED_REASON,
         primary=primary,
         downstream=downstream,
+        downstream_required=True,
     )
 
 
@@ -179,11 +310,13 @@ def plan_result(
     reason: str,
     primary: ModelInferenceProviderRoleBindingResult,
     downstream: ModelInferenceProviderRoleBindingResult,
+    downstream_required: bool,
 ) -> ModelInferenceDownstreamBindingPlanResult:
     bindings = (primary, downstream)
     return ModelInferenceDownstreamBindingPlanResult(
         state=state,
         reason=reason,
+        downstream_required=downstream_required,
         primary=primary,
         downstream=downstream,
         bindings=bindings,
@@ -223,3 +356,70 @@ def provider_result(
         capability_name=provider.capability_name,
         risk_class=provider.risk_class,
     )
+
+
+def downstream_not_required_result(
+    *,
+    active_capabilities: ActiveCapabilityRegistry,
+    primary: ModelInferenceProviderRoleBindingResult,
+    downstream_provider_id: str | None,
+    binding_state: str,
+    reason: str,
+) -> ModelInferenceProviderRoleBindingResult:
+    downstream_capabilities = downstream_active_capabilities(
+        active_capabilities=active_capabilities,
+        primary=primary,
+        downstream_provider_id=downstream_provider_id,
+    )
+    providers = tuple(
+        ModelInferenceProviderBindingProviderResult(
+            provider_id=descriptor.provider_id,
+            provider_plugin_id=descriptor.provider_plugin_id,
+            capability_name=descriptor.capability_name,
+            risk_class=descriptor.risk_class.value,
+        )
+        for descriptor in downstream_capabilities.descriptors_for(MODEL_INFER_CAPABILITY_NAME)
+    )
+    return ModelInferenceProviderRoleBindingResult(
+        role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        required=False,
+        requested_provider_id=downstream_provider_id,
+        binding_state=binding_state,
+        reason=reason,
+        provider_count=len(providers),
+        selected_provider_id=None,
+        selected_provider_plugin_id=None,
+        selected_capability_name=None,
+        selected_risk_class=None,
+        providers=providers,
+    )
+
+
+def downstream_requirement_declarations_by_provider(
+    declarations: Iterable[ModelInferenceDownstreamProviderRequirementDeclaration],
+) -> dict[str, ModelInferenceDownstreamProviderRequirementDeclaration]:
+    declarations_by_provider = {}
+    for declaration in declarations:
+        if not isinstance(
+            declaration,
+            ModelInferenceDownstreamProviderRequirementDeclaration,
+        ):
+            raise CapabilityBindingValidationError(
+                "downstream requirement declarations must contain "
+                "ModelInferenceDownstreamProviderRequirementDeclaration values."
+            )
+        if declaration.primary_provider_id in declarations_by_provider:
+            raise CapabilityBindingValidationError(
+                "downstream requirement declarations must not contain duplicate primary providers."
+            )
+        declarations_by_provider[declaration.primary_provider_id] = declaration
+    return declarations_by_provider
+
+
+def require_non_empty_binding_field(field_name: str, value: str) -> str:
+    if not isinstance(value, str):
+        raise CapabilityBindingValidationError(f"{field_name} must be a string.")
+    if value != value.strip() or not value:
+        raise CapabilityBindingValidationError(f"{field_name} must not be empty or padded.")
+    return value

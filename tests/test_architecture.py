@@ -10717,6 +10717,59 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
 
 
 class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
+    def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
+        self,
+    ) -> None:
+        service_path = PACKAGE_ROOT / "app" / "services" / "model_inference" / "bindings.py"
+        forbidden_import_prefixes = (
+            "branespace.app.cli",
+            "branespace.app.server",
+            "branespace.app.services.capability_invocation_traces",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.plugins",
+            "branespace.data_layer",
+            "branespace.kernel.services.plugins",
+            "branespace.surfaces",
+            "fastapi",
+            "starlette",
+            "uvicorn",
+        )
+        forbidden_symbols = (
+            "APIRouter",
+            "HTTPException",
+            "ProviderHandler",
+            "ProviderInvocationContext",
+            "ProviderRuntimeConnectionContext",
+            "activate_plugin(",
+            "add_parser",
+            "append_event",
+            "argparse",
+            "connect_database",
+            "entrypoints",
+            "handler(",
+            "initialize_database",
+            "install_plugin(",
+            "load_plugin_runtime_providers",
+            "manifest",
+            "migrations",
+            "plugin.json",
+            "provider_handlers",
+            "settings_schema",
+            "trace_event",
+        )
+        import_offenders = []
+
+        for reference in import_references_with_package_context(service_path, PACKAGE_ROOT):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_prefixes):
+                import_offenders.append(
+                    f"{service_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+
+        self.assertEqual(import_offenders, [])
+        self.assertEqual(text_symbol_references(service_path, forbidden_symbols), ())
+
     def test_adr_112_downstream_binding_inspection_stays_read_only_app_service(
         self,
     ) -> None:
