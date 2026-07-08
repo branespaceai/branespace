@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,10 +13,24 @@ from branespace.app.services.conversations import (
     create_text_message,
     preview_context_for_conversation,
 )
+from branespace.app.services.conversations.contracts import (
+    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
-from branespace.data_layer.sqlite.events.store import read_events_after
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_events_after
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.message_content import message_content_bytes_from_text_blocks
+from branespace.kernel.services.branes.service import BraneRegistryService
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
@@ -31,7 +46,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 home=app_home,
                 conversation_id=created.conversation_id,
                 message_limit=4,
-                text_character_budget=4,
+                text_character_budget=8,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=False,
             )
@@ -40,7 +55,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertTrue(result.found)
         self.assertEqual(result.mode, "latest")
         self.assertEqual(result.effective_message_limit, 4)
-        self.assertEqual(result.effective_text_character_budget, 4)
+        self.assertEqual(result.effective_text_character_budget, 8)
         self.assertEqual(result.fetched_count, 4)
         self.assertEqual(result.candidate_count, 4)
         self.assertEqual(result.included_count, 2)
@@ -54,7 +69,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
             ["text_budget_exceeded", "text_budget_exceeded", None, None],
         )
         self.assertEqual(
-            [message.text_character_count for message in result.messages], [2, 2, 2, 2]
+            [message.text_character_count for message in result.messages], [4, 4, 4, 4]
         )
         self.assertEqual(
             [
@@ -64,10 +79,10 @@ class ConversationContextPreviewTests(unittest.TestCase):
             ],
             [(), (), (), ()],
         )
-        self.assertNotIn("m0", repr(result))
-        self.assertNotIn("m1", repr(result))
-        self.assertNotIn("m2", repr(result))
-        self.assertNotIn("m3", repr(result))
+        self.assertNotIn("zq0z", repr(result))
+        self.assertNotIn("zq1z", repr(result))
+        self.assertNotIn("zq2z", repr(result))
+        self.assertNotIn("zq3z", repr(result))
 
     def test_preview_reveals_only_selected_text_when_explicitly_requested(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -78,7 +93,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 home=app_home,
                 conversation_id=created.conversation_id,
                 message_limit=4,
-                text_character_budget=4,
+                text_character_budget=8,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
             )
@@ -89,7 +104,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 for message in result.messages
                 for content in message.content_objects
             ],
-            [(), (), ("m2",), ("m3",)],
+            [(), (), ("zq2z",), ("zq3z",)],
         )
 
     def test_preview_blocks_older_text_when_newest_valid_message_exceeds_budget(self) -> None:
@@ -281,6 +296,41 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertNotIn("corrupt secret preview bytes", repr(result))
         self.assertNotIn("safe before corruption", repr(result))
 
+    def test_preview_omits_multiple_content_objects_without_revealing_text(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="first text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            attach_extra_text_content_object(
+                app_home,
+                message_id=created.message_id,
+                text="second secret text",
+            )
+
+            result = preview_context_for_conversation(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                message_limit=1,
+                text_character_budget=100,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                reveal_selected_text=True,
+            )
+
+        self.assertEqual(result.included_count, 0)
+        self.assertEqual(result.omitted_count, 1)
+        self.assertEqual(result.messages[0].omission_reason, "content_ambiguous")
+        self.assertEqual(len(result.messages[0].content_objects), 2)
+        self.assertEqual(
+            [content.text_blocks for content in result.messages[0].content_objects],
+            [(), ()],
+        )
+        self.assertNotIn("first text", repr(result))
+        self.assertNotIn("second secret text", repr(result))
+
 
 def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -292,10 +342,10 @@ def seed_four_messages(app_home: Path):
     created = create_text_message(
         home=app_home,
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-        text="m0",
+        text="zq0z",
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
-    for text in ("m1", "m2", "m3"):
+    for text in ("zq1z", "zq2z", "zq3z"):
         append_text_message(
             home=app_home,
             plugin_source_roots=PLUGIN_SOURCE_ROOTS,
@@ -304,6 +354,39 @@ def seed_four_messages(app_home: Path):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
     return created
+
+
+def attach_extra_text_content_object(app_home: Path, *, message_id: str, text: str) -> str:
+    stored_object = LocalObjectStore(root=app_home / "objects").put(
+        message_content_bytes_from_text_blocks((text,))
+    )
+    with closing(connect_database(database_path(app_home))) as connection:
+        registry = BraneRegistryService(
+            branes=SQLiteBraneStore(connection),
+            relations=SQLiteRelationStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        with SQLiteUnitOfWork(connection).transaction():
+            relation = registry.create_relation_in_current_transaction(
+                relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+                participants=(
+                    RelationParticipant(
+                        role="message",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=message_id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="content",
+                        target_type=RelationTargetType.OBJECT,
+                        target_id=stored_object.object_id.value,
+                        position=2,
+                    ),
+                ),
+                actor_id="test",
+            )
+    return relation.id
 
 
 if __name__ == "__main__":

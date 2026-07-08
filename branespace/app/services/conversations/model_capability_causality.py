@@ -128,7 +128,7 @@ def record_model_capability_request_causality(
             trace=trace,
         )
 
-    relation = create_model_capability_request_relation(
+    relation, created = create_model_capability_request_relation(
         app_home=app_home,
         model_invocation_event_id=model_invocation.event.id,
         capability_invocation_trace_event_id=trace.event.id,
@@ -137,7 +137,7 @@ def record_model_capability_request_causality(
     return model_capability_request_result(
         app_home=app_home,
         command_origin=command_origin,
-        state="created",
+        state="created" if created else "found",
         relation=relation,
         model_invocation=model_invocation,
         trace=trace,
@@ -260,16 +260,24 @@ def create_model_capability_request_relation(
     model_invocation_event_id: str,
     capability_invocation_trace_event_id: str,
     actor_id: str | None,
-) -> Relation:
+) -> tuple[Relation, bool]:
     try:
         with closing(connect_database(database_path(app_home))) as connection:
+            relation_store = SQLiteRelationStore(connection)
             registry = BraneRegistryService(
                 branes=SQLiteBraneStore(connection),
-                relations=SQLiteRelationStore(connection),
+                relations=relation_store,
                 events=SQLiteEventStore(connection),
                 transactions=SQLiteUnitOfWork(connection),
             )
             with SQLiteUnitOfWork(connection).transaction():
+                existing_relation = find_existing_model_capability_request_relation_in_connection(
+                    relation_store,
+                    model_invocation_event_id=model_invocation_event_id,
+                    capability_invocation_trace_event_id=capability_invocation_trace_event_id,
+                )
+                if existing_relation is not None:
+                    return existing_relation, False
                 relation = registry.create_relation_in_current_transaction(
                     relation_type=(
                         CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE
@@ -295,7 +303,29 @@ def create_model_capability_request_relation(
             "model capability causality relation could not be recorded."
         ) from None
 
-    return relation
+    return relation, True
+
+
+def find_existing_model_capability_request_relation_in_connection(
+    relation_store: SQLiteRelationStore,
+    *,
+    model_invocation_event_id: str,
+    capability_invocation_trace_event_id: str,
+) -> Relation | None:
+    relations = relation_store.list_relations_for_target_by_types(
+        target_type=RelationTargetType.EVENT.value,
+        target_id=model_invocation_event_id,
+        relation_types=(CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,),
+        limit=MAX_CONVERSATION_LIMIT,
+    )
+    for relation in relations:
+        if relation_participants_match_causality(
+            relation,
+            model_invocation_event_id=model_invocation_event_id,
+            capability_invocation_trace_event_id=capability_invocation_trace_event_id,
+        ):
+            return relation
+    return None
 
 
 def model_capability_request_result(

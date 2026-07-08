@@ -107,6 +107,16 @@ CONTEXT_ASSEMBLY_ROLE_CAPABILITY_NAMES = frozenset(
         "context.auditor",
     }
 )
+SQLITE_DATABASE_CALL_MARKERS = (
+    ".execute(",
+    ".executemany(",
+    ".executescript(",
+)
+SQLITE_SQL_LITERAL_PATTERN = re.compile(
+    r"^\s*(?:SELECT|INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|"
+    r"DROP\s+TABLE|PRAGMA|BEGIN\s+IMMEDIATE|COMMIT|ROLLBACK)\b",
+    flags=re.MULTILINE,
+)
 
 
 def find_function_definition(
@@ -1395,6 +1405,35 @@ class ImportReferenceTests(unittest.TestCase):
             ),
         )
 
+    def test_imported_module_names_resolves_relative_imports_under_package_root(self) -> None:
+        source_path = PACKAGE_ROOT / "kernel" / "_architecture_relative_import_fixture.py"
+        try:
+            source_path.write_text(
+                "from ..data_layer.sqlite import database\n",
+                encoding="utf-8",
+            )
+
+            names = imported_module_names(source_path)
+        finally:
+            source_path.unlink(missing_ok=True)
+
+        self.assertIn("branespace.data_layer.sqlite", names)
+
+    def test_sqlite_boundary_rejects_raw_sql_literals_outside_data_layer(self) -> None:
+        source_path = PACKAGE_ROOT / "app" / "_architecture_sql_fixture.py"
+        try:
+            source_path.write_text(
+                'QUERY = "SELECT * FROM events"\n',
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(AssertionError):
+                ArchitectureBoundaryTests(
+                    "test_sqlite_code_lives_only_in_data_layer"
+                ).test_sqlite_code_lives_only_in_data_layer()
+        finally:
+            source_path.unlink(missing_ok=True)
+
     def test_shell_handoff_route_guard_resolves_relative_imports(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             package_root = Path(directory) / "branespace"
@@ -2603,8 +2642,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if relative_path.parts[:1] == ("data_layer",):
                 continue
             text = path.read_text(encoding="utf-8")
-            if "import sqlite3" in text or "from sqlite3" in text:
-                offenders.append(str(relative_path))
+            for reason in sqlite_boundary_reasons(text):
+                offenders.append(f"{relative_path} contains {reason}")
 
         self.assertEqual(offenders, [])
 
@@ -4386,6 +4425,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "model_capability_causality.py",
                 "model_turns.py",
                 "provenance_queries.py",
+                "relation_shapes.py",
                 "turn_step_chain.py",
             },
             Path("app/services/connections"): {
@@ -11272,16 +11312,62 @@ def write_temporary_source(source: str) -> Path:
     return path
 
 
-def imported_module_names(path: Path) -> tuple[str, ...]:
+def imported_module_names(path: Path, package_root: Path = PACKAGE_ROOT) -> tuple[str, ...]:
     tree = ast.parse(path.read_text(encoding="utf-8"))
     names = []
+    has_package_context = path_is_relative_to(path, package_root)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             names.extend(alias.name for alias in node.names)
             continue
-        if isinstance(node, ast.ImportFrom) and node.module is not None:
-            names.append(node.module)
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if has_package_context:
+            module_name = import_from_module_name_with_package_context(
+                node,
+                path=path,
+                package_root=package_root,
+            )
+        else:
+            module_name = node.module
+        if module_name is not None:
+            names.append(module_name)
     return tuple(names)
+
+
+def path_is_relative_to(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def sqlite_boundary_reasons(source: str) -> tuple[str, ...]:
+    reasons = []
+    if "import sqlite3" in source or "from sqlite3" in source:
+        reasons.append("sqlite3 import")
+    if any(marker in source for marker in SQLITE_DATABASE_CALL_MARKERS):
+        reasons.append("SQLite execution call")
+    if sqlite_sql_literal_lines(source):
+        reasons.append("SQL literal")
+    return tuple(dict.fromkeys(reasons))
+
+
+def sqlite_sql_literal_lines(source: str) -> tuple[int, ...]:
+    tree = ast.parse(source)
+    lines = []
+    for node in ast.walk(tree):
+        value = None
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            value = node.value
+        elif isinstance(node, ast.JoinedStr):
+            value = "".join(part.value for part in node.values if isinstance(part, ast.Constant))
+        if value is None:
+            continue
+        if SQLITE_SQL_LITERAL_PATTERN.search(value):
+            lines.append(getattr(node, "lineno", 0))
+    return tuple(lines)
 
 
 def normalized_dependency_name(dependency: str) -> str:

@@ -59,12 +59,18 @@ def inspect_turn_step_chain(
         for relation in causality.relations
         if relation.capability_invocation_trace_event_id == normalized_trace_event_id
     )
+    valid_capability_result_relations = tuple(
+        relation
+        for relation in capability_results.relations
+        if relation.relation_error is None and relation.message_id is not None
+    )
     result_message_ids = tuple(
-        dedupe_preserving_order(
-            relation.message_id
-            for relation in capability_results.relations
-            if relation.relation_error is None and relation.message_id is not None
-        )
+        relation.message_id
+        for relation in valid_capability_result_relations
+        if relation.message_id is not None
+    )
+    result_message_relation_ids = tuple(
+        relation.relation_id for relation in valid_capability_result_relations
     )
     selected_result_message = (
         None
@@ -110,6 +116,7 @@ def inspect_turn_step_chain(
             database_error=database_error,
             relations=matched_causality_relations,
         ),
+        capability_result_message_relation_ids=result_message_relation_ids,
         capability_result_message_ids=result_message_ids,
         capability_result_message_selected=selected_result_message,
         capability_result_message_diagnostic=capability_result_message_diagnostic(

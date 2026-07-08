@@ -150,6 +150,14 @@ def validate_move_transition(current: MoveState, next_state: MoveState) -> None:
     validate_transition("move", current, next_state, MOVE_TRANSITIONS)
 
 
+def is_terminal_job_state(state: JobState) -> bool:
+    return not JOB_TRANSITIONS[state]
+
+
+def is_terminal_run_state(state: RunState) -> bool:
+    return not RUN_TRANSITIONS[state]
+
+
 def validate_transition(
     label: str,
     current: StrEnum,

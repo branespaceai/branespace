@@ -53,7 +53,12 @@ from .dtos import (
     ModelInvocationMessageLinksInspectResult,
     TerminalModelInvocationEventInspectResult,
 )
-from .queries import MAX_CONVERSATION_LIMIT, participant_for
+from .queries import MAX_CONVERSATION_LIMIT
+from .relation_shapes import (
+    RelationParticipantShape,
+    participant_for_shape,
+    relation_shape_error,
+)
 
 PROVENANCE_RELATION_TYPES = (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
@@ -496,22 +501,23 @@ def model_invocation_anchor_capability_request_relation(
     model_invocation_event: TerminalModelInvocationEventInspectResult,
     model_invocation_event_id: str,
 ) -> ModelCapabilityRequestCausalityRelationResult:
-    model_participant = participant_for(
-        relation,
+    model_shape = RelationParticipantShape(
         role="model_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
+        target_type=RelationTargetType.EVENT,
         target_id=model_invocation_event_id,
+        position=1,
+        missing_error="model invocation event participant missing",
     )
-    trace_participant = participant_for(
-        relation,
+    trace_shape = RelationParticipantShape(
         role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=2,
+        missing_error="capability invocation event participant missing",
     )
-    relation_error = None
-    if model_participant is None:
-        relation_error = "model invocation event participant missing"
-    elif trace_participant is None:
-        relation_error = "capability invocation event participant missing"
+    relation_error = relation_shape_error(relation, (model_shape, trace_shape))
+    model_participant = participant_for_shape(relation, model_shape)
+    trace_participant = participant_for_shape(relation, trace_shape)
 
     trace_event_id = None if trace_participant is None else trace_participant.target_id
     trace_event = (
@@ -565,22 +571,23 @@ def capability_invocation_anchor_model_request_relation(
     trace_event: CapabilityInvocationTraceInspectResult,
     trace_event_id: str,
 ) -> ModelCapabilityRequestCausalityRelationResult:
-    trace_participant = participant_for(
-        relation,
-        role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
-        target_id=trace_event_id,
-    )
-    model_participant = participant_for(
-        relation,
+    model_shape = RelationParticipantShape(
         role="model_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=1,
+        missing_error="model invocation event participant missing",
     )
-    relation_error = None
-    if trace_participant is None:
-        relation_error = "capability invocation event participant missing"
-    elif model_participant is None:
-        relation_error = "model invocation event participant missing"
+    trace_shape = RelationParticipantShape(
+        role="capability_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=trace_event_id,
+        position=2,
+        missing_error="capability invocation event participant missing",
+    )
+    relation_error = relation_shape_error(relation, (model_shape, trace_shape))
+    trace_participant = participant_for_shape(relation, trace_shape)
+    model_participant = participant_for_shape(relation, model_shape)
 
     model_invocation_event_id = None if model_participant is None else model_participant.target_id
     model_invocation_event = (
@@ -668,22 +675,23 @@ def message_anchor_capability_result_relation(
     db_path: Path,
     message_id: str,
 ) -> MessageCapabilityResultProvenanceRelationResult:
-    message_participant = participant_for(
-        relation,
+    message_shape = RelationParticipantShape(
         role="message",
-        target_type=RelationTargetType.BRANE.value,
+        target_type=RelationTargetType.BRANE,
         target_id=message_id,
+        position=1,
+        missing_error="message participant missing",
     )
-    event_participant = participant_for(
-        relation,
+    event_shape = RelationParticipantShape(
         role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=2,
+        missing_error="capability invocation event participant missing",
     )
-    relation_error = None
-    if message_participant is None:
-        relation_error = "message participant missing"
-    elif event_participant is None:
-        relation_error = "capability invocation event participant missing"
+    relation_error = relation_shape_error(relation, (message_shape, event_shape))
+    message_participant = participant_for_shape(relation, message_shape)
+    event_participant = participant_for_shape(relation, event_shape)
 
     trace_event_id = None if event_participant is None else event_participant.target_id
     trace_event = (
@@ -728,22 +736,23 @@ def capability_invocation_anchor_provenance_relation(
     trace_event: CapabilityInvocationTraceInspectResult,
     trace_event_id: str,
 ) -> MessageCapabilityResultProvenanceRelationResult:
-    event_participant = participant_for(
-        relation,
-        role="capability_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
-        target_id=trace_event_id,
-    )
-    message_participant = participant_for(
-        relation,
+    message_shape = RelationParticipantShape(
         role="message",
-        target_type=RelationTargetType.BRANE.value,
+        target_type=RelationTargetType.BRANE,
+        target_id=None,
+        position=1,
+        missing_error="message participant missing",
     )
-    relation_error = None
-    if event_participant is None:
-        relation_error = "capability invocation event participant missing"
-    elif message_participant is None:
-        relation_error = "message participant missing"
+    event_shape = RelationParticipantShape(
+        role="capability_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=trace_event_id,
+        position=2,
+        missing_error="capability invocation event participant missing",
+    )
+    relation_error = relation_shape_error(relation, (message_shape, event_shape))
+    event_participant = participant_for_shape(relation, event_shape)
+    message_participant = participant_for_shape(relation, message_shape)
 
     relation_trace_event = (
         capability_trace_event_not_found("") if event_participant is None else trace_event
@@ -784,22 +793,23 @@ def message_anchor_provenance_relation(
     db_path: Path,
     message_id: str,
 ) -> MessageModelProvenanceRelationResult:
-    message_participant = participant_for(
-        relation,
+    message_shape = RelationParticipantShape(
         role="message",
-        target_type=RelationTargetType.BRANE.value,
+        target_type=RelationTargetType.BRANE,
         target_id=message_id,
+        position=1,
+        missing_error="message participant missing",
     )
-    event_participant = participant_for(
-        relation,
+    event_shape = RelationParticipantShape(
         role="model_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=2,
+        missing_error="model invocation event participant missing",
     )
-    relation_error = None
-    if message_participant is None:
-        relation_error = "message participant missing"
-    elif event_participant is None:
-        relation_error = "model invocation event participant missing"
+    relation_error = relation_shape_error(relation, (message_shape, event_shape))
+    message_participant = participant_for_shape(relation, message_shape)
+    event_participant = participant_for_shape(relation, event_shape)
 
     terminal_event_id = None if event_participant is None else event_participant.target_id
     terminal_event = (
@@ -844,22 +854,23 @@ def invocation_anchor_provenance_relation(
     terminal_event: TerminalModelInvocationEventInspectResult,
     terminal_event_id: str,
 ) -> MessageModelProvenanceRelationResult:
-    event_participant = participant_for(
-        relation,
-        role="model_invocation_event",
-        target_type=RelationTargetType.EVENT.value,
-        target_id=terminal_event_id,
-    )
-    message_participant = participant_for(
-        relation,
+    message_shape = RelationParticipantShape(
         role="message",
-        target_type=RelationTargetType.BRANE.value,
+        target_type=RelationTargetType.BRANE,
+        target_id=None,
+        position=1,
+        missing_error="message participant missing",
     )
-    relation_error = None
-    if event_participant is None:
-        relation_error = "model invocation event participant missing"
-    elif message_participant is None:
-        relation_error = "message participant missing"
+    event_shape = RelationParticipantShape(
+        role="model_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=terminal_event_id,
+        position=2,
+        missing_error="model invocation event participant missing",
+    )
+    relation_error = relation_shape_error(relation, (message_shape, event_shape))
+    event_participant = participant_for_shape(relation, event_shape)
+    message_participant = participant_for_shape(relation, message_shape)
 
     relation_terminal_event = (
         terminal_event_not_found("") if event_participant is None else terminal_event

@@ -119,6 +119,54 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertIs(running_run.state, RunState.RUNNING)
             self.assertIs(running_move.state, MoveState.RUNNING)
 
+    def test_create_run_rejects_terminal_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = RuntimeService(
+                    runtime=SQLiteRuntimeStore(connection),
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+                service.transition_job(job_id=job.id, state=JobState.RUNNING, actor_id=None)
+                service.transition_job(job_id=job.id, state=JobState.COMPLETED, actor_id=None)
+
+                with self.assertRaisesRegex(
+                    RuntimeValidationError,
+                    "cannot create run for terminal job",
+                ):
+                    service.create_run(job_id=job.id, actor_id=None)
+
+    def test_create_move_rejects_terminal_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = RuntimeService(
+                    runtime=SQLiteRuntimeStore(connection),
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                job = service.create_job(job_type="user.request", payload={}, actor_id=None)
+                run = service.create_run(job_id=job.id, actor_id=None)
+                service.transition_run(run_id=run.id, state=RunState.RUNNING, actor_id=None)
+                service.transition_run(run_id=run.id, state=RunState.COMPLETED, actor_id=None)
+
+                with self.assertRaisesRegex(
+                    RuntimeValidationError,
+                    "cannot create move for terminal run",
+                ):
+                    service.create_move(
+                        run_id=run.id,
+                        move_type="after-terminal",
+                        payload={},
+                        actor_id=None,
+                    )
+
     def test_moves_are_listed_in_sequence_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

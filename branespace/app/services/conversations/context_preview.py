@@ -270,6 +270,8 @@ def candidate_omission_reason(candidate: ContextPreviewMessageResult) -> str | N
         return "message_unavailable"
     if not candidate.content_objects:
         return "content_unavailable"
+    if len(candidate.content_objects) != 1:
+        return "content_ambiguous"
     if any(
         content.content_state != "valid" or content.content_schema_id != MESSAGE_CONTENT_SCHEMA_ID
         for content in candidate.content_objects

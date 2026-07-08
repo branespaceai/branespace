@@ -62,7 +62,8 @@ def job_list_projection_from_result(result: JobListResult) -> JobListProjection:
                 id=job.id,
                 job_type=job.job_type,
                 state=job.state,
-                payload=job.payload,
+                payload_keys=job.payload_keys,
+                payload_redacted=job.payload_redacted,
                 created_at=job.created_at,
                 updated_at=job.updated_at,
             )
@@ -105,7 +106,8 @@ def move_list_projection_from_result(result: MoveListResult) -> MoveListProjecti
                 sequence=move.sequence,
                 move_type=move.move_type,
                 state=move.state,
-                payload=move.payload,
+                payload_keys=move.payload_keys,
+                payload_redacted=move.payload_redacted,
                 created_at=move.created_at,
                 updated_at=move.updated_at,
             )

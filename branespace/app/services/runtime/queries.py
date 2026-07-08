@@ -168,7 +168,8 @@ def job_result(job: Job) -> JobResult:
         id=job.id,
         job_type=job.job_type,
         state=job.state.value,
-        payload=job.payload,
+        payload_keys=payload_keys(job.payload),
+        payload_redacted=True,
         created_at=job.created_at,
         updated_at=job.updated_at,
     )
@@ -191,7 +192,12 @@ def move_result(move: Move) -> MoveResult:
         sequence=move.sequence,
         move_type=move.move_type,
         state=move.state.value,
-        payload=move.payload,
+        payload_keys=payload_keys(move.payload),
+        payload_redacted=True,
         created_at=move.created_at,
         updated_at=move.updated_at,
     )
+
+
+def payload_keys(payload) -> tuple[str, ...]:
+    return tuple(sorted(str(key) for key in payload))

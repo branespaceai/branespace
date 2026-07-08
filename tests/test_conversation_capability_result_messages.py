@@ -193,6 +193,45 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
         self.assertEqual(window.returned_count, 1)
         self.assertEqual(message_text_blocks(window), ("seed",))
 
+    def test_wrong_source_trace_event_appends_no_message(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                text="seed",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            event = append_event(
+                app_home,
+                event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                payload=capability_trace_payload(),
+                source="wrong.source",
+            )
+
+            with self.assertRaisesRegex(
+                ConversationCommandError,
+                "capability invocation trace event is invalid",
+            ):
+                append_capability_result_message(
+                    home=app_home,
+                    plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                    conversation_id=seed.conversation_id,
+                    trace_event_id=event.id,
+                    text_blocks=("must not append",),
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=seed.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        self.assertEqual(window.returned_count, 1)
+        self.assertEqual(message_text_blocks(window), ("seed",))
+
     def test_malformed_trace_event_appends_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -313,35 +352,49 @@ def append_capability_trace_event(app_home: Path):
     return append_event(
         app_home,
         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        payload=capability_invocation_trace_payload(
-            invocation_id="capability-invocation-1",
-            command_name="kernel.capability_invocations.invoke",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id="ai.branespace.fixture.caller",
-            capability_name="fixture.search",
-            requested_provider_id="fixture.search.default",
-            selected_provider_id="fixture.search.default",
-            selected_provider_plugin_id="ai.branespace.fixture.search",
-            selected_capability_name="fixture.search",
-            selected_risk_class="low",
-            invocation_state="succeeded",
-            invocation_reason="provider handler returned a JSON object.",
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
-        ),
+        payload=capability_trace_payload(),
     )
 
 
-def append_event(app_home: Path, *, event_type: str, payload: Mapping[str, object]):
+def capability_trace_payload() -> Mapping[str, object]:
+    return capability_invocation_trace_payload(
+        invocation_id="capability-invocation-1",
+        command_name="kernel.capability_invocations.invoke",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        caller_plugin_id="ai.branespace.fixture.caller",
+        capability_name="fixture.search",
+        requested_provider_id="fixture.search.default",
+        selected_provider_id="fixture.search.default",
+        selected_provider_plugin_id="ai.branespace.fixture.search",
+        selected_capability_name="fixture.search",
+        selected_risk_class="low",
+        invocation_state="succeeded",
+        invocation_reason="provider handler returned a JSON object.",
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
+def append_event(
+    app_home: Path,
+    *,
+    event_type: str,
+    payload: Mapping[str, object],
+    source: str | None = None,
+):
     with closing(connect_database(database_path(app_home))) as connection:
         return SQLiteEventStore(connection).append(
             event_type=event_type,
             actor_id="test",
             source=(
-                CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE
-                if event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                else "test"
+                source
+                if source is not None
+                else (
+                    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE
+                    if event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                    else "test"
+                )
             ),
             payload=dict(payload),
         )

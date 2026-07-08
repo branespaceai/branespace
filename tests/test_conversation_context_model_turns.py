@@ -26,6 +26,7 @@ from branespace.data_layer.sqlite.relations.store import read_relations_for_targ
 from branespace.kernel.domain.branes import BraneValidationError
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_invocations import MODEL_INVOCATION_COMPLETED_EVENT_TYPE
+from tests.test_conversation_context_preview import attach_extra_text_content_object
 from tests.test_conversation_model_turns import (
     CONVERSATION_PLUGIN_SOURCE_ROOT,
     message_text_blocks,
@@ -165,6 +166,53 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
         self.assertIsNone(result.model_output_message_id)
         self.assertEqual(message_text_blocks(window), ("too long for budget",))
         self.assertNotIn("must not append", repr(result))
+
+    def test_ambiguous_context_message_is_not_sent_to_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
+            plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
+            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
+            created = create_text_message(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                text="prior safe",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            attach_extra_text_content_object(
+                app_home,
+                message_id=created.message_id,
+                text="ambiguous secret",
+            )
+
+            result = run_context_bound_conversation_model_turn(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                conversation_id=created.conversation_id,
+                input_text="must not append",
+                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
+                provider_id=SCOPED_MODEL_PROVIDER_ID,
+                model_id="deterministic.echo",
+                message_limit=5,
+                text_character_budget=200,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            window = window_conversation_messages(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                limit=10,
+                include_content=True,
+            )
+
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(result.reason, CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON)
+        self.assertEqual(result.selected_context_message_ids, ())
+        self.assertEqual(result.context_included_count, 0)
+        self.assertEqual(result.context_omitted_count, 1)
+        self.assertIsNone(result.submitted_message_id)
+        self.assertIsNone(result.model_output_message_id)
+        self.assertEqual(window.returned_count, 1)
+        self.assertEqual(len(window.messages[0].content_objects), 2)
+        self.assertNotIn("ambiguous secret", repr(result))
 
     def test_provider_failure_keeps_submitted_message_and_records_input_provenance_when_terminal_exists(
         self,
@@ -340,7 +388,9 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            with patch.object(service, "read_model_invocation_terminal_event_after", return_value=None):
+            with patch.object(
+                service, "read_model_invocation_terminal_event_after", return_value=None
+            ):
                 result = run_context_bound_conversation_model_turn(
                     home=app_home,
                     plugin_source_roots=plugin_source_roots,

@@ -152,6 +152,31 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             "model invocation event participant missing",
         )
 
+    def test_extra_relation_participant_reports_relation_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            model_event = append_model_invocation_event(app_home, terminal_state="completed")
+            trace_event = append_capability_trace_event(app_home)
+            extra_event = append_model_invocation_event(app_home, terminal_state="completed")
+            relation_id = create_extra_participant_model_anchor_relation(
+                app_home,
+                model_event_id=model_event.id,
+                trace_event_id=trace_event.id,
+                extra_event_id=extra_event.id,
+            )
+
+            result = inspect_model_invocation_capability_request_links(
+                home=app_home,
+                model_invocation_event_id=model_event.id,
+            )
+
+        self.assertEqual(result.relation_count, 1)
+        self.assertEqual(result.relations[0].relation_id, relation_id)
+        self.assertEqual(
+            result.relations[0].relation_error,
+            "relation participants invalid",
+        )
+
 
 def create_malformed_model_anchor_relation(
     app_home: Path,
@@ -181,6 +206,48 @@ def create_malformed_model_anchor_relation(
                         target_type=RelationTargetType.EVENT,
                         target_id=trace_event_id,
                         position=2,
+                    ),
+                ),
+                actor_id="test",
+            )
+    return relation.id
+
+
+def create_extra_participant_model_anchor_relation(
+    app_home: Path,
+    *,
+    model_event_id: str,
+    trace_event_id: str,
+    extra_event_id: str,
+) -> str:
+    with closing(connect_database(database_path(app_home))) as connection:
+        registry = BraneRegistryService(
+            branes=SQLiteBraneStore(connection),
+            relations=SQLiteRelationStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        with SQLiteUnitOfWork(connection).transaction():
+            relation = registry.create_relation_in_current_transaction(
+                relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+                participants=(
+                    RelationParticipant(
+                        role="model_invocation_event",
+                        target_type=RelationTargetType.EVENT,
+                        target_id=model_event_id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="capability_invocation_event",
+                        target_type=RelationTargetType.EVENT,
+                        target_id=trace_event_id,
+                        position=2,
+                    ),
+                    RelationParticipant(
+                        role="extra",
+                        target_type=RelationTargetType.EVENT,
+                        target_id=extra_event_id,
+                        position=3,
                     ),
                 ),
                 actor_id="test",

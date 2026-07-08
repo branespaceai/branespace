@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+import branespace.app.services.conversations.model_capability_causality as causality_service
 from branespace.app.services.conversations import (
     ConversationCommandError,
     record_model_capability_request_causality,
@@ -137,6 +140,62 @@ class ModelCapabilityRequestCausalityTests(unittest.TestCase):
         self.assertEqual(second.state, "found")
         self.assertEqual(second.relation_id, first.relation_id)
         self.assertEqual([relation.id for relation in relations], [first.relation_id])
+
+    def test_concurrent_record_model_capability_request_is_idempotent_for_same_event_pair(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            model_event = append_model_invocation_event(app_home, terminal_state="completed")
+            trace_event = append_capability_trace_event(app_home)
+            original_find = causality_service.find_existing_model_capability_request_relation
+            barrier = threading.Barrier(2)
+            results = []
+            errors = []
+
+            def blocking_find(**kwargs):
+                relation = original_find(**kwargs)
+                if relation is None:
+                    barrier.wait(timeout=10)
+                return relation
+
+            def record() -> None:
+                try:
+                    results.append(
+                        record_model_capability_request_causality(
+                            home=app_home,
+                            plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                            model_invocation_event_id=model_event.id,
+                            capability_invocation_trace_event_id=trace_event.id,
+                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        )
+                    )
+                except Exception as exc:  # pragma: no cover - surfaced below
+                    errors.append(exc)
+
+            with patch.object(
+                causality_service,
+                "find_existing_model_capability_request_relation",
+                side_effect=blocking_find,
+            ):
+                threads = tuple(threading.Thread(target=record) for _ in range(2))
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(timeout=10)
+
+            relations = read_relations_for_target(
+                database_path(app_home),
+                target_type="event",
+                target_id=model_event.id,
+                limit=10,
+            )
+
+        self.assertEqual(errors, [])
+        self.assertEqual(len(results), 2)
+        self.assertEqual(sorted(result.state for result in results), ["created", "found"])
+        self.assertEqual({result.relation_id for result in results}, {relations[0].id})
+        self.assertEqual(len(relations), 1)
 
     def test_missing_model_event_creates_no_relation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -275,8 +334,7 @@ def append_model_invocation_event(app_home: Path, *, terminal_state: str):
             connection_type_id=None,
             authority_scope_schema_id="model.infer.authority_scope.v1",
             authority_scope_digest=(
-                "sha256:"
-                "1111111111111111111111111111111111111111111111111111111111111111"
+                "sha256:1111111111111111111111111111111111111111111111111111111111111111"
             ),
             terminal_state=terminal_state,
             terminal_reason=f"{terminal_state}.for_test",

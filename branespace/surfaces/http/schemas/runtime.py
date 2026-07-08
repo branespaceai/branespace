@@ -1,10 +1,7 @@
 from __future__ import annotations
 
-from typing import Any
-
 from pydantic import BaseModel
 
-from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.surfaces.http.contracts.runtime import (
     JobListProjection,
     JobProjection,
@@ -19,7 +16,8 @@ class JobResponse(BaseModel):
     id: str
     job_type: str
     state: str
-    payload: dict[str, Any]
+    payload_keys: tuple[str, ...]
+    payload_redacted: bool
     created_at: str
     updated_at: str
 
@@ -29,7 +27,8 @@ class JobResponse(BaseModel):
             id=job.id,
             job_type=job.job_type,
             state=job.state,
-            payload=plain_payload(job.payload, label="job"),
+            payload_keys=job.payload_keys,
+            payload_redacted=job.payload_redacted,
             created_at=job.created_at,
             updated_at=job.updated_at,
         )
@@ -97,7 +96,8 @@ class MoveResponse(BaseModel):
     sequence: int
     move_type: str
     state: str
-    payload: dict[str, Any]
+    payload_keys: tuple[str, ...]
+    payload_redacted: bool
     created_at: str
     updated_at: str
 
@@ -109,7 +109,8 @@ class MoveResponse(BaseModel):
             sequence=move.sequence,
             move_type=move.move_type,
             state=move.state,
-            payload=plain_payload(move.payload, label="move"),
+            payload_keys=move.payload_keys,
+            payload_redacted=move.payload_redacted,
             created_at=move.created_at,
             updated_at=move.updated_at,
         )
@@ -133,10 +134,3 @@ class MoveListResponse(BaseModel):
             returned_count=projection.returned_count,
             moves=tuple(MoveResponse.from_projection(move) for move in projection.moves),
         )
-
-
-def plain_payload(payload: Any, *, label: str) -> dict[str, Any]:
-    compatible = to_json_compatible(payload)
-    if not isinstance(compatible, dict):
-        raise ValueError(f"{label} payload must be a JSON object.")
-    return compatible

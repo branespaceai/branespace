@@ -18,6 +18,8 @@ from branespace.kernel.domain.runtime import (
     Run,
     RunState,
     RuntimeValidationError,
+    is_terminal_job_state,
+    is_terminal_run_state,
     require_non_empty,
     validate_job_state,
     validate_job_transition,
@@ -102,7 +104,9 @@ class RuntimeService:
         normalized_job_id = require_non_empty("job_id", job_id)
 
         with self._transactions.transaction():
-            self._required_job(normalized_job_id)
+            job = self._required_job(normalized_job_id)
+            if is_terminal_job_state(job.state):
+                raise RuntimeValidationError("cannot create run for terminal job.")
             run = self._runtime.create_run(job_id=normalized_job_id)
             self._events.append(
                 event_type=RUN_CREATED_EVENT_TYPE,
@@ -159,7 +163,9 @@ class RuntimeService:
         validate_payload(payload)
 
         with self._transactions.transaction():
-            self._required_run(normalized_run_id)
+            run = self._required_run(normalized_run_id)
+            if is_terminal_run_state(run.state):
+                raise RuntimeValidationError("cannot create move for terminal run.")
             move = self._runtime.create_move(
                 run_id=normalized_run_id,
                 move_type=normalized_move_type,

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -11,7 +9,8 @@ class JobResult:
     id: str
     job_type: str
     state: str
-    payload: Mapping[str, Any]
+    payload_keys: tuple[str, ...]
+    payload_redacted: bool
     created_at: str
     updated_at: str
 
@@ -51,7 +50,8 @@ class MoveResult:
     sequence: int
     move_type: str
     state: str
-    payload: Mapping[str, Any]
+    payload_keys: tuple[str, ...]
+    payload_redacted: bool
     created_at: str
     updated_at: str
 

@@ -442,6 +442,7 @@ class TurnStepChainInspectResult:
     causality_relation_count: int
     causality_relations: tuple[ModelCapabilityRequestCausalityRelationResult, ...]
     causality_diagnostic: str | None
+    capability_result_message_relation_ids: tuple[str, ...]
     capability_result_message_ids: tuple[str, ...]
     capability_result_message_selected: bool | None
     capability_result_message_diagnostic: str | None

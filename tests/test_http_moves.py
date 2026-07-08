@@ -179,7 +179,8 @@ def move_response(move: Move) -> dict[str, object]:
         "sequence": move.sequence,
         "move_type": move.move_type,
         "state": move.state.value,
-        "payload": payload,
+        "payload_keys": sorted(payload),
+        "payload_redacted": True,
         "created_at": move.created_at,
         "updated_at": move.updated_at,
     }

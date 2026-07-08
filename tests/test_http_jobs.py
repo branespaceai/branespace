@@ -128,7 +128,8 @@ def job_response(job: Job) -> dict[str, object]:
         "id": job.id,
         "job_type": job.job_type,
         "state": job.state.value,
-        "payload": payload,
+        "payload_keys": sorted(payload),
+        "payload_redacted": True,
         "created_at": job.created_at,
         "updated_at": job.updated_at,
     }

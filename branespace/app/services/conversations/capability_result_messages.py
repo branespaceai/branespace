@@ -12,6 +12,7 @@ from branespace.data_layer.sqlite.events.store import (
     read_event_result_by_id,
 )
 from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
@@ -117,7 +118,7 @@ def read_capability_invocation_trace_for_message(
 ) -> CapabilityTraceForMessage:
     try:
         result = read_event_result_by_id(database_path(app_home), event_id=trace_event_id)
-    except (EventReadError, EventValidationError):
+    except EventReadError, EventValidationError:
         raise ConversationCommandError(
             "capability invocation trace event could not be read."
         ) from None
@@ -128,6 +129,8 @@ def read_capability_invocation_trace_for_message(
         raise ConversationCommandError("capability invocation trace event is invalid.")
     if result.event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
         raise ConversationCommandError("expected kernel.capability.invocation.traced.")
+    if result.event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
+        raise ConversationCommandError("capability invocation trace event is invalid.")
 
     try:
         payload = parse_capability_invocation_trace_payload(result.event.payload)

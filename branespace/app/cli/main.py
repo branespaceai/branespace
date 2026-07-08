@@ -4116,6 +4116,9 @@ def print_turn_step_chain_inspect_result(result: TurnStepChainInspectResult) -> 
                     for relation in result.causality_relations
                 ],
                 "causality_diagnostic": result.causality_diagnostic,
+                "capability_result_message_relation_ids": list(
+                    result.capability_result_message_relation_ids
+                ),
                 "capability_result_message_ids": list(result.capability_result_message_ids),
                 "capability_result_message_selected": (result.capability_result_message_selected),
                 "capability_result_message_diagnostic": (

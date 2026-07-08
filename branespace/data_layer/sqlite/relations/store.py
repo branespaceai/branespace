@@ -160,6 +160,50 @@ class SQLiteRelationStore:
         ).fetchall()
         return tuple(relation_from_rows(row, self._participant_rows(row["id"])) for row in rows)
 
+    def list_relations_for_target_by_types(
+        self,
+        *,
+        target_type: str,
+        target_id: str,
+        relation_types: Sequence[str],
+        limit: int,
+    ) -> tuple[Relation, ...]:
+        normalized_target_type = validate_relation_target_type(target_type).value
+        normalized_target_id = require_non_empty("target_id", target_id)
+        normalized_relation_types = tuple(
+            require_non_empty("relation_type", relation_type) for relation_type in relation_types
+        )
+        normalized_limit = validate_positive_integer("limit", limit)
+        if not normalized_relation_types:
+            return ()
+
+        placeholders = ", ".join("?" for _ in normalized_relation_types)
+        rows = self._connection.execute(
+            f"""
+            SELECT DISTINCT
+                r.id,
+                r.relation_type,
+                r.source_event_id,
+                r.created_at,
+                r.weight,
+                r.schema_version
+            FROM relations AS r
+            JOIN relation_participants AS rp ON rp.relation_id = r.id
+            WHERE rp.target_type = ?
+                AND rp.target_id = ?
+                AND r.relation_type IN ({placeholders})
+            ORDER BY r.created_at, r.id
+            LIMIT ?
+            """,
+            (
+                normalized_target_type,
+                normalized_target_id,
+                *normalized_relation_types,
+                normalized_limit,
+            ),
+        ).fetchall()
+        return tuple(relation_from_rows(row, self._participant_rows(row["id"])) for row in rows)
+
     def _relation_by_id(self, relation_id: str) -> Relation:
         relation = self.get_relation(relation_id)
         if relation is None:

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 
 @dataclass(frozen=True)
@@ -10,7 +9,8 @@ class JobProjection:
     id: str
     job_type: str
     state: str
-    payload: Mapping[str, Any]
+    payload_keys: tuple[str, ...]
+    payload_redacted: bool
     created_at: str
     updated_at: str
 
@@ -50,7 +50,8 @@ class MoveProjection:
     sequence: int
     move_type: str
     state: str
-    payload: Mapping[str, Any]
+    payload_keys: tuple[str, ...]
+    payload_redacted: bool
     created_at: str
     updated_at: str
 

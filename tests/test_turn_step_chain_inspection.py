@@ -12,6 +12,7 @@ from branespace.app.services.conversations import (
     record_model_capability_request_causality,
 )
 from branespace.app.services.conversations.contracts import (
+    CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
@@ -135,6 +136,55 @@ class TurnStepChainInspectionTests(unittest.TestCase):
         self.assertIsNone(result.follow_up_model_invocation_event)
         self.assertEqual(result.follow_up_input_message_ids, ())
 
+    def test_duplicate_capability_result_relations_are_surfaced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            model_event = append_model_invocation_event(app_home, terminal_state="completed")
+            trace_event = append_capability_trace_event(app_home)
+            record_model_capability_request_causality(
+                home=app_home,
+                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                model_invocation_event_id=model_event.id,
+                capability_invocation_trace_event_id=trace_event.id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            seed = create_text_message(
+                home=app_home,
+                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                text="seed",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            result_message = append_capability_result_message(
+                home=app_home,
+                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
+                conversation_id=seed.conversation_id,
+                trace_event_id=trace_event.id,
+                text_blocks=("private capability result",),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            duplicate_relation_id = create_capability_result_relation(
+                app_home,
+                message_id=result_message.message_id,
+                trace_event_id=trace_event.id,
+            )
+
+            result = inspect_turn_step_chain(
+                home=app_home,
+                model_invocation_event_id=model_event.id,
+                capability_invocation_trace_event_id=trace_event.id,
+                capability_result_message_id=None,
+                follow_up_model_invocation_event_id=None,
+            )
+
+        self.assertEqual(
+            result.capability_result_message_ids.count(result_message.message_id),
+            2,
+        )
+        self.assertIn(
+            duplicate_relation_id,
+            getattr(result, "capability_result_message_relation_ids", ()),
+        )
+
     def test_follow_up_missing_result_input_reports_diagnostic(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
@@ -228,6 +278,41 @@ def create_model_input_relation(
                         role="model_invocation_event",
                         target_type=RelationTargetType.EVENT,
                         target_id=terminal_event_id,
+                        position=2,
+                    ),
+                ),
+                actor_id="test",
+            )
+    return relation.id
+
+
+def create_capability_result_relation(
+    app_home: Path,
+    *,
+    message_id: str,
+    trace_event_id: str,
+) -> str:
+    with closing(connect_database(database_path(app_home))) as connection:
+        registry = BraneRegistryService(
+            branes=SQLiteBraneStore(connection),
+            relations=SQLiteRelationStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        )
+        with SQLiteUnitOfWork(connection).transaction():
+            relation = registry.create_relation_in_current_transaction(
+                relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
+                participants=(
+                    RelationParticipant(
+                        role="message",
+                        target_type=RelationTargetType.BRANE,
+                        target_id=message_id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="capability_invocation_event",
+                        target_type=RelationTargetType.EVENT,
+                        target_id=trace_event_id,
                         position=2,
                     ),
                 ),
