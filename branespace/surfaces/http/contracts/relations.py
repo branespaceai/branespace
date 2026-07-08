@@ -24,6 +24,15 @@ class RelationProjection:
 
 
 @dataclass(frozen=True)
+class InvalidRelationProjection:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    error: str
+
+
+@dataclass(frozen=True)
 class RelationListProjection:
     app_home: str
     database_error: str | None
@@ -31,7 +40,9 @@ class RelationListProjection:
     target_id: str
     limit: int
     returned_count: int
+    invalid_relation_count: int
     relations: tuple[RelationProjection, ...]
+    invalid_relations: tuple[InvalidRelationProjection, ...]
 
 
 class RelationRegistryReader(Protocol):

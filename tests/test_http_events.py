@@ -42,6 +42,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
                     "after_sequence": 1,
                     "limit": 1,
                     "returned_count": 1,
+                    "invalid_event_count": 0,
                     "events": [
                         {
                             "sequence": second.sequence,
@@ -53,6 +54,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
                             "created_at": second.created_at,
                         }
                     ],
+                    "invalid_events": [],
                 },
             )
 
@@ -85,6 +87,61 @@ class HttpEventSurfaceTests(unittest.TestCase):
                     }
                 ],
             )
+
+    def test_events_endpoint_reports_invalid_rows_without_raw_payload(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            valid = append_event(app_home, event_type="kernel.valid", payload={"order": 1})
+            invalid_event_id = "invalid-event-row"
+            raw_payload_json = '{"token":"never-print-this"}'
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        invalid_event_id,
+                        "kernel.invalid",
+                        None,
+                        "test",
+                        raw_payload_json,
+                    ),
+                )
+                invalid_row = connection.execute(
+                    """
+                    SELECT sequence, created_at
+                    FROM events
+                    WHERE id = ?
+                    """,
+                    (invalid_event_id,),
+                ).fetchone()
+
+            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/events")
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["returned_count"], 1)
+            self.assertEqual(body["invalid_event_count"], 1)
+            self.assertEqual(body["events"][0]["id"], valid.id)
+            self.assertEqual(
+                body["invalid_events"],
+                [
+                    {
+                        "sequence": invalid_row["sequence"],
+                        "event_id": invalid_event_id,
+                        "event_type": "kernel.invalid",
+                        "created_at": invalid_row["created_at"],
+                        "error": "payload must not contain raw secret values.",
+                    }
+                ],
+            )
+            self.assertLessEqual(len(body["invalid_events"][0]["error"]), 200)
+            self.assertNotIn("never-print-this", response.text)
+            self.assertNotIn(raw_payload_json, response.text)
 
 
 def append_event(app_home: Path, *, event_type: str, payload: dict[str, Any]):

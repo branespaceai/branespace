@@ -24,6 +24,15 @@ class RelationResult:
 
 
 @dataclass(frozen=True)
+class InvalidRelationResult:
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    error: str
+
+
+@dataclass(frozen=True)
 class RelationListResult:
     app_home: Path
     database_error: str | None
@@ -31,4 +40,6 @@ class RelationListResult:
     target_id: str
     limit: int
     returned_count: int
+    invalid_relation_count: int
     relations: tuple[RelationResult, ...]
+    invalid_relations: tuple[InvalidRelationResult, ...]

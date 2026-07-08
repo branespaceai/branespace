@@ -18,10 +18,21 @@ class EventResult:
 
 
 @dataclass(frozen=True)
+class InvalidEventResult:
+    sequence: int
+    event_id: str
+    event_type: str
+    created_at: str
+    error: str
+
+
+@dataclass(frozen=True)
 class EventListResult:
     app_home: Path
     database_error: str | None
     after_sequence: int
     limit: int
     returned_count: int
+    invalid_event_count: int
     events: tuple[EventResult, ...]
+    invalid_events: tuple[InvalidEventResult, ...]

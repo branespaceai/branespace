@@ -4,10 +4,14 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.events.store import EventReadError, read_events_after
+from branespace.data_layer.sqlite.events.store import (
+    EventReadError,
+    EventReadResult,
+    read_event_results_after,
+)
 from branespace.kernel.domain.events import Event
 
-from .dtos import EventListResult, EventResult
+from .dtos import EventListResult, EventResult, InvalidEventResult
 
 DEFAULT_EVENT_LIMIT = 50
 MAX_EVENT_LIMIT = 100
@@ -31,11 +35,13 @@ def list_events(
             after_sequence=normalized_after_sequence,
             limit=normalized_limit,
             returned_count=0,
+            invalid_event_count=0,
             events=(),
+            invalid_events=(),
         )
 
     try:
-        events = read_events_after(
+        event_results = read_event_results_after(
             db_path,
             after_sequence=normalized_after_sequence,
             limit=normalized_limit,
@@ -47,17 +53,26 @@ def list_events(
             after_sequence=normalized_after_sequence,
             limit=normalized_limit,
             returned_count=0,
+            invalid_event_count=0,
             events=(),
+            invalid_events=(),
         )
 
-    event_results = tuple(event_result(event) for event in events)
+    valid_events = tuple(
+        event_result(result.event) for result in event_results if result.event is not None
+    )
+    invalid_events = tuple(
+        invalid_event_result(result) for result in event_results if result.event is None
+    )
     return EventListResult(
         app_home=app_home,
         database_error=None,
         after_sequence=normalized_after_sequence,
         limit=normalized_limit,
-        returned_count=len(event_results),
-        events=event_results,
+        returned_count=len(valid_events),
+        invalid_event_count=len(invalid_events),
+        events=valid_events,
+        invalid_events=invalid_events,
     )
 
 
@@ -88,4 +103,14 @@ def event_result(event: Event) -> EventResult:
         source=event.source,
         payload=event.payload,
         created_at=event.created_at,
+    )
+
+
+def invalid_event_result(result: EventReadResult) -> InvalidEventResult:
+    return InvalidEventResult(
+        sequence=result.sequence,
+        event_id=result.event_id,
+        event_type=result.event_type,
+        created_at=result.created_at,
+        error=result.error or "event row could not be materialized.",
     )

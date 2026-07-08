@@ -65,7 +65,9 @@ class HttpRelationSurfaceTests(unittest.TestCase):
                     "target_id": source.id,
                     "limit": 1,
                     "returned_count": 1,
+                    "invalid_relation_count": 0,
                     "relations": [relation_response(expected_relation)],
+                    "invalid_relations": [],
                 },
             )
 
@@ -85,6 +87,87 @@ class HttpRelationSurfaceTests(unittest.TestCase):
             )
 
             self.assertEqual(response.status_code, 422)
+
+    def test_relations_endpoint_reports_invalid_rows_without_raw_relation_data(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            source = create_brane(app_home, brane_type="core.message")
+            derived = create_brane(app_home, brane_type="core.memory")
+            valid = create_relation(app_home, source=source, derived=derived)
+            invalid_relation_id = "invalid-relation-row"
+            source_event = append_event(app_home, event_type="kernel.invalid.relation.source")
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO relations (
+                        id,
+                        relation_type,
+                        source_event_id,
+                        weight,
+                        schema_version
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        invalid_relation_id,
+                        "malformed_diagnostic_relation",
+                        source_event.id,
+                        1.0,
+                        1,
+                    ),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO relation_participants (
+                        relation_id,
+                        position,
+                        role,
+                        target_type,
+                        target_id
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (invalid_relation_id, 1, "only", "brane", source.id),
+                )
+                invalid_row = connection.execute(
+                    """
+                    SELECT created_at
+                    FROM relations
+                    WHERE id = ?
+                    """,
+                    (invalid_relation_id,),
+                ).fetchone()
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/relations",
+                params={
+                    "target_type": "brane",
+                    "target_id": source.id,
+                    "limit": 10,
+                },
+            )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["returned_count"], 1)
+            self.assertEqual(body["invalid_relation_count"], 1)
+            self.assertEqual(body["relations"][0], relation_response(valid))
+            self.assertEqual(
+                body["invalid_relations"],
+                [
+                    {
+                        "relation_id": invalid_relation_id,
+                        "relation_type": "malformed_diagnostic_relation",
+                        "source_event_id": source_event.id,
+                        "created_at": invalid_row["created_at"],
+                        "error": "relation invalid",
+                    }
+                ],
+            )
+            self.assertNotIn("only", response.text)
 
 
 def create_brane(app_home: Path, *, brane_type: str) -> Brane:
@@ -115,6 +198,16 @@ def create_relation(app_home: Path, *, source: Brane, derived: Brane) -> Relatio
             actor_id="system",
             weight=0.5,
             schema_version=2,
+        )
+
+
+def append_event(app_home: Path, *, event_type: str):
+    with closing(connect_database(database_path(app_home))) as connection:
+        return SQLiteEventStore(connection).append(
+            event_type=event_type,
+            actor_id="system",
+            source="test",
+            payload={},
         )
 
 

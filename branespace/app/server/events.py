@@ -6,6 +6,7 @@ from branespace.app.services.events import EventListResult, list_events
 from branespace.surfaces.http.contracts.events import (
     EventListProjection,
     EventProjection,
+    InvalidEventProjection,
 )
 
 
@@ -30,6 +31,7 @@ def event_list_projection_from_result(result: EventListResult) -> EventListProje
         after_sequence=result.after_sequence,
         limit=result.limit,
         returned_count=result.returned_count,
+        invalid_event_count=result.invalid_event_count,
         events=tuple(
             EventProjection(
                 sequence=event.sequence,
@@ -41,5 +43,15 @@ def event_list_projection_from_result(result: EventListResult) -> EventListProje
                 created_at=event.created_at,
             )
             for event in result.events
+        ),
+        invalid_events=tuple(
+            InvalidEventProjection(
+                sequence=event.sequence,
+                event_id=event.event_id,
+                event_type=event.event_type,
+                created_at=event.created_at,
+                error=event.error,
+            )
+            for event in result.invalid_events
         ),
     )

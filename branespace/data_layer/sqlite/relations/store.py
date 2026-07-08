@@ -479,6 +479,41 @@ def read_relations_for_target(
         raise RelationReadError(str(exc)) from exc
 
 
+def read_relation_results_for_target(
+    path: Path,
+    *,
+    target_type: str,
+    target_id: str,
+    limit: int,
+) -> tuple[RelationReadResult, ...]:
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT DISTINCT
+                    r.id,
+                    r.relation_type,
+                    r.source_event_id,
+                    r.created_at,
+                    r.weight,
+                    r.schema_version
+                FROM relations AS r
+                JOIN relation_participants AS rp ON rp.relation_id = r.id
+                WHERE rp.target_type = ?
+                    AND rp.target_id = ?
+                ORDER BY r.created_at, r.id
+                LIMIT ?
+                """,
+                (target_type, target_id, limit),
+            ).fetchall()
+            return tuple(relation_read_result_from_row(connection, row) for row in rows)
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise RelationReadError(str(exc)) from exc
+
+
 def read_relation_results_for_target_by_types(
     path: Path,
     *,

@@ -138,6 +138,32 @@ def read_events_after(
     return tuple(event_from_row(row) for row in rows)
 
 
+def read_event_results_after(
+    path: Path,
+    *,
+    after_sequence: int,
+    limit: int,
+) -> tuple[EventReadResult, ...]:
+    try:
+        connection = connect_readonly_database(path)
+        try:
+            rows = connection.execute(
+                """
+                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+                FROM events
+                WHERE sequence > ?
+                ORDER BY sequence
+                LIMIT ?
+                """,
+                (after_sequence, limit),
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        raise EventReadError(str(exc)) from exc
+    return tuple(_event_read_result_from_row(row) for row in rows)
+
+
 def read_event_results_by_type_after(
     path: Path,
     *,

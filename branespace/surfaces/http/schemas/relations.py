@@ -3,6 +3,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from branespace.surfaces.http.contracts.relations import (
+    InvalidRelationProjection,
     RelationListProjection,
     RelationParticipantProjection,
     RelationProjection,
@@ -53,6 +54,27 @@ class RelationResponse(BaseModel):
         )
 
 
+class InvalidRelationResponse(BaseModel):
+    relation_id: str
+    relation_type: str
+    source_event_id: str
+    created_at: str
+    error: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        relation: InvalidRelationProjection,
+    ) -> InvalidRelationResponse:
+        return cls(
+            relation_id=relation.relation_id,
+            relation_type=relation.relation_type,
+            source_event_id=relation.source_event_id,
+            created_at=relation.created_at,
+            error=relation.error,
+        )
+
+
 class RelationListResponse(BaseModel):
     app_home: str
     database_error: str | None
@@ -60,7 +82,9 @@ class RelationListResponse(BaseModel):
     target_id: str
     limit: int
     returned_count: int
+    invalid_relation_count: int
     relations: tuple[RelationResponse, ...]
+    invalid_relations: tuple[InvalidRelationResponse, ...]
 
     @classmethod
     def from_projection(cls, projection: RelationListProjection) -> RelationListResponse:
@@ -71,7 +95,12 @@ class RelationListResponse(BaseModel):
             target_id=projection.target_id,
             limit=projection.limit,
             returned_count=projection.returned_count,
+            invalid_relation_count=projection.invalid_relation_count,
             relations=tuple(
                 RelationResponse.from_projection(relation) for relation in projection.relations
+            ),
+            invalid_relations=tuple(
+                InvalidRelationResponse.from_projection(relation)
+                for relation in projection.invalid_relations
             ),
         )
