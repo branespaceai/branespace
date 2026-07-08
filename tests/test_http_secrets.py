@@ -335,6 +335,23 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertNotIn("raw-secret-sentinel", response.text)
         self.assertNotIn("secret_value", response.text)
 
+    def test_secret_store_rejects_secret_shaped_idempotency_key_before_body_parse(
+        self,
+    ) -> None:
+        command = FakeSecretCommand()
+
+        response = TestClient(create_secret_route_app(command=command)).post(
+            "/api/v1/secrets/store",
+            headers={**AUTHORIZATION, "Idempotency-Key": "sk-live-not-metadata"},
+            content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
+        )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(command.calls, [])
+        self.assertNotIn("raw-secret-sentinel", response.text)
+        self.assertNotIn("secret_value", response.text)
+        self.assertNotIn("sk-live-not-metadata", response.text)
+
     def test_secret_store_update_delete_return_metadata_only_and_call_command(
         self,
     ) -> None:

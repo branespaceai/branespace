@@ -6,7 +6,6 @@ from typing import Protocol
 
 @dataclass(frozen=True)
 class ObjectInspectionProjection:
-    app_home: str
     object_id: str
     exists: bool
     size_bytes: int | None

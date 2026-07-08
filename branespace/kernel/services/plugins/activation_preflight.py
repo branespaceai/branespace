@@ -16,6 +16,7 @@ from branespace.kernel.services.plugins.source_catalog import SourceManifestConf
 SOURCE_MANIFEST_MISSING = "source_manifest_missing"
 SOURCE_MANIFEST_CONFLICT = "source_manifest_conflict"
 ACTIVATION_MANIFEST_INVALID = "activation_manifest_invalid"
+MANIFEST_PATH_MISMATCH = "manifest_path_mismatch"
 MANIFEST_VERSION_MISMATCH = "manifest_version_mismatch"
 REQUIRED_CAPABILITY_UNAVAILABLE = "required_capability_unavailable"
 ACTIVATION_MIGRATION_MISSING = "activation_migration_missing"
@@ -291,6 +292,16 @@ def preflight_record_for_lifecycle_record(
                     detail=(
                         f"candidate plugin id {lifecycle_record.plugin_id} does not match "
                         f"manifest id {candidate.manifest.id}."
+                    ),
+                )
+            )
+        elif candidate.manifest_path != lifecycle_record.manifest_path:
+            blockers.append(
+                PluginActivationBlocker(
+                    code=MANIFEST_PATH_MISMATCH,
+                    detail=(
+                        f"lifecycle manifest path {lifecycle_record.manifest_path} "
+                        f"does not match candidate path {candidate.manifest_path}."
                     ),
                 )
             )

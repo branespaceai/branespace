@@ -155,6 +155,78 @@ class DatabaseInitializationTests(unittest.TestCase):
             )
             self.assertIn("relation_adjacency_anchor_cursor_idx", adjacency_indexes)
 
+    def test_relation_adjacency_migration_backfills_existing_relations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "branespace.sqlite3"
+            migrations = load_migrations()
+
+            with closing(connect_database(db_path)) as connection:
+                run_migrations(connection, migrations[:7])
+                connection.execute(
+                    """
+                    INSERT INTO events (sequence, id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (1, "event-relation-1", "kernel.relation.created", "user", "test", "{}"),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO relations (id, relation_type, source_event_id, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        "relation-1",
+                        "core.test.related",
+                        "event-relation-1",
+                        "2026-07-08T12:00:00Z",
+                    ),
+                )
+                connection.executemany(
+                    """
+                    INSERT INTO relation_participants (
+                        relation_id,
+                        position,
+                        role,
+                        target_type,
+                        target_id
+                    )
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        ("relation-1", 1, "source", "event", "event-source"),
+                        ("relation-1", 2, "target", "event", "event-target"),
+                    ),
+                )
+                connection.commit()
+
+                run_migrations(connection, migrations[:8])
+                rows = connection.execute(
+                    """
+                    SELECT
+                        anchor_target_id,
+                        peer_role,
+                        peer_target_id,
+                        source_event_sequence,
+                        relation_id
+                    FROM relation_adjacency
+                    ORDER BY anchor_target_id, peer_target_id
+                    """
+                ).fetchall()
+
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(
+                {
+                    (row["anchor_target_id"], row["peer_role"], row["peer_target_id"])
+                    for row in rows
+                },
+                {
+                    ("event-source", "target", "event-target"),
+                    ("event-target", "source", "event-source"),
+                },
+            )
+            self.assertEqual({row["source_event_sequence"] for row in rows}, {1})
+            self.assertEqual({row["relation_id"] for row in rows}, {"relation-1"})
+
     def test_initialize_database_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

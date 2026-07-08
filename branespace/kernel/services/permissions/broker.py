@@ -48,6 +48,8 @@ class PermissionBroker:
             )
         if provider.capability_name != request.capability_name:
             return deny(request, "selected provider does not provide requested capability.")
+        if provider not in self._active_capabilities.descriptors_for(request.capability_name):
+            return deny(request, "selected provider is not registered.")
 
         return self._decide_against_descriptor(request, provider)
 

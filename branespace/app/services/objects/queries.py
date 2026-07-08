@@ -32,13 +32,13 @@ def inspect_object(
             size_bytes=None,
             object_error=None,
         )
-    except (OSError, ObjectStoreIntegrityError) as exc:
+    except OSError, ObjectStoreIntegrityError:
         return ObjectInspectionResult(
             app_home=app_home,
             object_id=normalized_object_id.value,
             exists=False,
             size_bytes=None,
-            object_error=str(exc),
+            object_error="object_inspection_failed",
         )
 
     return ObjectInspectionResult(

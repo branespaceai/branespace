@@ -432,12 +432,40 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertIn("0.1.0", blocker.detail)
         self.assertIn("0.2.0", blocker.detail)
 
+    def test_enabled_plugin_with_manifest_path_drift_is_blocked(self) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(
+                lifecycle_record(
+                    "ai.branespace.fixture",
+                    state="enabled",
+                    manifest_path="/fixture/plugins/installed/plugin.json",
+                ),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.fixture",
+                    manifest_path="/fixture/plugins/moved/plugin.json",
+                    manifest=plugin_manifest("ai.branespace.fixture"),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        self.assertEqual(report.blocked_count, 1)
+        record = report.records[0]
+        self.assertFalse(record.eligible)
+        blocker = record.blockers[0]
+        self.assertEqual(blocker.code, "manifest_path_mismatch")
+        self.assertIn("/fixture/plugins/installed/plugin.json", blocker.detail)
+        self.assertIn("/fixture/plugins/moved/plugin.json", blocker.detail)
+
 
 def lifecycle_record(
     plugin_id: str,
     *,
     state: str,
     version: str = "0.1.0",
+    manifest_path: str | None = None,
 ) -> PluginLifecycleRecord:
     return PluginLifecycleRecord(
         plugin_id=plugin_id,
@@ -445,7 +473,11 @@ def lifecycle_record(
         version=version,
         state=PluginLifecycleState(state),
         source_root="/fixture/plugins",
-        manifest_path=f"/fixture/plugins/{plugin_id.rsplit('.', 1)[-1]}/plugin.json",
+        manifest_path=(
+            manifest_path
+            if manifest_path is not None
+            else f"/fixture/plugins/{plugin_id.rsplit('.', 1)[-1]}/plugin.json"
+        ),
         installed_at="2026-06-13T00:00:00.000Z",
         updated_at="2026-06-13T00:00:00.000Z",
     )

@@ -11,6 +11,7 @@ from branespace.kernel.domain.json_values import (
     JsonValueValidationError,
     to_json_compatible,
 )
+from branespace.kernel.domain.secrets import is_raw_secret_shaped_scalar
 
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
 MAX_FAILURE_CATEGORY_LENGTH = 64
@@ -177,6 +178,10 @@ def validate_idempotency_key(value: str) -> str:
     normalized = require_non_empty("idempotency_key", value)
     if len(normalized) > MAX_IDEMPOTENCY_KEY_LENGTH:
         raise CommandIdempotencyValidationError("idempotency_key is too long.")
+    if is_raw_secret_shaped_scalar(normalized):
+        raise CommandIdempotencyValidationError(
+            "idempotency_key must not look like raw secret material."
+        )
     return normalized
 
 

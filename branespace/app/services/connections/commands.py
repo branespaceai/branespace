@@ -271,22 +271,23 @@ def delete_connection(
             existing = store.get(normalized_connection_id)
             if existing is None:
                 raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
+            owned_secret_refs = owned_generated_secret_refs_for_record(
+                existing,
+                event_store=SQLiteEventStore(connection),
+            )
             if existing.status is ConnectionStatus.DELETED:
+                if owned_secret_refs:
+                    delete_owned_generated_secret_refs(
+                        owned_secret_refs,
+                        vault=resolve_secret_cleanup_vault(vault),
+                    )
                 return connection_command_result(
                     existing,
                     event_type=None,
                     already_deleted=True,
                 )
 
-            owned_secret_refs = owned_generated_secret_refs_for_record(
-                existing,
-                event_store=SQLiteEventStore(connection),
-            )
             if owned_secret_refs:
-                delete_owned_generated_secret_refs(
-                    owned_secret_refs,
-                    vault=resolve_secret_cleanup_vault(vault),
-                )
                 service = _lifecycle_service_with_store(connection, store)
                 try:
                     result = delete_connection_with_secret_events(
@@ -302,6 +303,10 @@ def delete_connection(
                     raise ConnectionCommandError(
                         "connection delete metadata could not be recorded."
                     ) from None
+                delete_owned_generated_secret_refs(
+                    owned_secret_refs,
+                    vault=resolve_secret_cleanup_vault(vault),
+                )
             else:
                 service = _lifecycle_service_with_store(connection, store)
                 result = service.delete(

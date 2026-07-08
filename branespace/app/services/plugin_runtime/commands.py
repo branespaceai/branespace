@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+import threading
 from collections.abc import Iterable, Mapping
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
@@ -49,6 +50,8 @@ from .dtos import (
     validate_app_lifecycle_signal,
 )
 from .lifecycle import AppLifecycleHookHandler, AppLifecycleHookHandlerReference
+
+_PLUGIN_RUNTIME_IMPORT_LOCK = threading.RLock()
 
 
 @dataclass(frozen=True)
@@ -544,6 +547,7 @@ def run_runtime_entrypoint(
     if parent_package_error is not None:
         raise RuntimeEntrypointImportError(parent_package_error)
     with (
+        _PLUGIN_RUNTIME_IMPORT_LOCK,
         isolated_runtime_modules(module_name, manifest_path=manifest_path),
         plugin_import_path(manifest_path),
     ):

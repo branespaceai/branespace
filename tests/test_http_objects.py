@@ -28,7 +28,6 @@ class HttpObjectSurfaceTests(unittest.TestCase):
             self.assertEqual(
                 response.json(),
                 {
-                    "app_home": str(app_home),
                     "object_id": stored_object.object_id.value,
                     "exists": True,
                     "size_bytes": len(content),
@@ -51,7 +50,6 @@ class HttpObjectSurfaceTests(unittest.TestCase):
             self.assertEqual(
                 response.json(),
                 {
-                    "app_home": str(app_home.resolve()),
                     "object_id": missing_object_id.value,
                     "exists": False,
                     "size_bytes": None,

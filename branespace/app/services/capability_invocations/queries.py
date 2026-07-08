@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ RESPONSE_INVALID_REASON = "provider response was not a valid JSON object."
 HANDLER_MISSING_AT_INVOCATION_REASON = (
     "selected provider handler was not available at invocation time."
 )
+REVALIDATION_DRIFT_REASON = "prepared invocation no longer matches current capability admission."
 
 
 def invoke_capability_provider(
@@ -142,6 +144,8 @@ def invoke_prepared_capability_provider(
 
 def _invoke_untyped_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
+    *,
+    revalidate: bool = True,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
     if preparation.preparation_state != "ready":
@@ -150,6 +154,14 @@ def _invoke_untyped_prepared_capability_provider(
     request_envelope = prepared.request_envelope
     if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
         return handler_missing_result(preparation=preparation)
+
+    if revalidate:
+        current_preparation = revalidate_prepared_invocation(
+            prepared=prepared,
+            request_envelope=request_envelope,
+        )
+        if current_preparation is not None:
+            return result_from_preparation(preparation=current_preparation)
 
     runtime = load_plugin_runtime_providers(
         home=preparation.app_home,
@@ -176,6 +188,46 @@ def prepared_capability_name(prepared: PreparedCapabilityProviderInvocation) -> 
     if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
         return request_envelope.selected_capability_name
     return getattr(prepared.preparation, "capability_name", None)
+
+
+def revalidate_prepared_invocation(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    request_envelope: CapabilityInvocationRequestEnvelope,
+) -> Any | None:
+    current_preparation = prepare_capability_invocation_envelope(
+        home=prepared.preparation.app_home,
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        capability_name=request_envelope.capability_name,
+        command_origin=request_envelope.command_origin,
+        payload=request_envelope.payload,
+        provider_id=request_envelope.selected_provider_id,
+        plugin_source_roots=prepared.plugin_source_roots,
+    )
+    if current_preparation.preparation_state != "ready":
+        return current_preparation
+    current_request = current_preparation.request_envelope
+    if not isinstance(current_request, CapabilityInvocationRequestEnvelope):
+        return replace(
+            current_preparation,
+            preparation_state="handler_missing",
+            preparation_reason=HANDLER_MISSING_AT_INVOCATION_REASON,
+            request_envelope=None,
+        )
+    if (
+        current_request.selected_provider_id != request_envelope.selected_provider_id
+        or current_request.selected_provider_plugin_id
+        != request_envelope.selected_provider_plugin_id
+        or current_request.selected_capability_name != request_envelope.selected_capability_name
+        or current_request.selected_risk_class != request_envelope.selected_risk_class
+    ):
+        return replace(
+            current_preparation,
+            preparation_state="not_routed",
+            preparation_reason=REVALIDATION_DRIFT_REASON,
+            request_envelope=None,
+        )
+    return None
 
 
 def invoke_provider_handler(

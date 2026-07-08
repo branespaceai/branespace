@@ -238,6 +238,19 @@ def read_relation_adjacency_window(
         try:
             rows = connection.execute(
                 """
+                WITH page_sequences AS (
+                    SELECT source_event_sequence
+                    FROM (
+                        SELECT DISTINCT source_event_sequence
+                        FROM relation_adjacency
+                        WHERE anchor_target_type = ?
+                            AND anchor_target_id = ?
+                            AND relation_type = ?
+                            AND source_event_sequence > ?
+                        ORDER BY source_event_sequence
+                        LIMIT ?
+                    )
+                )
                 SELECT
                     anchor_target_type,
                     anchor_target_id,
@@ -253,9 +266,15 @@ def read_relation_adjacency_window(
                 WHERE anchor_target_type = ?
                     AND anchor_target_id = ?
                     AND relation_type = ?
-                    AND source_event_sequence > ?
-                ORDER BY source_event_sequence, relation_id
-                LIMIT ?
+                    AND source_event_sequence IN (
+                        SELECT source_event_sequence FROM page_sequences
+                    )
+                ORDER BY
+                    source_event_sequence,
+                    relation_id,
+                    peer_role,
+                    peer_target_type,
+                    peer_target_id
                 """,
                 (
                     normalized_anchor_target_type,
@@ -263,6 +282,9 @@ def read_relation_adjacency_window(
                     normalized_relation_type,
                     normalized_after_sequence,
                     normalized_limit,
+                    normalized_anchor_target_type,
+                    normalized_anchor_target_id,
+                    normalized_relation_type,
                 ),
             ).fetchall()
             return tuple(relation_adjacency_entry_from_row(row) for row in rows)
@@ -290,6 +312,18 @@ def read_relation_adjacency_latest_window(
         try:
             rows = connection.execute(
                 """
+                WITH page_sequences AS (
+                    SELECT source_event_sequence
+                    FROM (
+                        SELECT DISTINCT source_event_sequence
+                        FROM relation_adjacency
+                        WHERE anchor_target_type = ?
+                            AND anchor_target_id = ?
+                            AND relation_type = ?
+                        ORDER BY source_event_sequence DESC
+                        LIMIT ?
+                    )
+                )
                 SELECT
                     anchor_target_type,
                     anchor_target_id,
@@ -305,14 +339,24 @@ def read_relation_adjacency_latest_window(
                 WHERE anchor_target_type = ?
                     AND anchor_target_id = ?
                     AND relation_type = ?
-                ORDER BY source_event_sequence DESC, relation_id DESC
-                LIMIT ?
+                    AND source_event_sequence IN (
+                        SELECT source_event_sequence FROM page_sequences
+                    )
+                ORDER BY
+                    source_event_sequence DESC,
+                    relation_id DESC,
+                    peer_role DESC,
+                    peer_target_type DESC,
+                    peer_target_id DESC
                 """,
                 (
                     normalized_anchor_target_type,
                     normalized_anchor_target_id,
                     normalized_relation_type,
                     normalized_limit,
+                    normalized_anchor_target_type,
+                    normalized_anchor_target_id,
+                    normalized_relation_type,
                 ),
             ).fetchall()
             return tuple(relation_adjacency_entry_from_row(row) for row in rows)
@@ -342,6 +386,19 @@ def read_relation_adjacency_before_window(
         try:
             rows = connection.execute(
                 """
+                WITH page_sequences AS (
+                    SELECT source_event_sequence
+                    FROM (
+                        SELECT DISTINCT source_event_sequence
+                        FROM relation_adjacency
+                        WHERE anchor_target_type = ?
+                            AND anchor_target_id = ?
+                            AND relation_type = ?
+                            AND source_event_sequence < ?
+                        ORDER BY source_event_sequence DESC
+                        LIMIT ?
+                    )
+                )
                 SELECT
                     anchor_target_type,
                     anchor_target_id,
@@ -357,9 +414,15 @@ def read_relation_adjacency_before_window(
                 WHERE anchor_target_type = ?
                     AND anchor_target_id = ?
                     AND relation_type = ?
-                    AND source_event_sequence < ?
-                ORDER BY source_event_sequence DESC, relation_id DESC
-                LIMIT ?
+                    AND source_event_sequence IN (
+                        SELECT source_event_sequence FROM page_sequences
+                    )
+                ORDER BY
+                    source_event_sequence DESC,
+                    relation_id DESC,
+                    peer_role DESC,
+                    peer_target_type DESC,
+                    peer_target_id DESC
                 """,
                 (
                     normalized_anchor_target_type,
@@ -367,6 +430,9 @@ def read_relation_adjacency_before_window(
                     normalized_relation_type,
                     normalized_before_sequence,
                     normalized_limit,
+                    normalized_anchor_target_type,
+                    normalized_anchor_target_id,
+                    normalized_relation_type,
                 ),
             ).fetchall()
             return tuple(relation_adjacency_entry_from_row(row) for row in rows)

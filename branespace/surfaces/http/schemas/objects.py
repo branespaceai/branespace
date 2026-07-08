@@ -6,7 +6,6 @@ from branespace.surfaces.http.contracts.objects import ObjectInspectionProjectio
 
 
 class ObjectInspectionResponse(BaseModel):
-    app_home: str
     object_id: str
     exists: bool
     size_bytes: int | None
@@ -18,7 +17,6 @@ class ObjectInspectionResponse(BaseModel):
         projection: ObjectInspectionProjection,
     ) -> ObjectInspectionResponse:
         return cls(
-            app_home=projection.app_home,
             object_id=projection.object_id,
             exists=projection.exists,
             size_bytes=projection.size_bytes,

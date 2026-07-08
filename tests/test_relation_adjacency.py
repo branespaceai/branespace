@@ -114,6 +114,68 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         )
         self.assertEqual(empty_window, ())
 
+    def test_read_relation_adjacency_window_does_not_split_rows_sharing_cursor_sequence(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                service = brane_service(connection)
+                conversation = service.create_brane(
+                    brane_type="core.conversation",
+                    actor_id="user",
+                )
+                first_message = service.create_brane(brane_type="core.message", actor_id="user")
+                second_message = service.create_brane(brane_type="core.message", actor_id="user")
+                relation = service.create_relation(
+                    relation_type="core.conversation.related_messages",
+                    participants=(
+                        RelationParticipant(
+                            role="conversation",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=conversation.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=first_message.id,
+                            position=2,
+                        ),
+                        RelationParticipant(
+                            role="message",
+                            target_type=RelationTargetType.BRANE,
+                            target_id=second_message.id,
+                            position=3,
+                        ),
+                    ),
+                    actor_id="user",
+                )
+
+            first_window = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type="core.conversation.related_messages",
+                after_sequence=0,
+                limit=1,
+            )
+            next_window = read_relation_adjacency_window(
+                database_path(app_home),
+                anchor_target_type=RelationTargetType.BRANE.value,
+                anchor_target_id=conversation.id,
+                relation_type="core.conversation.related_messages",
+                after_sequence=first_window[0].source_event_sequence,
+                limit=1,
+            )
+
+        self.assertEqual(
+            {entry.peer_target_id for entry in first_window},
+            {first_message.id, second_message.id},
+        )
+        self.assertEqual({entry.relation_id for entry in first_window}, {relation.id})
+        self.assertEqual(next_window, ())
+
     def test_relation_adjacency_window_query_uses_anchor_cursor_index(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)

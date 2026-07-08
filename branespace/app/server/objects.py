@@ -23,7 +23,6 @@ def object_inspection_projection_from_result(
     result: ObjectInspectionResult,
 ) -> ObjectInspectionProjection:
     return ObjectInspectionProjection(
-        app_home=str(result.app_home),
         object_id=result.object_id,
         exists=result.exists,
         size_bytes=result.size_bytes,

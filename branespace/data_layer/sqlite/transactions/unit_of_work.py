@@ -25,7 +25,11 @@ class SQLiteUnitOfWork:
             rollback_active_transaction(self._connection)
             raise
         else:
-            self._connection.execute("COMMIT")
+            try:
+                self._connection.execute("COMMIT")
+            except Exception:
+                rollback_active_transaction(self._connection)
+                raise
 
 
 def rollback_active_transaction(connection: sqlite3.Connection) -> None:

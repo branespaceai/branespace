@@ -213,6 +213,30 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         for forbidden in ("payload", "response", "token"):
             self.assertFalse(any(forbidden in column for column in columns))
 
+    def test_reserve_rejects_raw_secret_shaped_idempotency_key_without_writing_row(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+
+                with self.assertRaises(CommandIdempotencyValidationError):
+                    registry.reserve(
+                        scope=scope,
+                        idempotency_key="sk-live-not-metadata",
+                        request_digest=digest_for(scope, value=1),
+                        selected_provider_id=None,
+                        invocation_id=None,
+                        now=NOW,
+                        expires_at=EXPIRES_AT,
+                    )
+
+                row_count = command_idempotency_count(connection)
+
+            self.assertEqual(row_count, 0)
+
     def test_reserve_stores_selected_provider_and_invocation_ids_when_supplied(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialize_home(tmpdir)

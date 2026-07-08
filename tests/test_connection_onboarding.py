@@ -95,7 +95,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             [LOCAL_HTTP_EVENT_ORIGIN] * 3,
         )
 
-    def test_delete_generated_os_secret_connection_cleans_owned_secret_before_tombstone(
+    def test_delete_generated_os_secret_connection_cleans_owned_secret_after_tombstone(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -228,7 +228,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             [CONNECTION_DELETED_EVENT_TYPE],
         )
 
-    def test_repeated_delete_does_not_delete_owned_secret_or_append_secret_event_again(
+    def test_repeated_delete_retries_owned_secret_cleanup_without_secret_event_duplication(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -269,11 +269,11 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self.assertTrue(second.already_deleted)
         self.assertEqual(
             [call for call in vault.revealed_calls() if call == ("delete", generated_ref, None)],
-            [("delete", generated_ref, None)],
+            [("delete", generated_ref, None), ("delete", generated_ref, None)],
         )
         self.assertEqual(events, ())
 
-    def test_generated_secret_delete_failure_is_sanitized_and_leaves_connection_active(
+    def test_generated_secret_delete_failure_is_sanitized_after_durable_delete_metadata(
         self,
     ) -> None:
         raw_failure_detail = "vault failed for /private/keychain/sk-leaked"
@@ -308,14 +308,58 @@ class ConnectionOnboardingTests(unittest.TestCase):
             inspected = get_connection(home=app_home, connection_id=onboarded.connection_id)
             events = read_events_after(app_home, before_delete_sequence)
 
-        self.assertEqual(inspected.connection.status, "active")
-        self.assertEqual(events, ())
+        self.assertEqual(inspected.connection.status, "deleted")
+        self.assertEqual(
+            tuple(event.event_type for event in events),
+            (SECRET_DELETED_EVENT_TYPE, CONNECTION_DELETED_EVENT_TYPE),
+        )
         self.assert_sanitized_exception(
             context.exception,
             disallowed=(raw_failure_detail, RAW_SECRET, f"os:{onboarded.connection_id}.api_key"),
         )
 
-    def test_generated_secret_delete_metadata_failure_is_sanitized_after_vault_delete(
+    def test_generated_secret_delete_retries_vault_cleanup_for_deleted_connection(
+        self,
+    ) -> None:
+        raw_failure_detail = "vault failed for /private/keychain/sk-leaked"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            activate_openai_plugin(app_home)
+            onboard_vault = RecordingSecretVault()
+
+            onboarded = onboard_connection(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI personal",
+                settings={},
+                secret_values={"api_key": RAW_SECRET},
+                explicit_secret_refs={},
+                set_default=False,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=onboard_vault,
+            )
+            with self.assertRaises(ConnectionCommandError):
+                delete_connection(
+                    home=app_home,
+                    connection_id=onboarded.connection_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    vault=FailingDeleteSecretVault(raw_failure_detail),
+                )
+            retry_vault = RecordingSecretVault()
+
+            result = delete_connection(
+                home=app_home,
+                connection_id=onboarded.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=retry_vault,
+            )
+
+        generated_ref = f"os:{onboarded.connection_id}.api_key"
+        self.assertTrue(result.already_deleted)
+        self.assertIn(("delete", generated_ref, None), retry_vault.revealed_calls())
+
+    def test_generated_secret_delete_metadata_failure_is_sanitized_before_vault_delete(
         self,
     ) -> None:
         raw_failure_detail = "delete metadata failed for sk-delete-metadata"
@@ -368,7 +412,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             events = read_events_after(app_home, before_delete_sequence)
 
         generated_ref = f"os:{onboarded.connection_id}.api_key"
-        self.assertEqual(vault.revealed_calls()[-1], ("delete", generated_ref, None))
+        self.assertNotIn(("delete", generated_ref, None), vault.revealed_calls())
         self.assertEqual(inspected.connection.status, "active")
         self.assertEqual(events, ())
         self.assert_sanitized_exception(

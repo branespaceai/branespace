@@ -67,6 +67,38 @@ CREATE TABLE relation_adjacency (
     FOREIGN KEY (source_event_id) REFERENCES events(id)
 );
 
+INSERT INTO relation_adjacency (
+    anchor_target_type,
+    anchor_target_id,
+    relation_type,
+    source_event_sequence,
+    relation_id,
+    peer_role,
+    peer_target_type,
+    peer_target_id,
+    relation_created_at,
+    source_event_id
+)
+SELECT
+    anchor.target_type AS anchor_target_type,
+    anchor.target_id AS anchor_target_id,
+    relation.relation_type AS relation_type,
+    event.sequence AS source_event_sequence,
+    relation.id AS relation_id,
+    peer.role AS peer_role,
+    peer.target_type AS peer_target_type,
+    peer.target_id AS peer_target_id,
+    relation.created_at AS relation_created_at,
+    relation.source_event_id AS source_event_id
+FROM relations AS relation
+JOIN events AS event
+    ON event.id = relation.source_event_id
+JOIN relation_participants AS anchor
+    ON anchor.relation_id = relation.id
+JOIN relation_participants AS peer
+    ON peer.relation_id = relation.id
+    AND peer.position <> anchor.position;
+
 CREATE INDEX relation_adjacency_anchor_cursor_idx
 ON relation_adjacency (
     anchor_target_type,

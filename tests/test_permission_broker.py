@@ -280,6 +280,29 @@ class PermissionBrokerTests(unittest.TestCase):
             "selected provider does not provide requested capability.",
         )
 
+    def test_selected_provider_must_be_registered_for_requested_capability(self) -> None:
+        registry = capability_registry(
+            "filesystem.read",
+            caller_requires=("filesystem.read",),
+        )
+        broker = PermissionBroker(active_capabilities=registry)
+
+        decision = broker.decide_for_provider(
+            PermissionRequest(
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.read",
+            ),
+            ActiveCapabilityProviderDescriptor(
+                provider_id="core.provider.unregistered.filesystem.read",
+                provider_plugin_id="core.provider",
+                capability_name="filesystem.read",
+                risk_class=RiskClass.LOW,
+            ),
+        )
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reason, "selected provider is not registered.")
+
     def test_selected_high_risk_provider_requires_matching_grant(self) -> None:
         registry = capability_registry(
             "filesystem.write",

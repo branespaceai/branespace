@@ -221,6 +221,11 @@ def validate_no_raw_secret_values(value: Any) -> None:
             validate_no_raw_secret_values(nested_value)
         return
 
+    if isinstance(value, str):
+        if is_raw_secret_shaped_scalar(value):
+            raise SecretValueValidationError("value must not look like raw secret material.")
+        return
+
     if isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
         for nested_value in value:
             validate_no_raw_secret_values(nested_value)

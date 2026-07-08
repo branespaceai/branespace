@@ -35,6 +35,7 @@ from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grants,
 )
+from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
 from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -58,6 +59,9 @@ SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
 GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON = "risk class high requires an explicit grant."
+MODEL_REVALIDATION_DRIFT_REASON = (
+    "prepared model invocation no longer matches current capability admission."
+)
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
 LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
 
@@ -265,7 +269,14 @@ def invoke_prepared_model_inference_provider(
     )
 
     if prepared.preparation.preparation_state != "ready":
-        return _invoke_untyped_prepared_capability_provider(prepared)
+        return _invoke_untyped_prepared_capability_provider(prepared, revalidate=False)
+
+    current_prepared = revalidate_prepared_model_inference_provider(prepared)
+    if current_prepared is not None:
+        return _invoke_untyped_prepared_capability_provider(
+            current_prepared,
+            revalidate=False,
+        )
 
     model_event_context = model_invocation_context_from_prepared(prepared)
     if model_event_context is not None:
@@ -277,7 +288,7 @@ def invoke_prepared_model_inference_provider(
         except Exception:
             return model_invocation_record_failed_result(prepared)
 
-    result = _invoke_untyped_prepared_capability_provider(prepared)
+    result = _invoke_untyped_prepared_capability_provider(prepared, revalidate=False)
     if result.invocation_state != "succeeded" or result.response_envelope is None:
         if model_event_context is not None:
             record_terminal_event_best_effort(
@@ -357,6 +368,53 @@ def prepare_model_inference_provider_invocation(
         prepared=prepared,
         original_payload=payload,
     )
+
+
+def revalidate_prepared_model_inference_provider(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> PreparedCapabilityProviderInvocation | None:
+    request_envelope = prepared.request_envelope
+    if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="handler_missing",
+            reason="selected provider handler was not available at invocation time.",
+            request_envelope=None,
+        )
+
+    current_prepared = prepare_model_inference_provider_invocation(
+        home=prepared.preparation.app_home,
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        command_origin=request_envelope.command_origin,
+        payload=request_envelope.payload,
+        provider_id=request_envelope.selected_provider_id,
+        plugin_source_roots=prepared.plugin_source_roots,
+        vault=prepared.vault,
+    )
+    if current_prepared.preparation.preparation_state != "ready":
+        return current_prepared
+    current_request = current_prepared.request_envelope
+    if not isinstance(current_request, CapabilityInvocationRequestEnvelope):
+        return prepared_with_model_preparation_state(
+            prepared=current_prepared,
+            state="handler_missing",
+            reason="selected provider handler was not available at invocation time.",
+            request_envelope=None,
+        )
+    if (
+        current_request.selected_provider_id != request_envelope.selected_provider_id
+        or current_request.selected_provider_plugin_id
+        != request_envelope.selected_provider_plugin_id
+        or current_request.selected_capability_name != request_envelope.selected_capability_name
+        or current_request.selected_risk_class != request_envelope.selected_risk_class
+    ):
+        return prepared_with_model_preparation_state(
+            prepared=current_prepared,
+            state="not_routed",
+            reason=MODEL_REVALIDATION_DRIFT_REASON,
+            request_envelope=None,
+        )
+    return None
 
 
 def prepare_model_inference_provider_invocation_result(

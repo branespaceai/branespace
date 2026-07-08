@@ -6,7 +6,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from branespace.kernel.domain.command_idempotency import MAX_IDEMPOTENCY_KEY_LENGTH
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.secrets import (
     ConnectionOnboardingCommandProjection,
@@ -15,6 +14,7 @@ from branespace.surfaces.http.contracts.secrets import (
     SecretCommandRejected,
 )
 from branespace.surfaces.http.contracts.services import HttpServices
+from branespace.surfaces.http.routes.idempotency import require_idempotency_key
 from branespace.surfaces.http.schemas.secrets import (
     ConnectionOnboardingCommandResponse,
     ConnectionOnboardRequest,
@@ -198,25 +198,6 @@ def require_authority(
             detail="Local HTTP command authority scope was not configured.",
         )
     return authority.authority_scope
-
-
-def require_unpadded_header(field_name: str, value: str | None) -> str:
-    if not isinstance(value, str) or not value or value != value.strip():
-        raise HTTPException(
-            status_code=422,
-            detail=f"{field_name} must not be missing, empty, or padded.",
-        )
-    return value
-
-
-def require_idempotency_key(field_name: str, value: str | None) -> str:
-    normalized = require_unpadded_header(field_name, value)
-    if len(normalized) > MAX_IDEMPOTENCY_KEY_LENGTH:
-        raise HTTPException(
-            status_code=422,
-            detail=f"{field_name} is too long.",
-        )
-    return normalized
 
 
 def require_unpadded_request_string(field_name: str, value: str) -> str:
