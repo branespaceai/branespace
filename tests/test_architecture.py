@@ -4436,6 +4436,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/http_command_authority"): {"service.py"},
             Path("app/services/model_inference"): {
                 "authority_commands.py",
+                "bindings.py",
                 "invocation_event_queries.py",
                 "invocation_events.py",
             },
