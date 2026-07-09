@@ -10755,6 +10755,51 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         return tuple(offenders)
 
+    def _delegated_model_invocation_ast_references(self, path: Path) -> tuple[str, ...]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        offenders = []
+
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and node.name == "bound_model_inference_invoker_from_prepared"
+            ):
+                offenders.append(
+                    f"{display_path(path)} defines bound_model_inference_invoker_from_prepared "
+                    f"on line {node.lineno}"
+                )
+                continue
+            if not isinstance(node, ast.Call):
+                continue
+
+            if _call_callee_name(node) == "invoke_model_inference_with_trace":
+                offenders.append(
+                    f"{display_path(path)} calls invoke_model_inference_with_trace "
+                    f"on line {node.lineno}"
+                )
+
+            for keyword in node.keywords:
+                if (
+                    keyword.arg == "caller_plugin_id"
+                    and isinstance(keyword.value, ast.Attribute)
+                    and keyword.value.attr == "provider_plugin_id"
+                ):
+                    offenders.append(
+                        f"{display_path(path)} passes caller_plugin_id from provider_plugin_id "
+                        f"on line {keyword.value.lineno}"
+                    )
+                if (
+                    keyword.arg == "downstream_provider_id"
+                    and isinstance(keyword.value, ast.Constant)
+                    and keyword.value.value is None
+                ):
+                    offenders.append(
+                        f"{display_path(path)} passes downstream_provider_id=None "
+                        f"on line {keyword.value.lineno}"
+                    )
+
+        return tuple(offenders)
+
     def test_adr_112_provider_binding_context_runtime_wiring_stays_bounded(
         self,
     ) -> None:
@@ -10873,17 +10918,100 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             (),
         )
 
+    def test_adr_113_provider_invocation_context_api_surface_stays_narrow(
+        self,
+    ) -> None:
+        service_path = (
+            PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
+        )
+        source = service_path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        context_class = next(
+            (
+                node
+                for node in tree.body
+                if isinstance(node, ast.ClassDef) and node.name == "ProviderInvocationContext"
+            ),
+            None,
+        )
+        if context_class is None:
+            self.fail("ProviderInvocationContext is not defined")
+
+        expected_slots = (
+            "_bound_model_inference_invoker",
+            "_operation_binding_context",
+            "_require_default_connection_by_type",
+        )
+        slots = None
+        public_methods = []
+        direct_methods = {}
+
+        for statement in context_class.body:
+            if isinstance(statement, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "__slots__"
+                for target in statement.targets
+            ):
+                slots = _literal_string_sequence(statement.value)
+                continue
+            if isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+                direct_methods[statement.name] = statement
+                if statement.name == "__init__" or not statement.name.startswith("_"):
+                    public_methods.append(statement.name)
+
+        self.assertEqual(slots, expected_slots)
+        self.assertEqual(
+            tuple(public_methods),
+            (
+                "__init__",
+                "operation_binding_context",
+                "require_default_connection",
+                "invoke_bound_model_inference",
+            ),
+        )
+
+        invoke_method = direct_methods["invoke_bound_model_inference"]
+        self.assertEqual(invoke_method.args.posonlyargs, [])
+        self.assertEqual(
+            tuple(parameter.arg for parameter in invoke_method.args.args),
+            ("self", "payload"),
+        )
+        self.assertEqual(invoke_method.args.defaults, [])
+        self.assertIsNone(invoke_method.args.vararg)
+        self.assertEqual(invoke_method.args.kwonlyargs, [])
+        self.assertEqual(invoke_method.args.kw_defaults, [])
+        self.assertIsNone(invoke_method.args.kwarg)
+
+        init_method = direct_methods["__init__"]
+        init_parameter_names = {
+            parameter.arg
+            for parameter in (
+                *init_method.args.posonlyargs,
+                *init_method.args.args,
+                *init_method.args.kwonlyargs,
+            )
+        }
+        forbidden_init_parameters = {
+            "provider_id",
+            "capability_name",
+            "provider_handler",
+            "registry",
+            "runtime",
+            "event_store",
+            "database",
+            "connection",
+            "services",
+        }
+
+        self.assertIn("bound_model_inference_invoker", init_parameter_names)
+        self.assertEqual(init_parameter_names & forbidden_init_parameters, set())
+
     def test_adr_113_delegated_model_invocation_stays_in_model_app_service(
         self,
     ) -> None:
         allowed_paths = {
             Path("app") / "services" / "model_inference" / "commands.py",
         }
-        forbidden_symbols = (
-            "bound_model_inference_invoker_from_prepared",
-            "downstream_provider_id=None",
-            "caller_plugin_id=primary.provider_plugin_id",
-        )
+        forbidden_symbols = ("bound_model_inference_invoker_from_prepared",)
         offenders = []
 
         for path in python_source_files():
@@ -10891,6 +11019,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             if relative_path in allowed_paths:
                 continue
             offenders.extend(text_symbol_references(path, forbidden_symbols))
+            offenders.extend(self._delegated_model_invocation_ast_references(path))
 
         self.assertEqual(offenders, [])
 
@@ -11534,6 +11663,25 @@ def text_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tupl
                     f"{display_path(path)} references {forbidden_symbol} on line {lineno}"
                 )
     return tuple(offenders)
+
+
+def _call_callee_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _literal_string_sequence(node: ast.AST) -> tuple[str, ...] | None:
+    if not isinstance(node, ast.Tuple | ast.List):
+        return None
+    values = []
+    for item in node.elts:
+        if not isinstance(item, ast.Constant) or not isinstance(item.value, str):
+            return None
+        values.append(item.value)
+    return tuple(values)
 
 
 def exact_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
