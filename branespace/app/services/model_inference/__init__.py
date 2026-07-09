@@ -30,15 +30,22 @@ from branespace.app.services.model_inference.commands import (
     prepare_model_inference_provider_invocation,
 )
 from branespace.app.services.model_inference.dtos import (
+    DelegatedModelInferenceRelationInspectResult,
+    DelegatedModelInferenceTraceParentLinksInspectResult,
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandResult,
+    ModelInvocationDelegatedModelInferenceLinksInspectResult,
 )
 from branespace.app.services.model_inference.invocation_event_queries import (
     ModelInvocationTerminalEventResult,
+    inspect_delegated_model_inference_trace_parent_links,
+    inspect_model_invocation_delegated_model_inference_links,
     read_model_invocation_terminal_event_after,
 )
 
 __all__ = [
+    "DelegatedModelInferenceRelationInspectResult",
+    "DelegatedModelInferenceTraceParentLinksInspectResult",
     "LocalModelInferenceInvocationResult",
     "MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE",
     "MODEL_INFER_PRIMARY_PROVIDER_ROLE",
@@ -52,8 +59,11 @@ __all__ = [
     "ModelInferenceProviderBindingContextBinding",
     "ModelInferenceProviderBindingProviderResult",
     "ModelInferenceProviderRoleBindingResult",
+    "ModelInvocationDelegatedModelInferenceLinksInspectResult",
     "grant_model_inference_authority",
+    "inspect_delegated_model_inference_trace_parent_links",
     "inspect_model_inference_downstream_binding",
+    "inspect_model_invocation_delegated_model_inference_links",
     "invoke_local_model_inference",
     "invoke_model_inference",
     "invoke_model_inference_with_trace",

@@ -3337,6 +3337,67 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ],
         )
 
+    def test_delegated_model_inference_relation_literal_stays_contract_scoped(
+        self,
+    ) -> None:
+        relation_type = "core.model_invocation.delegated_model_inference"
+        allowed_manifest_path = PROJECT_ROOT / "plugins" / "core.models" / "plugin.json"
+        allowed_contract_path = (
+            PROJECT_ROOT / "branespace" / "app" / "services" / "model_inference" / "contracts.py"
+        )
+        allowed_non_runtime_roots = (
+            PROJECT_ROOT / "docs",
+            PROJECT_ROOT / "tests",
+        )
+
+        offenders: list[str] = []
+        for path in python_source_and_plugin_manifest_files_under(PROJECT_ROOT):
+            if any(path.is_relative_to(root) for root in allowed_non_runtime_roots):
+                continue
+            if path in {allowed_manifest_path, allowed_contract_path}:
+                continue
+            if relation_type in path.read_text(encoding="utf-8"):
+                offenders.append(str(path.relative_to(PROJECT_ROOT)))
+
+        self.assertEqual(offenders, [])
+
+    def test_delegated_model_inference_inspection_has_no_cli_http_or_shell_surface(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "inspect_model_invocation_delegated_model_inference_links",
+            "inspect_delegated_model_inference_trace_parent_links",
+            "delegated-model-inference",
+            "delegated_model_inference",
+            "core.model_invocation.delegated_model_inference",
+        )
+        checked_roots = (
+            PACKAGE_ROOT / "app" / "cli",
+            PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "surfaces" / "http",
+            SHELL_WEB_ROOT,
+        )
+        offenders: list[str] = []
+
+        for root in checked_roots:
+            for path in python_source_and_plugin_manifest_files_under(root):
+                relative = path.relative_to(PROJECT_ROOT)
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{relative} contains {term}")
+            if root == SHELL_WEB_ROOT and root.exists():
+                for path in sorted(root.rglob("*")):
+                    if not path.is_file() or path.suffix not in {".ts", ".tsx", ".js", ".jsx"}:
+                        continue
+                    relative = path.relative_to(PROJECT_ROOT)
+                    source = path.read_text(encoding="utf-8", errors="ignore")
+                    for term in forbidden_terms:
+                        if term in source:
+                            offenders.append(f"{relative} contains {term}")
+
+        self.assertEqual(offenders, [])
+
     def test_core_artifacts_manifest_remains_source_only_artifact_contract_data(
         self,
     ) -> None:
@@ -4441,6 +4502,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority_commands.py",
                 "binding_inspection.py",
                 "bindings.py",
+                "contracts.py",
                 "invocation_event_queries.py",
                 "invocation_events.py",
             },

@@ -3,9 +3,22 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 
+from branespace.app.services.capability_invocation_traces import (
+    list_capability_invocation_traces,
+)
+from branespace.app.services.model_inference import (
+    ModelInferenceDownstreamProviderRequirementDeclaration,
+    invoke_model_inference_with_trace,
+)
+from branespace.app.services.model_inference.contracts import (
+    CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
+)
 from branespace.app.services.model_inference.invocation_event_queries import (
+    inspect_delegated_model_inference_trace_parent_links,
+    inspect_model_invocation_delegated_model_inference_links,
     read_model_invocation_terminal_event_after,
 )
 from branespace.app.services.model_inference.invocation_events import (
@@ -15,9 +28,35 @@ from branespace.app.services.model_inference.invocation_events import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore, read_latest_event_sequence
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    capability_invocation_trace_payload,
+)
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
+)
+from tests.test_capability_admission_inspection import (
+    initialized_home,
+    install_enable_activate_plugin,
+)
+from tests.test_model_inference_invocation import (
+    DOWNSTREAM_MODEL_PROVIDER_ID,
+    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+    MODEL_CALLER_PLUGIN_ID,
+    MODEL_PROVIDER_ID,
+    MODEL_PROVIDER_PLUGIN_ID,
+    grant_model_infer,
+    model_request,
+    write_model_caller_fixture,
+    write_model_provider_fixture,
+)
+from tests.test_model_inference_invocation import (
+    grant_scoped_model_infer as grant_fixture_scoped_model_infer,
 )
 from tests.test_model_inference_invocation_events import (
     prepared_scoped_invocation,
@@ -133,6 +172,538 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             )
 
         self.assertIsNone(result)
+
+
+class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
+    def test_parent_model_invocation_anchor_returns_child_delegated_trace_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated metadata",
+            )
+
+            result = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id=parent_event_id,
+            )
+
+        self.assertIsNone(result.database_error)
+        self.assertEqual(result.model_invocation_event_id, parent_event_id)
+        self.assertTrue(result.model_invocation_event.found)
+        self.assertEqual(result.model_invocation_event.terminal_state, "completed")
+        self.assertEqual(result.model_invocation_event.caller_plugin_id, MODEL_CALLER_PLUGIN_ID)
+        self.assertEqual(result.model_invocation_event.selected_provider_id, MODEL_PROVIDER_ID)
+        self.assertEqual(result.relation_count, 1)
+        relation = result.relations[0]
+        self.assertEqual(
+            relation.relation_type,
+            CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
+        )
+        self.assertEqual(relation.parent_model_invocation_event_id, parent_event_id)
+        self.assertEqual(relation.child_model_inference_trace_event_id, child_trace_event_id)
+        self.assertIsNone(relation.relation_error)
+        self.assertTrue(relation.child_trace_event.found)
+        self.assertEqual(relation.child_trace_event.capability_name, "model.infer")
+        self.assertEqual(relation.child_trace_event.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
+        self.assertEqual(
+            relation.child_trace_event.selected_provider_id,
+            DOWNSTREAM_MODEL_PROVIDER_ID,
+        )
+        self.assertEqual(
+            relation.child_trace_event.selected_provider_plugin_id,
+            DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+        )
+        self.assertFalse(relation.child_trace_event.payload_persisted)
+        self.assertFalse(relation.child_trace_event.response_data_persisted)
+
+    def test_child_delegated_trace_anchor_returns_parent_model_invocation_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated inverse",
+            )
+
+            result = inspect_delegated_model_inference_trace_parent_links(
+                home=app_home,
+                trace_event_id=child_trace_event_id,
+            )
+
+        self.assertIsNone(result.database_error)
+        self.assertEqual(result.trace_event_id, child_trace_event_id)
+        self.assertTrue(result.trace_event.found)
+        self.assertEqual(result.trace_event.invocation_state, "succeeded")
+        self.assertEqual(result.trace_event.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
+        self.assertEqual(result.relation_count, 1)
+        relation = result.relations[0]
+        self.assertEqual(relation.child_model_inference_trace_event_id, child_trace_event_id)
+        self.assertEqual(relation.parent_model_invocation_event_id, parent_event_id)
+        self.assertIsNone(relation.relation_error)
+        self.assertTrue(relation.parent_model_invocation_event.found)
+        self.assertEqual(relation.parent_model_invocation_event.terminal_state, "completed")
+        self.assertEqual(
+            relation.parent_model_invocation_event.selected_provider_id,
+            MODEL_PROVIDER_ID,
+        )
+
+    def test_parent_anchor_reports_malformed_relation_participants_without_crashing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated malformed",
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                source_event = SQLiteEventStore(connection).append(
+                    event_type="kernel.test.relation_source",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                SQLiteRelationStore(connection).create_relation(
+                    relation_id="malformed-delegated-model-relation",
+                    relation_type=(
+                        CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    ),
+                    participants=(
+                        RelationParticipant(
+                            role="parent_model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=parent_event_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="wrong_child_role",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=child_trace_event_id,
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=source_event.id,
+                )
+
+            result = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id=parent_event_id,
+            )
+
+        self.assertEqual(result.relation_count, 2)
+        malformed = next(
+            relation
+            for relation in result.relations
+            if relation.relation_id == "malformed-delegated-model-relation"
+        )
+        self.assertEqual(
+            malformed.relation_error,
+            "child model inference trace event participant missing",
+        )
+        self.assertEqual(malformed.parent_model_invocation_event_id, parent_event_id)
+        self.assertIsNone(malformed.child_model_inference_trace_event_id)
+        self.assertFalse(malformed.child_trace_event.found)
+
+    def test_parent_anchor_reports_non_model_infer_child_trace_as_relation_diagnostic(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, _child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated wrong capability",
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteEventStore(connection)
+                trace_event = store.append(
+                    event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    actor_id="test-user",
+                    source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                    payload=capability_invocation_trace_payload(
+                        invocation_id="wrong-capability-trace",
+                        command_name="test command",
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                        capability_name="filesystem.read",
+                        requested_provider_id=None,
+                        selected_provider_id="ai.branespace.fixture.filesystem.default",
+                        selected_provider_plugin_id="ai.branespace.fixture.filesystem",
+                        selected_capability_name="filesystem.read",
+                        selected_risk_class="low",
+                        invocation_state="succeeded",
+                        invocation_reason="fixture trace",
+                        provider_error_type=None,
+                        provider_error_reason=None,
+                        response_error=None,
+                    ),
+                )
+                source_event = store.append(
+                    event_type="kernel.test.relation_source",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                SQLiteRelationStore(connection).create_relation(
+                    relation_id="wrong-capability-delegated-model-relation",
+                    relation_type=(
+                        CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    ),
+                    participants=(
+                        RelationParticipant(
+                            role="parent_model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=parent_event_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child_model_inference_trace_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=trace_event.id,
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=source_event.id,
+                )
+
+            result = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id=parent_event_id,
+            )
+
+        wrong_capability = next(
+            relation
+            for relation in result.relations
+            if relation.relation_id == "wrong-capability-delegated-model-relation"
+        )
+        self.assertEqual(
+            wrong_capability.relation_error,
+            "child trace event capability unsupported",
+        )
+        self.assertTrue(wrong_capability.child_trace_event.found)
+        self.assertEqual(wrong_capability.child_trace_event.capability_name, "filesystem.read")
+
+    def test_parent_anchor_reports_missing_child_trace_event_as_relation_diagnostic(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, _child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated missing child",
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                source_event = SQLiteEventStore(connection).append(
+                    event_type="kernel.test.relation_source",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                SQLiteRelationStore(connection).create_relation(
+                    relation_id="missing-child-delegated-model-relation",
+                    relation_type=(
+                        CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    ),
+                    participants=(
+                        RelationParticipant(
+                            role="parent_model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=parent_event_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child_model_inference_trace_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id="missing-child-trace-event",
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=source_event.id,
+                )
+
+            result = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id=parent_event_id,
+            )
+
+        missing_child = next(
+            relation
+            for relation in result.relations
+            if relation.relation_id == "missing-child-delegated-model-relation"
+        )
+        self.assertEqual(missing_child.relation_error, "child trace event not found")
+        self.assertFalse(missing_child.child_trace_event.found)
+        self.assertEqual(missing_child.child_model_inference_trace_event_id, "missing-child-trace-event")
+
+    def test_child_anchor_reports_missing_parent_model_event_as_relation_diagnostic(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, _parent_event_id, child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated missing parent",
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                source_event = SQLiteEventStore(connection).append(
+                    event_type="kernel.test.relation_source",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                SQLiteRelationStore(connection).create_relation(
+                    relation_id="missing-parent-delegated-model-relation",
+                    relation_type=(
+                        CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    ),
+                    participants=(
+                        RelationParticipant(
+                            role="parent_model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id="missing-parent-model-event",
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child_model_inference_trace_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=child_trace_event_id,
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=source_event.id,
+                )
+
+            result = inspect_delegated_model_inference_trace_parent_links(
+                home=app_home,
+                trace_event_id=child_trace_event_id,
+            )
+
+        missing_parent = next(
+            relation
+            for relation in result.relations
+            if relation.relation_id == "missing-parent-delegated-model-relation"
+        )
+        self.assertEqual(
+            missing_parent.relation_error,
+            "parent model invocation event not found",
+        )
+        self.assertFalse(missing_parent.parent_model_invocation_event.found)
+        self.assertEqual(
+            missing_parent.parent_model_invocation_event_id,
+            "missing-parent-model-event",
+        )
+
+    def test_relations_report_invalid_endpoint_events_as_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="delegated invalid event endpoints",
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteEventStore(connection)
+                invalid_parent = store.append(
+                    event_type="kernel.test.not_model_invocation",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                invalid_child = store.append(
+                    event_type="kernel.test.not_capability_trace",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                child_anchor_source = store.append(
+                    event_type="kernel.test.relation_source",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                parent_anchor_source = store.append(
+                    event_type="kernel.test.relation_source",
+                    actor_id="test-user",
+                    source="test",
+                    payload={},
+                )
+                SQLiteRelationStore(connection).create_relation(
+                    relation_id="invalid-parent-delegated-model-relation",
+                    relation_type=(
+                        CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    ),
+                    participants=(
+                        RelationParticipant(
+                            role="parent_model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=invalid_parent.id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child_model_inference_trace_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=child_trace_event_id,
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=child_anchor_source.id,
+                )
+                SQLiteRelationStore(connection).create_relation(
+                    relation_id="invalid-child-delegated-model-relation",
+                    relation_type=(
+                        CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    ),
+                    participants=(
+                        RelationParticipant(
+                            role="parent_model_invocation_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=parent_event_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child_model_inference_trace_event",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=invalid_child.id,
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=parent_anchor_source.id,
+                )
+
+            child_anchor = inspect_delegated_model_inference_trace_parent_links(
+                home=app_home,
+                trace_event_id=child_trace_event_id,
+            )
+            invalid_child_anchor = inspect_delegated_model_inference_trace_parent_links(
+                home=app_home,
+                trace_event_id=invalid_child.id,
+            )
+
+        invalid_parent_relation = next(
+            relation
+            for relation in child_anchor.relations
+            if relation.relation_id == "invalid-parent-delegated-model-relation"
+        )
+        invalid_child_relation = next(
+            relation
+            for relation in invalid_child_anchor.relations
+            if relation.relation_id == "invalid-child-delegated-model-relation"
+        )
+        self.assertEqual(
+            invalid_parent_relation.relation_error,
+            "parent model invocation event invalid",
+        )
+        self.assertEqual(
+            invalid_parent_relation.parent_model_invocation_event.event_error,
+            "terminal event type unsupported",
+        )
+        self.assertEqual(invalid_child_relation.relation_error, "child trace event invalid")
+        self.assertEqual(
+            invalid_child_relation.child_trace_event.event_error,
+            "trace event type unsupported",
+        )
+
+    def test_delegated_model_inference_inspection_is_metadata_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, parent_event_id, child_trace_event_id = delegated_model_relation_fixture(
+                Path(tmpdir),
+                request_text="secret-token-123",
+            )
+
+            parent_result = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id=parent_event_id,
+            )
+            child_result = inspect_delegated_model_inference_trace_parent_links(
+                home=app_home,
+                trace_event_id=child_trace_event_id,
+            )
+
+        parent_payload = repr(asdict(parent_result))
+        child_payload = repr(asdict(child_result))
+        for payload in (parent_payload, child_payload):
+            self.assertNotIn("secret-token-123", payload)
+            self.assertNotIn("deterministic: secret-token-123", payload)
+            self.assertNotIn("delegated:", payload)
+            self.assertNotIn("response_envelope", payload)
+            self.assertNotIn("request_envelope", payload)
+            self.assertNotIn("provider_trace", payload)
+
+    def test_missing_database_returns_bounded_error_without_creating_database(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / "missing-home"
+
+            parent_result = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id="missing-parent-event",
+            )
+            child_result = inspect_delegated_model_inference_trace_parent_links(
+                home=app_home,
+                trace_event_id="missing-child-trace-event",
+            )
+
+        self.assertEqual(parent_result.database_error, "database missing")
+        self.assertEqual(parent_result.relation_count, 0)
+        self.assertFalse(parent_result.model_invocation_event.found)
+        self.assertEqual(child_result.database_error, "database missing")
+        self.assertEqual(child_result.relation_count, 0)
+        self.assertFalse(child_result.trace_event.found)
+        self.assertFalse(database_path(app_home).exists())
+
+
+def delegated_model_relation_fixture(
+    root: Path,
+    *,
+    request_text: str,
+) -> tuple[Path, str, str]:
+    app_home = initialized_home(root)
+    plugin_source_root = root / "plugins"
+    primary_call_log_path = root / "primary-model-provider-calls.log"
+    downstream_call_log_path = root / "downstream-model-provider-calls.log"
+    write_model_provider_fixture(
+        plugin_source_root,
+        call_log_path=primary_call_log_path,
+        delegate_to_bound_model=True,
+        requires_model_infer=True,
+        declares_model_authority=True,
+    )
+    write_model_provider_fixture(
+        plugin_source_root,
+        plugin_dir_name="downstream_model_provider",
+        plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+        provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+        call_log_path=downstream_call_log_path,
+    )
+    write_model_caller_fixture(plugin_source_root)
+    install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+    install_enable_activate_plugin(
+        app_home,
+        DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+        plugin_source_root,
+    )
+    install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+    grant_fixture_scoped_model_infer(
+        app_home,
+        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+        provider_id=MODEL_PROVIDER_ID,
+        provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+    )
+    grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+    traced = invoke_model_inference_with_trace(
+        home=app_home,
+        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        payload=model_request(request_text),
+        provider_id=MODEL_PROVIDER_ID,
+        downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+        downstream_requirement_declarations=(
+            ModelInferenceDownstreamProviderRequirementDeclaration(
+                primary_provider_id=MODEL_PROVIDER_ID,
+            ),
+        ),
+        plugin_source_roots=(plugin_source_root,),
+    )
+    parent_request = traced.invocation_result.request_envelope
+    assert parent_request is not None
+    parent_terminal = read_model_invocation_terminal_event_after(
+        database_path(app_home),
+        invocation_id=parent_request.invocation_id,
+        after_sequence=0,
+    )
+    assert parent_terminal is not None
+    traces = list_capability_invocation_traces(home=app_home).traces
+    child_trace = traces[-2]
+    return app_home, parent_terminal.event_id, child_trace.event_id
 
 
 if __name__ == "__main__":

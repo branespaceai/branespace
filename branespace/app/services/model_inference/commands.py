@@ -75,6 +75,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 
+from .contracts import CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
 from .dtos import BoundModelInferenceInvocationResult, LocalModelInferenceInvocationResult
 
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
@@ -89,9 +90,6 @@ MODEL_REVALIDATION_DRIFT_REASON = (
 )
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
 LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
-CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
-    "core.model_invocation.delegated_model_inference"
-)
 
 
 @dataclass(frozen=True)
