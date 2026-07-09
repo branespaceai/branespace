@@ -2,6 +2,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True)
+class BoundModelInferenceInvocationResult:
+    invocation_state: str
+    invocation_reason: str
+    response_envelope: Any | None
+    provider_error_type: str | None
+    provider_error_reason: str | None
+    response_error: str | None
+    trace_state: str
+    trace_reason: str
+    trace_event_id: str | None
+    trace_event_sequence: int | None
 
 
 @dataclass(frozen=True)

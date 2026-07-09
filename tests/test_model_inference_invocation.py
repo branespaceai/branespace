@@ -309,6 +309,65 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertFalse(trace.payload_persisted)
             self.assertFalse(trace.response_data_persisted)
 
+    def test_bound_model_delegation_result_hides_host_internals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_inspect_result_surface=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("delegated surface"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "succeeded")
+        self.assertIsNotNone(invocation.response_envelope)
+        assert invocation.response_envelope is not None
+        self.assertEqual(
+            invocation.response_envelope.data["output"][0]["text"],
+            "delegated surface: clean; state=succeeded; trace=recorded",
+        )
+        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertEqual(downstream_call_log_text, "called\n")
+
     def test_bound_model_delegation_requires_downstream_binding(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -1108,6 +1167,7 @@ def write_model_provider_fixture(
     invalid_response: bool = False,
     context_aware_binding_context: bool = False,
     delegate_to_bound_model: bool = False,
+    delegate_inspect_result_surface: bool = False,
     delegate_with_provider_override: bool = False,
     handlerless: bool = False,
     requires_model_infer: bool = False,
@@ -1170,19 +1230,50 @@ def write_model_provider_fixture(
     if delegate_to_bound_model:
         response_lines = (
             "    child = context.invoke_bound_model_inference(request.payload)",
-            "    child_result = child.invocation_result",
-            "    if child_result.response_envelope is None:",
+            "    if child.response_envelope is None:",
             "        output_text = (",
-            "            f'delegated: state={child_result.invocation_state}; '",
+            "            f'delegated: state={child.invocation_state}; '",
             "            f'trace={child.trace_state}'",
             "        )",
             "    else:",
-            "        downstream_text = child_result.response_envelope.data['output'][0]['text']",
+            "        downstream_text = child.response_envelope.data['output'][0]['text']",
             "        output_text = (",
             "            f'delegated: {downstream_text}; '",
-            "            f'state={child_result.invocation_state}; '",
+            "            f'state={child.invocation_state}; '",
             "            f'trace={child.trace_state}'",
             "        )",
+            "    return {",
+            "        'schema_version': 1,",
+            "        'output': [{'type': 'text', 'text': output_text}],",
+            "        'stop_reason': 'complete',",
+            "        'provider_trace': {",
+            "            'provider_id': request.selected_provider_id,",
+            "            'provider_plugin_id': request.selected_provider_plugin_id,",
+            f"            'request_schema': {MODEL_INFER_REQUEST_SCHEMA_ID!r},",
+            f"            'response_schema': {MODEL_INFER_RESPONSE_SCHEMA_ID!r},",
+            "        },",
+            "    }",
+        )
+    if delegate_inspect_result_surface:
+        response_lines = (
+            "    child = context.invoke_bound_model_inference(request.payload)",
+            "    hidden_attrs = tuple(",
+            "        name",
+            "        for name in (",
+            "            'invocation_result',",
+            "            'preparation',",
+            "            'request_envelope',",
+            "            'app_home',",
+            "            'plugin_source_roots',",
+            "        )",
+            "        if hasattr(child, name)",
+            "    )",
+            "    surface = 'clean' if not hidden_attrs else 'leaked:' + ','.join(hidden_attrs)",
+            "    output_text = (",
+            "        f'delegated surface: {surface}; '",
+            "        f'state={child.invocation_state}; '",
+            "        f'trace={child.trace_state}'",
+            "    )",
             "    return {",
             "        'schema_version': 1,",
             "        'output': [{'type': 'text', 'text': output_text}],",
@@ -1224,6 +1315,7 @@ def write_model_provider_fixture(
         uses_context = (
             context_aware_binding_context
             or delegate_to_bound_model
+            or delegate_inspect_result_surface
             or delegate_with_provider_override
         )
         handler_signature = "request, context" if uses_context else "request"

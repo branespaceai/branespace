@@ -11090,6 +11090,53 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertIsNone(init_method.args.vararg)
         self.assertIsNone(init_method.args.kwarg)
 
+    def test_adr_113_bound_model_result_surface_stays_sanitized(self) -> None:
+        dto_path = PACKAGE_ROOT / "app" / "services" / "model_inference" / "dtos.py"
+        dto_tree = ast.parse(dto_path.read_text(encoding="utf-8"))
+        result_class = next(
+            (
+                node
+                for node in dto_tree.body
+                if isinstance(node, ast.ClassDef)
+                and node.name == "BoundModelInferenceInvocationResult"
+            ),
+            None,
+        )
+        if result_class is None:
+            self.fail("BoundModelInferenceInvocationResult is not defined")
+
+        result_fields = tuple(
+            statement.target.id
+            for statement in result_class.body
+            if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)
+        )
+        self.assertEqual(
+            result_fields,
+            (
+                "invocation_state",
+                "invocation_reason",
+                "response_envelope",
+                "provider_error_type",
+                "provider_error_reason",
+                "response_error",
+                "trace_state",
+                "trace_reason",
+                "trace_event_id",
+                "trace_event_sequence",
+            ),
+        )
+        self.assertFalse(
+            {
+                "invocation_result",
+                "preparation",
+                "request_envelope",
+                "preflight",
+                "providers",
+                "app_home",
+                "plugin_source_roots",
+            }.intersection(result_fields)
+        )
+
     def test_adr_113_delegated_model_invocation_stays_in_model_app_service(
         self,
     ) -> None:

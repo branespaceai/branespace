@@ -64,7 +64,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 
-from .dtos import LocalModelInferenceInvocationResult
+from .dtos import BoundModelInferenceInvocationResult, LocalModelInferenceInvocationResult
 
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
@@ -351,7 +351,7 @@ def invoke_prepared_model_inference_provider(
 
 def bound_model_inference_invoker_from_prepared(
     prepared: PreparedCapabilityProviderInvocation,
-) -> Callable[[Any], CapabilityProviderTracedInvocationResult] | None:
+) -> Callable[[Any], BoundModelInferenceInvocationResult] | None:
     binding_context = prepared.operation_binding_context
     if not isinstance(binding_context, ModelInferenceProviderBindingContext):
         return None
@@ -366,8 +366,8 @@ def bound_model_inference_invoker_from_prepared(
     if downstream.provider_id == primary.provider_id:
         return None
 
-    def invoke_bound_model_inference(payload: Any) -> CapabilityProviderTracedInvocationResult:
-        return invoke_model_inference_with_trace(
+    def invoke_bound_model_inference(payload: Any) -> BoundModelInferenceInvocationResult:
+        traced = invoke_model_inference_with_trace(
             home=prepared.preparation.app_home,
             caller_plugin_id=primary.provider_plugin_id,
             command_origin=request_envelope.command_origin,
@@ -378,8 +378,30 @@ def bound_model_inference_invoker_from_prepared(
             plugin_source_roots=prepared.plugin_source_roots,
             vault=prepared.vault,
         )
+        return bound_model_inference_result_from_trace(traced)
 
     return invoke_bound_model_inference
+
+
+def bound_model_inference_result_from_trace(
+    traced: CapabilityProviderTracedInvocationResult,
+) -> BoundModelInferenceInvocationResult:
+    invocation = traced.invocation_result
+    response_envelope = (
+        invocation.response_envelope if invocation.invocation_state == "succeeded" else None
+    )
+    return BoundModelInferenceInvocationResult(
+        invocation_state=invocation.invocation_state,
+        invocation_reason=invocation.invocation_reason,
+        response_envelope=response_envelope,
+        provider_error_type=invocation.provider_error_type,
+        provider_error_reason=invocation.provider_error_reason,
+        response_error=invocation.response_error,
+        trace_state=traced.trace_state,
+        trace_reason=traced.trace_reason,
+        trace_event_id=traced.trace_event_id,
+        trace_event_sequence=traced.trace_event_sequence,
+    )
 
 
 def model_invocation_record_failed_result(
