@@ -314,7 +314,11 @@ def invoke_prepared_model_inference_provider(
         except Exception:
             return model_invocation_record_failed_result(prepared)
 
-    result = _invoke_untyped_prepared_capability_provider(prepared, revalidate=False)
+    result = _invoke_untyped_prepared_capability_provider(
+        prepared,
+        revalidate=False,
+        bound_model_inference_invoker=bound_model_inference_invoker_from_prepared(prepared),
+    )
     if result.invocation_state != "succeeded" or result.response_envelope is None:
         if model_event_context is not None:
             record_terminal_event_best_effort(
@@ -343,6 +347,39 @@ def invoke_prepared_model_inference_provider(
             result=result,
         )
     return result
+
+
+def bound_model_inference_invoker_from_prepared(
+    prepared: PreparedCapabilityProviderInvocation,
+):
+    binding_context = prepared.operation_binding_context
+    if not isinstance(binding_context, ModelInferenceProviderBindingContext):
+        return None
+    if not binding_context.downstream_required or binding_context.downstream is None:
+        return None
+    request_envelope = prepared.request_envelope
+    if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        return None
+
+    primary = binding_context.primary
+    downstream = binding_context.downstream
+    if downstream.provider_id == primary.provider_id:
+        return None
+
+    def invoke_bound_model_inference(payload: Any) -> CapabilityProviderTracedInvocationResult:
+        return invoke_model_inference_with_trace(
+            home=prepared.preparation.app_home,
+            caller_plugin_id=primary.provider_plugin_id,
+            command_origin=request_envelope.command_origin,
+            payload=payload,
+            provider_id=downstream.provider_id,
+            downstream_provider_id=None,
+            downstream_requirement_declarations=(),
+            plugin_source_roots=prepared.plugin_source_roots,
+            vault=prepared.vault,
+        )
+
+    return invoke_bound_model_inference
 
 
 def model_invocation_record_failed_result(

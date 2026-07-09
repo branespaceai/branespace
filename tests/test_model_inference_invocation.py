@@ -236,6 +236,79 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertEqual(call_log_text, "called\n")
         self.assertFalse(downstream_call_log_exists)
 
+    def test_context_aware_provider_invokes_bound_downstream_model_inference(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("delegated hello"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            traces = list_capability_invocation_traces(home=app_home).traces
+            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "succeeded")
+        self.assertIsNotNone(invocation.response_envelope)
+        assert invocation.response_envelope is not None
+        self.assertEqual(
+            invocation.response_envelope.data["output"][0]["text"],
+            ("delegated: deterministic: delegated hello; state=succeeded; trace=recorded"),
+        )
+        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertEqual(downstream_call_log_text, "called\n")
+        self.assertEqual(traced.trace_state, "recorded")
+        self.assertEqual(
+            [(trace.caller_plugin_id, trace.selected_provider_id) for trace in traces[-2:]],
+            [
+                (MODEL_PROVIDER_PLUGIN_ID, DOWNSTREAM_MODEL_PROVIDER_ID),
+                (MODEL_CALLER_PLUGIN_ID, MODEL_PROVIDER_ID),
+            ],
+        )
+        for trace in traces[-2:]:
+            self.assertFalse(trace.payload_persisted)
+            self.assertFalse(trace.response_data_persisted)
+
     def test_prepared_model_invocation_revalidates_downstream_binding_context(
         self,
     ) -> None:
@@ -782,10 +855,14 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertFalse(trace.response_data_persisted)
 
 
-def grant_model_infer(app_home: Path) -> None:
+def grant_model_infer(
+    app_home: Path,
+    *,
+    caller_plugin_id: str = MODEL_CALLER_PLUGIN_ID,
+) -> None:
     grant_permission(
         home=app_home,
-        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+        caller_plugin_id=caller_plugin_id,
         capability_name=MODEL_INFER_CAPABILITY_NAME,
         risk_class="high",
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -801,7 +878,10 @@ def write_model_provider_fixture(
     call_log_path: Path,
     invalid_response: bool = False,
     context_aware_binding_context: bool = False,
+    delegate_to_bound_model: bool = False,
+    delegate_with_provider_override: bool = False,
     handlerless: bool = False,
+    requires_model_infer: bool = False,
 ) -> Path:
     plugin_dir = source_root / plugin_dir_name
     module_name = plugin_dir_name
@@ -810,7 +890,7 @@ def write_model_provider_fixture(
         plugin_id=plugin_id,
         entrypoint=f"{module_name}:register",
         provides=[{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
-        requires=[],
+        requires=([MODEL_INFER_CAPABILITY_NAME] if requires_model_infer else []),
     )
     if invalid_response:
         response_lines = (
@@ -858,6 +938,46 @@ def write_model_provider_fixture(
             "        },",
             "    }",
         )
+    if delegate_to_bound_model:
+        response_lines = (
+            "    child = context.invoke_bound_model_inference(request.payload)",
+            "    child_result = child.invocation_result",
+            "    if child_result.response_envelope is None:",
+            "        output_text = (",
+            "            f'delegated: state={child_result.invocation_state}; '",
+            "            f'trace={child.trace_state}'",
+            "        )",
+            "    else:",
+            "        downstream_text = child_result.response_envelope.data['output'][0]['text']",
+            "        output_text = (",
+            "            f'delegated: {downstream_text}; '",
+            "            f'state={child_result.invocation_state}; '",
+            "            f'trace={child.trace_state}'",
+            "        )",
+            "    return {",
+            "        'schema_version': 1,",
+            "        'output': [{'type': 'text', 'text': output_text}],",
+            "        'stop_reason': 'complete',",
+            "        'provider_trace': {",
+            "            'provider_id': request.selected_provider_id,",
+            "            'provider_plugin_id': request.selected_provider_plugin_id,",
+            f"            'request_schema': {MODEL_INFER_REQUEST_SCHEMA_ID!r},",
+            f"            'response_schema': {MODEL_INFER_RESPONSE_SCHEMA_ID!r},",
+            "        },",
+            "    }",
+        )
+    if delegate_with_provider_override:
+        response_lines = (
+            "    context.invoke_bound_model_inference(",
+            "        request.payload,",
+            "        provider_id='ai.branespace.fixture.unbound_provider',",
+            "    )",
+            "    return {",
+            "        'schema_version': 1,",
+            "        'output': [{'type': 'text', 'text': 'unexpected'}],",
+            "        'stop_reason': 'complete',",
+            "    }",
+        )
     if handlerless:
         module_lines = (
             "from __future__ import annotations",
@@ -872,7 +992,12 @@ def write_model_provider_fixture(
             "",
         )
     else:
-        handler_signature = "request, context" if context_aware_binding_context else "request"
+        uses_context = (
+            context_aware_binding_context
+            or delegate_to_bound_model
+            or delegate_with_provider_override
+        )
+        handler_signature = "request, context" if uses_context else "request"
         module_lines = (
             "from __future__ import annotations",
             "",

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -146,6 +146,7 @@ def _invoke_untyped_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
     revalidate: bool = True,
+    bound_model_inference_invoker: Callable[[Any], Any] | None = None,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
     if preparation.preparation_state != "ready":
@@ -181,6 +182,7 @@ def _invoke_untyped_prepared_capability_provider(
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
         operation_binding_context=prepared.operation_binding_context,
+        bound_model_inference_invoker=bound_model_inference_invoker,
     )
 
 
@@ -239,6 +241,7 @@ def invoke_provider_handler(
     plugin_source_roots: tuple[Path, ...],
     vault: SecretVault | None,
     operation_binding_context: Any | None = None,
+    bound_model_inference_invoker: Callable[[Any], Any] | None = None,
 ) -> CapabilityProviderInvocationResult:
     revealed_secret_values: set[str] = set()
 
@@ -254,6 +257,7 @@ def invoke_provider_handler(
                 vault=vault if vault is not None else default_secret_vault_registry(),
                 secret_value_recorder=record_revealed_secret,
                 operation_binding_context=operation_binding_context,
+                bound_model_inference_invoker=bound_model_inference_invoker,
             )
             provider_return = handler_ref.handler(request_envelope, context)
         else:
