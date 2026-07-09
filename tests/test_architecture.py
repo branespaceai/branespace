@@ -10717,6 +10717,44 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
 
 
 class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
+    def _provider_context_symbol_references(
+        self,
+        *,
+        service_path: Path,
+        source: str,
+        forbidden_symbols: Iterable[str],
+    ) -> tuple[str, ...]:
+        allowed_model_inference_identifiers = frozenset(
+            {
+                "_bound_model_inference_invoker",
+                "bound_model_inference_invoker",
+                "invoke_bound_model_inference",
+            }
+        )
+        identifier_pattern = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\b")
+        offenders = []
+
+        for lineno, line in enumerate(source.splitlines(), start=1):
+            for forbidden_symbol in sorted(forbidden_symbols):
+                if forbidden_symbol not in line:
+                    continue
+                if forbidden_symbol == "model_inference":
+                    model_inference_identifiers = tuple(
+                        match.group(0)
+                        for match in identifier_pattern.finditer(line)
+                        if "model_inference" in match.group(0)
+                    )
+                    if model_inference_identifiers and all(
+                        identifier in allowed_model_inference_identifiers
+                        for identifier in model_inference_identifiers
+                    ):
+                        continue
+                offenders.append(
+                    f"{display_path(service_path)} references {forbidden_symbol} on line {lineno}"
+                )
+
+        return tuple(offenders)
+
     def test_adr_112_provider_binding_context_runtime_wiring_stays_bounded(
         self,
     ) -> None:
@@ -10758,9 +10796,14 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         )
         forbidden_subsystem_symbols = (
             "ModelInference",
+            "model_inference",
+            "CapabilityProviderTracedInvocationResult",
             "invoke_capability_provider",
             "invoke_prepared_model_inference_provider",
             "load_plugin_runtime_providers",
+            "ActiveCapabilityRegistry",
+            "ProviderHandlerReference",
+            "SQLiteEventStore",
             "active_capabilities",
             "provider_handlers",
             "append_event",
@@ -10787,10 +10830,69 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertIn("_bound_model_inference_invoker", source)
         self.assertEqual(import_offenders, [])
         self.assertEqual(
-            text_symbol_references(service_path, forbidden_subsystem_symbols),
+            self._provider_context_symbol_references(
+                service_path=service_path,
+                source=source,
+                forbidden_symbols=forbidden_subsystem_symbols,
+            ),
             (),
         )
         self.assertEqual(exact_symbol_references(service_path, forbidden_exact_symbols), ())
+
+    def test_adr_113_bound_model_context_api_stays_model_agnostic(self) -> None:
+        service_path = (
+            PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
+        )
+        source = service_path.read_text(encoding="utf-8")
+        forbidden_symbols = (
+            "ModelInference",
+            "model_inference",
+            "invoke_capability_provider",
+            "invoke_model_inference",
+            "invoke_prepared_model_inference_provider",
+            "CapabilityProviderTracedInvocationResult",
+            "load_plugin_runtime_providers",
+            "ActiveCapabilityRegistry",
+            "provider_handlers",
+            "ProviderHandlerReference",
+            "SQLiteEventStore",
+            "append_event",
+            "trace_capability",
+            "database_path",
+            "connect_database",
+        )
+
+        self.assertIn("invoke_bound_model_inference", source)
+        self.assertNotIn("invoke_capability(", source)
+        self.assertEqual(
+            self._provider_context_symbol_references(
+                service_path=service_path,
+                source=source,
+                forbidden_symbols=forbidden_symbols,
+            ),
+            (),
+        )
+
+    def test_adr_113_delegated_model_invocation_stays_in_model_app_service(
+        self,
+    ) -> None:
+        allowed_paths = {
+            Path("app") / "services" / "model_inference" / "commands.py",
+        }
+        forbidden_symbols = (
+            "bound_model_inference_invoker_from_prepared",
+            "downstream_provider_id=None",
+            "caller_plugin_id=primary.provider_plugin_id",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path in allowed_paths:
+                continue
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
 
     def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
         self,
