@@ -309,6 +309,235 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertFalse(trace.payload_persisted)
             self.assertFalse(trace.response_data_persisted)
 
+    def test_bound_model_delegation_requires_downstream_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("no downstream"),
+                provider_id=MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_exists = downstream_call_log_path.exists()
+
+        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertFalse(downstream_call_log_exists)
+
+    def test_bound_model_delegation_rejects_provider_override_argument(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_with_provider_override=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("override denied"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_exists = downstream_call_log_path.exists()
+
+        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertFalse(downstream_call_log_exists)
+
+    def test_bound_model_delegation_checks_delegator_model_authority(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("delegator lacks grant"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            traces = list_capability_invocation_traces(home=app_home).traces
+            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_exists = downstream_call_log_path.exists()
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "succeeded")
+        self.assertIsNotNone(invocation.response_envelope)
+        assert invocation.response_envelope is not None
+        self.assertEqual(
+            invocation.response_envelope.data["output"][0]["text"],
+            "delegated: state=admission_denied; trace=recorded",
+        )
+        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertFalse(downstream_call_log_exists)
+        self.assertEqual(traces[-2].caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
+        self.assertEqual(traces[-2].selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
+        self.assertEqual(traces[-2].invocation_state, "admission_denied")
+
+    def test_bound_model_delegation_rejects_nested_delegation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+            grant_model_infer(
+                app_home,
+                caller_plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+            )
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("nested denied"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
+
+        invocation = traced.invocation_result
+        self.assertEqual(invocation.invocation_state, "succeeded")
+        self.assertIsNotNone(invocation.response_envelope)
+        assert invocation.response_envelope is not None
+        self.assertEqual(
+            invocation.response_envelope.data["output"][0]["text"],
+            "delegated: state=provider_failed; trace=recorded",
+        )
+        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertEqual(downstream_call_log_text, "called\n")
+
     def test_prepared_model_invocation_revalidates_downstream_binding_context(
         self,
     ) -> None:
