@@ -86,9 +86,7 @@ class ProviderInvocationContext:
     def invoke_bound_model_inference(self, payload: Any) -> Any:
         invoker = self._bound_model_inference_invoker
         if invoker is None:
-            raise RuntimeConnectionResolutionError(
-                "bound model inference unavailable"
-            ) from None
+            raise RuntimeConnectionResolutionError("bound model inference unavailable") from None
         return invoker(payload)
 
 

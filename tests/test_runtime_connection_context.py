@@ -73,7 +73,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         payload = {"schema_version": 1, "input": []}
 
         def invoke_bound(payload_value: object) -> dict[str, object]:
-            assert isinstance(payload_value, dict)
+            self.assertIsInstance(payload_value, dict)
             calls.append(payload_value)
             return {"state": "recorded"}
 
