@@ -10757,6 +10757,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
     def _delegated_model_invocation_ast_references(self, path: Path) -> tuple[str, ...]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        display = relative_display_path(path, PROJECT_ROOT)
         offenders = []
 
         for node in ast.walk(tree):
@@ -10765,7 +10766,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 and node.name == "bound_model_inference_invoker_from_prepared"
             ):
                 offenders.append(
-                    f"{display_path(path)} defines bound_model_inference_invoker_from_prepared "
+                    f"{display} defines bound_model_inference_invoker_from_prepared "
                     f"on line {node.lineno}"
                 )
                 continue
@@ -10774,8 +10775,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
             if _call_callee_name(node) == "invoke_model_inference_with_trace":
                 offenders.append(
-                    f"{display_path(path)} calls invoke_model_inference_with_trace "
-                    f"on line {node.lineno}"
+                    f"{display} calls invoke_model_inference_with_trace on line {node.lineno}"
                 )
 
             for keyword in node.keywords:
@@ -10785,7 +10785,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                     and keyword.value.attr == "provider_plugin_id"
                 ):
                     offenders.append(
-                        f"{display_path(path)} passes caller_plugin_id from provider_plugin_id "
+                        f"{display} passes caller_plugin_id from provider_plugin_id "
                         f"on line {keyword.value.lineno}"
                     )
                 if (
@@ -10794,7 +10794,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                     and keyword.value.value is None
                 ):
                     offenders.append(
-                        f"{display_path(path)} passes downstream_provider_id=None "
+                        f"{display} passes downstream_provider_id=None "
                         f"on line {keyword.value.lineno}"
                     )
 
@@ -10982,41 +10982,52 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertIsNone(invoke_method.args.kwarg)
 
         init_method = direct_methods["__init__"]
-        init_parameter_names = {
-            parameter.arg
-            for parameter in (
-                *init_method.args.posonlyargs,
-                *init_method.args.args,
-                *init_method.args.kwonlyargs,
-            )
-        }
-        forbidden_init_parameters = {
-            "provider_id",
-            "capability_name",
-            "provider_handler",
-            "registry",
-            "runtime",
-            "event_store",
-            "database",
-            "connection",
-            "services",
-        }
-
-        self.assertIn("bound_model_inference_invoker", init_parameter_names)
-        self.assertEqual(init_parameter_names & forbidden_init_parameters, set())
+        self.assertEqual(init_method.args.posonlyargs, [])
+        self.assertEqual(
+            tuple(parameter.arg for parameter in init_method.args.args),
+            ("self",),
+        )
+        self.assertEqual(init_method.args.defaults, [])
+        self.assertEqual(
+            tuple(parameter.arg for parameter in init_method.args.kwonlyargs),
+            (
+                "app_home",
+                "plugin_source_roots",
+                "selected_provider_plugin_id",
+                "vault",
+                "secret_value_recorder",
+                "operation_binding_context",
+                "bound_model_inference_invoker",
+            ),
+        )
+        self.assertIsNone(init_method.args.vararg)
+        self.assertIsNone(init_method.args.kwarg)
 
     def test_adr_113_delegated_model_invocation_stays_in_model_app_service(
         self,
     ) -> None:
-        allowed_paths = {
+        allowed_package_paths = {
             Path("app") / "services" / "model_inference" / "commands.py",
         }
+        plugin_root = PROJECT_ROOT / "plugins"
+        plugin_python_files = (
+            tuple(
+                sorted(
+                    path
+                    for path in plugin_root.rglob("*.py")
+                    if path.is_file() and "__pycache__" not in path.parts
+                )
+            )
+            if plugin_root.exists()
+            else ()
+        )
         forbidden_symbols = ("bound_model_inference_invoker_from_prepared",)
         offenders = []
 
-        for path in python_source_files():
-            relative_path = path.relative_to(PACKAGE_ROOT)
-            if relative_path in allowed_paths:
+        for path in (*python_source_files(), *plugin_python_files):
+            if path.is_relative_to(PACKAGE_ROOT) and (
+                path.relative_to(PACKAGE_ROOT) in allowed_package_paths
+            ):
                 continue
             offenders.extend(text_symbol_references(path, forbidden_symbols))
             offenders.extend(self._delegated_model_invocation_ast_references(path))
