@@ -10908,6 +10908,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         )
 
         self.assertIn("invoke_bound_model_inference", source)
+        self.assertIn("bound model inference unavailable", source)
         self.assertNotIn("invoke_capability(", source)
         self.assertEqual(
             self._provider_context_symbol_references(
@@ -11005,10 +11006,10 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 _keyword_only_default_marker(default) for default in init_method.args.kw_defaults
             ),
             (
-                "required",
-                "required",
-                "required",
-                "required",
+                REQUIRED_KEYWORD_ONLY_DEFAULT,
+                REQUIRED_KEYWORD_ONLY_DEFAULT,
+                REQUIRED_KEYWORD_ONLY_DEFAULT,
+                REQUIRED_KEYWORD_ONLY_DEFAULT,
                 None,
                 None,
                 None,
@@ -11709,9 +11710,12 @@ def _literal_string_sequence(node: ast.AST) -> tuple[str, ...] | None:
     return tuple(values)
 
 
+REQUIRED_KEYWORD_ONLY_DEFAULT = object()
+
+
 def _keyword_only_default_marker(default: ast.expr | None) -> object:
     if default is None:
-        return "required"
+        return REQUIRED_KEYWORD_ONLY_DEFAULT
     if isinstance(default, ast.Constant):
         return default.value
     return ast.unparse(default)
