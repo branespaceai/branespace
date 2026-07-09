@@ -9,6 +9,7 @@ from pathlib import Path
 from branespace.app.services.model_inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+    ModelInferenceDownstreamProviderRequirementDeclaration,
     inspect_model_inference_downstream_binding,
 )
 from branespace.app.services.plugins.commands import (
@@ -59,6 +60,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
             self.assertFalse(result.binding_available)
             self.assertIsNone(result.plan_state)
             self.assertIsNone(result.reason)
+            self.assertIsNone(result.downstream_required)
             self.assertIsNone(result.primary)
             self.assertIsNone(result.downstream)
             self.assertEqual(result.binding_count, 0)
@@ -88,11 +90,17 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=COMPOSITE_PROVIDER_ID,
+                    ),
+                ),
             )
 
         self.assertTrue(result.binding_available)
         self.assertEqual(result.plan_state, "ready")
         self.assertEqual(result.reason, "model inference downstream binding plan is ready.")
+        self.assertTrue(result.downstream_required)
         self.assertEqual(result.binding_count, 2)
         self.assertIsNotNone(result.primary)
         self.assertIsNotNone(result.downstream)
@@ -138,9 +146,15 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=COMPOSITE_PROVIDER_ID,
+                    ),
+                ),
             )
 
         self.assertEqual(result.plan_state, "blocked")
+        self.assertTrue(result.downstream_required)
         self.assertEqual(
             result.reason,
             "one or more model inference provider roles could not be bound.",
@@ -157,6 +171,94 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 SECOND_DOWNSTREAM_PROVIDER_ID,
             ),
         )
+
+    def test_runtime_primary_without_downstream_requirement_omits_downstream_role(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_model_provider_fixture(
+                plugin_source_root,
+                COMPOSITE_PLUGIN_ID,
+                COMPOSITE_PROVIDER_ID,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                DOWNSTREAM_PLUGIN_ID,
+                DOWNSTREAM_PROVIDER_ID,
+            )
+            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+
+            result = inspect_model_inference_downstream_binding(
+                home=app_home,
+                primary_provider_id=DOWNSTREAM_PROVIDER_ID,
+                downstream_provider_id=None,
+                plugin_source_roots=(plugin_source_root,),
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=COMPOSITE_PROVIDER_ID,
+                    ),
+                ),
+            )
+
+        self.assertTrue(result.binding_available)
+        self.assertEqual(result.plan_state, "ready")
+        self.assertEqual(result.reason, "model inference provider binding plan is ready.")
+        self.assertFalse(result.downstream_required)
+        self.assertIsNotNone(result.primary)
+        self.assertIsNotNone(result.downstream)
+        self.assertEqual(result.primary.selected_provider_id, DOWNSTREAM_PROVIDER_ID)
+        self.assertEqual(result.downstream.role, MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE)
+        self.assertEqual(result.downstream.binding_state, "omitted")
+        self.assertFalse(result.downstream.required)
+        self.assertEqual(
+            result.downstream.reason,
+            "primary provider did not declare downstream model inference requirement.",
+        )
+        self.assertIsNone(result.downstream.selected_provider_id)
+
+    def test_runtime_undeclared_downstream_binding_is_rejected_without_selection(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_model_provider_fixture(
+                plugin_source_root,
+                COMPOSITE_PLUGIN_ID,
+                COMPOSITE_PROVIDER_ID,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                DOWNSTREAM_PLUGIN_ID,
+                DOWNSTREAM_PROVIDER_ID,
+            )
+            install_enable_activate_plugin(app_home, COMPOSITE_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, DOWNSTREAM_PLUGIN_ID, plugin_source_root)
+
+            result = inspect_model_inference_downstream_binding(
+                home=app_home,
+                primary_provider_id=DOWNSTREAM_PROVIDER_ID,
+                downstream_provider_id=COMPOSITE_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+                downstream_requirement_declarations=(),
+            )
+
+        self.assertTrue(result.binding_available)
+        self.assertEqual(result.plan_state, "blocked")
+        self.assertEqual(
+            result.reason,
+            "downstream provider binding is not declared for primary provider.",
+        )
+        self.assertFalse(result.downstream_required)
+        self.assertIsNotNone(result.downstream)
+        self.assertEqual(result.downstream.binding_state, "undeclared")
+        self.assertEqual(result.downstream.requested_provider_id, COMPOSITE_PROVIDER_ID)
+        self.assertIsNone(result.downstream.selected_provider_id)
 
     def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -183,6 +285,11 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=COMPOSITE_PROVIDER_ID,
+                    ),
+                ),
             )
 
             self.assertEqual(event_types(app_home), before_events)

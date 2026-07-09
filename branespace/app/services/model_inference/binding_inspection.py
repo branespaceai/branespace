@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.model_inference.bindings import (
+    ModelInferenceDownstreamProviderRequirementDeclaration,
     ModelInferenceProviderRoleBindingResult,
-    plan_model_inference_downstream_binding,
+    plan_model_inference_provider_bindings,
 )
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadResult,
@@ -54,6 +55,7 @@ class ModelInferenceDownstreamBindingInspectionResult:
     binding_available: bool
     plan_state: str | None
     reason: str | None
+    downstream_required: bool | None
     binding_count: int
     primary: ModelInferenceProviderRoleBindingResult | None
     downstream: ModelInferenceProviderRoleBindingResult | None
@@ -66,6 +68,9 @@ def inspect_model_inference_downstream_binding(
     primary_provider_id: str | None,
     downstream_provider_id: str | None,
     plugin_source_roots: Iterable[Path] = (),
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ] = (),
 ) -> ModelInferenceDownstreamBindingInspectionResult:
     app_home = resolve_home(home)
     db_path = database_path(app_home)
@@ -112,10 +117,11 @@ def inspect_model_inference_downstream_binding(
             source_conflict_count=runtime_result.source_conflict_count,
         )
 
-    plan = plan_model_inference_downstream_binding(
+    plan = plan_model_inference_provider_bindings(
         active_capabilities=runtime_result.active_capabilities,
         primary_provider_id=primary_provider_id,
         downstream_provider_id=downstream_provider_id,
+        downstream_requirement_declarations=downstream_requirement_declarations,
     )
     return ModelInferenceDownstreamBindingInspectionResult(
         app_home=app_home,
@@ -130,6 +136,7 @@ def inspect_model_inference_downstream_binding(
         binding_available=True,
         plan_state=plan.state,
         reason=plan.reason,
+        downstream_required=plan.downstream_required,
         binding_count=len(plan.bindings),
         primary=plan.primary,
         downstream=plan.downstream,
@@ -187,6 +194,7 @@ def unavailable_result(
         binding_available=False,
         plan_state=None,
         reason=None,
+        downstream_required=None,
         binding_count=0,
         primary=None,
         downstream=None,

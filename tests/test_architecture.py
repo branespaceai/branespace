@@ -10828,6 +10828,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "trace_id",
         )
         import_offenders = []
+        source = service_path.read_text(encoding="utf-8")
 
         data_layer_member_imports = tuple(
             reference.module_name for reference in data_layer_import_member_references(service_path)
@@ -10846,6 +10847,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(data_layer_member_imports, allowed_data_layer_member_imports)
         self.assertEqual(import_offenders, [])
+        self.assertIn("plan_model_inference_provider_bindings(", source)
+        self.assertNotIn("plan_model_inference_downstream_binding(", source)
         self.assertEqual(text_symbol_references(service_path, forbidden_symbols), ())
 
 
