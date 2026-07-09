@@ -11000,6 +11000,20 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "bound_model_inference_invoker",
             ),
         )
+        self.assertEqual(
+            tuple(
+                _keyword_only_default_marker(default) for default in init_method.args.kw_defaults
+            ),
+            (
+                "required",
+                "required",
+                "required",
+                "required",
+                None,
+                None,
+                None,
+            ),
+        )
         self.assertIsNone(init_method.args.vararg)
         self.assertIsNone(init_method.args.kwarg)
 
@@ -11693,6 +11707,14 @@ def _literal_string_sequence(node: ast.AST) -> tuple[str, ...] | None:
             return None
         values.append(item.value)
     return tuple(values)
+
+
+def _keyword_only_default_marker(default: ast.expr | None) -> object:
+    if default is None:
+        return "required"
+    if isinstance(default, ast.Constant):
+        return default.value
+    return ast.unparse(default)
 
 
 def exact_symbol_references(path: Path, forbidden_symbols: Iterable[str]) -> tuple[str, ...]:
