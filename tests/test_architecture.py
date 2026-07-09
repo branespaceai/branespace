@@ -11233,6 +11233,46 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
+    def test_adr_114_delegated_relation_status_matches_runtime_slice(self) -> None:
+        adr_113 = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-113-host-mediated-delegated-model-inference-invocation-boundary.md"
+        ).read_text(encoding="utf-8")
+        adr_114 = (
+            PROJECT_ROOT
+            / "docs"
+            / "adr"
+            / "ADR-114-host-mediated-delegated-model-inference-runtime-slice.md"
+        ).read_text(encoding="utf-8")
+        combined = f"{adr_113}\n{adr_114}"
+        stale_future_fragments = (
+            "relation creation for delegated invocation causality;",
+            "This ADR does not yet add a durable parent/child link between them.",
+            "parent/child delegated invocation metadata still needs another careful ADR",
+            "parent/child trace metadata needs another careful implementation slice",
+        )
+
+        self.assertEqual(
+            tuple(
+                fragment for fragment in stale_future_fragments if fragment in combined
+            ),
+            (),
+        )
+        self.assertIn(
+            "core.model_invocation.delegated_model_inference",
+            adr_114,
+        )
+        self.assertIn(
+            "inspect_model_invocation_delegated_model_inference_links",
+            adr_114,
+        )
+        self.assertIn(
+            "inspect_delegated_model_inference_trace_parent_links",
+            adr_114,
+        )
+
     def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
         self,
     ) -> None:

@@ -7,10 +7,11 @@ Date: 2026-07-09
 Accepted
 
 Implementation status: originally accepted as a documentation-only boundary.
-ADR-114 later accepts and implements the first runtime slice:
-`ProviderInvocationContext.invoke_bound_model_inference(payload)` plus a
-sanitized provider-visible delegated result. Parent/child trace metadata,
-model invocation event schema changes, relation creation, migrations, tables,
+ADR-114 later accepts and implements the runtime slice:
+`ProviderInvocationContext.invoke_bound_model_inference(payload)`, a sanitized
+provider-visible delegated result, best-effort durable parent/child relation
+recording, and metadata-only delegated relation inspection. Parent/child trace
+schema changes, model invocation event schema changes, migrations, tables,
 projections, routes, streams, Web Shell behavior, provider manifest fields,
 generic capability delegation, tool runtime behavior, and active agentic engine
 runtime activation remain out of scope.
@@ -466,12 +467,13 @@ After ADR-114, this boundary still does not accept:
 - new SQL migrations, tables, or projections;
 - parent/child trace schema extension;
 - model invocation event schema extension;
-- relation creation for delegated invocation causality;
+- relation payload attributes or a denormalized parent/child projection;
 - active registration of an agentic engine composite provider.
 
 ## Runtime Shape And Remaining Implementation
 
-ADR-114 implements the first four runtime steps:
+ADR-114 implements the runtime steps needed for bounded delegated model
+inference:
 
 1. Add an internal delegated model inference context operation that can be
    constructed only by the app-service provider invocation path.
@@ -483,14 +485,19 @@ ADR-114 implements the first four runtime steps:
 4. Invoke the existing model inference path with the delegator plugin id as
    the downstream caller, while the original caller remains visible in the
    separately recorded parent invocation.
+5. Record a best-effort durable
+   `core.model_invocation.delegated_model_inference` relation from the parent
+   terminal model invocation event to each child `model.infer` capability trace
+   event.
+6. Expose read-only metadata inspection through
+   `inspect_model_invocation_delegated_model_inference_links(...)` and
+   `inspect_delegated_model_inference_trace_parent_links(...)`.
 
 The remaining implementation should proceed in small test-first slices:
 
-5. Add bounded parent/child metadata to trace or model invocation facts through
-   a separately tested contract.
-6. Add cycle-control ancestry beyond the first-slice fail-closed rejection of
+1. Add cycle-control ancestry beyond the first-slice fail-closed rejection of
    self-recursive or nested delegated paths if needed.
-7. Only after those checks pass, allow a source plugin such as the agentic
+2. Only after plugin-side fixture proof passes, allow a source plugin such as the agentic
    engine to register an active composite `model.infer` provider in a test
    fixture.
 
@@ -520,8 +527,11 @@ ADR-114 implements and tests these criteria:
 - provider context exposes no active registry, handler callable, SQL
   connection, event store, permission store, or arbitrary app service.
 
-Future work must still prove that the original caller and delegator identities
-are both visible in bounded parent/child metadata.
+The current durable relation links endpoint facts. Original caller, delegator,
+primary provider, and downstream provider identities remain visible by reading
+the bounded parent model invocation event and child trace event metadata. Future
+work may add binding digests, ancestry chains, or denormalized projections if a
+later accepted boundary needs them.
 
 ## Consequences
 
@@ -538,5 +548,6 @@ Negative consequences:
 
 - agentic engine activation remains delayed;
 - downstream authority requires explicit grants for the delegator plugin;
-- parent/child trace metadata needs another careful implementation slice;
+- richer delegated provenance such as binding digests and ancestry chains needs
+  later accepted boundaries if required;
 - a generic tool/capability runtime remains future work.

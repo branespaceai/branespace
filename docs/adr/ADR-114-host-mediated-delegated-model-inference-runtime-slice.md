@@ -10,11 +10,13 @@ Implementation status: implemented as the first host-mediated delegated
 `model.infer` runtime slice. The implementation adds the narrow
 `ProviderInvocationContext.invoke_bound_model_inference(payload)` operation, a
 model-specific app-service invoker, sanitized provider-visible delegated result
-data, fail-closed recursion behavior, focused tests, and architecture guards.
-It does not add SQL migrations, tables, projections, routes, streams, Web Shell
-behavior, parent/child trace schema extensions, model invocation event schema
-extensions, relation creation, generic delegated capability invocation, tool
-runtime behavior, or active agentic engine composite provider registration.
+data, fail-closed recursion behavior, best-effort durable parent/child relation
+recording, metadata-only delegated relation inspection, focused tests, and
+architecture guards. It does not add SQL migrations, tables, projections,
+routes, streams, Web Shell behavior, parent/child trace schema extensions,
+model invocation event schema extensions, generic delegated capability
+invocation, tool runtime behavior, or active agentic engine composite provider
+registration.
 
 ## Context
 
@@ -144,25 +146,39 @@ child invocation = delegator provider plugin -> bound downstream provider
 The parent and child are separate invocation attempts with separate invocation
 ids, separate model invocation facts, and separate capability invocation traces.
 
-This ADR does not yet add a durable parent/child link between them. The child
-trace and child model invocation facts exist through the ordinary traced model
-inference path, but a future ADR must define the metadata contract that records
-the relationship, such as:
+The runtime now records a best-effort durable relation between the parent
+terminal model invocation event and each child capability invocation trace
+event:
 
 ```text
-parent_invocation_id
-child_invocation_id
-original_caller_plugin_id
-delegator_plugin_id
-primary_provider_id
-downstream_provider_id
-binding role
-binding digest or immutable binding identity
+core.model_invocation.delegated_model_inference
+
+parent_model_invocation_event -> event:{parent terminal model invocation event id}
+child_model_inference_trace_event -> event:{child model.infer capability trace event id}
 ```
 
-That future work must remain metadata-only and must not persist prompts,
-outputs, raw provider payloads, secrets, headers, SDK objects, tracebacks, or
-credential paths.
+The relation is recorded after the parent terminal model invocation event is
+available. It is deduplicated by relation type and participants. It is
+best-effort: relation recording failure must not reinvoke parent or child
+providers, mutate request/response envelopes, or repair trace state by replaying
+provider execution.
+
+The relation itself stores only event ids, roles, participant target types, and
+ordinary relation metadata. It does not persist prompts, outputs, raw provider
+payloads, secrets, headers, SDK objects, tracebacks, credential paths, request
+envelopes, or response envelopes.
+
+The read-side inspection APIs are:
+
+```text
+inspect_model_invocation_delegated_model_inference_links(home, model_invocation_event_id)
+inspect_delegated_model_inference_trace_parent_links(home, trace_event_id)
+```
+
+These APIs read the relation and endpoint events to return bounded metadata and
+diagnostics. They do not create the home directory or database, append events,
+repair malformed rows, invoke providers, expose raw payloads, or add HTTP, CLI,
+stream, or Web Shell surfaces.
 
 ## Boundary Rules
 
@@ -224,7 +240,7 @@ This ADR does not accept:
 - new SQL migrations, tables, or projections;
 - parent/child trace schema extension;
 - model invocation event schema extension;
-- relation creation for delegated invocation causality;
+- relation payload attributes or a denormalized parent/child projection;
 - active registration of an agentic engine composite provider.
 
 ## Verification
@@ -238,9 +254,17 @@ The implementation is covered by:
   nested delegation failure, sanitized result surface, stale binding rejection,
   handlerless downstream rejection, legacy primary handler rejection, and
   self-recursive binding rejection;
+- model inference invocation tests that record the delegated parent/child
+  relation for successful, failed, and denied child traces;
+- metadata-only delegated relation inspection tests for parent-to-child and
+  child-to-parent queries, malformed participants, missing or invalid endpoint
+  events, unsupported child trace capabilities, secret/content leakage, and
+  missing database handling;
 - architecture tests that keep the context API narrow and model-agnostic,
-  confine delegated model invocation construction to the model app service, and
-  guard the sanitized delegated result surface;
+  confine delegated model invocation construction to the model app service,
+  guard the sanitized delegated result surface, keep the delegated relation
+  literal contract-scoped, and keep inspection out of CLI, HTTP, and Web Shell
+  surfaces;
 - full repository unittest and ruff verification at the implementation commit.
 
 ## Consequences
@@ -253,12 +277,14 @@ Positive consequences:
 - delegator model authority is checked through the ordinary policy path;
 - child traces and model invocation facts are recorded through existing
   metadata-only contracts;
+- parent/child delegated inference links are durable and inspectable without
+  adding trace or model invocation schema fields;
 - the agentic engine plugin has a concrete fixture target.
 
 Negative consequences:
 
-- parent/child delegated invocation metadata still needs another careful ADR and
-  implementation slice;
+- richer delegated provenance such as binding digests, ancestry chains, or a
+  denormalized projection still needs later ADRs if required;
 - nested delegation is intentionally unavailable until explicit ancestry and
   cycle controls exist;
 - agentic engine activation remains delayed;
