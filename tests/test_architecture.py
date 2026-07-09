@@ -10717,13 +10717,14 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
 
 
 class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
-    def test_adr_112_provider_binding_context_is_not_runtime_wired(
+    def test_adr_112_provider_binding_context_runtime_wiring_stays_bounded(
         self,
     ) -> None:
         allowed_paths = {
             Path("app") / "services" / "model_inference" / "__init__.py",
             Path("app") / "services" / "model_inference" / "binding_inspection.py",
             Path("app") / "services" / "model_inference" / "bindings.py",
+            Path("app") / "services" / "model_inference" / "commands.py",
         }
         forbidden_symbols = (
             "ModelInferenceProviderBindingContext",
@@ -10739,6 +10740,31 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             offenders.extend(text_symbol_references(path, forbidden_symbols))
 
         self.assertEqual(offenders, [])
+
+    def test_adr_112_provider_invocation_context_exposes_only_binding_data(
+        self,
+    ) -> None:
+        service_path = (
+            PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
+        )
+        source = service_path.read_text(encoding="utf-8")
+        forbidden_symbols = (
+            "ModelInference",
+            "model_inference",
+            "invoke_capability_provider",
+            "invoke_model_inference",
+            "invoke_prepared_model_inference_provider",
+            "load_plugin_runtime_providers",
+            "active_capabilities",
+            "provider_handlers",
+            "append_event",
+            "trace_capability",
+            "database_path",
+            "connect_database",
+        )
+
+        self.assertIn("operation_binding_context", source)
+        self.assertEqual(text_symbol_references(service_path, forbidden_symbols), ())
 
     def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
         self,

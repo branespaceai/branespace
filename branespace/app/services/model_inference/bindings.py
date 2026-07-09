@@ -205,6 +205,8 @@ class ModelInferenceProviderBindingContext:
             raise CapabilityBindingValidationError("bindings must start with primary.")
         if self.downstream_required and self.downstream is None:
             raise CapabilityBindingValidationError("downstream binding is required.")
+        if not self.downstream_required and self.downstream is not None:
+            raise CapabilityBindingValidationError("downstream binding must not be present.")
         if self.downstream is None and len(self.bindings) != 1:
             raise CapabilityBindingValidationError(
                 "primary-only binding context must contain one binding."

@@ -193,6 +193,9 @@ def result_from_admission(
         selected_provider_handler_registered=(
             selected_provider_handler_registered_from_admission(admission)
         ),
+        selected_provider_handler_accepts_context=(
+            selected_provider_handler_accepts_context_from_admission(admission)
+        ),
         handler_ready=handler_ready_from_admission(admission),
     )
 
@@ -231,6 +234,14 @@ def selected_provider_handler_registered_from_admission(
     return admission.selected_provider_handler_registered
 
 
+def selected_provider_handler_accepts_context_from_admission(
+    admission: CapabilityAdmissionInspectionResult,
+) -> bool | None:
+    if admission.admission_state not in {"admitted", "denied"}:
+        return None
+    return admission.selected_provider_handler_accepts_context
+
+
 def handler_ready_from_admission(
     admission: CapabilityAdmissionInspectionResult,
 ) -> bool | None:
@@ -258,4 +269,5 @@ def provider_result(
         capability_name=provider.capability_name,
         risk_class=provider.risk_class,
         handler_registered=provider.handler_registered,
+        handler_accepts_context=provider.handler_accepts_context,
     )

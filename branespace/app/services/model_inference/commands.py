@@ -20,6 +20,12 @@ from branespace.app.services.capability_invocations.queries import (
     _invoke_untyped_prepared_capability_provider,
     _prepare_untyped_capability_provider_invocation,
 )
+from branespace.app.services.model_inference.bindings import (
+    ModelInferenceDownstreamProviderRequirementDeclaration,
+    ModelInferenceProviderBindingContext,
+    model_inference_provider_binding_context_from_plan,
+    plan_model_inference_provider_bindings,
+)
 from branespace.app.services.model_inference.invocation_events import (
     MODEL_INVOCATION_RECORD_FAILED_REASON,
     model_invocation_context_from_prepared,
@@ -52,6 +58,11 @@ from branespace.kernel.domain.model_inference_authority import (
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
+)
 
 from .dtos import LocalModelInferenceInvocationResult
 
@@ -59,6 +70,9 @@ SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
 MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
 SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
 GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON = "risk class high requires an explicit grant."
+MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON = (
+    "selected provider handler cannot receive model inference binding context."
+)
 MODEL_REVALIDATION_DRIFT_REASON = (
     "prepared model invocation no longer matches current capability admission."
 )
@@ -222,6 +236,10 @@ def invoke_model_inference_with_trace(
     command_origin: str,
     payload: Any,
     provider_id: str | None = None,
+    downstream_provider_id: str | None = None,
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ] = (),
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
@@ -231,6 +249,8 @@ def invoke_model_inference_with_trace(
         command_origin=command_origin,
         payload=payload,
         provider_id=provider_id,
+        downstream_provider_id=downstream_provider_id,
+        downstream_requirement_declarations=downstream_requirement_declarations,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
     )
@@ -244,6 +264,10 @@ def invoke_model_inference(
     command_origin: str,
     payload: Any,
     provider_id: str | None = None,
+    downstream_provider_id: str | None = None,
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ] = (),
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderInvocationResult:
@@ -253,6 +277,8 @@ def invoke_model_inference(
         command_origin=command_origin,
         payload=payload,
         provider_id=provider_id,
+        downstream_provider_id=downstream_provider_id,
+        downstream_requirement_declarations=downstream_requirement_declarations,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
     )
@@ -350,6 +376,10 @@ def prepare_model_inference_provider_invocation(
     command_origin: str,
     payload: Any,
     provider_id: str | None = None,
+    downstream_provider_id: str | None = None,
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ] = (),
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> PreparedCapabilityProviderInvocation:
@@ -367,6 +397,8 @@ def prepare_model_inference_provider_invocation(
     return prepare_model_inference_provider_invocation_result(
         prepared=prepared,
         original_payload=payload,
+        downstream_provider_id=downstream_provider_id,
+        downstream_requirement_declarations=downstream_requirement_declarations,
     )
 
 
@@ -414,6 +446,16 @@ def revalidate_prepared_model_inference_provider(
             reason=MODEL_REVALIDATION_DRIFT_REASON,
             request_envelope=None,
         )
+    if not model_inference_operation_binding_context_matches_preflight(
+        operation_binding_context=prepared.operation_binding_context,
+        preflight=current_prepared.preparation.preflight,
+    ):
+        return prepared_with_model_preparation_state(
+            prepared=current_prepared,
+            state="not_routed",
+            reason=MODEL_REVALIDATION_DRIFT_REASON,
+            request_envelope=None,
+        )
     return None
 
 
@@ -421,6 +463,10 @@ def prepare_model_inference_provider_invocation_result(
     *,
     prepared: PreparedCapabilityProviderInvocation,
     original_payload: Any,
+    downstream_provider_id: str | None = None,
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ] = (),
 ) -> PreparedCapabilityProviderInvocation:
     if prepared.preparation.preparation_state in {"command_denied", "payload_invalid"}:
         return prepared
@@ -461,10 +507,14 @@ def prepare_model_inference_provider_invocation_result(
                 request_envelope=prepared.request_envelope,
             )
 
-        return prepared_with_scoped_model_authority(
-            prepared=prepared,
-            request=request,
-            reason=decision.reason,
+        return prepared_with_model_inference_operation_binding_context(
+            prepared=prepared_with_scoped_model_authority(
+                prepared=prepared,
+                request=request,
+                reason=decision.reason,
+            ),
+            downstream_provider_id=downstream_provider_id,
+            downstream_requirement_declarations=downstream_requirement_declarations,
         )
 
     if prepared.preparation.preparation_state != "ready":
@@ -483,7 +533,133 @@ def prepare_model_inference_provider_invocation_result(
             request_envelope=prepared.request_envelope,
         )
 
-    return prepared
+    return prepared_with_model_inference_operation_binding_context(
+        prepared=prepared,
+        downstream_provider_id=downstream_provider_id,
+        downstream_requirement_declarations=downstream_requirement_declarations,
+    )
+
+
+def prepared_with_model_inference_operation_binding_context(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    downstream_provider_id: str | None,
+    downstream_requirement_declarations: Iterable[
+        ModelInferenceDownstreamProviderRequirementDeclaration
+    ],
+) -> PreparedCapabilityProviderInvocation:
+    if prepared.operation_binding_context is not None:
+        return prepared
+    if prepared.preparation.preparation_state != "ready":
+        return prepared
+    preflight = prepared.preparation.preflight
+    if preflight is None or preflight.selected_provider_id is None:
+        return prepared
+    plan = plan_model_inference_provider_bindings(
+        active_capabilities=model_inference_active_capabilities_from_preflight(preflight),
+        primary_provider_id=preflight.selected_provider_id,
+        downstream_provider_id=downstream_provider_id,
+        downstream_requirement_declarations=downstream_requirement_declarations,
+    )
+    if plan.state != "ready":
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="not_routed",
+            reason=plan.reason,
+            request_envelope=None,
+        )
+    binding_context = model_inference_provider_binding_context_from_plan(plan)
+    if binding_context is None:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="not_routed",
+            reason=plan.reason,
+            request_envelope=None,
+        )
+    if binding_context.downstream_required and (
+        preflight.selected_provider_handler_accepts_context is not True
+    ):
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="not_routed",
+            reason=MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON,
+            request_envelope=None,
+        )
+    return replace(prepared, operation_binding_context=binding_context)
+
+
+def model_inference_active_capabilities_from_preflight(
+    preflight: Any,
+) -> ActiveCapabilityRegistry:
+    providers = tuple(
+        ActiveCapabilityProviderDescriptor(
+            provider_id=provider.provider_id,
+            provider_plugin_id=provider.provider_plugin_id,
+            capability_name=provider.capability_name,
+            risk_class=provider.risk_class,
+        )
+        for provider in preflight.providers
+        if provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+        and provider.handler_registered is True
+    )
+    plugin_ids = tuple(sorted({provider.provider_plugin_id for provider in providers}))
+    return ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=tuple(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
+        providers=providers,
+    )
+
+
+def model_inference_operation_binding_context_matches_preflight(
+    *,
+    operation_binding_context: Any | None,
+    preflight: Any | None,
+) -> bool:
+    if operation_binding_context is None:
+        return True
+    if not isinstance(operation_binding_context, ModelInferenceProviderBindingContext):
+        return False
+    if preflight is None:
+        return False
+    primary = operation_binding_context.primary
+    if (
+        primary.provider_id != preflight.selected_provider_id
+        or primary.provider_plugin_id != preflight.selected_provider_plugin_id
+        or primary.capability_name != preflight.selected_capability_name
+        or primary.risk_class != preflight.selected_risk_class
+    ):
+        return False
+    if (
+        not operation_binding_context.downstream_required
+        and operation_binding_context.downstream is not None
+    ):
+        return False
+    if (
+        operation_binding_context.downstream is not None
+        and operation_binding_context.downstream.provider_id == primary.provider_id
+    ):
+        return False
+    if operation_binding_context.downstream_required:
+        if preflight.selected_provider_handler_accepts_context is not True:
+            return False
+        if operation_binding_context.downstream is None:
+            return False
+    providers_by_id = {
+        provider.provider_id: provider
+        for provider in preflight.providers
+        if provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+    }
+    for binding in operation_binding_context.bindings:
+        provider = providers_by_id.get(binding.provider_id)
+        if provider is None:
+            return False
+        if (
+            provider.handler_registered is not True
+            or provider.provider_plugin_id != binding.provider_plugin_id
+            or provider.capability_name != binding.capability_name
+            or provider.risk_class != binding.risk_class
+        ):
+            return False
+    return True
 
 
 def model_request_payload(

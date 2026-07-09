@@ -7,6 +7,8 @@ from branespace.app.services.model_inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
     ModelInferenceDownstreamProviderRequirementDeclaration,
+    ModelInferenceProviderBindingContext,
+    ModelInferenceProviderBindingContextBinding,
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_downstream_binding,
     plan_model_inference_provider_bindings,
@@ -168,6 +170,33 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             model_inference_provider_binding_context_from_plan(malformed)
+
+    def test_malformed_provider_binding_context_rejects_unrequired_downstream(
+        self,
+    ) -> None:
+        primary = ModelInferenceProviderBindingContextBinding(
+            role=MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+            provider_id=COMPOSITE_PROVIDER_ID,
+            provider_plugin_id=COMPOSITE_PLUGIN_ID,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class="high",
+        )
+        downstream = ModelInferenceProviderBindingContextBinding(
+            role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
+            provider_id=DOWNSTREAM_PROVIDER_ID,
+            provider_plugin_id=DOWNSTREAM_PLUGIN_ID,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class="high",
+        )
+
+        with self.assertRaises(ValueError):
+            ModelInferenceProviderBindingContext(
+                state="ready",
+                downstream_required=False,
+                primary=primary,
+                downstream=downstream,
+                bindings=(primary, downstream),
+            )
 
     def test_primary_without_downstream_requirement_omits_downstream_role(self) -> None:
         plan = plan_model_inference_provider_bindings(

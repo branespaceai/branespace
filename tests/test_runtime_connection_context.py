@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.connections import (
@@ -34,6 +35,84 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         for attribute_name in ("vault", "_vault", "secret_refs", "_secret_refs"):
             with self.subTest(value=type(value).__name__, attribute_name=attribute_name):
                 self.assertFalse(hasattr(value, attribute_name))
+
+    def test_provider_context_defaults_to_no_operation_binding_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+            )
+
+        self.assertIsNone(context.operation_binding_context)
+
+    def test_provider_context_exposes_immutable_operation_binding_context(self) -> None:
+        binding_context = ("binding-context",)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                operation_binding_context=binding_context,
+            )
+
+        self.assertIs(context.operation_binding_context, binding_context)
+        with self.assertRaises(AttributeError):
+            context.operation_binding_context = None
+
+    def test_provider_context_rejects_mutable_operation_binding_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaises(ValueError):
+                ProviderInvocationContext(
+                    app_home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                    vault=RecordingReadableVault({}),
+                    operation_binding_context={"mutable": []},
+                )
+
+    def test_provider_context_rejects_scalar_subclass_binding_context(self) -> None:
+        class MutableString(str):
+            pass
+
+        binding_context = MutableString("binding-context")
+        binding_context.mutable_values = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaises(ValueError):
+                ProviderInvocationContext(
+                    app_home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                    vault=RecordingReadableVault({}),
+                    operation_binding_context=binding_context,
+                )
+
+    def test_provider_context_rejects_frozen_binding_context_with_mutable_fields(
+        self,
+    ) -> None:
+        @dataclass(frozen=True)
+        class FrozenButMutable:
+            values: list[str]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with self.assertRaises(ValueError):
+                ProviderInvocationContext(
+                    app_home=app_home,
+                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                    selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                    vault=RecordingReadableVault({}),
+                    operation_binding_context=FrozenButMutable(values=[]),
+                )
 
     def test_provider_context_resolves_own_default_connection_and_secret(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

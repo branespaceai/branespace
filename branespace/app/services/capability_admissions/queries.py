@@ -104,11 +104,12 @@ def inspect_capability_admission(
         runtime_result,
         source_roots=runtime_source_roots,
     )
-    handler_provider_ids = {
-        provider.provider_id
+    handler_accepts_context_by_provider_id = {
+        provider.provider_id: provider.handler_accepts_context
         for provider in runtime_inspection.active_providers
         if provider.handler_registered
     }
+    handler_provider_ids = set(handler_accepts_context_by_provider_id)
     provider_handler_count = runtime_inspection.provider_handler_count
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
     caller_active = runtime_result.active_capabilities.has_plugin(
@@ -196,6 +197,7 @@ def inspect_capability_admission(
             caller_declares_capability=caller_declares_capability,
             provider_handler_count=provider_handler_count,
             handler_provider_ids=handler_provider_ids,
+            handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
         )
 
     selected_provider = route_decision.selected_provider
@@ -211,6 +213,7 @@ def inspect_capability_admission(
             caller_declares_capability=caller_declares_capability,
             provider_handler_count=provider_handler_count,
             handler_provider_ids=handler_provider_ids,
+            handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
         )
 
     permission_decision = PermissionBroker(
@@ -234,6 +237,7 @@ def inspect_capability_admission(
         caller_declares_capability=caller_declares_capability,
         provider_handler_count=provider_handler_count,
         handler_provider_ids=handler_provider_ids,
+        handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
     )
 
 
@@ -278,12 +282,22 @@ def selected_result(
     caller_declares_capability: bool,
     provider_handler_count: int,
     handler_provider_ids: set[str],
+    handler_accepts_context_by_provider_id: dict[str, bool],
 ) -> CapabilityAdmissionInspectionResult:
     selected_provider = route_decision.selected_provider
     selected_provider_handler_registered = (
         selected_provider.provider_id in handler_provider_ids if selected_provider else None
     )
-    providers = provider_results(route_decision.providers, handler_provider_ids)
+    selected_provider_handler_accepts_context = (
+        handler_accepts_context_by_provider_id.get(selected_provider.provider_id, False)
+        if selected_provider
+        else None
+    )
+    providers = provider_results(
+        route_decision.providers,
+        handler_provider_ids,
+        handler_accepts_context_by_provider_id,
+    )
     return CapabilityAdmissionInspectionResult(
         app_home=app_home,
         caller_plugin_id=permission_request.caller_plugin_id,
@@ -318,6 +332,7 @@ def selected_result(
         providers=providers,
         provider_handler_count=provider_handler_count,
         selected_provider_handler_registered=selected_provider_handler_registered,
+        selected_provider_handler_accepts_context=selected_provider_handler_accepts_context,
     )
 
 
@@ -333,8 +348,13 @@ def not_routed_result(
     caller_declares_capability: bool,
     provider_handler_count: int,
     handler_provider_ids: set[str],
+    handler_accepts_context_by_provider_id: dict[str, bool],
 ) -> CapabilityAdmissionInspectionResult:
-    providers = provider_results(decision.providers, handler_provider_ids)
+    providers = provider_results(
+        decision.providers,
+        handler_provider_ids,
+        handler_accepts_context_by_provider_id,
+    )
     route_state = decision.state.value
     route_reason = decision.reason
     return CapabilityAdmissionInspectionResult(
@@ -369,6 +389,7 @@ def not_routed_result(
         providers=providers,
         provider_handler_count=provider_handler_count,
         selected_provider_handler_registered=None,
+        selected_provider_handler_accepts_context=None,
     )
 
 
@@ -420,15 +441,21 @@ def unavailable_result(
         providers=(),
         provider_handler_count=provider_handler_count,
         selected_provider_handler_registered=None,
+        selected_provider_handler_accepts_context=None,
     )
 
 
 def provider_results(
     providers: Iterable[CapabilityRouteProvider],
     handler_provider_ids: set[str],
+    handler_accepts_context_by_provider_id: dict[str, bool],
 ) -> tuple[CapabilityAdmissionProviderResult, ...]:
     return tuple(
-        provider_result(provider, handler_provider_ids)
+        provider_result(
+            provider,
+            handler_provider_ids,
+            handler_accepts_context_by_provider_id,
+        )
         for provider in tuple(providers)[:PROVIDER_DIAGNOSTIC_LIMIT]
     )
 
@@ -436,6 +463,7 @@ def provider_results(
 def provider_result(
     provider: CapabilityRouteProvider,
     handler_provider_ids: set[str],
+    handler_accepts_context_by_provider_id: dict[str, bool],
 ) -> CapabilityAdmissionProviderResult:
     return CapabilityAdmissionProviderResult(
         provider_id=provider.provider_id,
@@ -443,6 +471,10 @@ def provider_result(
         capability_name=provider.capability_name,
         risk_class=provider.risk_class,
         handler_registered=provider.provider_id in handler_provider_ids,
+        handler_accepts_context=handler_accepts_context_by_provider_id.get(
+            provider.provider_id,
+            False,
+        ),
     )
 
 

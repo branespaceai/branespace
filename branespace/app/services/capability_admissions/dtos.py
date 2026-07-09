@@ -11,6 +11,7 @@ class CapabilityAdmissionProviderResult:
     capability_name: str
     risk_class: str
     handler_registered: bool = False
+    handler_accepts_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -46,3 +47,4 @@ class CapabilityAdmissionInspectionResult:
     providers: tuple[CapabilityAdmissionProviderResult, ...]
     provider_handler_count: int = 0
     selected_provider_handler_registered: bool | None = None
+    selected_provider_handler_accepts_context: bool | None = None

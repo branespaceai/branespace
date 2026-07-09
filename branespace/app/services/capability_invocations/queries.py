@@ -180,6 +180,7 @@ def _invoke_untyped_prepared_capability_provider(
         handler_ref=handler_ref,
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
+        operation_binding_context=prepared.operation_binding_context,
     )
 
 
@@ -237,6 +238,7 @@ def invoke_provider_handler(
     handler_ref: ProviderHandlerReference,
     plugin_source_roots: tuple[Path, ...],
     vault: SecretVault | None,
+    operation_binding_context: Any | None = None,
 ) -> CapabilityProviderInvocationResult:
     revealed_secret_values: set[str] = set()
 
@@ -251,6 +253,7 @@ def invoke_provider_handler(
                 selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
                 vault=vault if vault is not None else default_secret_vault_registry(),
                 secret_value_recorder=record_revealed_secret,
+                operation_binding_context=operation_binding_context,
             )
             provider_return = handler_ref.handler(request_envelope, context)
         else:

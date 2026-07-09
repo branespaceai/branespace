@@ -11,6 +11,7 @@ class CapabilityInvocationPreflightProviderResult:
     capability_name: str
     risk_class: str
     handler_registered: bool = False
+    handler_accepts_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -51,4 +52,5 @@ class CapabilityInvocationPreflightInspectionResult:
     providers: tuple[CapabilityInvocationPreflightProviderResult, ...]
     provider_handler_count: int = 0
     selected_provider_handler_registered: bool | None = None
+    selected_provider_handler_accepts_context: bool | None = None
     handler_ready: bool | None = None

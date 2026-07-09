@@ -237,7 +237,7 @@ def runtime_inspection_from_loading_result(
     source_roots: Iterable[Path],
 ) -> PluginRuntimeInspectionResult:
     source_roots = tuple(source_roots)
-    provider_handler_ids = {handler.provider_id for handler in result.provider_handlers}
+    provider_handlers_by_id = {handler.provider_id: handler for handler in result.provider_handlers}
     return PluginRuntimeInspectionResult(
         source_roots=source_roots,
         source_error_count=result.source_error_count,
@@ -273,7 +273,7 @@ def runtime_inspection_from_loading_result(
         active_providers=tuple(
             active_provider_inspection_result(
                 descriptor,
-                handler_registered=descriptor.provider_id in provider_handler_ids,
+                handler=provider_handlers_by_id.get(descriptor.provider_id),
             )
             for descriptor in result.active_capabilities.descriptors()
         ),
@@ -296,14 +296,15 @@ def count_plugin_results(
 def active_provider_inspection_result(
     descriptor: ActiveCapabilityProviderDescriptor,
     *,
-    handler_registered: bool = False,
+    handler: ProviderHandlerReference | None = None,
 ) -> ActiveProviderInspectionResult:
     return ActiveProviderInspectionResult(
         provider_id=descriptor.provider_id,
         provider_plugin_id=descriptor.provider_plugin_id,
         capability_name=descriptor.capability_name,
         risk_class=descriptor.risk_class.value,
-        handler_registered=handler_registered,
+        handler_registered=handler is not None,
+        handler_accepts_context=handler.accepts_context if handler is not None else False,
     )
 
 

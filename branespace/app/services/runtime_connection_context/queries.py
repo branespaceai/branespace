@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -40,7 +40,7 @@ class RuntimeConnection:
 
 
 class ProviderInvocationContext:
-    __slots__ = ("_require_default_connection_by_type",)
+    __slots__ = ("_operation_binding_context", "_require_default_connection_by_type")
 
     def __init__(
         self,
@@ -50,6 +50,7 @@ class ProviderInvocationContext:
         selected_provider_plugin_id: str,
         vault: SecretVault,
         secret_value_recorder: Callable[[str], None] | None = None,
+        operation_binding_context: Any | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -64,10 +65,41 @@ class ProviderInvocationContext:
                 secret_value_recorder=secret_value_recorder,
             )
 
+        self._operation_binding_context = require_immutable_operation_binding_context(
+            operation_binding_context
+        )
         self._require_default_connection_by_type = require_default_connection_by_type
+
+    @property
+    def operation_binding_context(self) -> Any | None:
+        return self._operation_binding_context
 
     def require_default_connection(self, connection_type_id: str) -> RuntimeConnection:
         return self._require_default_connection_by_type(connection_type_id)
+
+
+def require_immutable_operation_binding_context(value: Any | None) -> Any | None:
+    if value is None:
+        return None
+    if is_immutable_operation_binding_value(value):
+        return value
+    raise ValueError("operation_binding_context must be immutable data.")
+
+
+def is_immutable_operation_binding_value(value: Any) -> bool:
+    if value is None or type(value) in {str, bool, int}:
+        return True
+    if isinstance(value, tuple | frozenset):
+        return all(is_immutable_operation_binding_value(item) for item in value)
+    if is_dataclass(value) and not isinstance(value, type):
+        params = getattr(type(value), "__dataclass_params__", None)
+        if params is None or not params.frozen:
+            return False
+        return all(
+            is_immutable_operation_binding_value(getattr(value, field_info.name))
+            for field_info in fields(value)
+        )
+    return False
 
 
 def _resolve_default_connection(
