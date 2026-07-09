@@ -14,7 +14,9 @@
     "requires": []
   },
   "brane_types": [],
-  "relation_types": [],
+  "relation_types": [
+    "core.model_invocation.delegated_model_inference"
+  ],
   "event_types": [],
   "projections": [],
   "streams": [],

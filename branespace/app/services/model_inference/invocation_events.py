@@ -250,10 +250,10 @@ def record_terminal_event_best_effort(
     context: ModelInvocationEventContext,
     result: CapabilityProviderInvocationResult,
     terminal_reason: str | None = None,
-) -> None:
+) -> Event | None:
     terminal_state = terminal_state_from_result(result)
     try:
-        record_model_invocation_terminal_event(
+        return record_model_invocation_terminal_event(
             app_home=app_home,
             context=context,
             terminal_state=terminal_state,

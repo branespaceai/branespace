@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -17,15 +18,25 @@ from branespace.app.services.model_inference import (
     invoke_model_inference_with_trace,
     invoke_prepared_model_inference_provider,
     prepare_model_inference_provider_invocation,
+    read_model_invocation_terminal_event_after,
 )
 from branespace.app.services.permissions.commands import grant_permission
 from branespace.app.services.plugins.commands import disable_plugin
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
+from branespace.data_layer.sqlite.relations.store import read_relations_for_target
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
 )
+from branespace.kernel.domain.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.test_capability_admission_inspection import (
     initialized_home,
     install_enable_activate_plugin,
@@ -37,6 +48,12 @@ MODEL_PROVIDER_ID = "ai.branespace.fixture.model_provider.default"
 DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.downstream_model_provider"
 DOWNSTREAM_MODEL_PROVIDER_ID = "ai.branespace.fixture.downstream_model_provider.default"
 MODEL_CALLER_PLUGIN_ID = "ai.branespace.fixture.model_caller"
+DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
+    "core.model_invocation.delegated_model_inference"
+)
+FIXTURE_MODEL_PROVIDER_CLASS = "cloud_api"
+FIXTURE_MODEL_DATA_EGRESS_CLASS = "external_provider"
+FIXTURE_MODEL_CONNECTION_TYPE_ID = "ai.branespace.fixture.model_connection"
 
 
 def model_request(text: str = "hello") -> dict[str, object]:
@@ -308,6 +325,327 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         for trace in traces[-2:]:
             self.assertFalse(trace.payload_persisted)
             self.assertFalse(trace.response_data_persisted)
+
+    def test_bound_model_delegation_records_parent_child_trace_relation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+                declares_model_authority=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_scoped_model_infer(
+                app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                provider_id=MODEL_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            )
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("delegated relation"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            traces = list_capability_invocation_traces(home=app_home).traces
+            parent_request = traced.invocation_result.request_envelope
+            assert parent_request is not None
+            parent_terminal = read_model_invocation_terminal_event_after(
+                database_path(app_home),
+                invocation_id=parent_request.invocation_id,
+                after_sequence=0,
+            )
+            assert parent_terminal is not None
+            relations = read_relations_for_target(
+                database_path(app_home),
+                target_type=RelationTargetType.EVENT.value,
+                target_id=parent_terminal.event_id,
+                limit=10,
+            )
+
+        child_trace = traces[-2]
+        delegation_relations = [
+            relation
+            for relation in relations
+            if relation.relation_type == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+        ]
+        self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+        self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
+        self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
+        self.assertEqual(len(delegation_relations), 1)
+        self.assertEqual(
+            delegation_relations[0].participants,
+            (
+                RelationParticipant(
+                    role="parent_model_invocation_event",
+                    target_type=RelationTargetType.EVENT,
+                    target_id=parent_terminal.event_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="child_model_inference_trace_event",
+                    target_type=RelationTargetType.EVENT,
+                    target_id=child_trace.event_id,
+                    position=2,
+                ),
+            ),
+        )
+
+    def test_bound_model_delegation_records_relation_for_denied_child_trace(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+                declares_model_authority=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_scoped_model_infer(
+                app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                provider_id=MODEL_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            )
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("delegated denied relation"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            traces = list_capability_invocation_traces(home=app_home).traces
+            parent_request = traced.invocation_result.request_envelope
+            assert parent_request is not None
+            parent_terminal = read_model_invocation_terminal_event_after(
+                database_path(app_home),
+                invocation_id=parent_request.invocation_id,
+                after_sequence=0,
+            )
+            assert parent_terminal is not None
+            relations = read_relations_for_target(
+                database_path(app_home),
+                target_type=RelationTargetType.EVENT.value,
+                target_id=parent_terminal.event_id,
+                limit=10,
+            )
+            downstream_call_log_exists = downstream_call_log_path.exists()
+
+        child_trace = traces[-2]
+        delegation_relations = [
+            relation
+            for relation in relations
+            if relation.relation_type == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+        ]
+        self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+        self.assertEqual(child_trace.invocation_state, "admission_denied")
+        self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
+        self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
+        self.assertFalse(downstream_call_log_exists)
+        self.assertEqual(len(delegation_relations), 1)
+        self.assertEqual(
+            delegation_relations[0].participants,
+            (
+                RelationParticipant(
+                    role="parent_model_invocation_event",
+                    target_type=RelationTargetType.EVENT,
+                    target_id=parent_terminal.event_id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="child_model_inference_trace_event",
+                    target_type=RelationTargetType.EVENT,
+                    target_id=child_trace.event_id,
+                    position=2,
+                ),
+            ),
+        )
+
+    def test_bound_model_delegation_records_relation_for_failed_child_traces(
+        self,
+    ) -> None:
+        cases = (
+            {
+                "name": "provider_failed",
+                "expected_state": "provider_failed",
+                "downstream_options": {
+                    "delegate_to_bound_model": True,
+                    "requires_model_infer": True,
+                },
+            },
+            {
+                "name": "response_invalid",
+                "expected_state": "response_invalid",
+                "downstream_options": {
+                    "invalid_response": True,
+                },
+            },
+        )
+        for case in cases:
+            with self.subTest(name=case["name"]), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                plugin_source_root = root / "plugins"
+                primary_call_log_path = root / "primary-model-provider-calls.log"
+                downstream_call_log_path = root / "downstream-model-provider-calls.log"
+                write_model_provider_fixture(
+                    plugin_source_root,
+                    call_log_path=primary_call_log_path,
+                    delegate_to_bound_model=True,
+                    requires_model_infer=True,
+                    declares_model_authority=True,
+                )
+                write_model_provider_fixture(
+                    plugin_source_root,
+                    plugin_dir_name="downstream_model_provider",
+                    plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                    provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    call_log_path=downstream_call_log_path,
+                    **case["downstream_options"],
+                )
+                write_model_caller_fixture(plugin_source_root)
+                install_enable_activate_plugin(
+                    app_home,
+                    MODEL_PROVIDER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                install_enable_activate_plugin(
+                    app_home,
+                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                install_enable_activate_plugin(
+                    app_home,
+                    MODEL_CALLER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                grant_scoped_model_infer(
+                    app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    provider_id=MODEL_PROVIDER_ID,
+                    provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                )
+                grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request(f"delegated {case['name']} relation"),
+                    provider_id=MODEL_PROVIDER_ID,
+                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    downstream_requirement_declarations=(
+                        ModelInferenceDownstreamProviderRequirementDeclaration(
+                            primary_provider_id=MODEL_PROVIDER_ID,
+                        ),
+                    ),
+                    plugin_source_roots=(plugin_source_root,),
+                )
+                traces = list_capability_invocation_traces(home=app_home).traces
+                parent_request = traced.invocation_result.request_envelope
+                assert parent_request is not None
+                parent_terminal = read_model_invocation_terminal_event_after(
+                    database_path(app_home),
+                    invocation_id=parent_request.invocation_id,
+                    after_sequence=0,
+                )
+                assert parent_terminal is not None
+                relations = read_relations_for_target(
+                    database_path(app_home),
+                    target_type=RelationTargetType.EVENT.value,
+                    target_id=parent_terminal.event_id,
+                    limit=10,
+                )
+
+            child_trace = traces[-2]
+            delegation_relations = [
+                relation
+                for relation in relations
+                if relation.relation_type == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+            ]
+            self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+            self.assertEqual(child_trace.invocation_state, case["expected_state"])
+            self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
+            self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
+            self.assertEqual(len(delegation_relations), 1)
+            self.assertEqual(
+                delegation_relations[0].participants,
+                (
+                    RelationParticipant(
+                        role="parent_model_invocation_event",
+                        target_type=RelationTargetType.EVENT,
+                        target_id=parent_terminal.event_id,
+                        position=1,
+                    ),
+                    RelationParticipant(
+                        role="child_model_inference_trace_event",
+                        target_type=RelationTargetType.EVENT,
+                        target_id=child_trace.event_id,
+                        position=2,
+                    ),
+                ),
+            )
 
     def test_bound_model_delegation_result_hides_host_internals(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1157,6 +1495,38 @@ def grant_model_infer(
     )
 
 
+def grant_scoped_model_infer(
+    app_home: Path,
+    *,
+    caller_plugin_id: str,
+    provider_id: str,
+    provider_plugin_id: str,
+    model_id: str = "deterministic.echo",
+) -> None:
+    scope = ModelInferenceAuthorityScope.from_parts(
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        provider_class=FIXTURE_MODEL_PROVIDER_CLASS,
+        model_id=model_id,
+        data_egress_class=FIXTURE_MODEL_DATA_EGRESS_CLASS,
+        connection_type_id=FIXTURE_MODEL_CONNECTION_TYPE_ID,
+    )
+    with closing(connect_database(database_path(app_home))) as connection:
+        ScopedPermissionGrantService(
+            grants=SQLiteScopedPermissionGrantStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=SQLiteUnitOfWork(connection),
+        ).grant(
+            caller_plugin_id=caller_plugin_id,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id=scope.schema_id,
+            authority_scope=scope.payload,
+            authority_scope_digest=scope.digest,
+            actor_id="test-user",
+        )
+
+
 def write_model_provider_fixture(
     source_root: Path,
     *,
@@ -1171,6 +1541,7 @@ def write_model_provider_fixture(
     delegate_with_provider_override: bool = False,
     handlerless: bool = False,
     requires_model_infer: bool = False,
+    declares_model_authority: bool = False,
 ) -> Path:
     plugin_dir = source_root / plugin_dir_name
     module_name = plugin_dir_name
@@ -1299,6 +1670,10 @@ def write_model_provider_fixture(
             "    }",
         )
     if handlerless:
+        authority_lines = model_authority_registration_lines(
+            provider_id=provider_id,
+            declares_model_authority=declares_model_authority,
+        )
         module_lines = (
             "from __future__ import annotations",
             "",
@@ -1309,9 +1684,14 @@ def write_model_provider_fixture(
             f"        capability_name={MODEL_INFER_CAPABILITY_NAME!r},",
             "        risk_class='high',",
             "    )",
+            *authority_lines,
             "",
         )
     else:
+        authority_lines = model_authority_registration_lines(
+            provider_id=provider_id,
+            declares_model_authority=declares_model_authority,
+        )
         uses_context = (
             context_aware_binding_context
             or delegate_to_bound_model
@@ -1338,6 +1718,7 @@ def write_model_provider_fixture(
             "        risk_class='high',",
             "        handler=handle,",
             "    )",
+            *authority_lines,
             "",
         )
     (plugin_dir / f"{module_name}.py").write_text(
@@ -1345,6 +1726,23 @@ def write_model_provider_fixture(
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
+
+
+def model_authority_registration_lines(
+    *,
+    provider_id: str,
+    declares_model_authority: bool,
+) -> tuple[str, ...]:
+    if not declares_model_authority:
+        return ()
+    return (
+        "    context.declare_model_inference_authority(",
+        f"        provider_id={provider_id!r},",
+        f"        provider_class={FIXTURE_MODEL_PROVIDER_CLASS!r},",
+        f"        data_egress_class={FIXTURE_MODEL_DATA_EGRESS_CLASS!r},",
+        f"        connection_type_id={FIXTURE_MODEL_CONNECTION_TYPE_ID!r},",
+        "    )",
+    )
 
 
 def write_model_caller_fixture(source_root: Path) -> Path:

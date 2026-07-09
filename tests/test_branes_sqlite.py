@@ -129,6 +129,88 @@ class BraneSQLiteIntegrationTests(unittest.TestCase):
                 ],
             )
 
+    def test_relation_store_finds_exact_participants_without_target_page_limit(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection)
+                source_event = events.append(
+                    event_type="kernel.relation.created",
+                    actor_id="system",
+                    source="kernel.relations",
+                    payload={},
+                )
+                relations = SQLiteRelationStore(connection)
+                parent_event_id = "parent-model-terminal-event"
+                for index in range(101):
+                    relations.create_relation(
+                        relation_id=f"irrelevant-relation-{index}",
+                        relation_type="fixture.delegated",
+                        participants=(
+                            RelationParticipant(
+                                role="parent",
+                                target_type=RelationTargetType.EVENT,
+                                target_id=parent_event_id,
+                                position=1,
+                            ),
+                            RelationParticipant(
+                                role="child",
+                                target_type=RelationTargetType.EVENT,
+                                target_id=f"irrelevant-child-{index}",
+                                position=2,
+                            ),
+                        ),
+                        source_event_id=source_event.id,
+                    )
+                expected = relations.create_relation(
+                    relation_id="expected-relation",
+                    relation_type="fixture.delegated",
+                    participants=(
+                        RelationParticipant(
+                            role="parent",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=parent_event_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child",
+                            target_type=RelationTargetType.EVENT,
+                            target_id="expected-child",
+                            position=2,
+                        ),
+                    ),
+                    source_event_id=source_event.id,
+                )
+
+                found = relations.find_relation_by_type_and_participants(
+                    relation_type="fixture.delegated",
+                    participants=expected.participants,
+                )
+                missing = relations.find_relation_by_type_and_participants(
+                    relation_type="fixture.delegated",
+                    participants=(
+                        RelationParticipant(
+                            role="parent",
+                            target_type=RelationTargetType.EVENT,
+                            target_id=parent_event_id,
+                            position=1,
+                        ),
+                        RelationParticipant(
+                            role="child",
+                            target_type=RelationTargetType.EVENT,
+                            target_id="missing-child",
+                            position=2,
+                        ),
+                    ),
+                )
+
+            self.assertEqual(found, expected)
+            self.assertIsNone(missing)
+
     def test_failed_direct_relation_write_rolls_back_relation_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

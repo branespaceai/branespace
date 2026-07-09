@@ -3309,7 +3309,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         )
         self.assertEqual(manifest["brane_types"], [])
-        self.assertEqual(manifest["relation_types"], [])
+        self.assertEqual(
+            manifest["relation_types"],
+            ["core.model_invocation.delegated_model_inference"],
+        )
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
         self.assertEqual(manifest["streams"], [])

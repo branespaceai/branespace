@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from branespace.app.services.model_inference.bindings import (
 )
 from branespace.app.services.model_inference.invocation_events import (
     MODEL_INVOCATION_RECORD_FAILED_REASON,
+    ModelInvocationEventContext,
     model_invocation_context_from_prepared,
     record_model_invocation_started_event,
     record_terminal_event_best_effort,
@@ -36,11 +38,19 @@ from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grants,
 )
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
 from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.kernel.domain.model_inference import (
@@ -58,6 +68,7 @@ from branespace.kernel.domain.model_inference_authority import (
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -78,6 +89,9 @@ MODEL_REVALIDATION_DRIFT_REASON = (
 )
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
 LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
+CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
+    "core.model_invocation.delegated_model_inference"
+)
 
 
 @dataclass(frozen=True)
@@ -314,17 +328,22 @@ def invoke_prepared_model_inference_provider(
         except Exception:
             return model_invocation_record_failed_result(prepared)
 
+    child_model_inference_trace_event_ids: list[str] = []
     result = _invoke_untyped_prepared_capability_provider(
         prepared,
         revalidate=False,
-        bound_model_inference_invoker=bound_model_inference_invoker_from_prepared(prepared),
+        bound_model_inference_invoker=bound_model_inference_invoker_from_prepared(
+            prepared,
+            child_trace_event_recorder=child_model_inference_trace_event_ids.append,
+        ),
     )
     if result.invocation_state != "succeeded" or result.response_envelope is None:
         if model_event_context is not None:
-            record_terminal_event_best_effort(
+            record_terminal_event_and_delegation_relations_best_effort(
                 app_home=prepared.preparation.app_home,
                 context=model_event_context,
                 result=result,
+                child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
             )
         return result
 
@@ -333,24 +352,28 @@ def invoke_prepared_model_inference_provider(
     except ModelInferenceContractValidationError as exc:
         invalid_result = _model_response_invalid_result(result=result, reason=str(exc))
         if model_event_context is not None:
-            record_terminal_event_best_effort(
+            record_terminal_event_and_delegation_relations_best_effort(
                 app_home=prepared.preparation.app_home,
                 context=model_event_context,
                 result=invalid_result,
+                child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
             )
         return invalid_result
 
     if model_event_context is not None:
-        record_terminal_event_best_effort(
+        record_terminal_event_and_delegation_relations_best_effort(
             app_home=prepared.preparation.app_home,
             context=model_event_context,
             result=result,
+            child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
         )
     return result
 
 
 def bound_model_inference_invoker_from_prepared(
     prepared: PreparedCapabilityProviderInvocation,
+    *,
+    child_trace_event_recorder: Callable[[str], None] | None = None,
 ) -> Callable[[Any], BoundModelInferenceInvocationResult] | None:
     binding_context = prepared.operation_binding_context
     if not isinstance(binding_context, ModelInferenceProviderBindingContext):
@@ -378,7 +401,10 @@ def bound_model_inference_invoker_from_prepared(
             plugin_source_roots=prepared.plugin_source_roots,
             vault=prepared.vault,
         )
-        return bound_model_inference_result_from_trace(traced)
+        result = bound_model_inference_result_from_trace(traced)
+        if result.trace_event_id is not None and child_trace_event_recorder is not None:
+            child_trace_event_recorder(result.trace_event_id)
+        return result
 
     return invoke_bound_model_inference
 
@@ -401,6 +427,105 @@ def bound_model_inference_result_from_trace(
         trace_reason=traced.trace_reason,
         trace_event_id=traced.trace_event_id,
         trace_event_sequence=traced.trace_event_sequence,
+    )
+
+
+def record_terminal_event_and_delegation_relations_best_effort(
+    *,
+    app_home: Path,
+    context: ModelInvocationEventContext,
+    result: CapabilityProviderInvocationResult,
+    child_model_inference_trace_event_ids: Iterable[str],
+) -> None:
+    terminal_event = record_terminal_event_best_effort(
+        app_home=app_home,
+        context=context,
+        result=result,
+    )
+    parent_model_invocation_event_id = (
+        terminal_event.id if terminal_event is not None else None
+    )
+    record_delegated_model_inference_relations_best_effort(
+        app_home=app_home,
+        parent_model_invocation_event_id=parent_model_invocation_event_id,
+        child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
+        actor_id=context.caller_plugin_id,
+    )
+
+
+def record_delegated_model_inference_relations_best_effort(
+    *,
+    app_home: Path,
+    parent_model_invocation_event_id: str | None,
+    child_model_inference_trace_event_ids: Iterable[str],
+    actor_id: str | None,
+) -> None:
+    if parent_model_invocation_event_id is None:
+        return
+    child_event_ids = tuple(
+        dict.fromkeys(
+            child_event_id
+            for child_event_id in child_model_inference_trace_event_ids
+            if child_event_id
+        )
+    )
+    if not child_event_ids:
+        return
+
+    try:
+        with closing(connect_existing_database(database_path(app_home))) as connection:
+            relation_store = SQLiteRelationStore(connection)
+            registry = BraneRegistryService(
+                branes=SQLiteBraneStore(connection),
+                relations=relation_store,
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            with SQLiteUnitOfWork(connection).transaction():
+                for child_trace_event_id in child_event_ids:
+                    participants = delegated_model_inference_relation_participants(
+                        parent_model_invocation_event_id=parent_model_invocation_event_id,
+                        child_model_inference_trace_event_id=child_trace_event_id,
+                    )
+                    if (
+                        relation_store.find_relation_by_type_and_participants(
+                            relation_type=(
+                                CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                            ),
+                            participants=participants,
+                        )
+                        is not None
+                    ):
+                        continue
+                    registry.create_relation_in_current_transaction(
+                        relation_type=(
+                            CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                        ),
+                        participants=participants,
+                        actor_id=actor_id,
+                    )
+    except Exception:
+        return
+
+
+def delegated_model_inference_relation_participants(
+    *,
+    parent_model_invocation_event_id: str,
+    child_model_inference_trace_event_id: str,
+) -> tuple[RelationParticipant, RelationParticipant]:
+    return (
+        RelationParticipant(
+            role="parent_model_invocation_event",
+            target_type=RelationTargetType.EVENT,
+            target_id=parent_model_invocation_event_id,
+            position=1,
+        ),
+        RelationParticipant(
+            role="child_model_inference_trace_event",
+            target_type=RelationTargetType.EVENT,
+            target_id=child_model_inference_trace_event_id,
+            position=2,
+        ),
     )
 
 

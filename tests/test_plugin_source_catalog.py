@@ -73,6 +73,9 @@ CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE = (
 CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE = (
     "core.model_invocation.requested_capability_invocation"
 )
+CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
+    "core.model_invocation.delegated_model_inference"
+)
 CORE_SETTINGS_SOURCE_ONLY_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -384,7 +387,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIs(provided.risk_class, RiskClass.HIGH)
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.brane_types, ())
-        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(
+            manifest.relation_types,
+            (CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,),
+        )
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
         self.assertEqual(manifest.streams, ())

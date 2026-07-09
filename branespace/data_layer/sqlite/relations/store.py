@@ -204,6 +204,70 @@ class SQLiteRelationStore:
         ).fetchall()
         return tuple(relation_from_rows(row, self._participant_rows(row["id"])) for row in rows)
 
+    def find_relation_by_type_and_participants(
+        self,
+        *,
+        relation_type: str,
+        participants: Sequence[RelationParticipant],
+    ) -> Relation | None:
+        normalized_relation_type = require_non_empty("relation_type", relation_type)
+        normalized_participants = tuple(participants)
+        validate_relation_participants(normalized_participants)
+        participant_predicates = []
+        participant_parameters: list[object] = []
+        for participant in normalized_participants:
+            participant_predicates.append(
+                """
+                AND EXISTS (
+                    SELECT 1
+                    FROM relation_participants AS rp
+                    WHERE rp.relation_id = r.id
+                        AND rp.position = ?
+                        AND rp.role = ?
+                        AND rp.target_type = ?
+                        AND rp.target_id = ?
+                )
+                """
+            )
+            participant_parameters.extend(
+                (
+                    participant.position,
+                    participant.role,
+                    participant.target_type.value,
+                    participant.target_id,
+                )
+            )
+
+        row = self._connection.execute(
+            f"""
+            SELECT
+                r.id,
+                r.relation_type,
+                r.source_event_id,
+                r.created_at,
+                r.weight,
+                r.schema_version
+            FROM relations AS r
+            WHERE r.relation_type = ?
+                AND (
+                    SELECT COUNT(*)
+                    FROM relation_participants AS rp_count
+                    WHERE rp_count.relation_id = r.id
+                ) = ?
+                {" ".join(participant_predicates)}
+            ORDER BY r.created_at, r.id
+            LIMIT 1
+            """,
+            (
+                normalized_relation_type,
+                len(normalized_participants),
+                *participant_parameters,
+            ),
+        ).fetchone()
+        if row is None:
+            return None
+        return relation_from_rows(row, self._participant_rows(row["id"]))
+
     def _relation_by_id(self, relation_id: str) -> Relation:
         relation = self.get_relation(relation_id)
         if relation is None:
