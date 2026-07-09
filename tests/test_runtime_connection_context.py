@@ -48,6 +48,56 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         self.assertIsNone(context.operation_binding_context)
 
+    def test_provider_context_rejects_bound_model_inference_when_unavailable(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+            )
+
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                context.invoke_bound_model_inference({"schema_version": 1})
+
+        self.assertEqual(str(error.exception), "bound model inference unavailable")
+        self.assertIsNone(error.exception.__cause__)
+
+    def test_provider_context_invokes_bound_model_inference_callback(
+        self,
+    ) -> None:
+        calls: list[dict[str, object]] = []
+        payload = {"schema_version": 1, "input": []}
+
+        def invoke_bound(payload_value: object) -> dict[str, object]:
+            assert isinstance(payload_value, dict)
+            calls.append(payload_value)
+            return {"state": "recorded"}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=invoke_bound,
+            )
+
+            result = context.invoke_bound_model_inference(payload)
+
+            with self.assertRaises(TypeError):
+                context.invoke_bound_model_inference(
+                    payload,
+                    provider_id="ai.branespace.fixture.other",
+                )
+
+        self.assertEqual(result, {"state": "recorded"})
+        self.assertEqual(calls, [payload])
+
     def test_provider_context_exposes_immutable_operation_binding_context(self) -> None:
         binding_context = ("binding-context",)
         with tempfile.TemporaryDirectory() as tmpdir:

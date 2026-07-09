@@ -40,7 +40,11 @@ class RuntimeConnection:
 
 
 class ProviderInvocationContext:
-    __slots__ = ("_operation_binding_context", "_require_default_connection_by_type")
+    __slots__ = (
+        "_bound_model_inference_invoker",
+        "_operation_binding_context",
+        "_require_default_connection_by_type",
+    )
 
     def __init__(
         self,
@@ -51,6 +55,7 @@ class ProviderInvocationContext:
         vault: SecretVault,
         secret_value_recorder: Callable[[str], None] | None = None,
         operation_binding_context: Any | None = None,
+        bound_model_inference_invoker: Callable[[Any], Any] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -69,6 +74,7 @@ class ProviderInvocationContext:
             operation_binding_context
         )
         self._require_default_connection_by_type = require_default_connection_by_type
+        self._bound_model_inference_invoker = bound_model_inference_invoker
 
     @property
     def operation_binding_context(self) -> Any | None:
@@ -76,6 +82,14 @@ class ProviderInvocationContext:
 
     def require_default_connection(self, connection_type_id: str) -> RuntimeConnection:
         return self._require_default_connection_by_type(connection_type_id)
+
+    def invoke_bound_model_inference(self, payload: Any) -> Any:
+        invoker = self._bound_model_inference_invoker
+        if invoker is None:
+            raise RuntimeConnectionResolutionError(
+                "bound model inference unavailable"
+            ) from None
+        return invoker(payload)
 
 
 def require_immutable_operation_binding_context(value: Any | None) -> Any | None:
