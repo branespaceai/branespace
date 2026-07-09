@@ -10758,7 +10758,32 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
     def _delegated_model_invocation_ast_references(self, path: Path) -> tuple[str, ...]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         display = relative_display_path(path, PROJECT_ROOT)
+        forbidden_local_call_names = {"invoke_model_inference_with_trace"}
         offenders = []
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom):
+                continue
+            for alias in node.names:
+                if alias.name == "invoke_model_inference_with_trace":
+                    forbidden_local_call_names.add(alias.asname or alias.name)
+
+        assignment_nodes = tuple(
+            node for node in ast.walk(tree) if isinstance(node, ast.Assign | ast.AnnAssign)
+        )
+        changed = True
+        while changed:
+            changed = False
+            for node in assignment_nodes:
+                targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
+                if not isinstance(node.value, ast.Name):
+                    continue
+                if node.value.id not in forbidden_local_call_names:
+                    continue
+                for target in targets:
+                    if isinstance(target, ast.Name) and target.id not in forbidden_local_call_names:
+                        forbidden_local_call_names.add(target.id)
+                        changed = True
 
         for node in ast.walk(tree):
             if (
@@ -10773,7 +10798,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             if not isinstance(node, ast.Call):
                 continue
 
-            if _call_callee_name(node) == "invoke_model_inference_with_trace":
+            if _call_callee_name(node) in forbidden_local_call_names:
                 offenders.append(
                     f"{display} calls invoke_model_inference_with_trace on line {node.lineno}"
                 )
@@ -10981,6 +11006,25 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertEqual(invoke_method.args.kwonlyargs, [])
         self.assertEqual(invoke_method.args.kw_defaults, [])
         self.assertIsNone(invoke_method.args.kwarg)
+        raise_node = next(
+            (node for node in ast.walk(invoke_method) if isinstance(node, ast.Raise)),
+            None,
+        )
+        if raise_node is None:
+            self.fail("invoke_bound_model_inference does not raise unavailable errors")
+        self.assertIsInstance(raise_node.exc, ast.Call)
+        assert isinstance(raise_node.exc, ast.Call)
+        self.assertEqual(
+            _call_callee_name(raise_node.exc),
+            "RuntimeConnectionResolutionError",
+        )
+        self.assertEqual(len(raise_node.exc.args), 1)
+        self.assertIsInstance(raise_node.exc.args[0], ast.Constant)
+        assert isinstance(raise_node.exc.args[0], ast.Constant)
+        self.assertEqual(raise_node.exc.args[0].value, "bound model inference unavailable")
+        self.assertIsInstance(raise_node.cause, ast.Constant)
+        assert isinstance(raise_node.cause, ast.Constant)
+        self.assertIsNone(raise_node.cause.value)
 
         init_method = direct_methods["__init__"]
         self.assertEqual(init_method.args.posonlyargs, [])
