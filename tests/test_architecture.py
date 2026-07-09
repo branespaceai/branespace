@@ -10776,9 +10776,13 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             changed = False
             for node in assignment_nodes:
                 targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
-                if not isinstance(node.value, ast.Name):
+                if isinstance(node.value, ast.Name):
+                    assigned_symbol = node.value.id
+                elif isinstance(node.value, ast.Attribute):
+                    assigned_symbol = node.value.attr
+                else:
                     continue
-                if node.value.id not in forbidden_local_call_names:
+                if assigned_symbol not in forbidden_local_call_names:
                     continue
                 for target in targets:
                     if isinstance(target, ast.Name) and target.id not in forbidden_local_call_names:
