@@ -1,0 +1,265 @@
+# ADR-114: Host-Mediated Delegated Model Inference Runtime Slice
+
+Date: 2026-07-09
+
+## Status
+
+Accepted
+
+Implementation status: implemented as the first host-mediated delegated
+`model.infer` runtime slice. The implementation adds the narrow
+`ProviderInvocationContext.invoke_bound_model_inference(payload)` operation, a
+model-specific app-service invoker, sanitized provider-visible delegated result
+data, fail-closed recursion behavior, focused tests, and architecture guards.
+It does not add SQL migrations, tables, projections, routes, streams, Web Shell
+behavior, parent/child trace schema extensions, model invocation event schema
+extensions, relation creation, generic delegated capability invocation, tool
+runtime behavior, or active agentic engine composite provider registration.
+
+## Context
+
+ADR-112 accepted the downstream provider binding plan boundary for composite
+`model.infer` providers. ADR-113 then accepted the host-mediated invocation
+boundary:
+
+```text
+caller
+-> host selects primary model.infer provider
+-> host resolves immutable downstream provider binding
+-> primary provider asks host to invoke the bound downstream role
+-> host invokes exactly that downstream model.infer provider
+```
+
+At the time ADR-113 was accepted, this was documentation-only. The repository
+now needs the first runtime slice so a source plugin can prove the boundary in
+fixtures without importing branespace app services or choosing downstream
+providers privately.
+
+## Decision
+
+branespace accepts the first runtime implementation of ADR-113.
+
+The provider-visible API is:
+
+```python
+context.invoke_bound_model_inference(payload)
+```
+
+The method accepts exactly one provider-supplied value: the downstream
+`model.infer.request.v1` payload. It does not accept:
+
+- provider id;
+- provider plugin id;
+- capability name;
+- risk class;
+- handler reference;
+- active registry reference;
+- binding override;
+- route preference;
+- app-service object.
+
+Provider-visible runtime context remains generic. The
+`runtime_connection_context` app service owns only a narrow optional callable
+slot plus the public method. It does not import model inference services,
+capability invocation services, plugin runtime loading, SQLite stores,
+permission services, or trace services.
+
+The model-specific delegated invoker is constructed only inside the
+`model_inference` app service.
+
+## Runtime Shape
+
+For a prepared primary `model.infer` invocation with a valid
+`ModelInferenceProviderBindingContext`, the host supplies a bound invoker to the
+selected context-aware provider handler only when:
+
+- the prepared operation has a downstream binding;
+- the downstream provider is distinct from the primary provider;
+- the request envelope is available;
+- the selected primary handler accepts provider context.
+
+When the provider calls `context.invoke_bound_model_inference(payload)`, the
+host invokes the ordinary traced model inference path using:
+
+```text
+caller_plugin_id = primary.provider_plugin_id
+provider_id = downstream.provider_id
+downstream_provider_id = None
+downstream_requirement_declarations = ()
+```
+
+This makes the delegator plugin the admitted caller for the downstream
+operation. The delegator must therefore be an active plugin that declares it
+requires `model.infer` and has the ordinary grants and scoped model authority
+required for the downstream provider.
+
+Nested delegation is unavailable in this first slice. Child invocations are
+prepared as primary-only operations, so a downstream provider that tries to call
+`context.invoke_bound_model_inference(payload)` receives the unavailable
+boundary rather than a second delegated invoker.
+
+## Provider-Visible Result Surface
+
+The host returns a sanitized `BoundModelInferenceInvocationResult` to provider
+code. The result exposes:
+
+- downstream invocation state;
+- downstream invocation reason;
+- downstream response envelope only when the downstream invocation succeeded;
+- provider error type and reason;
+- response validation error;
+- child trace state;
+- child trace reason;
+- child trace event id and sequence when recorded.
+
+The result must not expose:
+
+- internal `CapabilityProviderInvocationResult`;
+- preparation or preflight objects;
+- request envelopes;
+- app home paths;
+- plugin source roots;
+- active capability registries;
+- provider handler references;
+- handler callables;
+- SQL connections;
+- event stores;
+- permission stores;
+- arbitrary app services.
+
+The downstream response envelope remains provider-visible only on successful
+downstream invocation because ADR-113 explicitly allows a composite provider to
+return, transform, or reject the downstream model output as its own final
+`model.infer.response.v1` response.
+
+## Parent And Child Invocations
+
+This ADR uses the following vocabulary:
+
+```text
+parent invocation = original caller -> selected primary/composite provider
+child invocation = delegator provider plugin -> bound downstream provider
+```
+
+The parent and child are separate invocation attempts with separate invocation
+ids, separate model invocation facts, and separate capability invocation traces.
+
+This ADR does not yet add a durable parent/child link between them. The child
+trace and child model invocation facts exist through the ordinary traced model
+inference path, but a future ADR must define the metadata contract that records
+the relationship, such as:
+
+```text
+parent_invocation_id
+child_invocation_id
+original_caller_plugin_id
+delegator_plugin_id
+primary_provider_id
+downstream_provider_id
+binding role
+binding digest or immutable binding identity
+```
+
+That future work must remain metadata-only and must not persist prompts,
+outputs, raw provider payloads, secrets, headers, SDK objects, tracebacks, or
+credential paths.
+
+## Boundary Rules
+
+### 1. Downstream Provider Choice Is Host-Owned
+
+The provider cannot select or override the downstream provider at call time.
+The selected downstream provider comes only from the operation binding context
+resolved before provider execution.
+
+### 2. Delegation Uses Ordinary Model Inference
+
+The child invocation uses the existing `model.infer` path. It preserves request
+validation, handler readiness checks, scoped model authority, operation-scoped
+secret resolution, durable model invocation facts, response validation, and
+metadata-only trace semantics.
+
+### 3. Missing Or Invalid Delegation Fails Closed
+
+No downstream binding, primary-only binding, self-recursive binding, handler
+incompatibility, missing delegator authority, and nested delegation all fail
+without invoking an unbound provider.
+
+### 4. Provider Context Is Not A Service Locator
+
+`ProviderInvocationContext` remains a bounded context object. It may expose
+immutable binding data and narrow host-mediated operations accepted by ADRs.
+It must not expose registries, handler references, persistence handles,
+permission stores, event stores, or generic app-service invocation power.
+
+### 5. Agentic Engine Activation Remains Blocked
+
+This runtime slice is sufficient for fixture-level proof of the context method.
+It is not sufficient to activate the agentic engine plugin as an active
+composite `model.infer` provider in production source.
+
+The agentic engine plugin must remain inactive as a composite provider until a
+plugin-side fixture proves it can use this context method without direct
+branespace app-service imports, private downstream provider selection, or
+provider-selection metadata.
+
+## Non-Goals
+
+This ADR does not accept:
+
+- generic `context.invoke_capability(...)`;
+- arbitrary delegated provider ids;
+- provider registry discovery;
+- provider handler references in context;
+- model-output tool-call parsing;
+- tool-call or tool-result blocks;
+- MCP semantics;
+- agent runs, moves, plans, retries, or recovery;
+- streaming or cancellation;
+- new manifest fields;
+- binding plan persistence;
+- profile branes or resolver policy;
+- command, HTTP, or Web Shell surfaces;
+- raw prompt/output persistence;
+- new SQL migrations, tables, or projections;
+- parent/child trace schema extension;
+- model invocation event schema extension;
+- relation creation for delegated invocation causality;
+- active registration of an agentic engine composite provider.
+
+## Verification
+
+The implementation is covered by:
+
+- runtime connection context tests for unavailable delegation, callback
+  invocation, and rejection of provider id arguments;
+- model inference invocation tests for successful bound delegation, missing
+  downstream binding, provider override rejection, delegator authority checks,
+  nested delegation failure, sanitized result surface, stale binding rejection,
+  handlerless downstream rejection, legacy primary handler rejection, and
+  self-recursive binding rejection;
+- architecture tests that keep the context API narrow and model-agnostic,
+  confine delegated model invocation construction to the model app service, and
+  guard the sanitized delegated result surface;
+- full repository unittest and ruff verification at the implementation commit.
+
+## Consequences
+
+Positive consequences:
+
+- composite model providers now have a narrow safe runtime delegation method;
+- downstream provider choice remains host-owned;
+- provider code cannot pass provider ids or discover providers through context;
+- delegator model authority is checked through the ordinary policy path;
+- child traces and model invocation facts are recorded through existing
+  metadata-only contracts;
+- the agentic engine plugin has a concrete fixture target.
+
+Negative consequences:
+
+- parent/child delegated invocation metadata still needs another careful ADR and
+  implementation slice;
+- nested delegation is intentionally unavailable until explicit ancestry and
+  cycle controls exist;
+- agentic engine activation remains delayed;
+- a generic tool/capability runtime remains future work.

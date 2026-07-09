@@ -6,12 +6,14 @@ Date: 2026-07-09
 
 Accepted
 
-Implementation status: documentation-only boundary. No provider context method,
-delegated invocation app service, trace schema change, model invocation event
-schema change, relation creation, migration, table, projection, command, route,
-stream, Web Shell behavior, provider manifest field, generic capability
-delegation API, tool runtime, or agentic engine runtime activation is accepted
-by this ADR.
+Implementation status: originally accepted as a documentation-only boundary.
+ADR-114 later accepts and implements the first runtime slice:
+`ProviderInvocationContext.invoke_bound_model_inference(payload)` plus a
+sanitized provider-visible delegated result. Parent/child trace metadata,
+model invocation event schema changes, relation creation, migrations, tables,
+projections, routes, streams, Web Shell behavior, provider manifest fields,
+generic capability delegation, tool runtime behavior, and active agentic engine
+runtime activation remain out of scope.
 
 ## Context
 
@@ -119,7 +121,7 @@ caller
 
 ### Option A: Bound Context Method For Downstream Model Inference
 
-Expose a future context method conceptually shaped as:
+Expose a context method conceptually shaped as:
 
 ```python
 context.invoke_bound_model_inference(payload)
@@ -208,8 +210,8 @@ The provider does not supply:
 - binding override;
 - route preference.
 
-The future implementation may choose the concrete class name, but the
-provider-visible delegated result must expose at least:
+ADR-114 implements the provider-visible delegated result as a sanitized
+`BoundModelInferenceInvocationResult` that exposes:
 
 - downstream invocation state;
 - downstream invocation reason;
@@ -219,8 +221,9 @@ provider-visible delegated result must expose at least:
 - child trace reason;
 - child trace event id and sequence when recorded.
 
-It may mirror the existing traced invocation wrapper or define a model-specific
-delegated result. It must not expose raw hidden host internals.
+It must not mirror the internal traced invocation wrapper in provider-visible
+form, because that would expose hidden host internals such as preparation and
+preflight objects.
 
 ## Delegated Authority Subject
 
@@ -289,7 +292,7 @@ If the binding context is missing, malformed, primary-only, stale, or not a
 The primary provider must not choose the downstream provider id at delegation
 time.
 
-The future context method must not accept a provider id argument. The selected
+The context method must not accept a provider id argument. The selected
 downstream provider comes only from the host-resolved operation binding
 context.
 
@@ -432,20 +435,20 @@ The delegated result must make trace failure visible through bounded status so
 the primary provider or host can fail closed or propagate a sanitized failure.
 Provider side effects must not be repeated by trace recovery.
 
-### 10. Agentic Engine Activation Remains Blocked Until Implemented
+### 10. Agentic Engine Activation Remains Blocked Until Plugin Proof
 
 The agentic engine plugin may read immutable binding context for tests or
 inert runtime adapter experiments.
 
 It must not be activated as an active delegating composite `model.infer`
-provider until a runtime implementation proves this ADR's verification
-criteria.
+provider until a plugin-side fixture proves it uses the ADR-114 context method
+without direct branespace app-service imports, private downstream provider
+selection, or provider-selection metadata.
 
 ## Non-Goals
 
-This ADR does not accept:
+After ADR-114, this boundary still does not accept:
 
-- implementation of `context.invoke_bound_model_inference`;
 - a generic `context.invoke_capability` API;
 - arbitrary delegated provider ids;
 - provider registry discovery;
@@ -461,11 +464,14 @@ This ADR does not accept:
 - command, HTTP, or Web Shell surfaces;
 - raw prompt/output persistence;
 - new SQL migrations, tables, or projections;
+- parent/child trace schema extension;
+- model invocation event schema extension;
+- relation creation for delegated invocation causality;
 - active registration of an agentic engine composite provider.
 
-## Future Implementation Shape
+## Runtime Shape And Remaining Implementation
 
-A later implementation should proceed in small test-first slices:
+ADR-114 implements the first four runtime steps:
 
 1. Add an internal delegated model inference context operation that can be
    constructed only by the app-service provider invocation path.
@@ -475,18 +481,22 @@ A later implementation should proceed in small test-first slices:
 3. Use the bound downstream provider id from the immutable binding context,
    never from provider input.
 4. Invoke the existing model inference path with the delegator plugin id as
-   the downstream caller and the original caller preserved as audit context.
+   the downstream caller, while the original caller remains visible in the
+   separately recorded parent invocation.
+
+The remaining implementation should proceed in small test-first slices:
+
 5. Add bounded parent/child metadata to trace or model invocation facts through
    a separately tested contract.
-6. Add cycle-control ancestry, starting with fail-closed rejection of
+6. Add cycle-control ancestry beyond the first-slice fail-closed rejection of
    self-recursive or nested delegated paths if needed.
 7. Only after those checks pass, allow a source plugin such as the agentic
    engine to register an active composite `model.infer` provider in a test
    fixture.
 
-## Verification Criteria For Future Runtime Work
+## Verification Criteria
 
-A later implementation that claims this ADR must prove:
+ADR-114 implements and tests these criteria:
 
 - a provider cannot delegate without a downstream binding;
 - a provider cannot pass an arbitrary downstream provider id;
@@ -500,8 +510,6 @@ A later implementation that claims this ADR must prove:
 - a context-aware primary provider can invoke exactly one bound downstream role;
 - downstream model authority is checked for the delegator plugin under
   ADR-079;
-- the original caller and delegator identities are both visible in bounded
-  metadata;
 - child model invocation started/terminal facts are recorded using ADR-080
   semantics before and after downstream provider execution;
 - child capability trace metadata remains secret-free and content-free under
@@ -511,6 +519,9 @@ A later implementation that claims this ADR must prove:
   validation;
 - provider context exposes no active registry, handler callable, SQL
   connection, event store, permission store, or arbitrary app service.
+
+Future work must still prove that the original caller and delegator identities
+are both visible in bounded parent/child metadata.
 
 ## Consequences
 
