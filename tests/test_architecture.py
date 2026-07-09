@@ -10988,6 +10988,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         )
         if context_class is None:
             self.fail("ProviderInvocationContext is not defined")
+        self.assertEqual(context_class.bases, [])
+        self.assertEqual(context_class.keywords, [])
 
         expected_slots = (
             "_bound_model_inference_invoker",
