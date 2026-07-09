@@ -6,7 +6,9 @@ from pathlib import Path
 
 from branespace.app.services.model_inference.bindings import (
     ModelInferenceDownstreamProviderRequirementDeclaration,
+    ModelInferenceProviderBindingContext,
     ModelInferenceProviderRoleBindingResult,
+    model_inference_provider_binding_context_from_plan,
     plan_model_inference_provider_bindings,
 )
 from branespace.app.services.plugin_runtime import (
@@ -56,6 +58,7 @@ class ModelInferenceDownstreamBindingInspectionResult:
     plan_state: str | None
     reason: str | None
     downstream_required: bool | None
+    binding_context: ModelInferenceProviderBindingContext | None
     binding_count: int
     primary: ModelInferenceProviderRoleBindingResult | None
     downstream: ModelInferenceProviderRoleBindingResult | None
@@ -137,6 +140,7 @@ def inspect_model_inference_downstream_binding(
         plan_state=plan.state,
         reason=plan.reason,
         downstream_required=plan.downstream_required,
+        binding_context=model_inference_provider_binding_context_from_plan(plan),
         binding_count=len(plan.bindings),
         primary=plan.primary,
         downstream=plan.downstream,
@@ -195,6 +199,7 @@ def unavailable_result(
         plan_state=None,
         reason=None,
         downstream_required=None,
+        binding_context=None,
         binding_count=0,
         primary=None,
         downstream=None,

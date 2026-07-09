@@ -63,6 +63,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
             self.assertIsNone(result.downstream_required)
             self.assertIsNone(result.primary)
             self.assertIsNone(result.downstream)
+            self.assertIsNone(result.binding_context)
             self.assertEqual(result.binding_count, 0)
             self.assertEqual(result.bindings, ())
             self.assertFalse(database_path(result.app_home).exists())
@@ -112,6 +113,17 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
         self.assertEqual(result.downstream.binding_state, "selected")
         self.assertEqual(result.downstream.selected_provider_id, DOWNSTREAM_PROVIDER_ID)
         self.assertEqual(result.downstream.selected_provider_plugin_id, DOWNSTREAM_PLUGIN_ID)
+        self.assertIsNotNone(result.binding_context)
+        assert result.binding_context is not None
+        self.assertTrue(result.binding_context.downstream_required)
+        self.assertEqual(result.binding_context.binding_count, 2)
+        self.assertEqual(result.binding_context.primary.provider_id, COMPOSITE_PROVIDER_ID)
+        self.assertIsNotNone(result.binding_context.downstream)
+        assert result.binding_context.downstream is not None
+        self.assertEqual(
+            result.binding_context.downstream.provider_id,
+            DOWNSTREAM_PROVIDER_ID,
+        )
 
     def test_implicit_runtime_downstream_binding_reports_distinct_ambiguity(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -171,6 +183,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 SECOND_DOWNSTREAM_PROVIDER_ID,
             ),
         )
+        self.assertIsNone(result.binding_context)
 
     def test_runtime_primary_without_downstream_requirement_omits_downstream_role(
         self,
@@ -219,6 +232,12 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
             "primary provider did not declare downstream model inference requirement.",
         )
         self.assertIsNone(result.downstream.selected_provider_id)
+        self.assertIsNotNone(result.binding_context)
+        assert result.binding_context is not None
+        self.assertFalse(result.binding_context.downstream_required)
+        self.assertEqual(result.binding_context.binding_count, 1)
+        self.assertEqual(result.binding_context.primary.provider_id, DOWNSTREAM_PROVIDER_ID)
+        self.assertIsNone(result.binding_context.downstream)
 
     def test_runtime_undeclared_downstream_binding_is_rejected_without_selection(
         self,
@@ -259,6 +278,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
         self.assertEqual(result.downstream.binding_state, "undeclared")
         self.assertEqual(result.downstream.requested_provider_id, COMPOSITE_PROVIDER_ID)
         self.assertIsNone(result.downstream.selected_provider_id)
+        self.assertIsNone(result.binding_context)
 
     def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

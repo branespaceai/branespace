@@ -10722,6 +10722,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
     ) -> None:
         allowed_paths = {
             Path("app") / "services" / "model_inference" / "__init__.py",
+            Path("app") / "services" / "model_inference" / "binding_inspection.py",
             Path("app") / "services" / "model_inference" / "bindings.py",
         }
         forbidden_symbols = (
