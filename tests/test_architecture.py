@@ -10758,15 +10758,22 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
     def _delegated_model_invocation_ast_references(self, path: Path) -> tuple[str, ...]:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         display = relative_display_path(path, PROJECT_ROOT)
-        forbidden_local_call_names = {"invoke_model_inference_with_trace"}
+        forbidden_model_invocation_callees = {
+            "invoke_model_inference",
+            "invoke_model_inference_with_trace",
+        }
+        forbidden_local_call_names = {
+            callee: callee for callee in forbidden_model_invocation_callees
+        }
+        forbidden_attribute_call_names: dict[str, str] = {}
         offenders = []
 
         for node in ast.walk(tree):
             if not isinstance(node, ast.ImportFrom):
                 continue
             for alias in node.names:
-                if alias.name == "invoke_model_inference_with_trace":
-                    forbidden_local_call_names.add(alias.asname or alias.name)
+                if alias.name in forbidden_model_invocation_callees:
+                    forbidden_local_call_names[alias.asname or alias.name] = alias.name
 
         assignment_nodes = tuple(
             node for node in ast.walk(tree) if isinstance(node, ast.Assign | ast.AnnAssign)
@@ -10777,16 +10784,24 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             for node in assignment_nodes:
                 targets = node.targets if isinstance(node, ast.Assign) else (node.target,)
                 if isinstance(node.value, ast.Name):
-                    assigned_symbol = node.value.id
+                    assigned_origin = forbidden_local_call_names.get(node.value.id)
                 elif isinstance(node.value, ast.Attribute):
-                    assigned_symbol = node.value.attr
+                    assigned_origin = forbidden_local_call_names.get(
+                        node.value.attr
+                    ) or forbidden_attribute_call_names.get(node.value.attr)
                 else:
                     continue
-                if assigned_symbol not in forbidden_local_call_names:
+                if assigned_origin is None:
                     continue
                 for target in targets:
                     if isinstance(target, ast.Name) and target.id not in forbidden_local_call_names:
-                        forbidden_local_call_names.add(target.id)
+                        forbidden_local_call_names[target.id] = assigned_origin
+                        changed = True
+                    if (
+                        isinstance(target, ast.Attribute)
+                        and target.attr not in forbidden_attribute_call_names
+                    ):
+                        forbidden_attribute_call_names[target.attr] = assigned_origin
                         changed = True
 
         for node in ast.walk(tree):
@@ -10802,9 +10817,16 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             if not isinstance(node, ast.Call):
                 continue
 
-            if _call_callee_name(node) in forbidden_local_call_names:
+            callee_name = _call_callee_name(node)
+            forbidden_origin = (
+                forbidden_attribute_call_names.get(node.func.attr)
+                if isinstance(node.func, ast.Attribute)
+                else None
+            ) or forbidden_local_call_names.get(callee_name)
+            if forbidden_origin is not None:
                 offenders.append(
-                    f"{display} calls invoke_model_inference_with_trace on line {node.lineno}"
+                    f"{display} calls forbidden delegated model invocation "
+                    f"{forbidden_origin} via {callee_name} on line {node.lineno}"
                 )
 
             for keyword in node.keywords:
