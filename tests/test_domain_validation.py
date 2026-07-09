@@ -11,12 +11,55 @@ from branespace.kernel.domain.branes import (
 )
 from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.events import require_non_empty as require_event_value
+from branespace.kernel.domain.json_values import JsonValueValidationError, to_json_compatible
 from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
 from branespace.kernel.domain.settings import Setting, SettingsValidationError
 from branespace.kernel.domain.settings import require_non_empty as require_setting_value
 
 
 class DomainValidationTests(unittest.TestCase):
+    def test_json_conversion_rejects_cycles_with_domain_error(self) -> None:
+        payload: dict[str, object] = {}
+        payload["self"] = payload
+
+        with self.assertRaisesRegex(JsonValueValidationError, "cyclic"):
+            to_json_compatible(payload)
+
+    def test_domain_json_payloads_reject_cycles_without_recursion_error(self) -> None:
+        payload: dict[str, object] = {}
+        payload["self"] = payload
+
+        with self.assertRaises(EventValidationError):
+            Event(
+                sequence=1,
+                id="event-1",
+                event_type="kernel.started",
+                actor_id=None,
+                source="kernel.test",
+                payload=payload,
+                created_at="2026-06-11T00:00:00.000Z",
+            )
+
+        with self.assertRaises(RuntimeValidationError):
+            Job(
+                id="job-1",
+                job_type="user.request",
+                state=JobState.QUEUED,
+                payload=payload,
+                created_at="2026-06-11T00:00:00.000Z",
+                updated_at="2026-06-11T00:00:00.000Z",
+            )
+
+        with self.assertRaises(SettingsValidationError):
+            Setting(
+                scope_type="runtime",
+                scope_id="default",
+                key="theme",
+                value=payload,
+                created_at="2026-06-11T00:00:00.000Z",
+                updated_at="2026-06-11T00:00:00.000Z",
+            )
+
     def test_event_required_string_rejects_non_string_with_domain_error(self) -> None:
         with self.assertRaises(EventValidationError):
             require_event_value("event_type", 42)  # type: ignore[arg-type]

@@ -68,6 +68,10 @@ class SettingsReadError(RuntimeError):
     """Raised when settings cannot be read from SQLite."""
 
 
+SETTINGS_READ_FAILED_REASON = "settings registry could not be read."
+SETTINGS_INVALID_REASON = "settings registry contains invalid data."
+
+
 def read_settings_for_scope(
     path: Path,
     *,
@@ -91,8 +95,10 @@ def read_settings_for_scope(
             return tuple(setting_from_row(row) for row in rows)
         finally:
             connection.close()
-    except (sqlite3.Error, SettingsValidationError) as exc:
-        raise SettingsReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise SettingsReadError(SETTINGS_READ_FAILED_REASON) from exc
+    except SettingsValidationError as exc:
+        raise SettingsReadError(SETTINGS_INVALID_REASON) from exc
 
 
 def setting_from_row(row: sqlite3.Row) -> Setting:

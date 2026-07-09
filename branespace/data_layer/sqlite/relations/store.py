@@ -18,6 +18,7 @@ from branespace.kernel.domain.branes import (
 )
 
 CREATE_RELATION_SAVEPOINT = "create_relation_projection"
+SQLITE_MAX_INTEGER = (1 << 63) - 1
 
 
 @dataclass(frozen=True)
@@ -282,6 +283,9 @@ class RelationReadError(RuntimeError):
     """Raised when the relation registry cannot be read from SQLite."""
 
 
+RELATION_READ_FAILED_REASON = "relation registry could not be read."
+
+
 def read_relation_adjacency_window(
     path: Path,
     *,
@@ -296,66 +300,16 @@ def read_relation_adjacency_window(
     normalized_relation_type = require_non_empty("relation_type", relation_type)
     normalized_after_sequence = validate_non_negative_integer("after_sequence", after_sequence)
     normalized_limit = validate_positive_integer("limit", limit)
-
-    try:
-        connection = connect_readonly_database(path)
-        try:
-            rows = connection.execute(
-                """
-                WITH page_sequences AS (
-                    SELECT source_event_sequence
-                    FROM (
-                        SELECT DISTINCT source_event_sequence
-                        FROM relation_adjacency
-                        WHERE anchor_target_type = ?
-                            AND anchor_target_id = ?
-                            AND relation_type = ?
-                            AND source_event_sequence > ?
-                        ORDER BY source_event_sequence
-                        LIMIT ?
-                    )
-                )
-                SELECT
-                    anchor_target_type,
-                    anchor_target_id,
-                    relation_type,
-                    source_event_sequence,
-                    relation_id,
-                    peer_role,
-                    peer_target_type,
-                    peer_target_id,
-                    relation_created_at,
-                    source_event_id
-                FROM relation_adjacency
-                WHERE anchor_target_type = ?
-                    AND anchor_target_id = ?
-                    AND relation_type = ?
-                    AND source_event_sequence IN (
-                        SELECT source_event_sequence FROM page_sequences
-                    )
-                ORDER BY
-                    source_event_sequence,
-                    relation_id,
-                    peer_role,
-                    peer_target_type,
-                    peer_target_id
-                """,
-                (
-                    normalized_anchor_target_type,
-                    normalized_anchor_target_id,
-                    normalized_relation_type,
-                    normalized_after_sequence,
-                    normalized_limit,
-                    normalized_anchor_target_type,
-                    normalized_anchor_target_id,
-                    normalized_relation_type,
-                ),
-            ).fetchall()
-            return tuple(relation_adjacency_entry_from_row(row) for row in rows)
-        finally:
-            connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    return _read_relation_adjacency_entries(
+        path,
+        anchor_target_type=normalized_anchor_target_type,
+        anchor_target_id=normalized_anchor_target_id,
+        relation_type=normalized_relation_type,
+        cursor_predicate="source_event_sequence > ?",
+        cursor_parameters=(normalized_after_sequence,),
+        descending=False,
+        limit=normalized_limit,
+    )
 
 
 def read_relation_adjacency_latest_window(
@@ -370,64 +324,16 @@ def read_relation_adjacency_latest_window(
     normalized_anchor_target_id = require_non_empty("anchor_target_id", anchor_target_id)
     normalized_relation_type = require_non_empty("relation_type", relation_type)
     normalized_limit = validate_positive_integer("limit", limit)
-
-    try:
-        connection = connect_readonly_database(path)
-        try:
-            rows = connection.execute(
-                """
-                WITH page_sequences AS (
-                    SELECT source_event_sequence
-                    FROM (
-                        SELECT DISTINCT source_event_sequence
-                        FROM relation_adjacency
-                        WHERE anchor_target_type = ?
-                            AND anchor_target_id = ?
-                            AND relation_type = ?
-                        ORDER BY source_event_sequence DESC
-                        LIMIT ?
-                    )
-                )
-                SELECT
-                    anchor_target_type,
-                    anchor_target_id,
-                    relation_type,
-                    source_event_sequence,
-                    relation_id,
-                    peer_role,
-                    peer_target_type,
-                    peer_target_id,
-                    relation_created_at,
-                    source_event_id
-                FROM relation_adjacency
-                WHERE anchor_target_type = ?
-                    AND anchor_target_id = ?
-                    AND relation_type = ?
-                    AND source_event_sequence IN (
-                        SELECT source_event_sequence FROM page_sequences
-                    )
-                ORDER BY
-                    source_event_sequence DESC,
-                    relation_id DESC,
-                    peer_role DESC,
-                    peer_target_type DESC,
-                    peer_target_id DESC
-                """,
-                (
-                    normalized_anchor_target_type,
-                    normalized_anchor_target_id,
-                    normalized_relation_type,
-                    normalized_limit,
-                    normalized_anchor_target_type,
-                    normalized_anchor_target_id,
-                    normalized_relation_type,
-                ),
-            ).fetchall()
-            return tuple(relation_adjacency_entry_from_row(row) for row in rows)
-        finally:
-            connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    return _read_relation_adjacency_entries(
+        path,
+        anchor_target_type=normalized_anchor_target_type,
+        anchor_target_id=normalized_anchor_target_id,
+        relation_type=normalized_relation_type,
+        cursor_predicate="1 = 1",
+        cursor_parameters=(),
+        descending=True,
+        limit=normalized_limit,
+    )
 
 
 def read_relation_adjacency_before_window(
@@ -445,11 +351,36 @@ def read_relation_adjacency_before_window(
     normalized_before_sequence = validate_positive_integer("before_sequence", before_sequence)
     normalized_limit = validate_positive_integer("limit", limit)
 
+    return _read_relation_adjacency_entries(
+        path,
+        anchor_target_type=normalized_anchor_target_type,
+        anchor_target_id=normalized_anchor_target_id,
+        relation_type=normalized_relation_type,
+        cursor_predicate="source_event_sequence < ?",
+        cursor_parameters=(normalized_before_sequence,),
+        descending=True,
+        limit=normalized_limit,
+    )
+
+
+def _read_relation_adjacency_entries(
+    path: Path,
+    *,
+    anchor_target_type: str,
+    anchor_target_id: str,
+    relation_type: str,
+    cursor_predicate: str,
+    cursor_parameters: tuple[object, ...],
+    descending: bool,
+    limit: int,
+) -> tuple[RelationAdjacencyEntry, ...]:
+    direction = "DESC" if descending else "ASC"
+
     try:
         connection = connect_readonly_database(path)
         try:
             rows = connection.execute(
-                """
+                f"""
                 WITH page_sequences AS (
                     SELECT source_event_sequence
                     FROM (
@@ -458,52 +389,75 @@ def read_relation_adjacency_before_window(
                         WHERE anchor_target_type = ?
                             AND anchor_target_id = ?
                             AND relation_type = ?
-                            AND source_event_sequence < ?
-                        ORDER BY source_event_sequence DESC
+                            AND ({cursor_predicate})
+                        ORDER BY source_event_sequence {direction}
                         LIMIT ?
                     )
                 )
                 SELECT
-                    anchor_target_type,
-                    anchor_target_id,
-                    relation_type,
-                    source_event_sequence,
-                    relation_id,
-                    peer_role,
-                    peer_target_type,
-                    peer_target_id,
-                    relation_created_at,
-                    source_event_id
-                FROM relation_adjacency
-                WHERE anchor_target_type = ?
-                    AND anchor_target_id = ?
-                    AND relation_type = ?
-                    AND source_event_sequence IN (
+                    adjacency.anchor_target_type,
+                    adjacency.anchor_target_id,
+                    adjacency.relation_type,
+                    adjacency.source_event_sequence,
+                    adjacency.relation_id,
+                    adjacency.peer_role,
+                    adjacency.peer_target_type,
+                    adjacency.peer_target_id,
+                    adjacency.relation_created_at,
+                    adjacency.source_event_id,
+                    canonical_relation.id AS canonical_relation_id,
+                    canonical_relation.relation_type AS canonical_relation_type,
+                    canonical_relation.source_event_id AS canonical_source_event_id,
+                    canonical_relation.created_at AS canonical_relation_created_at,
+                    canonical_event.id AS canonical_event_id,
+                    canonical_event.sequence AS canonical_source_event_sequence,
+                    EXISTS (
+                        SELECT 1
+                        FROM relation_participants AS canonical_anchor
+                        JOIN relation_participants AS canonical_peer
+                            ON canonical_peer.relation_id = canonical_anchor.relation_id
+                            AND canonical_peer.position <> canonical_anchor.position
+                        WHERE canonical_anchor.relation_id = adjacency.relation_id
+                            AND canonical_anchor.target_type = adjacency.anchor_target_type
+                            AND canonical_anchor.target_id = adjacency.anchor_target_id
+                            AND canonical_peer.role = adjacency.peer_role
+                            AND canonical_peer.target_type = adjacency.peer_target_type
+                            AND canonical_peer.target_id = adjacency.peer_target_id
+                    ) AS canonical_participant_pair_exists
+                FROM relation_adjacency AS adjacency
+                LEFT JOIN relations AS canonical_relation
+                    ON canonical_relation.id = adjacency.relation_id
+                LEFT JOIN events AS canonical_event
+                    ON canonical_event.id = canonical_relation.source_event_id
+                WHERE adjacency.anchor_target_type = ?
+                    AND adjacency.anchor_target_id = ?
+                    AND adjacency.relation_type = ?
+                    AND adjacency.source_event_sequence IN (
                         SELECT source_event_sequence FROM page_sequences
                     )
                 ORDER BY
-                    source_event_sequence DESC,
-                    relation_id DESC,
-                    peer_role DESC,
-                    peer_target_type DESC,
-                    peer_target_id DESC
+                    adjacency.source_event_sequence {direction},
+                    adjacency.relation_id {direction},
+                    adjacency.peer_role {direction},
+                    adjacency.peer_target_type {direction},
+                    adjacency.peer_target_id {direction}
                 """,
                 (
-                    normalized_anchor_target_type,
-                    normalized_anchor_target_id,
-                    normalized_relation_type,
-                    normalized_before_sequence,
-                    normalized_limit,
-                    normalized_anchor_target_type,
-                    normalized_anchor_target_id,
-                    normalized_relation_type,
+                    anchor_target_type,
+                    anchor_target_id,
+                    relation_type,
+                    *cursor_parameters,
+                    limit,
+                    anchor_target_type,
+                    anchor_target_id,
+                    relation_type,
                 ),
             ).fetchall()
-            return tuple(relation_adjacency_entry_from_row(row) for row in rows)
+            return relation_adjacency_entries_from_rows(rows)
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 
 
 def read_relations_for_target(
@@ -539,8 +493,8 @@ def read_relations_for_target(
             )
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 
 
 def read_relation_results_for_target(
@@ -574,8 +528,8 @@ def read_relation_results_for_target(
             return tuple(relation_read_result_from_row(connection, row) for row in rows)
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 
 
 def read_relation_results_for_target_by_types(
@@ -626,8 +580,8 @@ def read_relation_results_for_target_by_types(
             return tuple(relation_read_result_from_row(connection, row) for row in rows)
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 
 
 def read_relation_results_by_types(
@@ -669,8 +623,8 @@ def read_relation_results_by_types(
             return tuple(relation_read_result_from_row(connection, row) for row in rows)
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RelationReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 
 
 def project_relation_adjacency(
@@ -754,18 +708,77 @@ def participant_rows(
     return tuple(rows)
 
 
+def relation_adjacency_entries_from_rows(
+    rows: Sequence[sqlite3.Row],
+) -> tuple[RelationAdjacencyEntry, ...]:
+    try:
+        return tuple(relation_adjacency_entry_from_row(row) for row in rows)
+    except (IndexError, TypeError, ValueError) as exc:
+        raise RelationReadError("relation adjacency contains invalid data.") from exc
+
+
 def relation_adjacency_entry_from_row(row: sqlite3.Row) -> RelationAdjacencyEntry:
+    anchor_target_type = validate_relation_target_type(row["anchor_target_type"]).value
+    anchor_target_id = require_non_empty("anchor_target_id", row["anchor_target_id"])
+    relation_type = require_non_empty("relation_type", row["relation_type"])
+    source_event_sequence = validate_positive_integer(
+        "source_event_sequence",
+        row["source_event_sequence"],
+    )
+    relation_id = require_non_empty("relation_id", row["relation_id"])
+    peer_role = require_non_empty("peer_role", row["peer_role"])
+    peer_target_type = validate_relation_target_type(row["peer_target_type"]).value
+    peer_target_id = require_non_empty("peer_target_id", row["peer_target_id"])
+    relation_created_at = require_non_empty(
+        "relation_created_at",
+        row["relation_created_at"],
+    )
+    source_event_id = require_non_empty("source_event_id", row["source_event_id"])
+
+    canonical_relation_id = require_non_empty(
+        "canonical_relation_id",
+        row["canonical_relation_id"],
+    )
+    canonical_relation_type = require_non_empty(
+        "canonical_relation_type",
+        row["canonical_relation_type"],
+    )
+    canonical_source_event_id = require_non_empty(
+        "canonical_source_event_id",
+        row["canonical_source_event_id"],
+    )
+    canonical_relation_created_at = require_non_empty(
+        "canonical_relation_created_at",
+        row["canonical_relation_created_at"],
+    )
+    canonical_event_id = require_non_empty("canonical_event_id", row["canonical_event_id"])
+    canonical_source_event_sequence = validate_positive_integer(
+        "canonical_source_event_sequence",
+        row["canonical_source_event_sequence"],
+    )
+    canonical_participant_pair_exists = row["canonical_participant_pair_exists"]
+    if (
+        relation_id != canonical_relation_id
+        or relation_type != canonical_relation_type
+        or relation_created_at != canonical_relation_created_at
+        or source_event_id != canonical_source_event_id
+        or source_event_id != canonical_event_id
+        or source_event_sequence != canonical_source_event_sequence
+        or canonical_participant_pair_exists != 1
+    ):
+        raise BraneValidationError("relation adjacency does not match canonical relation facts.")
+
     return RelationAdjacencyEntry(
-        anchor_target_type=row["anchor_target_type"],
-        anchor_target_id=row["anchor_target_id"],
-        relation_type=row["relation_type"],
-        source_event_sequence=row["source_event_sequence"],
-        relation_id=row["relation_id"],
-        peer_role=row["peer_role"],
-        peer_target_type=row["peer_target_type"],
-        peer_target_id=row["peer_target_id"],
-        relation_created_at=row["relation_created_at"],
-        source_event_id=row["source_event_id"],
+        anchor_target_type=anchor_target_type,
+        anchor_target_id=anchor_target_id,
+        relation_type=relation_type,
+        source_event_sequence=source_event_sequence,
+        relation_id=relation_id,
+        peer_role=peer_role,
+        peer_target_type=peer_target_type,
+        peer_target_id=peer_target_id,
+        relation_created_at=relation_created_at,
+        source_event_id=source_event_id,
     )
 
 
@@ -799,6 +812,8 @@ def validate_non_negative_integer(field_name: str, value: int) -> int:
         raise BraneValidationError(f"{field_name} must be an integer.")
     if value < 0:
         raise BraneValidationError(f"{field_name} must be non-negative.")
+    if value > SQLITE_MAX_INTEGER:
+        raise BraneValidationError(f"{field_name} exceeds SQLite integer range.")
     return value
 
 
@@ -807,6 +822,8 @@ def validate_positive_integer(field_name: str, value: int) -> int:
         raise BraneValidationError(f"{field_name} must be an integer.")
     if value < 1:
         raise BraneValidationError(f"{field_name} must be positive.")
+    if value > SQLITE_MAX_INTEGER:
+        raise BraneValidationError(f"{field_name} exceeds SQLite integer range.")
     return value
 
 

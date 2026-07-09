@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
@@ -14,6 +16,7 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import (
+    RelationReadError,
     SQLiteRelationStore,
     read_relation_adjacency_before_window,
     read_relation_adjacency_latest_window,
@@ -21,7 +24,11 @@ from branespace.data_layer.sqlite.relations.store import (
     read_relation_results_by_types,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.branes import (
+    BraneValidationError,
+    RelationParticipant,
+    RelationTargetType,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 CONVERSATION_MESSAGE_RELATION = "core.conversation.has_message"
@@ -114,6 +121,125 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
         )
         self.assertEqual(empty_window, ())
 
+    def test_adjacency_read_rejects_non_integer_projected_source_event_sequence(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, _message, relation = create_conversation_message_relation(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    UPDATE relation_adjacency
+                    SET source_event_sequence = 'oops'
+                    WHERE anchor_target_type = 'brane'
+                        AND anchor_target_id = ?
+                        AND relation_id = ?
+                    """,
+                    (conversation.id, relation.id),
+                )
+
+            with self.assertRaisesRegex(
+                RelationReadError,
+                "relation adjacency contains invalid data",
+            ):
+                read_relation_adjacency_window(
+                    database_path(app_home),
+                    anchor_target_type=RelationTargetType.BRANE.value,
+                    anchor_target_id=conversation.id,
+                    relation_type=CONVERSATION_MESSAGE_RELATION,
+                    after_sequence=0,
+                    limit=10,
+                )
+
+    def test_adjacency_read_rejects_source_event_id_mismatched_with_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, _message, relation = create_conversation_message_relation(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                other_event = SQLiteEventStore(connection).append(
+                    event_type="kernel.unrelated.event",
+                    actor_id="system",
+                    source="test",
+                    payload={},
+                )
+                connection.execute(
+                    """
+                    UPDATE relation_adjacency
+                    SET source_event_id = ?
+                    WHERE anchor_target_type = 'brane'
+                        AND anchor_target_id = ?
+                        AND relation_id = ?
+                    """,
+                    (other_event.id, conversation.id, relation.id),
+                )
+
+            with self.assertRaisesRegex(
+                RelationReadError,
+                "relation adjacency contains invalid data",
+            ):
+                read_relation_adjacency_window(
+                    database_path(app_home),
+                    anchor_target_type=RelationTargetType.BRANE.value,
+                    anchor_target_id=conversation.id,
+                    relation_type=CONVERSATION_MESSAGE_RELATION,
+                    after_sequence=0,
+                    limit=10,
+                )
+
+    def test_adjacency_read_rejects_peer_not_backed_by_relation_participant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, _message, relation = create_conversation_message_relation(app_home)
+            _other_conversation, other_message, _other_relation = (
+                create_conversation_message_relation(app_home)
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    UPDATE relation_adjacency
+                    SET peer_target_id = ?
+                    WHERE anchor_target_type = 'brane'
+                        AND anchor_target_id = ?
+                        AND relation_id = ?
+                    """,
+                    (other_message.id, conversation.id, relation.id),
+                )
+
+            with self.assertRaisesRegex(
+                RelationReadError,
+                "relation adjacency contains invalid data",
+            ):
+                read_relation_adjacency_window(
+                    database_path(app_home),
+                    anchor_target_type=RelationTargetType.BRANE.value,
+                    anchor_target_id=conversation.id,
+                    relation_type=CONVERSATION_MESSAGE_RELATION,
+                    after_sequence=0,
+                    limit=10,
+                )
+
+    def test_adjacency_read_rejects_values_outside_sqlite_integer_range(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            conversation, _message, _relation = create_conversation_message_relation(app_home)
+
+            with self.assertRaisesRegex(BraneValidationError, "SQLite integer range"):
+                read_relation_adjacency_window(
+                    database_path(app_home),
+                    anchor_target_type=RelationTargetType.BRANE.value,
+                    anchor_target_id=conversation.id,
+                    relation_type=CONVERSATION_MESSAGE_RELATION,
+                    after_sequence=2**100,
+                    limit=10,
+                )
+            with self.assertRaisesRegex(BraneValidationError, "SQLite integer range"):
+                read_relation_adjacency_latest_window(
+                    database_path(app_home),
+                    anchor_target_type=RelationTargetType.BRANE.value,
+                    anchor_target_id=conversation.id,
+                    relation_type=CONVERSATION_MESSAGE_RELATION,
+                    limit=2**100,
+                )
+
     def test_read_relation_adjacency_window_does_not_split_rows_sharing_cursor_sequence(
         self,
     ) -> None:
@@ -182,42 +308,23 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             conversation, _message, _relation = create_conversation_message_relation(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
-                tables = {
-                    row["name"]
-                    for row in connection.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+                captured_connection = CapturingConnection(connection)
+                with patch(
+                    "branespace.data_layer.sqlite.relations.store.connect_readonly_database",
+                    return_value=captured_connection,
+                ):
+                    read_relation_adjacency_window(
+                        database_path(app_home),
+                        anchor_target_type=RelationTargetType.BRANE.value,
+                        anchor_target_id=conversation.id,
+                        relation_type=CONVERSATION_MESSAGE_RELATION,
+                        after_sequence=0,
+                        limit=10,
                     )
-                }
-                self.assertIn("relation_adjacency", tables)
+                assert captured_connection.sql is not None
                 plan_rows = connection.execute(
-                    """
-                    EXPLAIN QUERY PLAN
-                    SELECT
-                        anchor_target_type,
-                        anchor_target_id,
-                        relation_type,
-                        source_event_sequence,
-                        relation_id,
-                        peer_role,
-                        peer_target_type,
-                        peer_target_id,
-                        relation_created_at,
-                        source_event_id
-                    FROM relation_adjacency
-                    WHERE anchor_target_type = ?
-                      AND anchor_target_id = ?
-                      AND relation_type = ?
-                      AND source_event_sequence > ?
-                    ORDER BY source_event_sequence, relation_id
-                    LIMIT ?
-                    """,
-                    (
-                        RelationTargetType.BRANE.value,
-                        conversation.id,
-                        CONVERSATION_MESSAGE_RELATION,
-                        0,
-                        10,
-                    ),
+                    f"EXPLAIN QUERY PLAN {captured_connection.sql}",
+                    captured_connection.parameters,
                 ).fetchall()
 
             plan_detail = " ".join(row["detail"] for row in plan_rows)
@@ -305,68 +412,45 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             conversation, _message, _relation = create_conversation_message_relation(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
+                latest_capture = CapturingConnection(connection)
+                with patch(
+                    "branespace.data_layer.sqlite.relations.store.connect_readonly_database",
+                    return_value=latest_capture,
+                ):
+                    read_relation_adjacency_latest_window(
+                        database_path(app_home),
+                        anchor_target_type=RelationTargetType.BRANE.value,
+                        anchor_target_id=conversation.id,
+                        relation_type=CONVERSATION_MESSAGE_RELATION,
+                        limit=10,
+                    )
+                assert latest_capture.sql is not None
                 latest_plan = " ".join(
                     row["detail"]
                     for row in connection.execute(
-                        """
-                        EXPLAIN QUERY PLAN
-                        SELECT
-                            anchor_target_type,
-                            anchor_target_id,
-                            relation_type,
-                            source_event_sequence,
-                            relation_id,
-                            peer_role,
-                            peer_target_type,
-                            peer_target_id,
-                            relation_created_at,
-                            source_event_id
-                        FROM relation_adjacency
-                        WHERE anchor_target_type = ?
-                          AND anchor_target_id = ?
-                          AND relation_type = ?
-                        ORDER BY source_event_sequence DESC, relation_id DESC
-                        LIMIT ?
-                        """,
-                        (
-                            RelationTargetType.BRANE.value,
-                            conversation.id,
-                            CONVERSATION_MESSAGE_RELATION,
-                            10,
-                        ),
+                        f"EXPLAIN QUERY PLAN {latest_capture.sql}",
+                        latest_capture.parameters,
                     ).fetchall()
                 )
+                before_capture = CapturingConnection(connection)
+                with patch(
+                    "branespace.data_layer.sqlite.relations.store.connect_readonly_database",
+                    return_value=before_capture,
+                ):
+                    read_relation_adjacency_before_window(
+                        database_path(app_home),
+                        anchor_target_type=RelationTargetType.BRANE.value,
+                        anchor_target_id=conversation.id,
+                        relation_type=CONVERSATION_MESSAGE_RELATION,
+                        before_sequence=999999,
+                        limit=10,
+                    )
+                assert before_capture.sql is not None
                 before_plan = " ".join(
                     row["detail"]
                     for row in connection.execute(
-                        """
-                        EXPLAIN QUERY PLAN
-                        SELECT
-                            anchor_target_type,
-                            anchor_target_id,
-                            relation_type,
-                            source_event_sequence,
-                            relation_id,
-                            peer_role,
-                            peer_target_type,
-                            peer_target_id,
-                            relation_created_at,
-                            source_event_id
-                        FROM relation_adjacency
-                        WHERE anchor_target_type = ?
-                          AND anchor_target_id = ?
-                          AND relation_type = ?
-                          AND source_event_sequence < ?
-                        ORDER BY source_event_sequence DESC, relation_id DESC
-                        LIMIT ?
-                        """,
-                        (
-                            RelationTargetType.BRANE.value,
-                            conversation.id,
-                            CONVERSATION_MESSAGE_RELATION,
-                            999999,
-                            10,
-                        ),
+                        f"EXPLAIN QUERY PLAN {before_capture.sql}",
+                        before_capture.parameters,
                     ).fetchall()
                 )
 
@@ -433,6 +517,25 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             plan_detail = " ".join(row["detail"] for row in plan_rows)
 
         self.assertIn("relations_type_created_idx", plan_detail)
+
+
+class CapturingConnection:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+        self.sql: str | None = None
+        self.parameters: tuple[object, ...] = ()
+
+    def execute(
+        self,
+        sql: str,
+        parameters: tuple[object, ...] = (),
+    ) -> sqlite3.Cursor:
+        self.sql = sql
+        self.parameters = parameters
+        return self._connection.execute(sql, parameters)
+
+    def close(self) -> None:
+        pass
 
 
 def initialized_home(tmpdir: str) -> Path:

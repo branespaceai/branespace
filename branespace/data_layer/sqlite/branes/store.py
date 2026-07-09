@@ -56,6 +56,16 @@ class BraneReadError(RuntimeError):
     """Raised when the brane registry cannot be read from SQLite."""
 
 
+BRANE_READ_FAILED_REASON = "brane registry could not be read."
+
+
+def brane_from_read_row(row: sqlite3.Row) -> Brane:
+    try:
+        return brane_from_row(row)
+    except (TypeError, ValueError) as exc:
+        raise BraneReadError("brane registry contains invalid data.") from exc
+
+
 def read_branes(
     path: Path,
     *,
@@ -76,8 +86,8 @@ def read_branes(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise BraneReadError(str(exc)) from exc
-    return tuple(brane_from_row(row) for row in rows)
+        raise BraneReadError(BRANE_READ_FAILED_REASON) from exc
+    return tuple(brane_from_read_row(row) for row in rows)
 
 
 def read_brane(
@@ -98,8 +108,8 @@ def read_brane(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise BraneReadError(str(exc)) from exc
-    return None if row is None else brane_from_row(row)
+        raise BraneReadError(BRANE_READ_FAILED_REASON) from exc
+    return None if row is None else brane_from_read_row(row)
 
 
 def read_branes_by_type(
@@ -124,8 +134,8 @@ def read_branes_by_type(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise BraneReadError(str(exc)) from exc
-    return tuple(brane_from_row(row) for row in rows)
+        raise BraneReadError(BRANE_READ_FAILED_REASON) from exc
+    return tuple(brane_from_read_row(row) for row in rows)
 
 
 def brane_from_row(row: sqlite3.Row) -> Brane:

@@ -115,6 +115,33 @@ class HttpSettingSurfaceTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 422)
 
+    def test_settings_endpoint_rejects_padded_scope_identifiers(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            client = TestClient(create_server_app(app_home=app_home))
+
+            for field_name, params in (
+                (
+                    "scope_type",
+                    {"scope_type": "\tglobal", "scope_id": "default"},
+                ),
+                (
+                    "scope_id",
+                    {"scope_type": "global", "scope_id": "default\t"},
+                ),
+            ):
+                with self.subTest(field_name=field_name):
+                    response = client.get("/api/v1/settings", params=params)
+
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(
+                        response.json(),
+                        {"detail": f"{field_name} must not be empty or padded."},
+                    )
+
 
 def set_setting(
     app_home: Path,

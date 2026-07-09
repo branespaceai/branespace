@@ -20,6 +20,10 @@ class PermissionGrantReadError(RuntimeError):
     """Raised when persisted permission grants cannot be read safely."""
 
 
+PERMISSION_GRANT_READ_FAILED_REASON = "permission_grants registry could not be read."
+PERMISSION_GRANT_INVALID_REASON = "permission grant registry contains invalid data."
+
+
 class SQLitePermissionGrantStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -229,8 +233,10 @@ def read_permission_grants(
             )
         finally:
             connection.close()
-    except (OSError, sqlite3.Error, ValueError, PermissionValidationError) as exc:
-        raise PermissionGrantReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise PermissionGrantReadError(PERMISSION_GRANT_READ_FAILED_REASON) from exc
+    except (ValueError, PermissionValidationError) as exc:
+        raise PermissionGrantReadError(PERMISSION_GRANT_INVALID_REASON) from exc
 
 
 def query_permission_grants(

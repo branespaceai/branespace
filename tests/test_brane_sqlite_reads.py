@@ -7,8 +7,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.data_layer.sqlite.branes.store import (
+    BraneReadError,
     SQLiteBraneStore,
     read_brane,
+    read_branes,
     read_branes_by_type,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -62,6 +64,44 @@ class BraneSQLiteReadTests(unittest.TestCase):
 
         self.assertEqual(conversations, (earlier_a, earlier_b))
         self.assertNotIn(later, conversations)
+
+    def test_brane_read_helpers_translate_invalid_materialized_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            invalid_brane_id = "\tinvalid-brane"
+            with closing(connect_database(database_path(app_home))) as connection:
+                source_event = SQLiteEventStore(connection).append(
+                    event_type="kernel.invalid.brane.source",
+                    actor_id="system",
+                    source="test",
+                    payload={},
+                )
+                connection.execute(
+                    """
+                    INSERT INTO branes (id, brane_type, source_event_id)
+                    VALUES (?, ?, ?)
+                    """,
+                    (invalid_brane_id, "core.conversation", source_event.id),
+                )
+
+            reads = (
+                lambda: read_branes(database_path(app_home), limit=10),
+                lambda: read_brane(database_path(app_home), invalid_brane_id),
+                lambda: read_branes_by_type(
+                    database_path(app_home),
+                    brane_type="core.conversation",
+                    limit=10,
+                ),
+            )
+            for read in reads:
+                with (
+                    self.subTest(read=read),
+                    self.assertRaisesRegex(
+                        BraneReadError,
+                        "brane registry contains invalid data",
+                    ),
+                ):
+                    read()
 
 
 def initialized_home(tmpdir: str) -> Path:

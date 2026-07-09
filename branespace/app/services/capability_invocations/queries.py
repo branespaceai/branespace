@@ -259,7 +259,10 @@ def invoke_provider_handler(
                 operation_binding_context=operation_binding_context,
                 bound_model_inference_invoker=bound_model_inference_invoker,
             )
-            provider_return = handler_ref.handler(request_envelope, context)
+            try:
+                provider_return = handler_ref.handler(request_envelope, context)
+            finally:
+                context._invalidate_bound_invoker()
         else:
             provider_return = handler_ref.handler(request_envelope)
     except Exception:

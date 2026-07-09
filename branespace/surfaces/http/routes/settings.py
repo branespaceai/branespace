@@ -8,6 +8,8 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.schemas.settings import SettingListResponse
 
+from .query_validation import require_unpadded_query_string
+
 router = APIRouter(prefix="/api/v1", tags=["settings"])
 
 
@@ -24,10 +26,12 @@ def get_settings(
             status_code=503,
             detail="Setting registry service was not configured.",
         )
+    normalized_scope_type = require_unpadded_query_string("scope_type", scope_type)
+    normalized_scope_id = require_unpadded_query_string("scope_id", scope_id)
     return SettingListResponse.from_projection(
         reader.list_settings(
-            scope_type=scope_type,
-            scope_id=scope_id,
+            scope_type=normalized_scope_type,
+            scope_id=normalized_scope_id,
             limit=limit,
         )
     )

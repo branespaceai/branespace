@@ -93,6 +93,63 @@ class HttpJobSurfaceTests(unittest.TestCase):
             )
             self.assertFalse(database_path(app_home).exists())
 
+    def test_jobs_endpoint_reports_invalid_persisted_payload_as_database_error(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        "job-with-raw-secret",
+                        "user.request",
+                        JobState.QUEUED.value,
+                        '{"api_key":"raw-secret"}',
+                    ),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get("/api/v1/jobs")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json()["database_error"], "runtime jobs contain invalid data."
+            )
+            self.assertEqual(response.json()["jobs"], [])
+
+    def test_jobs_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            job = create_job(app_home, job_type="user.request", payload={})
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    UPDATE jobs
+                    SET job_type = CAST(X'736b2d73656372657480' AS TEXT)
+                    WHERE id = ?
+                    """,
+                    (job.id,),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get("/api/v1/jobs")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["database_error"], "runtime state could not be read.")
+        self.assertNotIn("sk-secret", response.text)
+
 
 def create_job(app_home: Path, *, job_type: str, payload: dict[str, object]) -> Job:
     with closing(connect_database(database_path(app_home))) as connection:

@@ -88,6 +88,27 @@ class HttpRelationSurfaceTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 422)
 
+    def test_relations_endpoint_rejects_padded_target_id(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            response = TestClient(create_server_app(app_home=app_home)).get(
+                "/api/v1/relations",
+                params={
+                    "target_type": "brane",
+                    "target_id": "target-1\t",
+                },
+            )
+
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(
+                response.json(),
+                {"detail": "target_id must not be empty or padded."},
+            )
+
     def test_relations_endpoint_reports_invalid_rows_without_raw_relation_data(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -168,6 +189,40 @@ class HttpRelationSurfaceTests(unittest.TestCase):
                 ],
             )
             self.assertNotIn("only", response.text)
+
+    def test_relations_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            source = create_brane(app_home, brane_type="source")
+            derived = create_brane(app_home, brane_type="derived")
+            relation = create_relation(app_home, source=source, derived=derived)
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    UPDATE relations
+                    SET relation_type = CAST(X'736b2d73656372657480' AS TEXT)
+                    WHERE id = ?
+                    """,
+                    (relation.id,),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get(
+                "/api/v1/relations",
+                params={"target_type": "brane", "target_id": source.id},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["database_error"],
+            "relation registry could not be read.",
+        )
+        self.assertNotIn("sk-secret", response.text)
 
 
 def create_brane(app_home: Path, *, brane_type: str) -> Brane:

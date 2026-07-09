@@ -4784,6 +4784,59 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertIn("payload_json must be valid JSON.", stderr)
             self.assertFalse(app_home.exists())
 
+    def test_capability_invocations_invoke_rejects_oversized_integer_before_home_creation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            payload_json = '{"n":' + ("9" * 5_000) + "}"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    payload_json,
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("payload_json must be valid JSON.", stderr)
+            self.assertNotIn("99999999999999999999", stderr)
+            self.assertFalse(app_home.exists())
+
+    def test_capability_invocations_invoke_rejects_duplicate_json_members(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            code, stdout, stderr = self.run_cli(
+                [
+                    "capability-invocations",
+                    "invoke",
+                    "--home",
+                    str(app_home),
+                    "--caller-plugin-id",
+                    "ai.branespace.system.caller_probe",
+                    "--capability-name",
+                    "system.provider_probe.observe",
+                    "--payload-json",
+                    '{"api_key":"raw-secret","api_key":{"$secret_ref":"os:test"}}',
+                ]
+            )
+
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("payload_json must be valid JSON.", stderr)
+            self.assertNotIn("raw-secret", stderr)
+            self.assertFalse(app_home.exists())
+
     def test_capability_invocations_invoke_rejects_non_object_json_before_home_creation(
         self,
     ) -> None:

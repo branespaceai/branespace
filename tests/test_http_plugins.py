@@ -28,6 +28,34 @@ from branespace.kernel.domain.plugins import PluginLifecycleState
 
 
 class HttpPluginSurfaceTests(unittest.TestCase):
+    def test_server_composition_contains_sqlite_valid_oversized_activation_event(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            payload_json = '{"n":' + ("9" * 5_000) + "}"
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "oversized-activation-event",
+                        "kernel.plugin.activation.succeeded",
+                        None,
+                        "kernel.plugins",
+                        payload_json,
+                    ),
+                )
+
+            app = create_server_app(app_home=app_home)
+            response = TestClient(app, raise_server_exceptions=False).get("/api/v1/plugins")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNotNone(response.json()["activation_error"])
+
     def test_plugin_mutation_commands_require_explicit_command_origin(self) -> None:
         for command in (install_plugin, enable_plugin, disable_plugin, activate_plugin):
             with self.subTest(command=command.__name__):

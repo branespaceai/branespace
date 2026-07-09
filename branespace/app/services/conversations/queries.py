@@ -18,8 +18,10 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.relations.store import (
     RelationAdjacencyEntry,
     RelationReadError,
+    RelationReadResult,
     SQLiteRelationStore,
     read_relation_adjacency_window,
+    read_relation_results_for_target,
     read_relations_for_target,
 )
 from branespace.kernel.domain.branes import (
@@ -138,7 +140,7 @@ def inspect_conversation(
         return conversation_type_mismatch(app_home, brane, CORE_CONVERSATION_BRANE_TYPE)
 
     try:
-        relations = read_relations_for_target(
+        relation_results = read_relation_results_for_target(
             db_path,
             target_type=RelationTargetType.BRANE.value,
             target_id=normalized_conversation_id,
@@ -159,9 +161,12 @@ def inspect_conversation(
         )
 
     messages = tuple(
-        conversation_message_link(relation, conversation_id=normalized_conversation_id)
-        for relation in relations
-        if relation.relation_type == CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE
+        conversation_message_link_from_read_result(
+            result,
+            conversation_id=normalized_conversation_id,
+        )
+        for result in relation_results
+        if result.relation_type == CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE
     )
     return ConversationInspectResult(
         app_home=app_home,
@@ -214,7 +219,7 @@ def inspect_message(
         return message_type_mismatch(app_home, brane, include_content, CORE_MESSAGE_BRANE_TYPE)
 
     try:
-        relations = read_relations_for_target(
+        relation_results = read_relation_results_for_target(
             db_path,
             target_type=RelationTargetType.BRANE.value,
             target_id=normalized_message_id,
@@ -237,14 +242,14 @@ def inspect_message(
 
     object_store = LocalObjectStore(root=app_home / "objects")
     content_objects = tuple(
-        message_content_object(
-            relation,
+        message_content_object_from_read_result(
+            result,
             object_store,
             message_id=normalized_message_id,
             include_content=include_content,
         )
-        for relation in relations
-        if relation.relation_type == CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE
+        for result in relation_results
+        if result.relation_type == CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE
     )
     return MessageInspectResult(
         app_home=app_home,
@@ -438,6 +443,23 @@ def conversation_message_link(
         message_id=None if participant is None else participant.target_id,
         relation_error=None if participant is not None else "message participant missing",
     )
+
+
+def conversation_message_link_from_read_result(
+    result: RelationReadResult,
+    *,
+    conversation_id: str,
+) -> ConversationMessageLinkResult:
+    if result.relation is None:
+        return ConversationMessageLinkResult(
+            relation_id=result.relation_id,
+            relation_type=result.relation_type,
+            source_event_id=result.source_event_id,
+            created_at=result.created_at,
+            message_id=None,
+            relation_error=result.error or "relation invalid",
+        )
+    return conversation_message_link(result.relation, conversation_id=conversation_id)
 
 
 def conversation_window_message(
@@ -693,6 +715,34 @@ def message_content_object(
         content_error=None,
         content_schema_id=MESSAGE_CONTENT_SCHEMA_ID,
         text_blocks=text_blocks(payload),
+    )
+
+
+def message_content_object_from_read_result(
+    result: RelationReadResult,
+    object_store: LocalObjectStore,
+    *,
+    message_id: str,
+    include_content: bool,
+) -> MessageContentObjectResult:
+    if result.relation is None:
+        return MessageContentObjectResult(
+            relation_id=result.relation_id,
+            relation_type=result.relation_type,
+            source_event_id=result.source_event_id,
+            created_at=result.created_at,
+            object_id=None,
+            content_state="relation_invalid",
+            size_bytes=None,
+            content_error=result.error or "relation invalid",
+            content_schema_id=None,
+            text_blocks=(),
+        )
+    return message_content_object(
+        result.relation,
+        object_store,
+        message_id=message_id,
+        include_content=include_content,
     )
 
 

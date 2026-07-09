@@ -90,6 +90,7 @@ MODEL_REVALIDATION_DRIFT_REASON = (
 )
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
 LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
+BOUND_MODEL_INFERENCE_UNAVAILABLE_REASON = "bound model inference unavailable."
 
 
 @dataclass(frozen=True)
@@ -388,23 +389,41 @@ def bound_model_inference_invoker_from_prepared(
         return None
 
     def invoke_bound_model_inference(payload: Any) -> BoundModelInferenceInvocationResult:
-        traced = invoke_model_inference_with_trace(
-            home=prepared.preparation.app_home,
-            caller_plugin_id=primary.provider_plugin_id,
-            command_origin=request_envelope.command_origin,
-            payload=payload,
-            provider_id=downstream.provider_id,
-            downstream_provider_id=None,
-            downstream_requirement_declarations=(),
-            plugin_source_roots=prepared.plugin_source_roots,
-            vault=prepared.vault,
-        )
-        result = bound_model_inference_result_from_trace(traced)
-        if result.trace_event_id is not None and child_trace_event_recorder is not None:
-            child_trace_event_recorder(result.trace_event_id)
-        return result
+        try:
+            traced = invoke_model_inference_with_trace(
+                home=prepared.preparation.app_home,
+                caller_plugin_id=primary.provider_plugin_id,
+                command_origin=request_envelope.command_origin,
+                payload=payload,
+                provider_id=downstream.provider_id,
+                downstream_provider_id=None,
+                downstream_requirement_declarations=(),
+                plugin_source_roots=prepared.plugin_source_roots,
+                vault=prepared.vault,
+            )
+            result = bound_model_inference_result_from_trace(traced)
+            if result.trace_event_id is not None and child_trace_event_recorder is not None:
+                child_trace_event_recorder(result.trace_event_id)
+            return result
+        except Exception:
+            return bound_model_inference_unavailable_result()
 
     return invoke_bound_model_inference
+
+
+def bound_model_inference_unavailable_result() -> BoundModelInferenceInvocationResult:
+    return BoundModelInferenceInvocationResult(
+        invocation_state="unavailable",
+        invocation_reason=BOUND_MODEL_INFERENCE_UNAVAILABLE_REASON,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+        trace_state="failed",
+        trace_reason=BOUND_MODEL_INFERENCE_UNAVAILABLE_REASON,
+        trace_event_id=None,
+        trace_event_sequence=None,
+    )
 
 
 def bound_model_inference_result_from_trace(
@@ -440,9 +459,7 @@ def record_terminal_event_and_delegation_relations_best_effort(
         context=context,
         result=result,
     )
-    parent_model_invocation_event_id = (
-        terminal_event.id if terminal_event is not None else None
-    )
+    parent_model_invocation_event_id = terminal_event.id if terminal_event is not None else None
     record_delegated_model_inference_relations_best_effort(
         app_home=app_home,
         parent_model_invocation_event_id=parent_model_invocation_event_id,

@@ -13,7 +13,11 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.settings.store import SQLiteSettingsStore
+from branespace.data_layer.sqlite.settings.store import (
+    SettingsReadError,
+    SQLiteSettingsStore,
+    read_settings_for_scope,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
@@ -423,6 +427,28 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
                 row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
 
             self.assertEqual(row_count, 0)
+
+    def test_read_settings_contains_sqlite_valid_oversized_integer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            payload_json = '{"n":' + ("9" * 5_000) + "}"
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO settings (scope_type, scope_id, key, value_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    ("global", "default", "oversized", payload_json),
+                )
+
+            with self.assertRaises(SettingsReadError):
+                read_settings_for_scope(
+                    database_path(app_home),
+                    scope_type="global",
+                    scope_id="default",
+                    limit=50,
+                )
 
     def open_initialized_connection(self, tmpdir: str):
         app_home = ensure_home(Path(tmpdir) / ".branespace")

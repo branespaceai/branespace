@@ -84,6 +84,7 @@ class TerminalModelInvocationEventInspectResult:
     authority_scope_digest: str | None
     terminal_reason: str | None
     event_error: str | None
+    invocation_id: str | None = None
 
 
 @dataclass(frozen=True)

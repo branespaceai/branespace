@@ -21,6 +21,10 @@ class PluginLifecycleReadError(RuntimeError):
     """Raised when persisted plugin lifecycle records cannot be read safely."""
 
 
+PLUGIN_LIFECYCLE_READ_FAILED_REASON = "plugin lifecycle registry could not be read."
+PLUGIN_LIFECYCLE_INVALID_REASON = "plugin lifecycle registry contains invalid data."
+
+
 class SQLitePluginLifecycleStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -131,8 +135,10 @@ def read_plugin_lifecycle_records(database_path: Path) -> tuple[PluginLifecycleR
             return SQLitePluginLifecycleStore(connection).list_records()
         finally:
             connection.close()
-    except (OSError, sqlite3.Error, ValueError, PluginLifecycleValidationError) as exc:
-        raise PluginLifecycleReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise PluginLifecycleReadError(PLUGIN_LIFECYCLE_READ_FAILED_REASON) from exc
+    except (ValueError, PluginLifecycleValidationError) as exc:
+        raise PluginLifecycleReadError(PLUGIN_LIFECYCLE_INVALID_REASON) from exc
 
 
 def record_from_row(row: sqlite3.Row) -> PluginLifecycleRecord:

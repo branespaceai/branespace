@@ -12,6 +12,8 @@ from branespace.surfaces.http.schemas.runtime import (
     RunListResponse,
 )
 
+from .query_validation import require_unpadded_query_string
+
 router = APIRouter(prefix="/api/v1", tags=["runtime"])
 
 
@@ -41,9 +43,10 @@ def get_runs(
             status_code=503,
             detail="Runtime run service was not configured.",
         )
+    normalized_job_id = require_unpadded_query_string("job_id", job_id)
     return RunListResponse.from_projection(
         reader.list_runs(
-            job_id=job_id,
+            job_id=normalized_job_id,
             limit=limit,
         )
     )
@@ -61,9 +64,10 @@ def get_moves(
             status_code=503,
             detail="Runtime move service was not configured.",
         )
+    normalized_run_id = require_unpadded_query_string("run_id", run_id)
     return MoveListResponse.from_projection(
         reader.list_moves(
-            run_id=run_id,
+            run_id=normalized_run_id,
             limit=limit,
         )
     )

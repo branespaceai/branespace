@@ -253,6 +253,27 @@ class MessageContentEnvelopeTests(unittest.TestCase):
         ):
             message_content_payload_from_bytes(b"\xff\xfe")
 
+    def test_message_content_payload_from_bytes_contains_oversized_integer(self) -> None:
+        content = ('{"n":' + ("9" * 5_000) + "}").encode()
+
+        with self.assertRaisesRegex(
+            MessageContentValidationError,
+            "message content bytes are invalid.",
+        ):
+            message_content_payload_from_bytes(content)
+
+    def test_message_content_payload_from_bytes_rejects_duplicate_members(self) -> None:
+        content = (
+            b'{"schema_id":"unsupported","schema_id":"core.message.content.v1",'
+            b'"blocks":[{"type":"text","text":"hidden"}]}'
+        )
+
+        with self.assertRaisesRegex(
+            MessageContentValidationError,
+            "message content bytes are invalid.",
+        ):
+            message_content_payload_from_bytes(content)
+
     def test_validation_errors_do_not_echo_text_content(self) -> None:
         sensitive_text = "do not echo this message"
 

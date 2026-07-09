@@ -85,6 +85,9 @@ class EventReadError(RuntimeError):
     """Raised when the event ledger cannot be read from SQLite."""
 
 
+EVENT_READ_FAILED_REASON = "event ledger could not be read."
+
+
 @dataclass(frozen=True)
 class EventReadResult:
     sequence: int
@@ -108,7 +111,7 @@ def read_latest_event_sequence(path: Path) -> int:
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return int(row["latest_sequence"])
 
 
@@ -134,7 +137,7 @@ def read_events_after(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return tuple(event_from_row(row) for row in rows)
 
 
@@ -160,7 +163,7 @@ def read_event_results_after(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return tuple(_event_read_result_from_row(row) for row in rows)
 
 
@@ -189,7 +192,7 @@ def read_event_results_by_type_after(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return tuple(_event_read_result_from_row(row) for row in rows)
 
 
@@ -209,7 +212,7 @@ def read_event_result_by_id(path: Path, *, event_id: str) -> EventReadResult | N
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     if row is None:
         return None
     return _event_read_result_from_row(row)
@@ -245,7 +248,7 @@ def read_event_results_by_types_after(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return tuple(_event_read_result_from_row(row) for row in rows)
 
 
@@ -274,7 +277,7 @@ def read_events_by_type_after(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return tuple(event_from_row(row) for row in rows)
 
 
@@ -293,7 +296,7 @@ def read_events_by_type(
         finally:
             connection.close()
     except sqlite3.Error as exc:
-        raise EventReadError(str(exc)) from exc
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     return events
 
 

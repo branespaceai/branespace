@@ -53,6 +53,9 @@ _DELEGATED_MODEL_INFERENCE_RELATION_TYPES = (
     CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
 )
 _DELEGATED_MODEL_INFERENCE_RELATION_LIMIT = 100
+_CHILD_TRACE_STATES_REQUIRING_INVOCATION_ID = frozenset(
+    {"provider_failed", "response_invalid", "succeeded"}
+)
 
 
 @dataclass(frozen=True)
@@ -459,10 +462,40 @@ def delegated_model_relation_error(
         return "child trace event not found"
     if child_trace_event.event_error is not None:
         return "child trace event invalid"
-    if (
-        child_trace_event.capability_name != MODEL_INFER_CAPABILITY_NAME
-    ):
+    if child_trace_event.capability_name != MODEL_INFER_CAPABILITY_NAME:
         return "child trace event capability unsupported"
+    if child_trace_event.selected_capability_name != MODEL_INFER_CAPABILITY_NAME:
+        return "child trace selected capability unsupported"
+    if parent_event.invocation_id is None:
+        return "parent model invocation id missing"
+    if (
+        child_trace_event.invocation_id is None
+        and child_trace_event.invocation_state in _CHILD_TRACE_STATES_REQUIRING_INVOCATION_ID
+    ):
+        return "child trace invocation id missing"
+    if (
+        child_trace_event.invocation_id is not None
+        and parent_event.invocation_id == child_trace_event.invocation_id
+    ):
+        return "parent and child invocation ids must be distinct"
+    if parent_event.selected_provider_plugin_id is None:
+        return "parent selected provider plugin missing"
+    if child_trace_event.caller_plugin_id != parent_event.selected_provider_plugin_id:
+        return "child trace caller does not match parent selected provider plugin"
+    if parent_event.selected_provider_id is None:
+        return "parent selected provider missing"
+    if child_trace_event.selected_provider_id is None:
+        return "child trace selected provider missing"
+    if child_trace_event.selected_provider_id == parent_event.selected_provider_id:
+        return "child trace provider matches parent selected provider"
+    if child_trace_event.requested_provider_id != child_trace_event.selected_provider_id:
+        return "child trace requested provider does not match selected provider"
+    if child_trace_event.selected_provider_plugin_id is None:
+        return "child trace selected provider plugin missing"
+    if parent_event.sequence is None or child_trace_event.sequence is None:
+        return "parent or child event sequence missing"
+    if child_trace_event.sequence >= parent_event.sequence:
+        return "child trace event must precede parent terminal event"
     return None
 
 
@@ -635,6 +668,7 @@ def terminal_event_from_read_result(
         authority_scope_digest=text_or_none(payload["authority_scope_digest"]),
         terminal_reason=text_or_none(payload["terminal_reason"]),
         event_error=None,
+        invocation_id=text_or_none(payload["invocation_id"]),
     )
 
 

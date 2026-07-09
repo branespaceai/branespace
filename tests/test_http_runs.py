@@ -98,6 +98,24 @@ class HttpRunSurfaceTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 422)
 
+    def test_runs_endpoint_rejects_padded_job_id_without_server_error(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get(
+                "/api/v1/runs",
+                params={"job_id": " padded "},
+            )
+
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json()["detail"], "job_id must not be empty or padded.")
+
 
 def create_job(app_home: Path, *, job_type: str) -> Job:
     with closing(connect_database(database_path(app_home))) as connection:

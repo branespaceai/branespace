@@ -1419,6 +1419,41 @@ class ImportReferenceTests(unittest.TestCase):
 
         self.assertIn("branespace.data_layer.sqlite", names)
 
+    def test_imported_module_names_includes_absolute_and_relative_import_from_members(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            package_root = Path(directory) / "branespace"
+            source_path = package_root / "kernel" / "services" / "fixture.py"
+            source_path.parent.mkdir(parents=True)
+            source_path.write_text(
+                "from branespace import data_layer\nfrom ... import app\n",
+                encoding="utf-8",
+            )
+
+            names = imported_module_names(source_path, package_root=package_root)
+
+        self.assertIn("branespace.data_layer", names)
+        self.assertIn("branespace.app", names)
+
+    def test_kernel_boundary_rejects_import_from_member_bypasses(self) -> None:
+        source_path = PACKAGE_ROOT / "kernel" / "_architecture_member_import_fixture.py"
+        bypasses = (
+            "from branespace import data_layer\n",
+            "from .. import app\n",
+        )
+        try:
+            for source in bypasses:
+                with self.subTest(source=source):
+                    source_path.write_text(source, encoding="utf-8")
+
+                    with self.assertRaises(AssertionError):
+                        ArchitectureBoundaryTests(
+                            "test_kernel_does_not_import_concrete_layers"
+                        ).test_kernel_does_not_import_concrete_layers()
+        finally:
+            source_path.unlink(missing_ok=True)
+
     def test_sqlite_boundary_rejects_raw_sql_literals_outside_data_layer(self) -> None:
         source_path = PACKAGE_ROOT / "app" / "_architecture_sql_fixture.py"
         try:
@@ -1431,6 +1466,89 @@ class ImportReferenceTests(unittest.TestCase):
                 ArchitectureBoundaryTests(
                     "test_sqlite_code_lives_only_in_data_layer"
                 ).test_sqlite_code_lives_only_in_data_layer()
+        finally:
+            source_path.unlink(missing_ok=True)
+
+    def test_sqlite_boundary_rejects_raw_sql_literals_in_executable_plugin_sources(
+        self,
+    ) -> None:
+        fixture_dir = PROJECT_ROOT / "plugins" / "_architecture_sql_fixture"
+        source_path = fixture_dir / "runtime.py"
+        try:
+            fixture_dir.mkdir()
+            source_path.write_text(
+                'QUERY = "SELECT * FROM events"\n',
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(AssertionError):
+                ArchitectureBoundaryTests(
+                    "test_sqlite_code_lives_only_in_data_layer"
+                ).test_sqlite_code_lives_only_in_data_layer()
+        finally:
+            source_path.unlink(missing_ok=True)
+            fixture_dir.rmdir()
+
+    def test_executable_plugin_source_guard_rejects_import_from_member_bypasses(
+        self,
+    ) -> None:
+        fixture_dir = PROJECT_ROOT / "plugins" / "_architecture_coupling_fixture"
+        source_path = fixture_dir / "runtime.py"
+        try:
+            fixture_dir.mkdir()
+            source_path.write_text(
+                "from branespace import app, data_layer\n",
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(AssertionError):
+                ArchitectureBoundaryTests(
+                    "test_executable_plugin_sources_do_not_import_app_or_data_layer"
+                ).test_executable_plugin_sources_do_not_import_app_or_data_layer()
+        finally:
+            source_path.unlink(missing_ok=True)
+            fixture_dir.rmdir()
+
+    def test_executable_plugin_source_guard_rejects_dynamic_import_bypasses(self) -> None:
+        fixture_dir = PROJECT_ROOT / "plugins" / "_architecture_dynamic_import_fixture"
+        source_path = fixture_dir / "runtime.py"
+        bypasses = (
+            '__import__("branespace.data_layer")\n',
+            'import importlib\nimportlib.import_module("branespace.app")\n',
+        )
+        try:
+            fixture_dir.mkdir()
+            for source in bypasses:
+                with self.subTest(source=source):
+                    source_path.write_text(source, encoding="utf-8")
+
+                    with self.assertRaises(AssertionError):
+                        ArchitectureBoundaryTests(
+                            "test_executable_plugin_sources_do_not_import_app_or_data_layer"
+                        ).test_executable_plugin_sources_do_not_import_app_or_data_layer()
+        finally:
+            source_path.unlink(missing_ok=True)
+            fixture_dir.rmdir()
+
+    def test_kernel_plugin_service_guard_rejects_relocated_manifest_io(self) -> None:
+        source_path = (
+            PACKAGE_ROOT
+            / "kernel"
+            / "services"
+            / "plugins"
+            / "_architecture_manifest_io_fixture.py"
+        )
+        try:
+            source_path.write_text(
+                "import json\nfrom pathlib import Path\n"
+                'MANIFEST = json.loads(Path("plugin.json").read_text())\n',
+                encoding="utf-8",
+            )
+
+            with self.assertRaises(AssertionError):
+                ArchitectureBoundaryTests(
+                    "test_kernel_plugin_services_perform_no_filesystem_or_json_loading"
+                ).test_kernel_plugin_services_perform_no_filesystem_or_json_loading()
         finally:
             source_path.unlink(missing_ok=True)
 
@@ -2635,12 +2753,65 @@ class CapabilityBindingArchitectureTests(unittest.TestCase):
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_kernel_plugin_services_perform_no_filesystem_or_json_loading(self) -> None:
+        service_root = PACKAGE_ROOT / "kernel" / "services" / "plugins"
+        forbidden_imports = (
+            "glob",
+            "importlib.resources",
+            "io",
+            "os",
+            "pathlib",
+            "shutil",
+            "tempfile",
+        )
+        forbidden_json_imports = ("json.load", "json.loads")
+        forbidden_calls = ("open",)
+        forbidden_methods = (
+            "exists",
+            "glob",
+            "is_dir",
+            "is_file",
+            "iterdir",
+            "load",
+            "loads",
+            "open",
+            "read_bytes",
+            "read_text",
+            "rglob",
+            "write_bytes",
+            "write_text",
+        )
+        offenders = []
+
+        for path in sorted(service_root.rglob("*.py")):
+            for reference in import_references(path):
+                if imports_forbidden_prefix(
+                    reference.module_name,
+                    (*forbidden_imports, *forbidden_json_imports),
+                ):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(
+                forbidden_call_references(
+                    path,
+                    forbidden_calls=forbidden_calls,
+                    forbidden_methods=forbidden_methods,
+                )
+            )
+
+        self.assertEqual(offenders, [])
+
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:
         offenders = []
-        for path in python_source_files():
-            relative_path = path.relative_to(PACKAGE_ROOT)
-            if relative_path.parts[:1] == ("data_layer",):
-                continue
+        for path in (*python_source_files(), *executable_plugin_source_files()):
+            if path.is_relative_to(PACKAGE_ROOT):
+                relative_path = path.relative_to(PACKAGE_ROOT)
+                if relative_path.parts[:1] == ("data_layer",):
+                    continue
+            else:
+                relative_path = path.relative_to(PROJECT_ROOT)
             text = path.read_text(encoding="utf-8")
             for reason in sqlite_boundary_reasons(text):
                 offenders.append(f"{relative_path} contains {reason}")
@@ -2740,6 +2911,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for imported_name in imported_module_names(path):
                 if imported_name == "plugins" or imported_name.startswith("plugins."):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_executable_plugin_sources_do_not_import_app_or_data_layer(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.data_layer",
+        )
+        offenders = []
+
+        for path in executable_plugin_source_files():
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                    offenders.append(
+                        f"{path.relative_to(PROJECT_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(runtime_loading_symbol_references(path))
 
         self.assertEqual(offenders, [])
 
@@ -3220,6 +3409,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_source_catalog_paths_do_not_populate_active_capability_registry(self) -> None:
         source_catalog_paths = (
+            PACKAGE_ROOT / "app" / "runtime" / "plugin_manifest_io.py",
             PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
             PACKAGE_ROOT / "app" / "runtime" / "status.py",
             PACKAGE_ROOT / "app" / "services" / "capabilities" / "queries.py",
@@ -3933,6 +4123,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_source_activation_and_activated_contract_paths_do_not_runtime_load(self) -> None:
         inert_paths = (
+            PACKAGE_ROOT / "app" / "runtime" / "plugin_manifest_io.py",
             PACKAGE_ROOT / "app" / "runtime" / "plugin_sources.py",
             PACKAGE_ROOT / "app" / "services" / "plugins" / "commands.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "activation_preflight.py",
@@ -11255,9 +11446,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            tuple(
-                fragment for fragment in stale_future_fragments if fragment in combined
-            ),
+            tuple(fragment for fragment in stale_future_fragments if fragment in combined),
             (),
         )
         self.assertIn(
@@ -11483,6 +11672,19 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
 def python_source_files() -> tuple[Path, ...]:
     return tuple(path for path in PACKAGE_ROOT.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def executable_plugin_source_files() -> tuple[Path, ...]:
+    plugin_root = PROJECT_ROOT / "plugins"
+    if not plugin_root.exists():
+        return ()
+    return tuple(
+        sorted(
+            path
+            for path in plugin_root.rglob("*.py")
+            if path.is_file() and "__pycache__" not in path.parts
+        )
+    )
 
 
 def runtime_context_assembly_role_claim_offenders(
@@ -12037,26 +12239,11 @@ def write_temporary_source(source: str) -> Path:
 
 
 def imported_module_names(path: Path, package_root: Path = PACKAGE_ROOT) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = []
-    has_package_context = path_is_relative_to(path, package_root)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names.extend(alias.name for alias in node.names)
-            continue
-        if not isinstance(node, ast.ImportFrom):
-            continue
-        if has_package_context:
-            module_name = import_from_module_name_with_package_context(
-                node,
-                path=path,
-                package_root=package_root,
-            )
-        else:
-            module_name = node.module
-        if module_name is not None:
-            names.append(module_name)
-    return tuple(names)
+    if path_is_relative_to(path, package_root):
+        references = import_references_with_package_context(path, package_root)
+    else:
+        references = import_references(path)
+    return tuple(reference.module_name for reference in references)
 
 
 def path_is_relative_to(path: Path, root: Path) -> bool:

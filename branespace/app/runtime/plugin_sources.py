@@ -4,12 +4,12 @@ from collections import defaultdict
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.plugin_manifest_io import load_plugin_manifest
 from branespace.kernel.domain.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,
 )
 from branespace.kernel.services.plugins.activation_preflight import ActivationManifestCandidate
-from branespace.kernel.services.plugins.manifest_loader import load_plugin_manifest
 from branespace.kernel.services.plugins.source_catalog import (
     SourceManifestConflict,
     SourceManifestError,

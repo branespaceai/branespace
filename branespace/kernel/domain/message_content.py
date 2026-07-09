@@ -7,6 +7,7 @@ from typing import Any
 from branespace.kernel.domain.json_values import (
     JsonValueValidationError,
     freeze_json_like,
+    json_object_without_duplicate_keys,
     to_json_compatible,
 )
 
@@ -62,8 +63,11 @@ def message_content_payload_from_bytes(content: bytes) -> Mapping[str, Any]:
     if not isinstance(content, bytes):
         raise TypeError("message content bytes must be bytes.")
     try:
-        payload = json.loads(content.decode("utf-8"))
-    except UnicodeDecodeError, json.JSONDecodeError:
+        payload = json.loads(
+            content.decode("utf-8"),
+            object_pairs_hook=json_object_without_duplicate_keys,
+        )
+    except UnicodeDecodeError, ValueError, RecursionError:
         raise MessageContentValidationError("message content bytes are invalid.") from None
     return validate_message_content_payload(payload)
 

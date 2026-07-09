@@ -189,7 +189,10 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.kernel.domain.capability_binding import CapabilityRoleBindingRequirement
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.json_values import (
+    json_object_without_duplicate_keys,
+    to_json_compatible,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1656,7 +1659,7 @@ def parse_json_object_argument(value: str, *, label: str) -> dict[str, object]:
             object_pairs_hook=json_object_without_duplicate_keys,
             parse_constant=reject_json_constant,
         )
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ValueError(f"{label} must be a JSON object.") from exc
     if not isinstance(parsed, dict):
         raise ValueError(f"{label} must be a JSON object.")
@@ -1672,7 +1675,7 @@ def parse_capability_binding_requirements_json(
             object_pairs_hook=json_object_without_duplicate_keys,
             parse_constant=reject_json_constant,
         )
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, RecursionError) as exc:
         raise ValueError("requirements-json must be a JSON array of objects.") from exc
     if not isinstance(parsed, list):
         raise ValueError("requirements-json must be a JSON array of objects.")
@@ -1758,17 +1761,6 @@ def read_secret_value_from_stdin() -> str:
 
 def reject_json_constant(value: str) -> None:
     raise ValueError(f"non-standard JSON constant is not allowed: {value}")
-
-
-def json_object_without_duplicate_keys(
-    pairs: list[tuple[str, object]],
-) -> dict[str, object]:
-    result: dict[str, object] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON object key is not allowed: {key}")
-        result[key] = value
-    return result
 
 
 def run_init(args: argparse.Namespace) -> int:
@@ -2858,8 +2850,12 @@ def local_model_inference_cli_succeeded(
 
 def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
     try:
-        payload = json.loads(args.payload_json)
-    except json.JSONDecodeError:
+        payload = json.loads(
+            args.payload_json,
+            object_pairs_hook=json_object_without_duplicate_keys,
+            parse_constant=reject_json_constant,
+        )
+    except json.JSONDecodeError, ValueError, RecursionError:
         print("payload_json must be valid JSON.", file=sys.stderr)
         return 1
 

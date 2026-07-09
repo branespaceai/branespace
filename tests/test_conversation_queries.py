@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.conversations import (
@@ -104,6 +105,48 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(result.messages[0].relation_error, "conversation participant missing")
         self.assertNotIn("wrong conversation anchor text", str(result))
 
+    def test_inspect_conversation_contains_malformed_membership_beside_valid_relation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            first = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="malformed legacy membership text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            second = append_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                conversation_id=first.conversation_id,
+                text="valid legacy membership text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            delete_relation_participant(
+                app_home,
+                first.conversation_message_relation_id,
+                role="message",
+            )
+
+            result = inspect_conversation(home=app_home, conversation_id=first.conversation_id)
+
+        messages_by_relation = {message.relation_id: message for message in result.messages}
+        self.assertIsNone(result.database_error)
+        self.assertEqual(result.message_count, 2)
+        self.assertIsNone(messages_by_relation[first.conversation_message_relation_id].message_id)
+        self.assertEqual(
+            messages_by_relation[first.conversation_message_relation_id].relation_error,
+            "relation invalid",
+        )
+        self.assertEqual(
+            messages_by_relation[second.conversation_message_relation_id].message_id,
+            second.message_id,
+        )
+        self.assertIsNone(
+            messages_by_relation[second.conversation_message_relation_id].relation_error
+        )
+
     def test_inspect_message_metadata_does_not_decode_or_echo_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -152,6 +195,53 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(content.content_state, "valid")
         self.assertEqual(content.content_schema_id, "core.message.content.v1")
         self.assertEqual(content.text_blocks, ("explicit reveal text",))
+
+    def test_inspect_message_contains_malformed_content_beside_valid_relation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            first = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="valid legacy content text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            malformed = create_text_message(
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                text="malformed legacy content text",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            replace_relation_participant_target(
+                app_home,
+                malformed.message_content_relation_id,
+                role="message",
+                target_type="brane",
+                target_id=first.message_id,
+            )
+            delete_relation_participant(
+                app_home,
+                malformed.message_content_relation_id,
+                role="content",
+            )
+
+            result = inspect_message(
+                home=app_home,
+                message_id=first.message_id,
+                include_content=False,
+            )
+
+        content_by_relation = {content.relation_id: content for content in result.content_objects}
+        self.assertIsNone(result.database_error)
+        self.assertEqual(result.content_object_count, 2)
+        self.assertEqual(
+            content_by_relation[first.message_content_relation_id].content_state,
+            "available",
+        )
+        invalid = content_by_relation[malformed.message_content_relation_id]
+        self.assertEqual(invalid.content_state, "relation_invalid")
+        self.assertEqual(invalid.content_error, "relation invalid")
+        self.assertIsNone(invalid.object_id)
+        self.assertEqual(invalid.text_blocks, ())
 
     def test_window_conversation_messages_pages_by_strict_cursor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -294,13 +384,9 @@ class ConversationQueryTests(unittest.TestCase):
                 include_content=True,
             )
 
-        self.assertEqual(result.returned_count, 1)
-        self.assertIsNone(result.messages[0].message_id)
-        self.assertEqual(
-            result.messages[0].relation_error,
-            "conversation membership relation mismatch",
-        )
-        self.assertEqual(result.messages[0].content_objects, ())
+        self.assertEqual(result.database_error, "relation adjacency contains invalid data.")
+        self.assertEqual(result.returned_count, 0)
+        self.assertEqual(result.messages, ())
         self.assertNotIn("other message must not leak", repr(result))
 
     def test_window_conversation_messages_bounds_malformed_membership_relation(
@@ -326,13 +412,9 @@ class ConversationQueryTests(unittest.TestCase):
                 include_content=True,
             )
 
-        self.assertEqual(result.returned_count, 1)
-        self.assertIsNone(result.messages[0].message_id)
-        self.assertEqual(
-            result.messages[0].relation_error,
-            "conversation membership relation unavailable",
-        )
-        self.assertEqual(result.messages[0].content_objects, ())
+        self.assertEqual(result.database_error, "relation adjacency contains invalid data.")
+        self.assertEqual(result.returned_count, 0)
+        self.assertEqual(result.messages, ())
         self.assertNotIn("malformed membership text", repr(result))
 
     def test_window_conversation_messages_bounds_malformed_content_relation(
@@ -521,7 +603,7 @@ def initialized_home(tmpdir: str) -> Path:
 
 
 def replace_content_target(app_home: Path, relation_id: str, object_id: str) -> None:
-    with sqlite3.connect(database_path(app_home)) as connection:
+    with closing(sqlite3.connect(database_path(app_home))) as connection:
         connection.execute(
             """
             UPDATE relation_participants
@@ -542,7 +624,7 @@ def replace_relation_participant_target(
     target_type: str,
     target_id: str,
 ) -> None:
-    with sqlite3.connect(database_path(app_home)) as connection:
+    with closing(sqlite3.connect(database_path(app_home))) as connection:
         connection.execute(
             """
             UPDATE relation_participants
@@ -562,7 +644,7 @@ def delete_relation_participant(
     *,
     role: str,
 ) -> None:
-    with sqlite3.connect(database_path(app_home)) as connection:
+    with closing(sqlite3.connect(database_path(app_home))) as connection:
         connection.execute(
             """
             DELETE FROM relation_participants
@@ -581,7 +663,7 @@ def replace_relation_adjacency_peer_target(
     anchor_target_id: str,
     peer_target_id: str,
 ) -> None:
-    with sqlite3.connect(database_path(app_home)) as connection:
+    with closing(sqlite3.connect(database_path(app_home))) as connection:
         connection.execute(
             """
             UPDATE relation_adjacency
@@ -607,7 +689,7 @@ def add_relation_participant(
     target_type: str,
     target_id: str,
 ) -> None:
-    with sqlite3.connect(database_path(app_home)) as connection:
+    with closing(sqlite3.connect(database_path(app_home))) as connection:
         connection.execute(
             """
             INSERT INTO relation_participants (

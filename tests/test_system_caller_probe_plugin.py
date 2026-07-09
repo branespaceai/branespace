@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.plugin_manifest_io import load_plugin_manifest
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.server.main import create_server_app
 from branespace.app.services.plugin_runtime import (
@@ -35,7 +36,6 @@ from branespace.kernel.domain.plugins import ManifestValidationPhase
 from branespace.kernel.services.plugins.activation_preflight import (
     REQUIRED_CAPABILITY_UNAVAILABLE,
 )
-from branespace.kernel.services.plugins.manifest_loader import load_plugin_manifest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"

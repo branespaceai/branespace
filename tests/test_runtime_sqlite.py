@@ -12,7 +12,12 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.runtime.store import (
+    RuntimeReadError,
+    SQLiteRuntimeStore,
+    read_jobs,
+    read_moves_for_run,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.runtime import JobState, MoveState, RunState, RuntimeValidationError
 from branespace.kernel.services.runtime.service import RuntimeService
@@ -252,6 +257,113 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
                 row_count = connection.execute("SELECT COUNT(*) FROM moves").fetchone()[0]
 
             self.assertEqual(row_count, 0)
+
+    def test_read_jobs_reports_invalid_persisted_payload_as_runtime_read_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        "job-with-raw-secret",
+                        "user.request",
+                        JobState.QUEUED.value,
+                        '{"api_key":"raw-secret"}',
+                    ),
+                )
+
+            with self.assertRaisesRegex(
+                RuntimeReadError,
+                "runtime jobs contain invalid data",
+            ):
+                read_jobs(database_path(app_home), limit=50)
+
+    def test_read_jobs_rejects_duplicate_payload_members_before_secret_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        "job-with-shadowed-raw-secret",
+                        "user.request",
+                        JobState.QUEUED.value,
+                        '{"api_key":"raw-secret","api_key":{"$secret_ref":"os:test"}}',
+                    ),
+                )
+
+            with self.assertRaisesRegex(
+                RuntimeReadError,
+                "runtime jobs contain invalid data",
+            ):
+                read_jobs(database_path(app_home), limit=50)
+
+    def test_read_moves_reports_invalid_persisted_payload_as_runtime_read_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                job = store.create_job(job_type="user.request", payload={})
+                run = store.create_run(job_id=job.id)
+                connection.execute(
+                    """
+                    INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "move-with-raw-secret",
+                        run.id,
+                        1,
+                        "capability.request",
+                        MoveState.PENDING.value,
+                        '{"api_key":"raw-secret"}',
+                    ),
+                )
+
+            with self.assertRaisesRegex(
+                RuntimeReadError,
+                "runtime moves contain invalid data",
+            ):
+                read_moves_for_run(database_path(app_home), run_id=run.id, limit=50)
+
+    def test_read_jobs_contains_excessively_nested_payload_as_runtime_read_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            depth = 990
+            payload_json = '{"nested":' * depth + "null" + "}" * depth
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        "job-with-deep-payload",
+                        "user.request",
+                        JobState.QUEUED.value,
+                        payload_json,
+                    ),
+                )
+
+            with self.assertRaisesRegex(
+                RuntimeReadError,
+                "runtime jobs contain invalid data",
+            ):
+                read_jobs(database_path(app_home), limit=50)
 
 
 if __name__ == "__main__":

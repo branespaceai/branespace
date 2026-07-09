@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -200,6 +200,21 @@ class RuntimeReadError(RuntimeError):
     """Raised when runtime state cannot be read from SQLite."""
 
 
+RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
+
+
+def _materialize_runtime_rows[RowT](
+    *,
+    label: str,
+    rows: Sequence[sqlite3.Row],
+    mapper: Callable[[sqlite3.Row], RowT],
+) -> tuple[RowT, ...]:
+    try:
+        return tuple(mapper(row) for row in rows)
+    except (RuntimeValidationError, TypeError, ValueError, RecursionError) as exc:
+        raise RuntimeReadError(f"runtime {label} contain invalid data.") from exc
+
+
 def read_jobs(
     path: Path,
     *,
@@ -219,9 +234,9 @@ def read_jobs(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RuntimeReadError(str(exc)) from exc
-    return tuple(job_from_row(row) for row in rows)
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RuntimeReadError(RUNTIME_READ_FAILED_REASON) from exc
+    return _materialize_runtime_rows(label="jobs", rows=rows, mapper=job_from_row)
 
 
 def read_runs_for_job(
@@ -245,9 +260,9 @@ def read_runs_for_job(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RuntimeReadError(str(exc)) from exc
-    return tuple(run_from_row(row) for row in rows)
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RuntimeReadError(RUNTIME_READ_FAILED_REASON) from exc
+    return _materialize_runtime_rows(label="runs", rows=rows, mapper=run_from_row)
 
 
 def read_moves_for_run(
@@ -271,9 +286,9 @@ def read_moves_for_run(
             ).fetchall()
         finally:
             connection.close()
-    except sqlite3.Error as exc:
-        raise RuntimeReadError(str(exc)) from exc
-    return tuple(move_from_row(row) for row in rows)
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RuntimeReadError(RUNTIME_READ_FAILED_REASON) from exc
+    return _materialize_runtime_rows(label="moves", rows=rows, mapper=move_from_row)
 
 
 def encode_runtime_payload(payload: Mapping[str, Any]) -> str:

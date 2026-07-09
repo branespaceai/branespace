@@ -143,6 +143,64 @@ class HttpEventSurfaceTests(unittest.TestCase):
             self.assertNotIn("never-print-this", response.text)
             self.assertNotIn(raw_payload_json, response.text)
 
+    def test_events_endpoint_contains_sqlite_valid_oversized_integer_row(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            payload_json = '{"n":' + ("9" * 5_000) + "}"
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    ("oversized-integer", "kernel.invalid", None, "test", payload_json),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get("/api/v1/events")
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertEqual(body["events"], [])
+            self.assertEqual(body["invalid_event_count"], 1)
+            self.assertEqual(body["invalid_events"][0]["event_id"], "oversized-integer")
+            self.assertNotIn("99999999999999999999", response.text)
+
+    def test_events_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (
+                        ?,
+                        CAST(X'736b2d73656372657480' AS TEXT),
+                        ?,
+                        ?,
+                        ?
+                    )
+                    """,
+                    ("malformed-text-event", "system", "test", "{}"),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get("/api/v1/events")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["database_error"], "event ledger could not be read.")
+        self.assertNotIn("sk-secret", response.text)
+
 
 def append_event(app_home: Path, *, event_type: str, payload: dict[str, Any]):
     with closing(connect_database(database_path(app_home))) as connection:

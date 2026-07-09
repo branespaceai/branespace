@@ -9,6 +9,8 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.schemas.relations import RelationListResponse
 
+from .query_validation import require_unpadded_query_string
+
 router = APIRouter(prefix="/api/v1", tags=["relations"])
 
 
@@ -25,10 +27,11 @@ def get_relations(
             status_code=503,
             detail="Relation registry service was not configured.",
         )
+    normalized_target_id = require_unpadded_query_string("target_id", target_id)
     return RelationListResponse.from_projection(
         reader.list_relations(
             target_type=target_type.value,
-            target_id=target_id,
+            target_id=normalized_target_id,
             limit=limit,
         )
     )

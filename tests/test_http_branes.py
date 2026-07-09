@@ -54,6 +54,60 @@ class HttpBraneSurfaceTests(unittest.TestCase):
                 },
             )
 
+    def test_branes_endpoint_bounds_invalid_persisted_brane(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                source_event = SQLiteEventStore(connection).append(
+                    event_type="kernel.invalid.brane.source",
+                    actor_id="system",
+                    source="test",
+                    payload={},
+                )
+                connection.execute(
+                    """
+                    INSERT INTO branes (id, brane_type, source_event_id)
+                    VALUES (?, ?, ?)
+                    """,
+                    ("\tinvalid-brane", "core.message", source_event.id),
+                )
+
+            response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/branes")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["database_error"], "brane registry contains invalid data.")
+        self.assertEqual(response.json()["returned_count"], 0)
+        self.assertEqual(response.json()["branes"], [])
+
+    def test_branes_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            brane = create_brane(app_home, brane_type="core.message")
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    UPDATE branes
+                    SET brane_type = CAST(X'736b2d73656372657480' AS TEXT)
+                    WHERE id = ?
+                    """,
+                    (brane.id,),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get("/api/v1/branes")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["database_error"], "brane registry could not be read.")
+        self.assertNotIn("sk-secret", response.text)
+
 
 def create_brane(app_home: Path, *, brane_type: str) -> Brane:
     with closing(connect_database(database_path(app_home))) as connection:

@@ -29,6 +29,10 @@ class ConnectionReadError(RuntimeError):
     """Raised when persisted connection records cannot be read safely."""
 
 
+CONNECTION_READ_FAILED_REASON = "connection registry could not be read."
+CONNECTION_INVALID_REASON = "connection registry contains invalid data."
+
+
 class SQLiteConnectionStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -273,8 +277,10 @@ def read_connection_records(path: Path) -> tuple[ConnectionRecord, ...]:
             return SQLiteConnectionStore(connection).list_records()
         finally:
             connection.close()
-    except (OSError, sqlite3.Error, ConnectionValidationError, JsonCodecError) as exc:
-        raise ConnectionReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise ConnectionReadError(CONNECTION_READ_FAILED_REASON) from exc
+    except (ConnectionValidationError, JsonCodecError) as exc:
+        raise ConnectionReadError(CONNECTION_INVALID_REASON) from exc
 
 
 def record_from_row(row: sqlite3.Row) -> ConnectionRecord:

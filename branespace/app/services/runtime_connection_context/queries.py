@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
+from threading import Lock
 from types import MappingProxyType
 from typing import Any
 
@@ -19,6 +20,37 @@ from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError
 from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
 
 from .dtos import RuntimeConnectionResolutionError
+
+
+class _OperationScopedCallback:
+    __slots__ = ("_invoke", "_revoke")
+
+    def __init__(self, callback: Callable[[Any], Any]) -> None:
+        lock = Lock()
+        active_callback: Callable[[Any], Any] | None = callback
+
+        def invoke(payload: Any) -> Any:
+            with lock:
+                current_callback = active_callback
+                if current_callback is None:
+                    raise RuntimeConnectionResolutionError(
+                        "bound model inference unavailable"
+                    ) from None
+                return current_callback(payload)
+
+        def revoke() -> None:
+            nonlocal active_callback
+            with lock:
+                active_callback = None
+
+        self._invoke = invoke
+        self._revoke = revoke
+
+    def __call__(self, payload: Any) -> Any:
+        return self._invoke(payload)
+
+    def invalidate(self) -> None:
+        self._revoke()
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +106,11 @@ class ProviderInvocationContext:
             operation_binding_context
         )
         self._require_default_connection_by_type = require_default_connection_by_type
-        self._bound_model_inference_invoker = bound_model_inference_invoker
+        self._bound_model_inference_invoker = (
+            None
+            if bound_model_inference_invoker is None
+            else _OperationScopedCallback(bound_model_inference_invoker)
+        )
 
     @property
     def operation_binding_context(self) -> Any | None:
@@ -88,6 +124,13 @@ class ProviderInvocationContext:
         if invoker is None:
             raise RuntimeConnectionResolutionError("bound model inference unavailable") from None
         return invoker(payload)
+
+    def _invalidate_bound_invoker(self) -> None:
+        invoker = self._bound_model_inference_invoker
+        if invoker is None:
+            return
+        invoker.invalidate()
+        self._bound_model_inference_invoker = None
 
 
 def require_immutable_operation_binding_context(value: Any | None) -> Any | None:

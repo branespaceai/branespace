@@ -3,12 +3,17 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.services.capability_invocation_envelopes.dtos import (
+    CapabilityInvocationEnvelopePreparationResult,
+)
 from branespace.app.services.capability_invocation_traces import (
     list_capability_invocation_traces,
 )
+from branespace.app.services.capability_invocations.queries import invoke_provider_handler
 from branespace.app.services.model_inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
     MODEL_INFER_PRIMARY_PROVIDER_ROLE,
@@ -20,14 +25,21 @@ from branespace.app.services.model_inference import (
     prepare_model_inference_provider_invocation,
     read_model_invocation_terminal_event_after,
 )
+from branespace.app.services.model_inference import commands as model_inference_commands
+from branespace.app.services.model_inference.invocation_event_queries import (
+    inspect_model_invocation_delegated_model_inference_links,
+)
 from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.plugin_runtime import ProviderHandlerReference
 from branespace.app.services.plugins.commands import disable_plugin
+from branespace.app.services.runtime_connection_context import RuntimeConnectionResolutionError
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -48,9 +60,7 @@ MODEL_PROVIDER_ID = "ai.branespace.fixture.model_provider.default"
 DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.downstream_model_provider"
 DOWNSTREAM_MODEL_PROVIDER_ID = "ai.branespace.fixture.downstream_model_provider.default"
 MODEL_CALLER_PLUGIN_ID = "ai.branespace.fixture.model_caller"
-DELEGATED_MODEL_INFERENCE_RELATION_TYPE = (
-    "core.model_invocation.delegated_model_inference"
-)
+DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 FIXTURE_MODEL_PROVIDER_CLASS = "cloud_api"
 FIXTURE_MODEL_DATA_EGRESS_CLASS = "external_provider"
 FIXTURE_MODEL_CONNECTION_TYPE_ID = "ai.branespace.fixture.model_connection"
@@ -326,6 +336,240 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertFalse(trace.payload_persisted)
             self.assertFalse(trace.response_data_persisted)
 
+    def test_bound_model_invoker_is_revoked_after_context_handler_returns(self) -> None:
+        callback_payloads = []
+        callback_result = object()
+        retained = {}
+
+        def invoke_bound(payload):
+            callback_payloads.append(payload)
+            return callback_result
+
+        def handler(_request, context):
+            retained["context"] = context
+            retained["bound_method"] = context.invoke_bound_model_inference
+            retained["private_invoker"] = context._bound_model_inference_invoker
+            retained["in_handler_result"] = context.invoke_bound_model_inference(
+                {"scope": "in-handler"}
+            )
+            return {"status": "handled"}
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = invoke_context_handler_for_scope_test(
+                app_home=Path(tmpdir),
+                handler=handler,
+                bound_model_inference_invoker=invoke_bound,
+            )
+
+        self.assertEqual(result.invocation_state, "succeeded")
+        self.assertIs(retained["in_handler_result"], callback_result)
+        self.assertEqual(callback_payloads, [{"scope": "in-handler"}])
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained["context"].invoke_bound_model_inference({"scope": "retained-context"})
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained["bound_method"]({"scope": "retained-method"})
+        self.assertFalse(hasattr(retained["private_invoker"], "_callback"))
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained["private_invoker"]({"scope": "retained-private-wrapper"})
+        self.assertEqual(callback_payloads, [{"scope": "in-handler"}])
+
+    def test_bound_model_invoker_is_revoked_after_context_handler_raises(self) -> None:
+        callback_payloads = []
+        retained = {}
+
+        def invoke_bound(payload):
+            callback_payloads.append(payload)
+            return object()
+
+        def handler(_request, context):
+            retained["context"] = context
+            retained["bound_method"] = context.invoke_bound_model_inference
+            context.invoke_bound_model_inference({"scope": "in-handler"})
+            raise RuntimeError("provider failure")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = invoke_context_handler_for_scope_test(
+                app_home=Path(tmpdir),
+                handler=handler,
+                bound_model_inference_invoker=invoke_bound,
+            )
+
+        self.assertEqual(result.invocation_state, "provider_failed")
+        self.assertEqual(callback_payloads, [{"scope": "in-handler"}])
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained["context"].invoke_bound_model_inference({"scope": "retained-context"})
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            retained["bound_method"]({"scope": "retained-method"})
+        self.assertEqual(callback_payloads, [{"scope": "in-handler"}])
+
+    def test_bound_model_invoker_sanitizes_host_callback_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("adversarial child"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+            invoker = model_inference_commands.bound_model_inference_invoker_from_prepared(prepared)
+            assert invoker is not None
+
+            with patch.object(
+                model_inference_commands,
+                "invoke_model_inference_with_trace",
+                side_effect=RuntimeError(
+                    "host traceback leaked /private/branespace.db secret-token-123"
+                ),
+            ):
+                result = invoker(model_request("adversarial child"))
+            with (
+                patch.object(
+                    model_inference_commands,
+                    "invoke_model_inference_with_trace",
+                    side_effect=KeyboardInterrupt,
+                ),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                invoker(model_request("process control must propagate"))
+
+        self.assertEqual(
+            asdict(result),
+            {
+                "invocation_state": "unavailable",
+                "invocation_reason": "bound model inference unavailable.",
+                "response_envelope": None,
+                "provider_error_type": None,
+                "provider_error_reason": None,
+                "response_error": None,
+                "trace_state": "failed",
+                "trace_reason": "bound model inference unavailable.",
+                "trace_event_id": None,
+                "trace_event_sequence": None,
+            },
+        )
+        result_repr = repr(result)
+        self.assertNotIn("host traceback leaked", result_repr)
+        self.assertNotIn("private/branespace", result_repr)
+        self.assertNotIn("secret-token-123", result_repr)
+        self.assertFalse(downstream_call_log_path.exists())
+
+    def test_delegation_persistence_failures_do_not_reinvoke_providers(self) -> None:
+        for failure_kind in ("trace", "relation"):
+            with self.subTest(failure_kind=failure_kind), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                plugin_source_root = root / "plugins"
+                primary_call_log_path = root / "primary-model-provider-calls.log"
+                downstream_call_log_path = root / "downstream-model-provider-calls.log"
+                write_model_provider_fixture(
+                    plugin_source_root,
+                    call_log_path=primary_call_log_path,
+                    delegate_to_bound_model=True,
+                    requires_model_infer=True,
+                    declares_model_authority=True,
+                )
+                write_model_provider_fixture(
+                    plugin_source_root,
+                    plugin_dir_name="downstream_model_provider",
+                    plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                    provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    call_log_path=downstream_call_log_path,
+                )
+                write_model_caller_fixture(plugin_source_root)
+                install_enable_activate_plugin(
+                    app_home,
+                    MODEL_PROVIDER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                install_enable_activate_plugin(
+                    app_home,
+                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                install_enable_activate_plugin(
+                    app_home,
+                    MODEL_CALLER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                grant_scoped_model_infer(
+                    app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    provider_id=MODEL_PROVIDER_ID,
+                    provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                )
+                grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+                if failure_kind == "trace":
+                    persistence_failure = patch(
+                        "branespace.app.services.capability_invocation_traces.commands."
+                        "record_trace_event",
+                        side_effect=RuntimeError("trace persistence unavailable"),
+                    )
+                else:
+                    persistence_failure = patch.object(
+                        model_inference_commands.SQLiteRelationStore,
+                        "find_relation_by_type_and_participants",
+                        side_effect=RuntimeError("relation persistence unavailable"),
+                    )
+                with persistence_failure as failed_persistence:
+                    traced = invoke_model_inference_with_trace(
+                        home=app_home,
+                        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                        payload=model_request(f"{failure_kind} persistence failure"),
+                        provider_id=MODEL_PROVIDER_ID,
+                        downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                        downstream_requirement_declarations=(
+                            ModelInferenceDownstreamProviderRequirementDeclaration(
+                                primary_provider_id=MODEL_PROVIDER_ID,
+                            ),
+                        ),
+                        plugin_source_roots=(plugin_source_root,),
+                    )
+
+                self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+                self.assertEqual(primary_call_log_path.read_text(encoding="utf-8"), "called\n")
+                self.assertEqual(
+                    downstream_call_log_path.read_text(encoding="utf-8"),
+                    "called\n",
+                )
+                self.assertGreater(failed_persistence.call_count, 0)
+
     def test_bound_model_delegation_records_parent_child_trace_relation(
         self,
     ) -> None:
@@ -490,6 +734,10 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 target_id=parent_terminal.event_id,
                 limit=10,
             )
+            inspected = inspect_model_invocation_delegated_model_inference_links(
+                home=app_home,
+                model_invocation_event_id=parent_terminal.event_id,
+            )
             downstream_call_log_exists = downstream_call_log_path.exists()
 
         child_trace = traces[-2]
@@ -504,6 +752,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
         self.assertFalse(downstream_call_log_exists)
         self.assertEqual(len(delegation_relations), 1)
+        self.assertEqual(inspected.relation_count, 1)
+        self.assertIsNone(inspected.relations[0].relation_error)
+        self.assertIsNone(inspected.relations[0].child_trace_event.invocation_id)
         self.assertEqual(
             delegation_relations[0].participants,
             (
@@ -1479,6 +1730,55 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertNotIn("secret-token-123", trace.response_error or "")
             self.assertFalse(trace.payload_persisted)
             self.assertFalse(trace.response_data_persisted)
+
+
+def invoke_context_handler_for_scope_test(
+    *,
+    app_home: Path,
+    handler,
+    bound_model_inference_invoker,
+):
+    request_envelope = CapabilityInvocationRequestEnvelope(
+        invocation_id="scope-test-invocation",
+        command_name="test model inference",
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        requested_provider_id=MODEL_PROVIDER_ID,
+        selected_provider_id=MODEL_PROVIDER_ID,
+        selected_provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+        selected_capability_name=MODEL_INFER_CAPABILITY_NAME,
+        selected_risk_class=RiskClass.HIGH.value,
+        payload={"scope": "parent"},
+    )
+    preparation = CapabilityInvocationEnvelopePreparationResult(
+        app_home=app_home,
+        command_name=request_envelope.command_name,
+        command_origin=request_envelope.command_origin,
+        command_allowed=True,
+        command_reason="test command allowed",
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        capability_name=request_envelope.capability_name,
+        requested_provider_id=request_envelope.requested_provider_id,
+        preparation_state="ready",
+        preparation_reason="test invocation ready",
+        payload_error=None,
+        preflight=None,
+        request_envelope=request_envelope,
+    )
+    return invoke_provider_handler(
+        preparation=preparation,
+        request_envelope=request_envelope,
+        handler_ref=ProviderHandlerReference(
+            provider_id=MODEL_PROVIDER_ID,
+            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            handler=handler,
+        ),
+        plugin_source_roots=(),
+        vault=None,
+        bound_model_inference_invoker=bound_model_inference_invoker,
+    )
 
 
 def grant_model_infer(

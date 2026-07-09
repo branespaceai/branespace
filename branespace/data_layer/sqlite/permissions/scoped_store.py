@@ -33,6 +33,10 @@ class ScopedPermissionGrantReadError(RuntimeError):
     """Raised when persisted scoped permission grants cannot be read safely."""
 
 
+SCOPED_PERMISSION_GRANT_READ_FAILED_REASON = "scoped permission grant registry could not be read."
+SCOPED_PERMISSION_GRANT_INVALID_REASON = "scoped permission grant registry contains invalid data."
+
+
 class SQLiteScopedPermissionGrantStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
@@ -326,8 +330,10 @@ def read_scoped_permission_grants(
             )
         finally:
             connection.close()
-    except (OSError, sqlite3.Error, JsonCodecError, ScopedPermissionValidationError) as exc:
-        raise ScopedPermissionGrantReadError(str(exc)) from exc
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_READ_FAILED_REASON) from exc
+    except (JsonCodecError, ScopedPermissionValidationError) as exc:
+        raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from exc
 
 
 def query_scoped_permission_grants(

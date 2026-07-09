@@ -107,6 +107,45 @@ class HttpMoveSurfaceTests(unittest.TestCase):
             )
             self.assertFalse(database_path(app_home).exists())
 
+    def test_moves_endpoint_reports_invalid_persisted_payload_as_database_error(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            job = create_job(app_home)
+            run = create_run(app_home, job_id=job.id)
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "move-with-raw-secret",
+                        run.id,
+                        1,
+                        "capability.request",
+                        MoveState.PENDING.value,
+                        '{"api_key":"raw-secret"}',
+                    ),
+                )
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get(
+                "/api/v1/moves",
+                params={"run_id": run.id},
+            )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json()["database_error"],
+                "runtime moves contain invalid data.",
+            )
+            self.assertEqual(response.json()["moves"], [])
+
     def test_moves_endpoint_requires_run_id_query_parameter(self) -> None:
         from branespace.app.server.main import create_server_app
 
@@ -117,6 +156,24 @@ class HttpMoveSurfaceTests(unittest.TestCase):
             response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/moves")
 
             self.assertEqual(response.status_code, 422)
+
+    def test_moves_endpoint_rejects_padded_run_id_without_server_error(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            response = TestClient(
+                create_server_app(app_home=app_home),
+                raise_server_exceptions=False,
+            ).get(
+                "/api/v1/moves",
+                params={"run_id": " padded "},
+            )
+
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json()["detail"], "run_id must not be empty or padded.")
 
 
 def create_job(app_home: Path) -> Job:
