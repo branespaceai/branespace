@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -351,7 +351,7 @@ def invoke_prepared_model_inference_provider(
 
 def bound_model_inference_invoker_from_prepared(
     prepared: PreparedCapabilityProviderInvocation,
-):
+) -> Callable[[Any], CapabilityProviderTracedInvocationResult] | None:
     binding_context = prepared.operation_binding_context
     if not isinstance(binding_context, ModelInferenceProviderBindingContext):
         return None

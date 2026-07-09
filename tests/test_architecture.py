@@ -10748,11 +10748,17 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
         )
         source = service_path.read_text(encoding="utf-8")
-        forbidden_symbols = (
+        forbidden_import_prefixes = (
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.model_inference",
+            "branespace.app.services.plugin_runtime",
+            "branespace.data_layer",
+            "branespace.kernel.services.capabilities",
+            "branespace.kernel.services.events",
+        )
+        forbidden_subsystem_symbols = (
             "ModelInference",
-            "model_inference",
             "invoke_capability_provider",
-            "invoke_model_inference",
             "invoke_prepared_model_inference_provider",
             "load_plugin_runtime_providers",
             "active_capabilities",
@@ -10762,9 +10768,29 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "database_path",
             "connect_database",
         )
+        forbidden_exact_symbols = (
+            "invoke_capability_provider",
+            "invoke_model_inference",
+            "invoke_prepared_model_inference_provider",
+        )
+        import_offenders = []
+
+        for reference in import_references_with_package_context(service_path, PACKAGE_ROOT):
+            if imports_forbidden_prefix(reference.module_name, forbidden_import_prefixes):
+                import_offenders.append(
+                    f"{service_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
 
         self.assertIn("operation_binding_context", source)
-        self.assertEqual(text_symbol_references(service_path, forbidden_symbols), ())
+        self.assertIn("invoke_bound_model_inference", source)
+        self.assertIn("_bound_model_inference_invoker", source)
+        self.assertEqual(import_offenders, [])
+        self.assertEqual(
+            text_symbol_references(service_path, forbidden_subsystem_symbols),
+            (),
+        )
+        self.assertEqual(exact_symbol_references(service_path, forbidden_exact_symbols), ())
 
     def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
         self,
