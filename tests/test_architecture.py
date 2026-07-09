@@ -10717,6 +10717,28 @@ class TrustedLocalModelAuthorityArchitectureTests(unittest.TestCase):
 
 
 class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
+    def test_adr_112_provider_binding_context_is_not_runtime_wired(
+        self,
+    ) -> None:
+        allowed_paths = {
+            Path("app") / "services" / "model_inference" / "__init__.py",
+            Path("app") / "services" / "model_inference" / "bindings.py",
+        }
+        forbidden_symbols = (
+            "ModelInferenceProviderBindingContext",
+            "ModelInferenceProviderBindingContextBinding",
+            "model_inference_provider_binding_context_from_plan",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path in allowed_paths:
+                continue
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
     def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
         self,
     ) -> None:

@@ -11,6 +11,7 @@ from branespace.kernel.domain.capability_binding import (
     CapabilityRoleBindingState,
 )
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.binding import CapabilityBindingPolicy
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
@@ -105,6 +106,119 @@ class ModelInferenceDownstreamBindingPlanResult:
     bindings: tuple[ModelInferenceProviderRoleBindingResult, ...]
 
 
+@dataclass(frozen=True)
+class ModelInferenceProviderBindingContextBinding:
+    role: str
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    risk_class: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "role",
+            require_non_empty_binding_field("role", self.role),
+        )
+        object.__setattr__(
+            self,
+            "provider_id",
+            require_non_empty_binding_field("provider_id", self.provider_id),
+        )
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty_binding_field("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty_binding_field("capability_name", self.capability_name),
+        )
+        object.__setattr__(
+            self,
+            "risk_class",
+            require_non_empty_binding_field("risk_class", self.risk_class),
+        )
+        if self.role not in (
+            MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+            MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
+        ):
+            raise CapabilityBindingValidationError(
+                "binding context role must be a model inference provider role."
+            )
+        if self.capability_name != MODEL_INFER_CAPABILITY_NAME:
+            raise CapabilityBindingValidationError("capability_name must be model.infer.")
+        try:
+            RiskClass(self.risk_class)
+        except ValueError as exc:
+            raise CapabilityBindingValidationError("risk_class is not supported.") from exc
+
+
+@dataclass(frozen=True)
+class ModelInferenceProviderBindingContext:
+    state: str
+    downstream_required: bool
+    primary: ModelInferenceProviderBindingContextBinding
+    downstream: ModelInferenceProviderBindingContextBinding | None
+    bindings: tuple[ModelInferenceProviderBindingContextBinding, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "state",
+            require_non_empty_binding_field("state", self.state),
+        )
+        if self.state != "ready":
+            raise CapabilityBindingValidationError("binding context state must be ready.")
+        if not isinstance(self.downstream_required, bool):
+            raise CapabilityBindingValidationError("downstream_required must be a bool.")
+        if not isinstance(self.primary, ModelInferenceProviderBindingContextBinding):
+            raise CapabilityBindingValidationError(
+                "primary must be a ModelInferenceProviderBindingContextBinding."
+            )
+        if self.primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE:
+            raise CapabilityBindingValidationError(
+                "primary binding role must be model.infer.primary_provider."
+            )
+        if self.downstream is not None and not isinstance(
+            self.downstream,
+            ModelInferenceProviderBindingContextBinding,
+        ):
+            raise CapabilityBindingValidationError(
+                "downstream must be a ModelInferenceProviderBindingContextBinding."
+            )
+        if (
+            self.downstream is not None
+            and self.downstream.role != MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE
+        ):
+            raise CapabilityBindingValidationError(
+                "downstream binding role must be model.infer.downstream_provider."
+            )
+        object.__setattr__(self, "bindings", tuple(self.bindings))
+        for binding in self.bindings:
+            if not isinstance(binding, ModelInferenceProviderBindingContextBinding):
+                raise CapabilityBindingValidationError(
+                    "bindings must contain ModelInferenceProviderBindingContextBinding values."
+                )
+        if not self.bindings or self.bindings[0] != self.primary:
+            raise CapabilityBindingValidationError("bindings must start with primary.")
+        if self.downstream_required and self.downstream is None:
+            raise CapabilityBindingValidationError("downstream binding is required.")
+        if self.downstream is None and len(self.bindings) != 1:
+            raise CapabilityBindingValidationError(
+                "primary-only binding context must contain one binding."
+            )
+        if self.downstream is not None and self.bindings != (self.primary, self.downstream):
+            raise CapabilityBindingValidationError(
+                "downstream binding context must contain primary and downstream."
+            )
+
+    @property
+    def binding_count(self) -> int:
+        return len(self.bindings)
+
+
 def plan_model_inference_provider_bindings(
     *,
     active_capabilities: ActiveCapabilityRegistry,
@@ -172,6 +286,34 @@ def plan_model_inference_provider_bindings(
         active_capabilities=active_capabilities,
         primary=primary,
         downstream_provider_id=downstream_provider_id,
+    )
+
+
+def model_inference_provider_binding_context_from_plan(
+    plan: ModelInferenceDownstreamBindingPlanResult,
+) -> ModelInferenceProviderBindingContext | None:
+    if plan.state != "ready":
+        return None
+    primary = selected_context_binding(plan.primary)
+    if primary is None:
+        return None
+    if not plan.downstream_required:
+        return ModelInferenceProviderBindingContext(
+            state="ready",
+            downstream_required=False,
+            primary=primary,
+            downstream=None,
+            bindings=(primary,),
+        )
+    downstream = selected_context_binding(plan.downstream)
+    if downstream is None:
+        return None
+    return ModelInferenceProviderBindingContext(
+        state="ready",
+        downstream_required=True,
+        primary=primary,
+        downstream=downstream,
+        bindings=(primary, downstream),
     )
 
 
@@ -355,6 +497,27 @@ def provider_result(
         provider_plugin_id=provider.provider_plugin_id,
         capability_name=provider.capability_name,
         risk_class=provider.risk_class,
+    )
+
+
+def selected_context_binding(
+    binding: ModelInferenceProviderRoleBindingResult,
+) -> ModelInferenceProviderBindingContextBinding | None:
+    if binding.binding_state != CapabilityRoleBindingState.SELECTED.value:
+        return None
+    if (
+        binding.selected_provider_id is None
+        or binding.selected_provider_plugin_id is None
+        or binding.selected_capability_name is None
+        or binding.selected_risk_class is None
+    ):
+        return None
+    return ModelInferenceProviderBindingContextBinding(
+        role=binding.role,
+        provider_id=binding.selected_provider_id,
+        provider_plugin_id=binding.selected_provider_plugin_id,
+        capability_name=binding.selected_capability_name,
+        risk_class=binding.selected_risk_class,
     )
 
 
