@@ -6,6 +6,15 @@ Date: 2026-06-29
 
 Accepted
 
+Extended by ADR-116: `ai.branespace.core.agent_runtime` is the inert
+source-catalog steward for `agent.run`, the accepted `agent.run.*.v1`
+identities, `kernel.agent.move.model_inference.intent_recorded`,
+`kernel.agent.run.failure_closed`, and
+`core.move.attempted_model_inference`. It is not an activation/runtime
+prerequisite. Stewardship is non-exclusive; ADR-116's contract-specific
+authority policy, not ownership, makes the Core agent-run host the sole v1
+durable-fact author.
+
 ## Context
 
 ADR-063 accepted the Inter-Plugin Composition Membrane:

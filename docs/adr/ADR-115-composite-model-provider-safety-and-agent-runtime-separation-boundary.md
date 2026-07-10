@@ -24,6 +24,12 @@ This ADR does not grant provider code Job, Run, or Move mutation authority and
 does not activate a durable agent loop. Those behaviors belong to a distinct
 agent-runtime capability contract, not to `model.infer`.
 
+Extended by ADR-116: durable single-Move execution belongs to the distinct
+high-risk `agent.run` capability. Its first profile is a proof slice, not a
+ceiling on future multi-Move, multi-agent, memory, tool, or computer-resource
+profiles. ADR-116 does not broaden composite `model.infer` or grant model
+providers Job/Run/Move authority.
+
 ## Context
 
 ADR-073 established that `model.infer` is a primitive model transformation. It

@@ -10,6 +10,11 @@ Amended by ADR-032: `ready` additionally requires a validated handler for the
 selected provider; an admitted provider without a handler is
 `handler_missing`.
 
+Amended by ADR-116: generic `kernel.capability_invocations.invoke` preflight
+reports `command_denied` for `agent.run` before home resolution, runtime
+loading, routing, grant reads, or handler inspection. `agent.run` requires the
+dedicated bound command.
+
 ## Context
 
 ADR-027 made capability permission decisions inspectable without invoking a

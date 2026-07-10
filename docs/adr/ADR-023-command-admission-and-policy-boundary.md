@@ -6,6 +6,14 @@ Date: 2026-06-21
 
 Accepted
 
+Extended by ADR-116: `kernel.agent_runs.invoke`,
+`kernel.agent_runs.authority.grant`, and
+`kernel.agent_runs.authority.revoke` are dedicated commands admitted only from
+`local.cli` for v1. Command admission precedes payload validation,
+home/database access, runtime loading, grant reads, provider execution,
+event/relation append, and lifecycle creation. No `local.http` or
+`plugin.runtime` origin is admitted.
+
 ## Context
 
 branespace now has an inert source plugin catalog, durable plugin lifecycle

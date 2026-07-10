@@ -6,6 +6,13 @@ Date: 2026-06-23
 
 Accepted
 
+Amended by ADR-116: after generic command-origin admission and syntactic
+capability-name validation, request-envelope preparation reports
+`command_denied` for `agent.run` before caller-payload validation, home
+resolution, runtime loading, routing, grant reads, handler inspection, or
+envelope construction. `agent.run` requires its dedicated closed request and
+binding path.
+
 ## Context
 
 ADR-028 made provider routing explicit. ADR-029 joined route selection with

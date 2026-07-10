@@ -11,6 +11,12 @@ Accepted on 2026-06-24.
 Amended by ADR-115: the generic HTTP capability invocation command excludes
 `model.infer`; this ADR does not authorize a model or agent HTTP surface.
 
+Amended by ADR-116: `POST /api/v1/capability-invocations` excludes `agent.run`
+as well as `model.infer`. After required authority and syntax checks identify
+the capability, rejection occurs before home/database access, runtime loading,
+handler lookup, grant reads, idempotency reservation, event append, or
+lifecycle mutation. ADR-116 adds no agent HTTP surface.
+
 ## Context
 
 ADR-039 accepted the shape of a future capability invocation HTTP command

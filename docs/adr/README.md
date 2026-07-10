@@ -34,6 +34,9 @@ model inference
 ADR-071 -> ADR-073 -> ADR-078 -> ADR-079 -> ADR-080 -> ADR-081
         -> ADR-112 -> ADR-113 -> ADR-114 -> ADR-115
 
+agent runtime
+ADR-115 -> ADR-116
+
 conversation substrate
 ADR-083 -> ADR-091 -> ADR-095 -> ADR-096 -> ADR-102 -> ADR-111
 ```
@@ -41,6 +44,10 @@ ADR-083 -> ADR-091 -> ADR-095 -> ADR-096 -> ADR-102 -> ADR-111
 ADR-115 is authoritative for the current separation between bounded composite
 model providers and durable agent runtimes. In particular, Jobs/Runs/Moves and
 agentic orchestration do not belong inside `model.infer`.
+
+ADR-116 is authoritative for the first accepted bounded `agent.run` profile
+and for the permanent separation between kernel-owned typed role contracts and
+plugin-owned agent, memory, tool, and computer-resource implementations.
 
 ## Consistency Audits
 

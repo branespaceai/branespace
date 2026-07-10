@@ -6,6 +6,17 @@ Date: 2026-07-06
 
 Accepted
 
+Extended by ADR-116: `agent.run.binding.v1` is the first concrete
+contract-specific operation-scoped routed binding. It binds one explicit agent
+provider and one explicit different-plugin terminal model provider/model id,
+including activated manifest and runtime requirement digests. It adds no
+generic `BindingPlan` resolver, defaults, precedence lattice, or binding
+persistence. Future agent profiles must define explicit multiplicity and
+authority for finite typed roles such as memory, tools, computer resources,
+and child/peer agents. Activation remains availability; host policy resolves
+exact provider/plugin/capability bindings before execution, and private
+engine-local interfaces are not binding inputs.
+
 Implementation status: documentation-only boundary. No resolver, manifest
 claim schema, profile branes, routes, migrations, runtime loading changes, or
 selection machinery is accepted by this ADR.

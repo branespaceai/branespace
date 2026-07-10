@@ -69,8 +69,11 @@ Caller-supplied declarations are non-authoritative and fail closed.
 a composite model provider.
 
 **Disposition:** ADR-115 limits composite model providers to one bounded
-model-like transformation. Durable agentic behavior moves to a distinct future
-`agent.run` capability.
+model-like transformation. ADR-116 accepts the first distinct bounded
+`agent.run.single_move.model_only.v1` profile with host-owned durable lifecycle,
+authority, and provenance. Broader loops, tools, memory, computer resources,
+and multi-agent behavior remain future versioned agent profiles rather than
+extensions of `model.infer`.
 
 ### Optional provenance
 
@@ -180,9 +183,11 @@ The audit also reconciled:
 The following remain intentionally unimplemented and must not be inferred from
 this audit:
 
-- the `agent.run` request/response and provider authority contract;
-- provider-facing Job/Run/Move control;
+- agent-run profiles beyond `agent.run.single_move.model_only.v1`;
+- provider-facing Job/Run/Move mutation authority;
 - tools or generic bound capability invocation;
+- multi-agent, memory, and computer-resource agent roles beyond ADR-116's
+  future-modularity boundary;
 - semantic occurrence-time ordering for imported/backfilled messages;
 - crash recovery, leases, retries, cancellation, or exactly-once egress;
 - a product model or agent HTTP surface;

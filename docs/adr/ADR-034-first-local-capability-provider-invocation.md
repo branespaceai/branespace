@@ -6,6 +6,11 @@ Date: 2026-06-23
 
 Accepted
 
+Amended by ADR-116: `agent.run` cannot execute through generic direct or
+prepared provider invocation. Every unbound generic invocation entry point
+rejects before home resolution, runtime loading, handler lookup, generic
+provider-context construction, or provider execution.
+
 ## Context
 
 ADR-028 made provider routing explicit. ADR-029 joined route selection with

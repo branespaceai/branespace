@@ -11,6 +11,11 @@ sanitized runtime snapshot and must not import or execute plugin code. Earlier
 wording that permitted diagnostic runtime loading from server-configured source
 roots is superseded.
 
+Amended by ADR-116: the read-only `local.cli`-subject generic capability
+preflight reports `command_denied` for `agent.run` before mounted-runtime
+access, routing, grant reads, or handler inspection. It is not an agent-run
+preflight.
+
 ## Context
 
 ADR-030 introduced a command-aware, read-only capability invocation preflight

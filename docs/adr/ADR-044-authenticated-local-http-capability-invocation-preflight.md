@@ -6,6 +6,12 @@ Date: 2026-06-25
 
 Accepted
 
+Amended by ADR-116: authenticated `local.http` generic capability preflight
+reports `command_denied` for `agent.run`, after bearer verification and
+syntactic request validation but before home/database access, mounted-runtime
+access, routing, grant reads, handler inspection, or storage work. It is not an
+agent-run preflight.
+
 ## Context
 
 ADR-038 added a read-only HTTP preflight endpoint:

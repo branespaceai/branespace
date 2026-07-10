@@ -6,6 +6,16 @@ Date: 2026-06-29
 
 Accepted
 
+Extended by ADR-116: future agent-runtime profiles compose agent, model,
+memory, tool, computer-resource, and child/peer-agent participants only through
+versioned kernel-mediated contracts and finite typed operation-bound roles.
+Concrete strategies and providers remain plugins. Engine-local protocols,
+abstract classes, registries, and input seams are implementation ports, not
+kernel contracts, authority, or binding. No direct plugin import, hidden
+provider selection, provider-specific request/configuration field, unbounded
+registry, generic capability invoker, or service locator may cross the
+composition membrane.
+
 ## Context
 
 ADR-062 defined the Milestone 1 core plugin dogfood entry boundary. It paused

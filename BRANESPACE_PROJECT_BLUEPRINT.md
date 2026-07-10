@@ -462,7 +462,11 @@ and not durable truth.
 
 ## 9. Runtime: Causal Weave
 
-The built-in durable agentic runtime is called **Causal Weave Runtime**.
+The default durable agentic runtime family is called **Causal Weave Runtime**.
+Core owns its generic Job/Run/Move, event, relation, capability, policy,
+authority, revocation, and inspection substrate. Concrete planning,
+orchestration, delegation, reflection, and strategy behavior is supplied by
+agentic-engine plugins rather than embedded in the kernel.
 
 The mathematical relation structure is called **Relation Weave**.
 
@@ -486,6 +490,15 @@ inbound event
 
 Workers emit observations, proposals, artifacts, validations, questions, hazards, or completions. The orchestrator decides which proposals become official next moves.
 
+Future agent-runtime profiles may compose multiple agents, models, tools,
+memory strategies, and computer resources only through finite typed roles with
+explicit operation bindings, authority, risk, lifetime, revocation, and causal
+provenance. Concrete memory strategies and computer-resource providers for
+local hosts, containers, sandboxes, remote machines, cloud compute, and future
+resource types are plugins. Engine-local protocols, abstract classes,
+registries, and input seams are adapter implementation details, not kernel
+contracts or ambient authority.
+
 ---
 
 ## 10. Weave Programs
@@ -505,6 +518,13 @@ Rules:
 ---
 
 ## 11. Memory
+
+Memory is a plugin family, not a private subsystem of the kernel or the default
+agentic engine. Core owns only shared versioned memory contracts and durable
+identity/provenance through branes, events, relations, capabilities, and
+policies. Replaceable memory plugins own extraction, retrieval, ranking,
+consolidation, decay, indexing, and context-contribution strategies. Multiple
+strategies may coexist under explicit multiplicity and binding rules.
 
 Memory types:
 
@@ -698,6 +718,15 @@ Goal: first conversation, first brane, first model call, first artifact, first 3
 - cancellation;
 - stream reconnect;
 - run monitor UI.
+
+ADR-116 admits one bounded synchronous one-Job/one-Run/one-Move model-only
+`agent.run` proof while the project remains in Milestone 1 substrate dogfooding.
+This sequencing exception does not start or complete Milestone 3 and does not
+admit loops, tools, workers, leases, checkpoints, cancellation, recovery, or
+run-monitor UI. Future Causal Weave profiles may compose multi-agent, memory,
+tool, and computer-resource roles only through versioned typed bindings and
+plugin-provided implementations; concrete memory strategies and compute
+providers do not become kernel behavior.
 
 ### Milestone 4: Context Compiler + Memory
 

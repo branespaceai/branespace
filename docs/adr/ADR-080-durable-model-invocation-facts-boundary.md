@@ -6,6 +6,13 @@ Date: 2026-07-04
 
 Accepted
 
+Extended by ADR-116: a model invocation admitted as the bound child of
+`agent.run.single_move.model_only.v1` uses strict agent-child facts. Exact
+model-started, model-terminal, and capability-trace identities are mandatory
+for agent completion; missing, duplicate, malformed, contradictory, or
+commit-uncertain child facts prevent success. Ordinary `model.infer` behavior
+retains ADR-080 semantics.
+
 ## Context
 
 ADR-071 accepted `model.infer` as a provider-agnostic, policy-gated model

@@ -6,6 +6,15 @@ Date: 2026-06-23
 
 Accepted
 
+Amended by ADR-116: `agent.run` cannot use generic traced invocation. Its
+successful outer trace is mandatory and atomic with the canonical Move/model
+relation, completed Move/Run/Job states, and their three terminal state-change
+events; inability to record it prevents success and enters sanitized failure
+closure. A failed outer trace may be absent only in ADR-116's exact degraded
+failure shape containing one failure-closure event, all three failed states,
+and all three failed state-change events atomically. Generic trace semantics
+otherwise remain unchanged, and trace failure never reinvokes a provider.
+
 ## Context
 
 ADR-034 added the first local capability provider invocation path. A trusted
