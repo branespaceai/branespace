@@ -5,6 +5,7 @@ import unittest
 from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.conversations import (
     CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
@@ -39,6 +40,28 @@ from tests.test_conversation_model_turns import (
 
 
 class ConversationCapabilityResultMessageTests(unittest.TestCase):
+    def test_missing_command_origin_fails_before_home_or_database_work(self) -> None:
+        for command_origin in (None, ""):
+            with (
+                self.subTest(command_origin=command_origin),
+                patch(
+                    "branespace.app.services.conversations.capability_result_messages.resolve_home"
+                ) as resolve_home,
+                self.assertRaisesRegex(
+                    ConversationCommandError,
+                    "conversation command is not allowed from this origin.",
+                ),
+            ):
+                append_capability_result_message(
+                    home=Path("/unused"),
+                    plugin_source_roots=(),
+                    conversation_id="unused-conversation",
+                    trace_event_id="unused-trace",
+                    text_blocks=("unused",),
+                    command_origin=command_origin,
+                )
+            resolve_home.assert_not_called()
+
     def test_append_capability_result_message_records_graph_and_provenance(
         self,
     ) -> None:

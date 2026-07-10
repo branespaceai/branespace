@@ -7,6 +7,7 @@ from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.store import (
     PermissionGrantReadError,
@@ -43,6 +44,7 @@ def inspect_system_permission_gate_promptability(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path] = (),
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> PermissionPromptabilityInspectionResult:
     preflight = inspect_capability_invocation_preflight(
         home=home,
@@ -51,6 +53,7 @@ def inspect_system_permission_gate_promptability(
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         provider_id=None,
         plugin_source_roots=plugin_source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
     effective_grant_state, grant_read_error = effective_grant_state_for_preflight(
         preflight,

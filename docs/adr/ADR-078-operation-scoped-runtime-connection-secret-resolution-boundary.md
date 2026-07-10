@@ -158,7 +158,8 @@ branespace adopts this boundary:
 > requirement name. They do not receive a generic vault, arbitrary `SecretRef`
 > reader, or durable secret access.
 
-This ADR accepts ADR-074 Phase 5. It does not add provider SDK calls, Web
+This ADR accepts the ADR-074 Phase 6 provider prerequisite. Phase 5 was the Web
+Shell onboarding slice. This ADR does not add provider SDK calls, Web
 Shell onboarding UI, HTTP secret read routes, provider/model scoped grants,
 durable model invocation events, streaming, cross-plugin connection grants, or
 secret read audit events.

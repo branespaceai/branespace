@@ -43,6 +43,25 @@ from tests.test_conversation_model_turns import (
 
 
 class ModelCapabilityRequestCausalityTests(unittest.TestCase):
+    def test_missing_command_origin_fails_before_home_or_database_work(self) -> None:
+        for command_origin in (None, ""):
+            with (
+                self.subTest(command_origin=command_origin),
+                patch.object(causality_service, "resolve_home") as resolve_home,
+                self.assertRaisesRegex(
+                    ConversationCommandError,
+                    "conversation command is not allowed from this origin.",
+                ),
+            ):
+                record_model_capability_request_causality(
+                    home=Path("/unused"),
+                    plugin_source_roots=(),
+                    model_invocation_event_id="unused-model-event",
+                    capability_invocation_trace_event_id="unused-trace-event",
+                    command_origin=command_origin,
+                )
+            resolve_home.assert_not_called()
+
     def test_record_model_capability_request_creates_event_to_event_relation(
         self,
     ) -> None:

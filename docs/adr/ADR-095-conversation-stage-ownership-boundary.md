@@ -6,6 +6,11 @@ Date: 2026-07-06
 
 Accepted
 
+Amended on 2026-07-10: the existing host context preview/composer is frozen as
+a temporary trusted-local diagnostic bridge. It is not a product-authoritative
+conversation stage, and no product conversation path may depend on it until a
+deterministically bound plugin runtime owns context/stage policy.
+
 ## Context
 
 ADR-063 accepted the inter-plugin composition membrane:
@@ -259,6 +264,13 @@ as narrow host-mediated substrate exercises:
 - provenance;
 - local-main ensure/inspect/window.
 
+The later host context preview and context-bound model-turn composer are also
+only temporary trusted-local diagnostics. They may be maintained for bounded
+inspection and substrate proof, but must not gain HTTP, Web Shell, default
+conversation, or product-authoritative routing. A product conversation path
+requires an accepted runtime context/stage provider contract and deterministic
+plugin binding first.
+
 They are not the long-term owner of conversation-stage algorithms. Future ADRs
 that add prompt context composition, inbox delivery, agentic posting, UI
 mounting, or conversation defaults should either:
@@ -307,6 +319,10 @@ The next context-composition ADR should target plugin-owned behavior.
 It may define a narrow host bridge only if the bridge is explicitly temporary
 and uses the same contracts a future plugin would use. It must not introduce a
 kernel-owned context composer.
+
+ADR-096 and ADR-102 subsequently used that temporary-host-bridge allowance.
+The 2026-07-10 amendment freezes those bridges as diagnostics; their existence
+does not satisfy the plugin ownership or deterministic binding requirement.
 
 Context composition should be considered a policy-bearing operation because it
 may decide which user data is revealed to a model provider. It therefore needs

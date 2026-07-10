@@ -87,9 +87,12 @@ ADR-054 inspects only the fixed permission-gated dogfood subject:
 caller_plugin_id: ai.branespace.system.permission_gate_probe_caller
 capability_name: system.permission_gate_probe.observe
 requested_provider_id: none
-command_origin: local_http
+command_origin: local.http
 diagnostic_source: local_http_capability_invocation_preflight
 ```
+
+`local.http` is the canonical command-origin value. `local_http` appears only
+as a diagnostic surface/source label and must not be used as command authority.
 
 The implementation must not import top-level `plugins/` or plugin runtime
 source files. It must not accept request-selected caller, capability, provider,

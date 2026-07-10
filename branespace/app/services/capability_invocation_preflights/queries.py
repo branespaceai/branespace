@@ -8,6 +8,7 @@ from branespace.app.services.capability_admissions import (
     CapabilityAdmissionProviderResult,
     inspect_capability_admission,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -16,6 +17,7 @@ from branespace.kernel.domain.commands import (
     CommandDescriptor,
     CommandRequest,
 )
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import PermissionRequest
 from branespace.kernel.services.commands import CommandPolicy
 
@@ -25,6 +27,9 @@ from .dtos import (
 )
 
 CAPABILITY_INVOCATION_COMMAND = "kernel.capability_invocations.invoke"
+LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON = (
+    "model.infer is not available through the generic local HTTP capability surface."
+)
 
 CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
     descriptors=(
@@ -56,6 +61,7 @@ def inspect_capability_invocation_preflight(
     command_origin: str,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> CapabilityInvocationPreflightInspectionResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -66,6 +72,19 @@ def inspect_capability_invocation_preflight(
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
             command_reason=command_decision.reason,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+        )
+
+    if (
+        command_decision.origin == LOCAL_HTTP_COMMAND_ORIGIN
+        and capability_name == MODEL_INFER_CAPABILITY_NAME
+    ):
+        return command_denied_result(
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_reason=LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,
@@ -86,6 +105,7 @@ def inspect_capability_invocation_preflight(
         capability_name=permission_request.capability_name,
         provider_id=route_request.provider_id,
         plugin_source_roots=plugin_source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
     return result_from_admission(
         command_name=command_decision.command_name,

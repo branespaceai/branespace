@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Event, Thread
 
 from branespace.app.services.connections import (
     ConnectionQueryError,
@@ -97,6 +98,264 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         self.assertEqual(result, {"state": "recorded"})
         self.assertEqual(calls, [payload])
+
+    def test_shared_operation_scope_allows_host_callbacks_on_owner_thread(self) -> None:
+        bound_calls: list[object] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            create_openai_default_connection(app_home)
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=vault,
+                bound_model_inference_invoker=lambda payload: (
+                    bound_calls.append(payload) or {"state": "recorded"}
+                ),
+            )
+
+            connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+            secret = connection.require_secret("api_key")
+            result = context.invoke_bound_model_inference({"schema_version": 1})
+
+        self.assertEqual(secret.reveal(), "runtime-secret")
+        self.assertEqual(result, {"state": "recorded"})
+        self.assertEqual(bound_calls, [{"schema_version": 1}])
+        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+
+    def test_invalidation_revokes_retained_provider_context(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            create_openai_default_connection(app_home)
+            context = openai_context(app_home, RecordingReadableVault({}))
+
+            context._invalidate_operation_scope()
+
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+
+        self.assertEqual(str(error.exception), "connection unavailable")
+        self.assertIsNone(error.exception.__cause__)
+
+    def test_invalidation_revokes_retained_runtime_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            create_openai_default_connection(app_home)
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
+            context = openai_context(app_home, vault)
+            connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+
+            context._invalidate_operation_scope()
+
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                connection.require_secret("api_key")
+
+        self.assertEqual(str(error.exception), "secret unavailable")
+        self.assertIsNone(error.exception.__cause__)
+        self.assertEqual(vault.read_refs, [])
+
+    def test_invalidation_revokes_bound_model_inference(self) -> None:
+        calls: list[object] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            context = ProviderInvocationContext(
+                app_home=initialized_home(tmpdir),
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=lambda payload: calls.append(payload),
+            )
+            context.invoke_bound_model_inference({"attempt": 1})
+
+            context._invalidate_operation_scope()
+
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                context.invoke_bound_model_inference({"attempt": 2})
+
+        self.assertEqual(str(error.exception), "bound model inference unavailable")
+        self.assertIsNone(error.exception.__cause__)
+        self.assertEqual(calls, [{"attempt": 1}])
+
+    def test_legacy_bound_invoker_invalidation_revokes_entire_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            create_openai_default_connection(app_home)
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=lambda _payload: None,
+            )
+
+            context._invalidate_bound_invoker()
+
+            with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+
+        self.assertEqual(str(error.exception), "connection unavailable")
+
+    def test_provider_host_callbacks_are_thread_affine(self) -> None:
+        calls: list[object] = []
+        failures: list[BaseException] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            context = ProviderInvocationContext(
+                app_home=initialized_home(tmpdir),
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=lambda payload: calls.append(payload),
+            )
+
+            def invoke_from_other_thread() -> None:
+                for callback in (
+                    lambda: context.require_default_connection(OPENAI_CONNECTION_TYPE_ID),
+                    lambda: context.invoke_bound_model_inference({"schema_version": 1}),
+                ):
+                    try:
+                        callback()
+                    except BaseException as error:
+                        failures.append(error)
+
+            thread = Thread(target=invoke_from_other_thread)
+            thread.start()
+            thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(
+            [str(error) for error in failures],
+            ["connection unavailable", "bound model inference unavailable"],
+        )
+        self.assertTrue(
+            all(isinstance(error, RuntimeConnectionResolutionError) for error in failures)
+        )
+        self.assertTrue(all(error.__cause__ is None for error in failures))
+        self.assertEqual(calls, [])
+
+    def test_runtime_connection_secret_resolution_is_thread_affine(self) -> None:
+        failures: list[BaseException] = []
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+            create_openai_default_connection(app_home)
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
+            connection = openai_context(app_home, vault).require_default_connection(
+                OPENAI_CONNECTION_TYPE_ID
+            )
+
+            def resolve_from_other_thread() -> None:
+                try:
+                    connection.require_secret("api_key")
+                except BaseException as error:
+                    failures.append(error)
+
+            thread = Thread(target=resolve_from_other_thread)
+            thread.start()
+            thread.join(timeout=2)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertIsInstance(failures[0], RuntimeConnectionResolutionError)
+        self.assertEqual(str(failures[0]), "secret unavailable")
+        self.assertIsNone(failures[0].__cause__)
+        self.assertEqual(vault.read_refs, [])
+
+    def test_bound_model_inference_callback_may_reenter_without_deadlock(self) -> None:
+        context: ProviderInvocationContext
+
+        def invoke_bound(payload: object) -> object:
+            if payload == {"depth": 0}:
+                return context.invoke_bound_model_inference({"depth": 1})
+            return payload
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            context = ProviderInvocationContext(
+                app_home=initialized_home(tmpdir),
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=invoke_bound,
+            )
+
+            result = context.invoke_bound_model_inference({"depth": 0})
+
+        self.assertEqual(result, {"depth": 1})
+
+    def test_invalidation_waits_for_callback_running_on_owner_thread(self) -> None:
+        callback_started = Event()
+        release_callback = Event()
+        context_ready = Event()
+        invalidation_started = Event()
+        invalidation_finished = Event()
+        context_holder: list[ProviderInvocationContext] = []
+        results: list[object] = []
+
+        def owner_thread_main(app_home: Path) -> None:
+            context = ProviderInvocationContext(
+                app_home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=invoke_bound,
+            )
+            context_holder.append(context)
+            context_ready.set()
+            results.append(context.invoke_bound_model_inference({"schema_version": 1}))
+
+        def invoke_bound(payload: object) -> object:
+            callback_started.set()
+            self.assertTrue(release_callback.wait(timeout=2))
+            return payload
+
+        def invalidate_from_other_thread() -> None:
+            invalidation_started.set()
+            context_holder[0]._invalidate_operation_scope()
+            invalidation_finished.set()
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            owner_thread = Thread(target=owner_thread_main, args=(initialized_home(tmpdir),))
+            owner_thread.start()
+            self.assertTrue(context_ready.wait(timeout=2))
+            self.assertTrue(callback_started.wait(timeout=2))
+
+            invalidator = Thread(target=invalidate_from_other_thread)
+            invalidator.start()
+            self.assertTrue(invalidation_started.wait(timeout=2))
+            self.assertFalse(invalidation_finished.wait(timeout=0.05))
+            release_callback.set()
+            owner_thread.join(timeout=2)
+            invalidator.join(timeout=2)
+
+        self.assertFalse(owner_thread.is_alive())
+        self.assertFalse(invalidator.is_alive())
+        self.assertTrue(invalidation_finished.is_set())
+        self.assertEqual(results, [{"schema_version": 1}])
+
+    def test_invalidation_from_owner_callback_does_not_self_deadlock(self) -> None:
+        context: ProviderInvocationContext
+
+        def invoke_bound(payload: object) -> object:
+            context._invalidate_operation_scope()
+            return payload
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            context = ProviderInvocationContext(
+                app_home=initialized_home(tmpdir),
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                bound_model_inference_invoker=invoke_bound,
+            )
+
+            result = context.invoke_bound_model_inference({"schema_version": 1})
+            with self.assertRaises(RuntimeConnectionResolutionError):
+                context.invoke_bound_model_inference({"schema_version": 1})
+
+        self.assertEqual(result, {"schema_version": 1})
 
     def test_provider_context_exposes_immutable_operation_binding_context(self) -> None:
         binding_context = ("binding-context",)

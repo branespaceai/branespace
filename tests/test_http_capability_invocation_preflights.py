@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient  # noqa: F401
 
@@ -41,6 +43,7 @@ from tests.test_capability_admission_inspection import (
     initialized_home,
     install_enable_activate_plugin,
     write_caller_fixture,
+    write_manifest,
     write_provider_fixture,
 )
 from tests.test_capability_invocation_preflight import (
@@ -56,6 +59,11 @@ from tests.test_capability_invocation_preflight import (
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
 )
+
+SNAPSHOT_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.snapshot_provider"
+SNAPSHOT_PROVIDER_ID = "ai.branespace.fixture.snapshot_provider.default"
+SNAPSHOT_CALLER_PLUGIN_ID = "ai.branespace.fixture.snapshot_caller"
+SNAPSHOT_CAPABILITY_NAME = "fixture.snapshot.observe"
 
 
 def event_ids(app_home: Path) -> tuple[str, ...]:
@@ -179,6 +187,55 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
                 ],
             },
         )
+
+    def test_server_runtime_diagnostic_gets_reuse_mounted_runtime_snapshot(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            counter_path = root / "runtime-entrypoint-count.txt"
+            provider_manifest_path = write_counted_snapshot_runtime_fixtures(
+                plugin_source_root,
+                counter_path=counter_path,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                SNAPSHOT_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                SNAPSHOT_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+
+            with patch(
+                "branespace.app.server.main.generate_local_http_command_authority_token",
+                return_value="local-secret",
+            ):
+                app = create_server_app(
+                    app_home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+
+            self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
+            with TestClient(app) as client:
+                for _ in range(2):
+                    assert_snapshot_runtime_diagnostics_ready(self, client)
+                self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
+
+                manifest = json.loads(provider_manifest_path.read_text(encoding="utf-8"))
+                manifest["version"] = "0.2.0"
+                provider_manifest_path.write_text(
+                    json.dumps(manifest, indent=2) + "\n",
+                    encoding="utf-8",
+                )
+
+                assert_snapshot_runtime_diagnostics_ready(self, client)
+
+            self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
 
     def test_preflight_endpoint_reports_missing_database_without_creating_it(
         self,
@@ -607,3 +664,104 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
                     )
 
                     self.assertEqual(response.status_code, 422)
+
+
+def write_counted_snapshot_runtime_fixtures(
+    source_root: Path,
+    *,
+    counter_path: Path,
+) -> Path:
+    provider_module_name = SNAPSHOT_PROVIDER_PLUGIN_ID.rsplit(".", 1)[-1]
+    provider_dir = source_root / provider_module_name
+    write_manifest(
+        provider_dir,
+        plugin_id=SNAPSHOT_PROVIDER_PLUGIN_ID,
+        entrypoint=f"{provider_module_name}:register",
+        provides=[{"name": SNAPSHOT_CAPABILITY_NAME, "risk_class": "low"}],
+        requires=[],
+    )
+    (provider_dir / f"{provider_module_name}.py").write_text(
+        "\n".join(
+            (
+                "from pathlib import Path",
+                "",
+                f"COUNTER_PATH = Path({str(counter_path)!r})",
+                "",
+                "",
+                "def handle(payload):",
+                "    return {'observed': True}",
+                "",
+                "",
+                "def register(context):",
+                "    count = int(COUNTER_PATH.read_text()) if COUNTER_PATH.exists() else 0",
+                "    COUNTER_PATH.write_text(str(count + 1))",
+                "    context.provide_capability(",
+                f"        provider_id={SNAPSHOT_PROVIDER_ID!r},",
+                f"        capability_name={SNAPSHOT_CAPABILITY_NAME!r},",
+                "        risk_class='low',",
+                "        handler=handle,",
+                "    )",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    caller_module_name = SNAPSHOT_CALLER_PLUGIN_ID.rsplit(".", 1)[-1]
+    caller_dir = source_root / caller_module_name
+    write_manifest(
+        caller_dir,
+        plugin_id=SNAPSHOT_CALLER_PLUGIN_ID,
+        entrypoint=f"{caller_module_name}:register",
+        provides=[],
+        requires=[SNAPSHOT_CAPABILITY_NAME],
+    )
+    (caller_dir / f"{caller_module_name}.py").write_text(
+        "def register(context):\n    return None\n",
+        encoding="utf-8",
+    )
+    return provider_dir / "plugin.json"
+
+
+def assert_snapshot_runtime_diagnostics_ready(
+    test: unittest.TestCase,
+    client: TestClient,
+) -> None:
+    preflight_requests = (
+        ("/api/v1/capability-invocations/preflight", {}),
+        (
+            "/api/v1/capability-invocations/local-http-preflight",
+            {"Authorization": "Bearer local-secret"},
+        ),
+    )
+    for path, headers in preflight_requests:
+        response = client.get(
+            path,
+            headers=headers,
+            params={
+                "caller_plugin_id": SNAPSHOT_CALLER_PLUGIN_ID,
+                "capability_name": SNAPSHOT_CAPABILITY_NAME,
+            },
+        )
+        test.assertEqual(response.status_code, 200)
+        test.assertEqual(response.json()["preflight_state"], "ready")
+        test.assertEqual(response.json()["selected_provider_id"], SNAPSHOT_PROVIDER_ID)
+
+    permission_decision = client.get(
+        "/api/v1/permission-decisions/inspect",
+        params={
+            "caller_plugin_id": SNAPSHOT_CALLER_PLUGIN_ID,
+            "capability_name": SNAPSHOT_CAPABILITY_NAME,
+        },
+    )
+    test.assertEqual(permission_decision.status_code, 200)
+    test.assertTrue(permission_decision.json()["decision_available"])
+    test.assertTrue(permission_decision.json()["allowed"])
+    test.assertEqual(permission_decision.json()["provider_id"], SNAPSHOT_PROVIDER_ID)
+
+    promptability = client.get(
+        "/api/v1/permission-promptability/system-gate",
+        headers={"Authorization": "Bearer local-secret"},
+    )
+    test.assertEqual(promptability.status_code, 200)
+    test.assertEqual(promptability.json()["source_surface"], "local_http")

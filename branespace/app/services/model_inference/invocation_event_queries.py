@@ -26,6 +26,12 @@ from branespace.kernel.domain.capability_invocation_traces import (
 )
 from branespace.kernel.domain.events import require_non_empty
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.model_inference_delegation import (
+    MODEL_INFERENCE_DELEGATION_EVENT_SOURCE,
+    MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE,
+    ModelInferenceDelegationValidationError,
+    parse_model_inference_delegation_intent_payload,
+)
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
@@ -40,6 +46,7 @@ from .dtos import (
     CapabilityInvocationTraceInspectResult,
     DelegatedModelInferenceRelationInspectResult,
     DelegatedModelInferenceTraceParentLinksInspectResult,
+    ModelInferenceDelegationIntentInspectResult,
     ModelInvocationDelegatedModelInferenceLinksInspectResult,
     TerminalModelInvocationEventInspectResult,
 )
@@ -56,6 +63,7 @@ _DELEGATED_MODEL_INFERENCE_RELATION_LIMIT = 100
 _CHILD_TRACE_STATES_REQUIRING_INVOCATION_ID = frozenset(
     {"provider_failed", "response_invalid", "succeeded"}
 )
+_DELEGATION_INTENT_EVENT_ROLE = "delegation_intent_event"
 
 
 @dataclass(frozen=True)
@@ -270,20 +278,30 @@ def parent_anchor_delegated_model_inference_relation(
         position=2,
         missing_error="child model inference trace event participant missing",
     )
-    relation_error = relation_shape_error(relation, (parent_shape, child_shape))
+    intent_shape = delegation_intent_participant_shape()
+    shapes = delegated_relation_shapes(relation, parent_shape, child_shape, intent_shape)
+    relation_error = relation_shape_error(relation, shapes)
     parent_participant = participant_for_shape(relation, parent_shape)
     child_participant = participant_for_shape(relation, child_shape)
+    intent_participant = participant_for_shape(relation, intent_shape)
 
     child_trace_event_id = None if child_participant is None else child_participant.target_id
+    intent_event_id = None if intent_participant is None else intent_participant.target_id
     child_trace_event = (
         capability_trace_event_not_found("")
         if child_trace_event_id is None
         else inspect_capability_invocation_trace_event(db_path, event_id=child_trace_event_id)
     )
+    intent_event = (
+        delegation_intent_event_not_found("")
+        if intent_event_id is None
+        else inspect_delegation_intent_event(db_path, event_id=intent_event_id)
+    )
     relation_error = delegated_model_relation_error(
         relation_error,
         parent_event=parent_event,
         child_trace_event=child_trace_event,
+        delegation_intent_event=(intent_event if intent_participant is not None else None),
     )
     return DelegatedModelInferenceRelationInspectResult(
         relation_id=relation.id,
@@ -294,11 +312,13 @@ def parent_anchor_delegated_model_inference_relation(
         if parent_participant is not None
         else None,
         child_model_inference_trace_event_id=child_trace_event_id,
+        delegation_intent_event_id=intent_event_id,
         relation_error=relation_error,
         parent_model_invocation_event=parent_event
         if parent_participant is not None
         else terminal_event_not_found(""),
         child_trace_event=child_trace_event,
+        delegation_intent_event=intent_event,
     )
 
 
@@ -344,11 +364,15 @@ def child_anchor_delegated_model_inference_relation(
         position=2,
         missing_error="child model inference trace event participant missing",
     )
-    relation_error = relation_shape_error(relation, (parent_shape, child_shape))
+    intent_shape = delegation_intent_participant_shape()
+    shapes = delegated_relation_shapes(relation, parent_shape, child_shape, intent_shape)
+    relation_error = relation_shape_error(relation, shapes)
     parent_participant = participant_for_shape(relation, parent_shape)
     child_participant = participant_for_shape(relation, child_shape)
+    intent_participant = participant_for_shape(relation, intent_shape)
 
     parent_event_id = None if parent_participant is None else parent_participant.target_id
+    intent_event_id = None if intent_participant is None else intent_participant.target_id
     parent_event = (
         terminal_event_not_found("")
         if parent_event_id is None
@@ -357,10 +381,16 @@ def child_anchor_delegated_model_inference_relation(
     relation_trace_event = (
         trace_event if child_participant is not None else capability_trace_event_not_found("")
     )
+    intent_event = (
+        delegation_intent_event_not_found("")
+        if intent_event_id is None
+        else inspect_delegation_intent_event(db_path, event_id=intent_event_id)
+    )
     relation_error = delegated_model_relation_error(
         relation_error,
         parent_event=parent_event,
         child_trace_event=relation_trace_event,
+        delegation_intent_event=(intent_event if intent_participant is not None else None),
     )
     return DelegatedModelInferenceRelationInspectResult(
         relation_id=relation.id,
@@ -371,9 +401,11 @@ def child_anchor_delegated_model_inference_relation(
         child_model_inference_trace_event_id=trace_event_id
         if child_participant is not None
         else None,
+        delegation_intent_event_id=intent_event_id,
         relation_error=relation_error,
         parent_model_invocation_event=parent_event,
         child_trace_event=relation_trace_event,
+        delegation_intent_event=intent_event,
     )
 
 
@@ -390,9 +422,11 @@ def invalid_parent_anchor_delegated_model_inference_relation(
         created_at=result.created_at,
         parent_model_invocation_event_id=parent_event_id,
         child_model_inference_trace_event_id=None,
+        delegation_intent_event_id=None,
         relation_error=result.error or "relation invalid",
         parent_model_invocation_event=parent_event,
         child_trace_event=capability_trace_event_not_found(""),
+        delegation_intent_event=delegation_intent_event_not_found(""),
     )
 
 
@@ -409,10 +443,33 @@ def invalid_child_anchor_delegated_model_inference_relation(
         created_at=result.created_at,
         parent_model_invocation_event_id=None,
         child_model_inference_trace_event_id=trace_event_id,
+        delegation_intent_event_id=None,
         relation_error=result.error or "relation invalid",
         parent_model_invocation_event=terminal_event_not_found(""),
         child_trace_event=trace_event,
+        delegation_intent_event=delegation_intent_event_not_found(""),
     )
+
+
+def delegation_intent_participant_shape() -> _RelationParticipantShape:
+    return _RelationParticipantShape(
+        role=_DELEGATION_INTENT_EVENT_ROLE,
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=3,
+        missing_error="delegation intent event participant missing",
+    )
+
+
+def delegated_relation_shapes(
+    relation: Relation,
+    parent_shape: _RelationParticipantShape,
+    child_shape: _RelationParticipantShape,
+    intent_shape: _RelationParticipantShape,
+) -> tuple[_RelationParticipantShape, ...]:
+    if len(relation.participants) == 2:
+        return (parent_shape, child_shape)
+    return (parent_shape, child_shape, intent_shape)
 
 
 def relation_shape_error(
@@ -451,6 +508,7 @@ def delegated_model_relation_error(
     *,
     parent_event: TerminalModelInvocationEventInspectResult,
     child_trace_event: CapabilityInvocationTraceInspectResult,
+    delegation_intent_event: ModelInferenceDelegationIntentInspectResult | None,
 ) -> str | None:
     if current_error is not None:
         return current_error
@@ -496,6 +554,49 @@ def delegated_model_relation_error(
         return "parent or child event sequence missing"
     if child_trace_event.sequence >= parent_event.sequence:
         return "child trace event must precede parent terminal event"
+    if (
+        child_trace_event.invocation_state != "succeeded"
+        and parent_event.terminal_state == "completed"
+    ):
+        return "completed parent requires a successful child trace"
+    if delegation_intent_event is None:
+        return None
+    if not delegation_intent_event.found:
+        return "delegation intent event not found"
+    if delegation_intent_event.event_error is not None:
+        return "delegation intent event invalid"
+    if delegation_intent_event.parent_invocation_id != parent_event.invocation_id:
+        return "delegation intent parent invocation does not match parent event"
+    if delegation_intent_event.original_caller_plugin_id != parent_event.caller_plugin_id:
+        return "delegation intent caller does not match parent caller"
+    if delegation_intent_event.actor_id != parent_event.caller_plugin_id:
+        return "delegation intent actor does not match parent caller"
+    if delegation_intent_event.delegator_plugin_id != child_trace_event.caller_plugin_id:
+        return "delegation intent delegator does not match child caller"
+    if delegation_intent_event.primary_provider_id != parent_event.selected_provider_id:
+        return "delegation intent primary provider does not match parent provider"
+    if (
+        delegation_intent_event.primary_provider_plugin_id
+        != parent_event.selected_provider_plugin_id
+    ):
+        return "delegation intent primary plugin does not match parent provider plugin"
+    if delegation_intent_event.downstream_provider_id != child_trace_event.selected_provider_id:
+        return "delegation intent downstream provider does not match child provider"
+    if (
+        delegation_intent_event.downstream_provider_plugin_id
+        != child_trace_event.selected_provider_plugin_id
+    ):
+        return "delegation intent downstream plugin does not match child provider plugin"
+    if delegation_intent_event.selected_model_id != parent_event.selected_model_id:
+        return "delegation intent model does not match parent model"
+    if delegation_intent_event.payload_persisted is not False:
+        return "delegation intent payload persistence marker invalid"
+    if delegation_intent_event.response_data_persisted is not False:
+        return "delegation intent response persistence marker invalid"
+    if delegation_intent_event.sequence is None:
+        return "delegation intent event sequence missing"
+    if delegation_intent_event.sequence >= child_trace_event.sequence:
+        return "delegation intent event must precede child trace event"
     return None
 
 
@@ -517,6 +618,24 @@ def inspect_capability_invocation_trace_event(
     return capability_trace_event_from_read_result(result)
 
 
+def inspect_delegation_intent_event(
+    db_path: Path,
+    *,
+    event_id: str,
+) -> ModelInferenceDelegationIntentInspectResult:
+    try:
+        result = read_event_result_by_id(db_path, event_id=event_id)
+    except EventReadError:
+        return delegation_intent_event_error(
+            event_id=event_id,
+            found=False,
+            event_error="delegation intent event unavailable",
+        )
+    if result is None:
+        return delegation_intent_event_not_found(event_id)
+    return delegation_intent_event_from_read_result(result)
+
+
 def inspect_terminal_model_invocation_event(
     db_path: Path,
     *,
@@ -533,6 +652,76 @@ def inspect_terminal_model_invocation_event(
     if result is None:
         return terminal_event_not_found(event_id)
     return terminal_event_from_read_result(result)
+
+
+def delegation_intent_event_from_read_result(
+    result: EventReadResult,
+) -> ModelInferenceDelegationIntentInspectResult:
+    event = result.event
+    if event is None:
+        return delegation_intent_event_error(
+            event_id=result.event_id,
+            found=True,
+            event_type=result.event_type,
+            sequence=result.sequence,
+            created_at=result.created_at,
+            event_error="delegation intent event invalid",
+        )
+    if event.event_type != MODEL_INFERENCE_DELEGATION_INTENT_EVENT_TYPE:
+        return delegation_intent_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            actor_id=event.actor_id,
+            event_error="delegation intent event type unsupported",
+        )
+    if event.source != MODEL_INFERENCE_DELEGATION_EVENT_SOURCE:
+        return delegation_intent_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            actor_id=event.actor_id,
+            event_error="delegation intent event source unsupported",
+        )
+    try:
+        payload = parse_model_inference_delegation_intent_payload(event.payload)
+    except ModelInferenceDelegationValidationError:
+        return delegation_intent_event_error(
+            event_id=event.id,
+            found=True,
+            event_type=event.event_type,
+            sequence=event.sequence,
+            created_at=event.created_at,
+            actor_id=event.actor_id,
+            event_error="delegation intent event payload invalid",
+        )
+
+    return ModelInferenceDelegationIntentInspectResult(
+        event_id=event.id,
+        found=True,
+        event_type=event.event_type,
+        sequence=event.sequence,
+        created_at=event.created_at,
+        actor_id=event.actor_id,
+        parent_invocation_id=text_or_none(payload["parent_invocation_id"]),
+        original_caller_plugin_id=text_or_none(payload["original_caller_plugin_id"]),
+        delegator_plugin_id=text_or_none(payload["delegator_plugin_id"]),
+        capability_name=text_or_none(payload["capability_name"]),
+        primary_provider_id=text_or_none(payload["primary_provider_id"]),
+        primary_provider_plugin_id=text_or_none(payload["primary_provider_plugin_id"]),
+        downstream_provider_id=text_or_none(payload["downstream_provider_id"]),
+        downstream_provider_plugin_id=text_or_none(payload["downstream_provider_plugin_id"]),
+        selected_model_id=text_or_none(payload["selected_model_id"]),
+        execution_profile=text_or_none(payload["execution_profile"]),
+        binding_digest=text_or_none(payload["binding_digest"]),
+        payload_persisted=bool_or_none(payload["payload_persisted"]),
+        response_data_persisted=bool_or_none(payload["response_data_persisted"]),
+        event_error=None,
+    )
 
 
 def capability_trace_event_from_read_result(
@@ -685,6 +874,50 @@ def terminal_event_not_found(event_id: str) -> TerminalModelInvocationEventInspe
         event_id=event_id,
         found=False,
         event_error="terminal event not found",
+    )
+
+
+def delegation_intent_event_not_found(
+    event_id: str,
+) -> ModelInferenceDelegationIntentInspectResult:
+    return delegation_intent_event_error(
+        event_id=event_id,
+        found=False,
+        event_error="delegation intent event not found",
+    )
+
+
+def delegation_intent_event_error(
+    *,
+    event_id: str,
+    found: bool,
+    event_error: str,
+    event_type: str | None = None,
+    sequence: int | None = None,
+    created_at: str | None = None,
+    actor_id: str | None = None,
+) -> ModelInferenceDelegationIntentInspectResult:
+    return ModelInferenceDelegationIntentInspectResult(
+        event_id=event_id,
+        found=found,
+        event_type=event_type,
+        sequence=sequence,
+        created_at=created_at,
+        actor_id=actor_id,
+        parent_invocation_id=None,
+        original_caller_plugin_id=None,
+        delegator_plugin_id=None,
+        capability_name=None,
+        primary_provider_id=None,
+        primary_provider_plugin_id=None,
+        downstream_provider_id=None,
+        downstream_provider_plugin_id=None,
+        selected_model_id=None,
+        execution_profile=None,
+        binding_digest=None,
+        payload_persisted=None,
+        response_data_persisted=None,
+        event_error=event_error,
     )
 
 

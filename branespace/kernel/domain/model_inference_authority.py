@@ -16,11 +16,13 @@ MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_VERSION = 1
 
 PROVIDER_CLASS_DETERMINISTIC_TEST = "deterministic_test"
 PROVIDER_CLASS_CLOUD_API = "cloud_api"
+PROVIDER_CLASS_COMPOSITE_MODEL = "composite_model"
 PROVIDER_CLASS_LOCAL_RUNTIME = "local_runtime"
 PROVIDER_CLASS_USER_OWNED_REMOTE_RUNTIME = "user_owned_remote_runtime"
 
 DATA_EGRESS_CLASS_NONE = "none"
 DATA_EGRESS_CLASS_EXTERNAL_PROVIDER = "external_provider"
+DATA_EGRESS_CLASS_DELEGATED = "delegated"
 DATA_EGRESS_CLASS_LOCAL_PROCESS = "local_process"
 DATA_EGRESS_CLASS_LOCAL_NETWORK = "local_network"
 DATA_EGRESS_CLASS_USER_OWNED_REMOTE = "user_owned_remote"
@@ -35,6 +37,7 @@ _PROVIDER_CLASSES = frozenset(
     (
         PROVIDER_CLASS_DETERMINISTIC_TEST,
         PROVIDER_CLASS_CLOUD_API,
+        PROVIDER_CLASS_COMPOSITE_MODEL,
         PROVIDER_CLASS_LOCAL_RUNTIME,
         PROVIDER_CLASS_USER_OWNED_REMOTE_RUNTIME,
     )
@@ -43,6 +46,7 @@ _DATA_EGRESS_CLASSES = frozenset(
     (
         DATA_EGRESS_CLASS_NONE,
         DATA_EGRESS_CLASS_EXTERNAL_PROVIDER,
+        DATA_EGRESS_CLASS_DELEGATED,
         DATA_EGRESS_CLASS_LOCAL_PROCESS,
         DATA_EGRESS_CLASS_LOCAL_NETWORK,
         DATA_EGRESS_CLASS_USER_OWNED_REMOTE,
@@ -202,6 +206,20 @@ def _validate_provider_data_egress(provider_class: str, data_egress_class: str) 
     ):
         raise ModelInferenceAuthorityValidationError(
             "cloud_api provider authority scopes require external_provider data egress."
+        )
+    if (
+        provider_class == PROVIDER_CLASS_COMPOSITE_MODEL
+        and data_egress_class != DATA_EGRESS_CLASS_DELEGATED
+    ):
+        raise ModelInferenceAuthorityValidationError(
+            "composite_model provider authority scopes require delegated data egress."
+        )
+    if (
+        data_egress_class == DATA_EGRESS_CLASS_DELEGATED
+        and provider_class != PROVIDER_CLASS_COMPOSITE_MODEL
+    ):
+        raise ModelInferenceAuthorityValidationError(
+            "delegated data egress requires a composite_model provider."
         )
 
 

@@ -6,6 +6,11 @@ Date: 2026-07-07
 
 Accepted
 
+Stewardship correction, 2026-07-10: this relation is generic invocation
+provenance and should move from `core.conversations` to `core.models` or a
+generic invocation-provenance steward. The current declaration remains legacy
+implementation state until that migration is designed and completed.
+
 Implementation status: source-catalog boundary implemented by manifest and
 architecture guards. No runtime relation creation, turn-step coordinator
 implementation, model-output parsing, provider tool-call APIs, automatic
@@ -182,11 +187,13 @@ This relation is explicit causality. It is not chronological inference,
 provider tool-call proof, capability authorization, context eligibility, result
 truth, response safety, or a durable agent step.
 
-The source-catalog implementation for this boundary declares this relation type
-in `plugins/core.conversations/plugin.json` because it bridges the shared
-conversation/message/model/capability provenance vocabulary already stewarded
-by `ai.branespace.core.conversations`. It does not create a new source plugin
-only for this relation.
+The initial source-catalog implementation declared this relation type in
+`plugins/core.conversations/plugin.json` because it bridged the then-existing
+conversation/message/model/capability provenance vocabulary. That placement is
+historical implementation state, not the target ownership boundary. Because
+the relation links generic invocation events and is valid without any
+conversation, stewardship must migrate to `core.models` or a generic
+invocation-provenance contract in a separate implementation slice.
 
 ## Relation Shape
 
@@ -328,20 +335,22 @@ retry group, streaming segment, or workflow episode.
 Future turn, run, move, and agentic runtime contracts may reference this
 relation, but they are not accepted here.
 
-### 10. Stewardship Stays With Core Conversations
+### 10. Generic Stewardship Requires Migration
 
-The source declaration lives in `ai.branespace.core.conversations`, not in
-model provider plugins, search plugins, integration plugins, the local model
-caller, or a new generic invocations plugin.
+The relation does not involve a conversation or message participant. Its
+target steward is therefore `core.models` or a generic invocation-provenance
+contract, not `ai.branespace.core.conversations` and not any concrete model,
+search, integration, or caller plugin.
 
-This keeps the bridge relation near the existing shared conversation
-provenance vocabulary and avoids introducing a new source-catalog steward
-before there is enough implementation pressure for one.
+The current `core.conversations` declaration is retained only as legacy source
+state until a separate migration updates manifest stewardship, runtime
+operations, inspection surfaces, and compatibility tests together. This ADR
+does not claim that migration has happened.
 
 ## Source-Catalog Implementation Boundary
 
-The implementation for this boundary is code-producing and bounded to source
-vocabulary and guards:
+The original implementation for this boundary was code-producing and bounded
+to source vocabulary and guards:
 
 1. `core.model_invocation.requested_capability_invocation` is declared in the
    source-only `plugins/core.conversations/plugin.json` relation types;
@@ -351,6 +360,10 @@ vocabulary and guards:
    top-level plugin imports, migrations, tables, or context assembly runtime;
 4. relation literals stay out of runtime code until a later ADR accepts
    relation creation.
+
+Items above describe the historical placement. New work must not deepen the
+`core.conversations` dependency; it should perform the coordinated stewardship
+migration described by the amendment.
 
 The project should not add broader coordinator, provider-tool, or agent-runtime
 behavior by extending this source-catalog slice.

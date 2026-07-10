@@ -6,6 +6,11 @@ Date: 2026-07-07
 
 Accepted
 
+Amended on 2026-07-10: this host composer is frozen as a trusted-local
+diagnostic bridge. It must not become a product-authoritative conversation path
+or gain HTTP/Web Shell/default-stage exposure before deterministic plugin
+context/stage binding exists.
+
 Implementation status: implemented as a separate trusted local app-service
 and CLI command. No HTTP route, Web Shell behavior, runtime context assembly
 provider, profile brane, binding plan table, resolver, `ContextPacket`,
@@ -140,6 +145,11 @@ boundary:
 
 The existing `conversations model-turn` command remains unchanged and
 submitted-text-only.
+
+This acceptance permits diagnostic dogfood only. It does not authorize a
+product conversation stage to treat host-selected context as authoritative.
+Product use remains blocked until a runtime context/stage provider contract is
+accepted and the operation deterministically binds the responsible plugin.
 
 ## Boundary Rules
 

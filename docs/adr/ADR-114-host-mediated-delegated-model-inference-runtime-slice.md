@@ -6,17 +6,23 @@ Date: 2026-07-09
 
 Accepted
 
-Implementation status: implemented as the first host-mediated delegated
-`model.infer` runtime slice. The implementation adds the narrow
+Amended by ADR-115. This implementation is a historical proof seam, not an
+activation gate: provider requirements must be runtime-declared, original
+caller and delegator need exact downstream authority, one child attempt is
+host-enforced, and delegation provenance is mandatory.
+
+Historical implementation status: implemented as the first host-mediated
+delegated `model.infer` runtime slice. The implementation adds the narrow
 `ProviderInvocationContext.invoke_bound_model_inference(payload)` operation, a
 model-specific app-service invoker, sanitized provider-visible delegated result
 data, fail-closed recursion behavior, best-effort durable parent/child relation
 recording, metadata-only delegated relation inspection, focused tests, and
-architecture guards. It does not add SQL migrations, tables, projections,
-routes, streams, Web Shell behavior, parent/child trace schema extensions,
-model invocation event schema extensions, generic delegated capability
-invocation, tool runtime behavior, or active agentic engine composite provider
-registration.
+architecture guards. Best-effort provenance is insufficient for active use
+under ADR-115. This historical slice does not add SQL migrations, tables,
+projections, routes, streams, Web Shell behavior, parent/child trace schema
+extensions, model invocation event schema extensions, generic delegated
+capability invocation, tool runtime behavior, or active agentic engine
+composite provider registration.
 
 ## Context
 
@@ -80,8 +86,9 @@ selected context-aware provider handler only when:
 - the request envelope is available;
 - the selected primary handler accepts provider context.
 
-When the provider calls `context.invoke_bound_model_inference(payload)`, the
-host invokes the ordinary traced model inference path using:
+In the historical ADR-114 slice, when the provider calls
+`context.invoke_bound_model_inference(payload)`, the host invokes the ordinary
+traced model inference path using:
 
 ```text
 caller_plugin_id = primary.provider_plugin_id
@@ -90,10 +97,11 @@ downstream_provider_id = None
 downstream_requirement_declarations = ()
 ```
 
-This makes the delegator plugin the admitted caller for the downstream
-operation. The delegator must therefore be an active plugin that declares it
-requires `model.infer` and has the ordinary grants and scoped model authority
-required for the downstream provider.
+This makes the delegator plugin the admitted child caller. Its exact downstream
+authority remains required. ADR-115 additionally requires the original caller
+to hold exact downstream authority before the primary handler executes and
+requires the primary provider's downstream requirement to come from validated
+runtime registration rather than app-caller declarations.
 
 Nested delegation is unavailable in this first slice. Child invocations are
 prepared as primary-only operations, so a downstream provider that tries to call
@@ -146,9 +154,9 @@ child invocation = delegator provider plugin -> bound downstream provider
 The parent and child are separate invocation attempts with separate invocation
 ids, separate model invocation facts, and separate capability invocation traces.
 
-The runtime now records a best-effort durable relation between the parent
-terminal model invocation event and each child capability invocation trace
-event:
+The historical runtime slice records a best-effort durable relation between
+the parent terminal model invocation event and each child capability invocation
+trace event:
 
 ```text
 core.model_invocation.delegated_model_inference
@@ -158,10 +166,15 @@ child_model_inference_trace_event -> event:{child model.infer capability trace e
 ```
 
 The relation is recorded after the parent terminal model invocation event is
-available. It is deduplicated by relation type and participants. It is
-best-effort: relation recording failure must not reinvoke parent or child
-providers, mutate request/response envelopes, or repair trace state by replaying
-provider execution.
+available. It is deduplicated by relation type and participants. In the
+historical slice it is best-effort: relation recording failure must not
+reinvoke parent or child providers, mutate request/response envelopes, or
+repair trace state by replaying provider execution.
+
+ADR-115 supersedes best effort for active composite use. Core must record
+metadata-only delegation intent before the child call and atomically commit
+validated terminal linkage after the primary response passes validation. A
+provenance failure fails the parent closed and never reinvokes either provider.
 
 The relation itself stores only event ids, roles, participant target types, and
 ordinary relation metadata. It does not persist prompts, outputs, raw provider
@@ -208,16 +221,15 @@ immutable binding data and narrow host-mediated operations accepted by ADRs.
 It must not expose registries, handler references, persistence handles,
 permission stores, event stores, or generic app-service invocation power.
 
-### 5. Agentic Engine Activation Remains Blocked
+### 5. Agentic Engine Activation Remains Blocked By ADR-115
 
 This runtime slice is sufficient for fixture-level proof of the context method.
-It is not sufficient to activate the agentic engine plugin as an active
-composite `model.infer` provider in production source.
-
-The agentic engine plugin must remain inactive as a composite provider until a
-plugin-side fixture proves it can use this context method without direct
-branespace app-service imports, private downstream provider selection, or
-provider-selection metadata.
+A successful plugin fixture is necessary but not sufficient for production
+activation. The agentic engine composite provider must remain disabled or fail
+runtime validation until every ADR-115 gate passes, including runtime-declared
+requirements, composite classification, explicit binding, dual-subject exact
+authority, enforced cardinality, mandatory provenance, and complete operation
+revocation.
 
 ## Non-Goals
 
@@ -271,20 +283,21 @@ The implementation is covered by:
 
 Positive consequences:
 
-- composite model providers now have a narrow safe runtime delegation method;
+- composite model providers gained a narrow runtime delegation proof method;
 - downstream provider choice remains host-owned;
 - provider code cannot pass provider ids or discover providers through context;
-- delegator model authority is checked through the ordinary policy path;
+- delegator model authority is checked through the ordinary child policy path,
+  while ADR-115 adds the original-caller downstream check;
 - child traces and model invocation facts are recorded through existing
   metadata-only contracts;
-- parent/child delegated inference links are durable and inspectable without
-  adding trace or model invocation schema fields;
+- best-effort parent/child delegated inference links are inspectable as
+  historical proof, but active use requires ADR-115 mandatory provenance;
 - the agentic engine plugin has a concrete fixture target.
 
 Negative consequences:
 
-- richer delegated provenance such as binding digests, ancestry chains, or a
-  denormalized projection still needs later ADRs if required;
+- ADR-115 now requires binding-digest intent and terminal provenance; ancestry
+  chains and a denormalized projection remain deferred;
 - nested delegation is intentionally unavailable until explicit ancestry and
   cycle controls exist;
 - agentic engine activation remains delayed;

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.model_inference.bindings import (
+    CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
     ModelInferenceDownstreamProviderRequirementDeclaration,
     ModelInferenceProviderBindingContext,
     ModelInferenceProviderRoleBindingResult,
@@ -87,6 +88,8 @@ def inspect_model_inference_downstream_binding(
             source_error_count=0,
             source_conflict_count=0,
         )
+    if tuple(downstream_requirement_declarations):
+        return rejected_caller_requirement_result(app_home=app_home)
 
     runtime_result = load_plugin_runtime_providers(
         home=app_home,
@@ -124,7 +127,7 @@ def inspect_model_inference_downstream_binding(
         active_capabilities=runtime_result.active_capabilities,
         primary_provider_id=primary_provider_id,
         downstream_provider_id=downstream_provider_id,
-        downstream_requirement_declarations=downstream_requirement_declarations,
+        downstream_requirements=runtime_result.model_inference_downstream_requirements,
     )
     return ModelInferenceDownstreamBindingInspectionResult(
         app_home=app_home,
@@ -198,6 +201,32 @@ def unavailable_result(
         binding_available=False,
         plan_state=None,
         reason=None,
+        downstream_required=None,
+        binding_context=None,
+        binding_count=0,
+        primary=None,
+        downstream=None,
+        bindings=(),
+    )
+
+
+def rejected_caller_requirement_result(
+    *,
+    app_home: Path,
+) -> ModelInferenceDownstreamBindingInspectionResult:
+    return ModelInferenceDownstreamBindingInspectionResult(
+        app_home=app_home,
+        database_error=None,
+        runtime_lifecycle_error=None,
+        runtime_activation_error=None,
+        runtime_failed_import_count=0,
+        runtime_failed_entrypoint_count=0,
+        runtime_failed_provider_validation_count=0,
+        source_error_count=0,
+        source_conflict_count=0,
+        binding_available=False,
+        plan_state="blocked",
+        reason=CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
         downstream_required=None,
         binding_context=None,
         binding_count=0,

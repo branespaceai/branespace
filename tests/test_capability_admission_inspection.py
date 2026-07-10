@@ -5,9 +5,11 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.capability_admissions import inspect_capability_admission
 from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.app.services.plugins.commands import (
     activate_plugin,
     enable_plugin,
@@ -159,6 +161,32 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 tuple(provider.provider_id for provider in result.providers),
                 (PROVIDER_ID,),
             )
+
+    def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            runtime_snapshot = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            with patch(
+                "branespace.app.services.capability_admissions.queries."
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("runtime loader must not be called"),
+            ):
+                result = inspect_capability_admission(
+                    home=app_home,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    runtime_loading_result=runtime_snapshot,
+                )
+
+        self.assertEqual(result.admission_state, "admitted")
+        self.assertEqual(result.selected_provider_id, PROVIDER_ID)
 
     def test_repo_local_permission_gate_probe_denies_before_grant_then_admits_after_cli_grant(
         self,

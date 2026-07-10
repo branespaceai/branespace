@@ -3,7 +3,13 @@ from __future__ import annotations
 import unittest
 
 from branespace.bootstrap.adapters.secrets.empty import EmptySecretVault
-from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError, is_secret_key
+from branespace.kernel.domain.secrets import (
+    SecretRef,
+    SecretRefValidationError,
+    SecretValueValidationError,
+    is_secret_key,
+    validate_no_raw_secret_values,
+)
 from branespace.kernel.services.secrets.service import SecretService
 
 
@@ -44,7 +50,9 @@ class SecretRefTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(SecretRefValidationError):
                 SecretRef.from_settings_value(value)
 
-    def test_secret_key_detection_rejects_only_explicit_credential_names(self) -> None:
+    def test_secret_key_detection_normalizes_common_names_and_provider_suffixes(
+        self,
+    ) -> None:
         rejected_keys = (
             "api_key",
             "apikey",
@@ -56,8 +64,16 @@ class SecretRefTests(unittest.TestCase):
             "id_token",
             "client_secret",
             "credential",
+            "openai_api_key",
+            "openaiApiKey",
+            "OPENAI-API-KEY",
+            "providerAuthorization",
+            "signing_private_key",
+            "browserSessionCookie",
         )
         allowed_keys = (
+            "secret_ref",
+            "secret_refs",
             "token_budget",
             "tokens_used",
             "max_tokens",
@@ -72,6 +88,39 @@ class SecretRefTests(unittest.TestCase):
         for key in allowed_keys:
             with self.subTest(key=key):
                 self.assertFalse(is_secret_key(key))
+
+    def test_recursive_secret_fields_require_secret_references(self) -> None:
+        for key in (
+            "openai_api_key",
+            "openaiApiKey",
+            "authorization",
+            "private_key",
+            "sessionCookie",
+        ):
+            with self.subTest(key=key), self.assertRaises(SecretValueValidationError):
+                validate_no_raw_secret_values(
+                    {"outer": [{"provider": {key: "raw-credential-material"}}]}
+                )
+
+    def test_recursive_secret_references_and_benign_token_fields_are_allowed(self) -> None:
+        validate_no_raw_secret_values(
+            {
+                "providers": [
+                    {
+                        "openaiApiKey": {
+                            "secret_ref": "local:openai-api-key",
+                        }
+                    }
+                ],
+                "secret_refs": {
+                    "api_key": "local:openai-api-key",
+                },
+                "limits": {
+                    "token_budget": 4096,
+                    "max_tokens": 512,
+                },
+            }
+        )
 
 
 class SecretServiceTests(unittest.TestCase):

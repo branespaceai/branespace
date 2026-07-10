@@ -162,6 +162,49 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, (event,))
 
+    def test_get_event_returns_exact_materialized_event_or_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+                first = repository.append(
+                    event_type="first",
+                    actor_id="system",
+                    source="test",
+                    payload={"value": 1},
+                )
+                repository.append(
+                    event_type="second",
+                    actor_id=None,
+                    source="test",
+                    payload={"value": 2},
+                )
+
+                self.assertEqual(repository.get_event(first.id), first)
+                self.assertIsNone(repository.get_event("missing-event"))
+
+    def test_get_event_applies_event_row_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = SQLiteEventStore(connection)
+                connection.execute(
+                    """
+                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (
+                        "invalid-event",
+                        "kernel.test.event",
+                        "system",
+                        "test",
+                        '{"token":"raw-secret"}',
+                    ),
+                )
+
+                with self.assertRaises(EventValidationError):
+                    repository.get_event("invalid-event")
+
     def test_events_are_read_back_in_append_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             connection = self.open_initialized_connection(tmpdir)

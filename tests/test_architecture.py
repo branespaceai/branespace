@@ -4694,6 +4694,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "binding_inspection.py",
                 "bindings.py",
                 "contracts.py",
+                "delegation_runtime.py",
                 "invocation_event_queries.py",
                 "invocation_events.py",
             },
@@ -6363,7 +6364,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(promptability_call.args, [])
         self.assertEqual(
             tuple(keyword.arg for keyword in promptability_call.keywords),
-            ("home", "plugin_source_roots"),
+            ("home", "plugin_source_roots", "runtime_loading_result"),
         )
         self.assertEqual(
             ast.unparse(promptability_call.keywords[0].value),
@@ -6372,6 +6373,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             ast.unparse(promptability_call.keywords[1].value),
             "self._plugin_source_roots",
+        )
+        self.assertEqual(
+            ast.unparse(promptability_call.keywords[2].value),
+            "self._runtime_loading_result",
         )
         self.assertEqual(
             tuple(
@@ -11085,6 +11090,9 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                     f"{forbidden_origin} via {callee_name} on line {node.lineno}"
                 )
 
+            if forbidden_origin is None:
+                continue
+
             for keyword in node.keywords:
                 if (
                     keyword.arg == "caller_plugin_id"
@@ -11462,7 +11470,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             adr_114,
         )
 
-    def test_adr_112_provider_requirement_declarations_stay_app_service_contracts(
+    def test_adr_115_composite_binding_contract_does_not_depend_on_runtime_loader(
         self,
     ) -> None:
         service_path = PACKAGE_ROOT / "app" / "services" / "model_inference" / "bindings.py"
@@ -11514,6 +11522,37 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(import_offenders, [])
         self.assertEqual(text_symbol_references(service_path, forbidden_symbols), ())
+
+    def test_adr_115_composite_model_runtime_has_no_agent_runtime_mutation_power(
+        self,
+    ) -> None:
+        service_paths = (
+            PACKAGE_ROOT / "app" / "services" / "model_inference" / "commands.py",
+            PACKAGE_ROOT / "app" / "services" / "model_inference" / "delegation_runtime.py",
+        )
+        forbidden_import_prefixes = (
+            "branespace.kernel.domain.runtime",
+            "branespace.kernel.services.runtime",
+            "branespace.data_layer.sqlite.runtime",
+        )
+        forbidden_symbols = (
+            "create_job(",
+            "transition_job(",
+            "create_run(",
+            "transition_run(",
+            "create_move(",
+            "transition_move(",
+        )
+        offenders = []
+        for service_path in service_paths:
+            for imported_name in imported_module_names(service_path):
+                if imports_forbidden_prefix(imported_name, forbidden_import_prefixes):
+                    offenders.append(
+                        f"{service_path.relative_to(PACKAGE_ROOT)} imports {imported_name}"
+                    )
+            offenders.extend(text_symbol_references(service_path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
 
     def test_adr_112_downstream_binding_inspection_stays_read_only_app_service(
         self,

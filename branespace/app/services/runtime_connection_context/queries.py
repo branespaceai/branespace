@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
-from threading import Lock
+from threading import Condition, Lock, get_ident
 from types import MappingProxyType
 from typing import Any
 
@@ -22,35 +22,90 @@ from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretV
 from .dtos import RuntimeConnectionResolutionError
 
 
-class _OperationScopedCallback:
-    __slots__ = ("_invoke", "_revoke")
+class _OperationScope:
+    __slots__ = (
+        "_active",
+        "_callbacks",
+        "_condition",
+        "_in_flight",
+        "_next_token",
+        "_owner_thread_id",
+    )
 
-    def __init__(self, callback: Callable[[Any], Any]) -> None:
-        lock = Lock()
-        active_callback: Callable[[Any], Any] | None = callback
+    def __init__(self) -> None:
+        self._active = True
+        self._callbacks: dict[int, Callable[[Any], Any]] = {}
+        self._condition = Condition(Lock())
+        self._in_flight = 0
+        self._next_token = 0
+        self._owner_thread_id = get_ident()
 
-        def invoke(payload: Any) -> Any:
-            with lock:
-                current_callback = active_callback
-                if current_callback is None:
-                    raise RuntimeConnectionResolutionError(
-                        "bound model inference unavailable"
-                    ) from None
-                return current_callback(payload)
+    def register(
+        self,
+        callback: Callable[[Any], Any],
+        *,
+        unavailable_message: str,
+    ) -> _OperationScopedCallback:
+        with self._condition:
+            if not self._active or get_ident() != self._owner_thread_id:
+                raise RuntimeConnectionResolutionError(unavailable_message) from None
+            token = self._next_token
+            self._next_token += 1
+            self._callbacks[token] = callback
+        return _OperationScopedCallback(
+            operation_scope=self,
+            token=token,
+            unavailable_message=unavailable_message,
+        )
 
-        def revoke() -> None:
-            nonlocal active_callback
-            with lock:
-                active_callback = None
+    def invoke(self, token: int, payload: Any, *, unavailable_message: str) -> Any:
+        with self._condition:
+            callback = self._callbacks.get(token)
+            if not self._active or get_ident() != self._owner_thread_id or callback is None:
+                raise RuntimeConnectionResolutionError(unavailable_message) from None
+            self._in_flight += 1
 
-        self._invoke = invoke
-        self._revoke = revoke
-
-    def __call__(self, payload: Any) -> Any:
-        return self._invoke(payload)
+        try:
+            return callback(payload)
+        finally:
+            with self._condition:
+                self._in_flight -= 1
+                if self._in_flight == 0:
+                    self._condition.notify_all()
 
     def invalidate(self) -> None:
-        self._revoke()
+        with self._condition:
+            self._active = False
+            self._callbacks.clear()
+            if get_ident() == self._owner_thread_id and self._in_flight:
+                return
+            while self._in_flight:
+                self._condition.wait()
+
+
+class _OperationScopedCallback:
+    __slots__ = ("_operation_scope", "_token", "_unavailable_message")
+
+    def __init__(
+        self,
+        *,
+        operation_scope: _OperationScope,
+        token: int,
+        unavailable_message: str,
+    ) -> None:
+        self._operation_scope = operation_scope
+        self._token = token
+        self._unavailable_message = unavailable_message
+
+    def __call__(self, payload: Any) -> Any:
+        return self._operation_scope.invoke(
+            self._token,
+            payload,
+            unavailable_message=self._unavailable_message,
+        )
+
+    def invalidate(self) -> None:
+        self._operation_scope.invalidate()
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +146,7 @@ class ProviderInvocationContext:
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        operation_scope = _OperationScope()
 
         def require_default_connection_by_type(connection_type_id: str) -> RuntimeConnection:
             return _resolve_default_connection(
@@ -100,16 +156,23 @@ class ProviderInvocationContext:
                 vault=vault,
                 connection_type_id=connection_type_id,
                 secret_value_recorder=secret_value_recorder,
+                operation_scope=operation_scope,
             )
 
         self._operation_binding_context = require_immutable_operation_binding_context(
             operation_binding_context
         )
-        self._require_default_connection_by_type = require_default_connection_by_type
+        self._require_default_connection_by_type = operation_scope.register(
+            require_default_connection_by_type,
+            unavailable_message="connection unavailable",
+        )
         self._bound_model_inference_invoker = (
             None
             if bound_model_inference_invoker is None
-            else _OperationScopedCallback(bound_model_inference_invoker)
+            else operation_scope.register(
+                bound_model_inference_invoker,
+                unavailable_message="bound model inference unavailable",
+            )
         )
 
     @property
@@ -125,12 +188,14 @@ class ProviderInvocationContext:
             raise RuntimeConnectionResolutionError("bound model inference unavailable") from None
         return invoker(payload)
 
-    def _invalidate_bound_invoker(self) -> None:
-        invoker = self._bound_model_inference_invoker
-        if invoker is None:
-            return
-        invoker.invalidate()
+    def _invalidate_operation_scope(self) -> None:
+        self._require_default_connection_by_type.invalidate()
         self._bound_model_inference_invoker = None
+
+    def _invalidate_bound_invoker(self) -> None:
+        """Compatibility alias for invocation hosts predating shared scope revocation."""
+
+        self._invalidate_operation_scope()
 
 
 def require_immutable_operation_binding_context(value: Any | None) -> Any | None:
@@ -165,6 +230,7 @@ def _resolve_default_connection(
     vault: SecretVault,
     connection_type_id: str,
     secret_value_recorder: Callable[[str], None] | None,
+    operation_scope: _OperationScope,
 ) -> RuntimeConnection:
     try:
         resolved_type = resolve_activated_connection_type(
@@ -209,7 +275,10 @@ def _resolve_default_connection(
         connection_type_id=connection.connection_type_id,
         declaring_plugin_id=connection.declaring_plugin_id,
         settings=connection.settings,
-        _require_secret_by_name=require_secret_by_name,
+        _require_secret_by_name=operation_scope.register(
+            require_secret_by_name,
+            unavailable_message="secret unavailable",
+        ),
     )
 
 

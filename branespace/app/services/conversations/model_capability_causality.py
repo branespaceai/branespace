@@ -39,7 +39,6 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -89,7 +88,7 @@ def record_model_capability_request_causality(
     command_origin: str | None,
     actor_id: str | None = None,
 ) -> ModelCapabilityRequestCausalityRecordResult:
-    require_conversation_command_allowed(
+    effective_command_origin = require_conversation_command_allowed(
         CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
         command_origin,
         actor_id,
@@ -121,7 +120,7 @@ def record_model_capability_request_causality(
     if existing_relation is not None:
         return model_capability_request_result(
             app_home=app_home,
-            command_origin=command_origin,
+            command_origin=effective_command_origin,
             state="found",
             relation=existing_relation,
             model_invocation=model_invocation,
@@ -136,7 +135,7 @@ def record_model_capability_request_causality(
     )
     return model_capability_request_result(
         app_home=app_home,
-        command_origin=command_origin,
+        command_origin=effective_command_origin,
         state="created" if created else "found",
         relation=relation,
         model_invocation=model_invocation,
@@ -331,7 +330,7 @@ def find_existing_model_capability_request_relation_in_connection(
 def model_capability_request_result(
     *,
     app_home: Path,
-    command_origin: str | None,
+    command_origin: str,
     state: str,
     relation: Relation,
     model_invocation: CompletedModelInvocationForCausality,
@@ -340,7 +339,7 @@ def model_capability_request_result(
     return ModelCapabilityRequestCausalityRecordResult(
         app_home=app_home,
         command_name=CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
-        command_origin=command_origin if command_origin is not None else LOCAL_CLI_COMMAND_ORIGIN,
+        command_origin=command_origin,
         state=state,
         relation_id=relation.id,
         relation_type=relation.relation_type,

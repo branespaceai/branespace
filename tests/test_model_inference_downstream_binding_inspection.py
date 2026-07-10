@@ -12,6 +12,9 @@ from branespace.app.services.model_inference import (
     ModelInferenceDownstreamProviderRequirementDeclaration,
     inspect_model_inference_downstream_binding,
 )
+from branespace.app.services.plugin_runtime import (
+    MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
+)
 from branespace.app.services.plugins.commands import (
     activate_plugin,
     enable_plugin,
@@ -68,6 +71,35 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
             self.assertEqual(result.bindings, ())
             self.assertFalse(database_path(result.app_home).exists())
 
+    def test_caller_supplied_requirement_is_rejected_before_runtime_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            before_events = event_types(app_home)
+
+            result = inspect_model_inference_downstream_binding(
+                home=app_home,
+                primary_provider_id=COMPOSITE_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
+                plugin_source_roots=(root / "missing-plugins",),
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=COMPOSITE_PROVIDER_ID,
+                    ),
+                ),
+            )
+            after_events = event_types(app_home)
+
+        self.assertFalse(result.binding_available)
+        self.assertEqual(result.plan_state, "blocked")
+        self.assertEqual(
+            result.reason,
+            "caller-supplied downstream requirement declarations are not authoritative.",
+        )
+        self.assertEqual(result.runtime_failed_import_count, 0)
+        self.assertEqual(result.source_error_count, 0)
+        self.assertEqual(after_events, before_events)
+
     def test_explicit_runtime_primary_and_downstream_bindings_return_ready_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -77,6 +109,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 plugin_source_root,
                 COMPOSITE_PLUGIN_ID,
                 COMPOSITE_PROVIDER_ID,
+                composite=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -91,11 +124,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=COMPOSITE_PROVIDER_ID,
-                    ),
-                ),
             )
 
         self.assertTrue(result.binding_available)
@@ -134,6 +162,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 plugin_source_root,
                 COMPOSITE_PLUGIN_ID,
                 COMPOSITE_PROVIDER_ID,
+                composite=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -158,22 +187,17 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=COMPOSITE_PROVIDER_ID,
-                    ),
-                ),
             )
 
         self.assertEqual(result.plan_state, "blocked")
         self.assertTrue(result.downstream_required)
         self.assertEqual(
             result.reason,
-            "one or more model inference provider roles could not be bound.",
+            "required downstream provider must be selected explicitly by the host.",
         )
         self.assertIsNotNone(result.downstream)
         self.assertEqual(result.downstream.role, MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE)
-        self.assertEqual(result.downstream.binding_state, "ambiguous")
+        self.assertEqual(result.downstream.binding_state, "missing_explicit")
         self.assertEqual(result.downstream.provider_count, 2)
         self.assertIsNone(result.downstream.selected_provider_id)
         self.assertEqual(
@@ -196,6 +220,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 plugin_source_root,
                 COMPOSITE_PLUGIN_ID,
                 COMPOSITE_PROVIDER_ID,
+                composite=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -210,11 +235,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=COMPOSITE_PROVIDER_ID,
-                    ),
-                ),
             )
 
         self.assertTrue(result.binding_available)
@@ -250,6 +270,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 plugin_source_root,
                 COMPOSITE_PLUGIN_ID,
                 COMPOSITE_PROVIDER_ID,
+                composite=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -264,7 +285,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_provider_id=COMPOSITE_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
-                downstream_requirement_declarations=(),
             )
 
         self.assertTrue(result.binding_available)
@@ -289,6 +309,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 plugin_source_root,
                 COMPOSITE_PLUGIN_ID,
                 COMPOSITE_PROVIDER_ID,
+                composite=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -305,11 +326,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=COMPOSITE_PROVIDER_ID,
-                    ),
-                ),
             )
 
             self.assertEqual(event_types(app_home), before_events)
@@ -350,6 +366,8 @@ def write_model_provider_fixture(
     source_root: Path,
     plugin_id: str,
     provider_id: str,
+    *,
+    composite: bool = False,
 ) -> Path:
     module_name = plugin_id.rsplit(".", 1)[-1]
     plugin_dir = source_root / module_name
@@ -358,11 +376,37 @@ def write_model_provider_fixture(
         plugin_dir,
         plugin_id=plugin_id,
         entrypoint=f"{module_name}:register",
+        requires_model_infer=composite,
     )
+    handler_lines = ()
+    provider_handler_lines = ()
+    composite_lines = ()
+    if composite:
+        handler_lines = (
+            "",
+            "",
+            "def handle(_request, _context):",
+            "    return {}",
+        )
+        provider_handler_lines = ("        handler=handle,",)
+        composite_lines = (
+            "    context.declare_model_inference_authority(",
+            f"        provider_id={provider_id!r},",
+            "        provider_class='composite_model',",
+            "        data_egress_class='delegated',",
+            "        connection_type_id=None,",
+            "    )",
+            "    context.declare_model_inference_downstream_requirement(",
+            f"        provider_id={provider_id!r},",
+            "        execution_profile="
+            f"{MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE!r},",
+            "    )",
+        )
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
                 "from __future__ import annotations",
+                *handler_lines,
                 "",
                 "",
                 "def register(context):",
@@ -370,7 +414,9 @@ def write_model_provider_fixture(
                 f"        provider_id={provider_id!r},",
                 f"        capability_name={MODEL_INFER_CAPABILITY_NAME!r},",
                 "        risk_class='high',",
+                *provider_handler_lines,
                 "    )",
+                *composite_lines,
                 "",
             )
         ),
@@ -384,6 +430,7 @@ def write_manifest(
     *,
     plugin_id: str,
     entrypoint: str,
+    requires_model_infer: bool,
 ) -> None:
     manifest = {
         "id": plugin_id,
@@ -393,7 +440,7 @@ def write_manifest(
         "entrypoints": {"python": entrypoint},
         "capabilities": {
             "provides": [{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
-            "requires": [],
+            "requires": ([MODEL_INFER_CAPABILITY_NAME] if requires_model_infer else []),
         },
         "brane_types": [],
         "relation_types": [],

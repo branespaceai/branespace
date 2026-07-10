@@ -1060,7 +1060,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
                     payload={
                         "schema_version": 1,
-                        "raw_secret": "never-print-this",
+                        "unexpected_field": "never-print-this",
                     },
                 )
 

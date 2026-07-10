@@ -5110,7 +5110,7 @@ class BranespaceCliTests(unittest.TestCase):
                     event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                     actor_id="ai.branespace.system.caller_probe",
                     source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-                    payload={"schema_version": 1, "raw_secret": "never-print-this"},
+                    payload={"schema_version": 1, "unexpected_field": "never-print-this"},
                 )
 
             code, stdout, stderr = self.run_cli(

@@ -42,6 +42,10 @@ class MountedPluginRuntime:
         )
 
     @property
+    def loading_result(self) -> PluginRuntimeLoadingResult:
+        return self._loading_result
+
+    @property
     def started(self) -> bool:
         return self._app_lifecycle_ready_delivery is not None
 

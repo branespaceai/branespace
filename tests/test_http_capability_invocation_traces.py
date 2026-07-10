@@ -245,7 +245,7 @@ class HttpCapabilityInvocationTraceSurfaceTests(unittest.TestCase):
             initialize_database(app_home)
             event = append_trace_event(
                 app_home,
-                payload_overrides={"raw_secret": "never-print-this"},
+                payload_overrides={"unexpected_field": "never-print-this"},
             )
 
             response = TestClient(create_server_app(app_home=app_home)).get(

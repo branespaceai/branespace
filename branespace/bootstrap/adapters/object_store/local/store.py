@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -44,6 +45,34 @@ class LocalObjectStore:
         if ObjectId.from_bytes(content) != object_id:
             raise ObjectStoreIntegrityError(f"stored object is corrupt: {object_id}.")
         return content
+
+    def get_bounded(self, object_id: ObjectId, *, max_bytes: int) -> bytes | None:
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int):
+            raise ValueError("max_bytes must be an integer.")
+        if max_bytes < 0:
+            raise ValueError("max_bytes must not be negative.")
+
+        object_path = self._path_for(object_id)
+        try:
+            with object_path.open("rb") as object_file:
+                content = object_file.read(max_bytes + 1)
+        except FileNotFoundError:
+            raise ObjectNotFoundError(f"object not found: {object_id}.") from None
+        if len(content) > max_bytes:
+            return None
+        if ObjectId.from_bytes(content) != object_id:
+            raise ObjectStoreIntegrityError(f"stored object is corrupt: {object_id}.")
+        return content
+
+    def inspect_metadata(self, object_id: ObjectId) -> StoredObject:
+        object_path = self._path_for(object_id)
+        try:
+            object_stat = object_path.stat()
+        except FileNotFoundError:
+            raise ObjectNotFoundError(f"object not found: {object_id}.") from None
+        if not stat.S_ISREG(object_stat.st_mode):
+            raise ObjectNotFoundError(f"object not found: {object_id}.")
+        return StoredObject(object_id=object_id, size_bytes=object_stat.st_size)
 
     def inspect(self, object_id: ObjectId) -> StoredObject:
         object_path = self._path_for(object_id)

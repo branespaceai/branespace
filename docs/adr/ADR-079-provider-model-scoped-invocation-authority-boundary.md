@@ -6,6 +6,10 @@ Date: 2026-07-03
 
 Accepted
 
+Amended by ADR-115: `composite_model` / `delegated` is an exact provider/egress
+pair, and delegated inference requires exact downstream authority for both the
+original caller and the delegator.
+
 ## Context
 
 ADR-071 accepted `model.infer` as a provider-agnostic, policy-gated model
@@ -190,6 +194,7 @@ deterministic_test
 cloud_api
 local_runtime
 user_owned_remote_runtime
+composite_model
 ```
 
 The first accepted data-egress classes are:
@@ -200,6 +205,7 @@ external_provider
 local_process
 local_network
 user_owned_remote
+delegated
 ```
 
 Unknown fields and unsupported enum values must be rejected.
@@ -237,7 +243,36 @@ Ollama and similar local runtimes require a later local-runtime provider
 boundary. They should not be modeled as cloud egress, but they also should not
 be smuggled into cloud provider logic.
 
-### 5. Connection Instances Are Not Grants
+The composite classification is an exact pair:
+
+```text
+provider_class: composite_model
+data_egress.class: delegated
+```
+
+`composite_model` must not be paired with `local_process`, and `delegated` must
+not be paired with another provider class. The pair means that the primary
+provider's local process is not the final egress boundary; exact downstream
+authority determines the effective provider, model, egress, and connection
+scope.
+
+### 5. Delegated Inference Requires Dual-Subject Downstream Authority
+
+For a composite invocation, the original caller's primary scoped grant remains
+required, but it cannot authorize downstream egress by itself. Before the
+primary handler executes, the host must prove that the original caller holds
+an exact `model.infer.authority_scope.v1` grant for the bound downstream
+provider and selected model. The ordinary child invocation path must
+independently prove the same exact downstream authority for the delegator
+plugin.
+
+Both checks use the conservative downstream provider class, data-egress class,
+selected model, and connection type represented by the closed v1 scope. If
+either subject lacks the exact grant, delegation fails closed before the
+corresponding provider call. A local-primary grant must never launder external
+egress.
+
+### 6. Connection Instances Are Not Grants
 
 Connection setup remains separate local state. A scoped model authority grant
 may include `connection_type_id` for provenance and user comprehension, but it
@@ -256,7 +291,7 @@ approved invocation
 Cross-plugin use of another plugin's connection type still requires a later
 explicit grant or policy boundary.
 
-### 6. Existing Unscoped Grants Remain But Do Not Broaden Model Authority
+### 7. Existing Unscoped Grants Remain But Do Not Broaden Model Authority
 
 Existing permission grants keyed by:
 
@@ -274,7 +309,7 @@ For official real provider calls, the scoped grant is the permission grant. A
 separate generic high-risk grant should not be required unless a later ADR
 explicitly introduces layered grants.
 
-### 7. Active Provider Descriptors Stay Small
+### 8. Active Provider Descriptors Stay Small
 
 Do not add provider class, model ids, connection types, model families, or
 secret details to `ActiveCapabilityProviderDescriptor`.
@@ -290,7 +325,7 @@ risk_class
 
 Scoped authority is derived during admission for a specific operation.
 
-### 8. Provider Metadata Is Descriptive, Not Standalone Authority
+### 9. Provider Metadata Is Descriptive, Not Standalone Authority
 
 Provider metadata facets may help inspection and display. They do not by
 themselves authorize a call.
@@ -299,7 +334,7 @@ The authority grant matches the canonical closed authority scope digest. If a
 provider cannot be classified conservatively, official admission should fail
 until the provider contract is clearer.
 
-### 9. Promptability Remains Diagnostic
+### 10. Promptability Remains Diagnostic
 
 Preflight and promptability may report a missing scoped grant and the
 non-secret subject facts needed to explain it.
@@ -307,7 +342,7 @@ non-secret subject facts needed to explain it.
 Promptability does not create authority. ADR-079 does not add a generic
 prompt approval system.
 
-### 10. Provider SDK Calls Remain Deferred
+### 11. Provider SDK Calls Remain Deferred
 
 ADR-079 is a permission and authority boundary. It does not admit network
 model inference.

@@ -6,6 +6,12 @@ Date: 2026-07-07
 
 Accepted
 
+Stewardship correction, 2026-07-10: the current
+`kernel.conversations.record_model_capability_request` operation and
+`core.conversations` declaration are legacy implementation state. Generic
+model-to-capability causality requires migration to `core.models` or a generic
+invocation-provenance owner; that migration is not implemented by this ADR.
+
 Implementation status: implemented as a trusted local app-service and CLI
 recording operation with focused tests and architecture guards. No turn-step
 coordinator, model-output parsing, provider tool-call APIs, automatic
@@ -116,6 +122,11 @@ The first CLI surface is:
 ```text
 branespace conversations record-model-capability-request
 ```
+
+The operation and CLI names above describe the implemented legacy surface.
+They must remain compatible until a separate migration changes stewardship and
+all callers together, but they are not the target ownership model and should
+not be expanded with new conversation-specific coupling.
 
 This remains trusted local only.
 

@@ -115,6 +115,30 @@ class CapabilityInvocationTraceInspectResult:
 
 
 @dataclass(frozen=True)
+class ModelInferenceDelegationIntentInspectResult:
+    event_id: str
+    found: bool
+    event_type: str | None
+    sequence: int | None
+    created_at: str | None
+    actor_id: str | None
+    parent_invocation_id: str | None
+    original_caller_plugin_id: str | None
+    delegator_plugin_id: str | None
+    capability_name: str | None
+    primary_provider_id: str | None
+    primary_provider_plugin_id: str | None
+    downstream_provider_id: str | None
+    downstream_provider_plugin_id: str | None
+    selected_model_id: str | None
+    execution_profile: str | None
+    binding_digest: str | None
+    payload_persisted: bool | None
+    response_data_persisted: bool | None
+    event_error: str | None
+
+
+@dataclass(frozen=True)
 class DelegatedModelInferenceRelationInspectResult:
     relation_id: str
     relation_type: str
@@ -122,9 +146,11 @@ class DelegatedModelInferenceRelationInspectResult:
     created_at: str
     parent_model_invocation_event_id: str | None
     child_model_inference_trace_event_id: str | None
+    delegation_intent_event_id: str | None
     relation_error: str | None
     parent_model_invocation_event: TerminalModelInvocationEventInspectResult
     child_trace_event: CapabilityInvocationTraceInspectResult
+    delegation_intent_event: ModelInferenceDelegationIntentInspectResult
 
 
 @dataclass(frozen=True)

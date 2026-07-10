@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
@@ -67,6 +68,7 @@ def inspect_capability_admission(
     capability_name: str,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> CapabilityAdmissionInspectionResult:
     permission_request = PermissionRequest(
         caller_plugin_id=caller_plugin_id,
@@ -96,10 +98,12 @@ def inspect_capability_admission(
         )
 
     runtime_source_roots = tuple(plugin_source_roots)
-    runtime_result = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=runtime_source_roots,
-    )
+    runtime_result = runtime_loading_result
+    if runtime_result is None:
+        runtime_result = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=runtime_source_roots,
+        )
     runtime_inspection = runtime_inspection_from_loading_result(
         runtime_result,
         source_roots=runtime_source_roots,

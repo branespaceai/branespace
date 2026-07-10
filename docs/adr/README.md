@@ -1,0 +1,63 @@
+# Architecture Decision Register
+
+This directory is the authoritative architecture decision corpus for
+branespace. ADR numbers preserve decision history; a later ADR may amend or
+supersede an earlier one without rewriting the earlier decision as if it never
+existed.
+
+## Reading Rules
+
+1. Read the ADR's `Status` section first.
+2. Follow every explicit `Amended by`, `Extended by`, or `Superseded by`
+   reference before treating older prose as current policy.
+3. A historical implementation description is evidence of what a slice proved,
+   not permission to bypass a later activation gate.
+4. `Proposed` ADRs are not implementation authority.
+5. Cross-repository tests prove compatibility only; they cannot accept a Core
+   architecture decision.
+
+## Current Decision Spine
+
+The most consequential current chains are:
+
+```text
+kernel and persistence
+ADR-001 -> ADR-005
+
+plugin lifecycle and runtime
+ADR-007 -> ADR-016 -> ADR-023 -> ADR-063 -> ADR-097
+
+HTTP command authority
+ADR-038 -> ADR-041 -> ADR-044 -> ADR-077
+
+model inference
+ADR-071 -> ADR-073 -> ADR-078 -> ADR-079 -> ADR-080 -> ADR-081
+        -> ADR-112 -> ADR-113 -> ADR-114 -> ADR-115
+
+conversation substrate
+ADR-083 -> ADR-091 -> ADR-095 -> ADR-096 -> ADR-102 -> ADR-111
+```
+
+ADR-115 is authoritative for the current separation between bounded composite
+model providers and durable agent runtimes. In particular, Jobs/Runs/Moves and
+agentic orchestration do not belong inside `model.infer`.
+
+## Consistency Audits
+
+The 2026-07-10 full-corpus cross-check is recorded at
+`docs/superpowers/specs/2026-07-10-adr-consistency-audit.md`. It records
+validated contradictions, their disposition, and remaining deferred design
+work. Future audits should update that report or add a dated successor rather
+than creating an ADR merely to say that an audit occurred.
+
+## Maintenance
+
+When accepting a decision that changes existing semantics:
+
+- add the new ADR only when it establishes a durable decision that cannot be
+  expressed as a clarification;
+- add explicit amendment metadata to every affected older ADR;
+- keep historical rollout text, but label it historical where necessary;
+- update this decision spine when the governing path changes;
+- include tests for executable invariants and do not use prose to excuse a
+  fail-open implementation.

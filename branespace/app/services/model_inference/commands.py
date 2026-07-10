@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -22,6 +21,7 @@ from branespace.app.services.capability_invocations.queries import (
     _prepare_untyped_capability_provider_invocation,
 )
 from branespace.app.services.model_inference.bindings import (
+    CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
     ModelInferenceDownstreamProviderRequirementDeclaration,
     ModelInferenceProviderBindingContext,
     model_inference_provider_binding_context_from_plan,
@@ -38,19 +38,11 @@ from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
 )
-from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     ScopedPermissionGrantReadError,
     read_scoped_permission_grants,
 )
-from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
 from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.kernel.domain.model_inference import (
@@ -68,14 +60,16 @@ from branespace.kernel.domain.model_inference_authority import (
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
 
-from .contracts import CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+from .delegation_runtime import (
+    CompositeModelDelegationController,
+    finalize_composite_model_delegation,
+)
 from .dtos import BoundModelInferenceInvocationResult, LocalModelInferenceInvocationResult
 
 SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
@@ -90,7 +84,6 @@ MODEL_REVALIDATION_DRIFT_REASON = (
 )
 LOCAL_MODEL_INPUT_EMPTY_REASON = "model input text must be non-empty."
 LOCAL_MODEL_INPUT_BLOCKS_EMPTY_REASON = "model input text blocks must be non-empty."
-BOUND_MODEL_INFERENCE_UNAVAILABLE_REASON = "bound model inference unavailable."
 
 
 @dataclass(frozen=True)
@@ -327,221 +320,108 @@ def invoke_prepared_model_inference_provider(
         except Exception:
             return model_invocation_record_failed_result(prepared)
 
-    child_model_inference_trace_event_ids: list[str] = []
+    delegation_controller = composite_delegation_controller_from_prepared(
+        prepared,
+        model_event_context=model_event_context,
+    )
+    binding_context = prepared.operation_binding_context
+    if (
+        isinstance(binding_context, ModelInferenceProviderBindingContext)
+        and binding_context.downstream_required
+        and delegation_controller is None
+    ):
+        return model_invocation_record_failed_result(prepared)
+
     result = _invoke_untyped_prepared_capability_provider(
         prepared,
         revalidate=False,
-        bound_model_inference_invoker=bound_model_inference_invoker_from_prepared(
-            prepared,
-            child_trace_event_recorder=child_model_inference_trace_event_ids.append,
+        bound_model_inference_invoker=(
+            delegation_controller.invoke if delegation_controller is not None else None
         ),
     )
-    if result.invocation_state != "succeeded" or result.response_envelope is None:
-        if model_event_context is not None:
-            record_terminal_event_and_delegation_relations_best_effort(
-                app_home=prepared.preparation.app_home,
-                context=model_event_context,
-                result=result,
-                child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
-            )
+    if result.invocation_state == "succeeded" and result.response_envelope is not None:
+        try:
+            ModelInferenceResponse.from_payload(result.response_envelope.data)
+        except ModelInferenceContractValidationError as exc:
+            result = _model_response_invalid_result(result=result, reason=str(exc))
+
+    if model_event_context is None:
         return result
-
-    try:
-        ModelInferenceResponse.from_payload(result.response_envelope.data)
-    except ModelInferenceContractValidationError as exc:
-        invalid_result = _model_response_invalid_result(result=result, reason=str(exc))
-        if model_event_context is not None:
-            record_terminal_event_and_delegation_relations_best_effort(
-                app_home=prepared.preparation.app_home,
-                context=model_event_context,
-                result=invalid_result,
-                child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
-            )
-        return invalid_result
-
-    if model_event_context is not None:
-        record_terminal_event_and_delegation_relations_best_effort(
-            app_home=prepared.preparation.app_home,
+    if delegation_controller is not None:
+        return finalize_composite_model_delegation(
+            controller=delegation_controller,
             context=model_event_context,
             result=result,
-            child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
         )
+    record_terminal_event_best_effort(
+        app_home=prepared.preparation.app_home,
+        context=model_event_context,
+        result=result,
+    )
     return result
+
+
+def composite_delegation_controller_from_prepared(
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    model_event_context: ModelInvocationEventContext | None,
+) -> CompositeModelDelegationController | None:
+    binding_context = prepared.operation_binding_context
+    request_envelope = prepared.request_envelope
+    if not isinstance(binding_context, ModelInferenceProviderBindingContext):
+        return None
+    if not binding_context.downstream_required:
+        return None
+    if (
+        binding_context.downstream is None
+        or binding_context.execution_profile is None
+        or model_event_context is None
+        or not isinstance(request_envelope, CapabilityInvocationRequestEnvelope)
+    ):
+        return None
+    primary = binding_context.primary
+    downstream = binding_context.downstream
+    model_id = selected_model_id(request_envelope.payload)
+    if model_id is None or downstream.provider_id == primary.provider_id:
+        return None
+
+    def invoke_child(payload: Any) -> CapabilityProviderTracedInvocationResult:
+        return invoke_model_inference_with_trace(
+            home=prepared.preparation.app_home,
+            caller_plugin_id=primary.provider_plugin_id,
+            command_origin=request_envelope.command_origin,
+            payload=payload,
+            provider_id=downstream.provider_id,
+            plugin_source_roots=prepared.plugin_source_roots,
+            vault=prepared.vault,
+        )
+
+    return CompositeModelDelegationController(
+        app_home=prepared.preparation.app_home,
+        parent_invocation_id=request_envelope.invocation_id,
+        original_caller_plugin_id=request_envelope.caller_plugin_id,
+        delegator_plugin_id=primary.provider_plugin_id,
+        primary_provider_id=primary.provider_id,
+        primary_provider_plugin_id=primary.provider_plugin_id,
+        downstream_provider_id=downstream.provider_id,
+        downstream_provider_plugin_id=downstream.provider_plugin_id,
+        selected_model_id=model_id,
+        execution_profile=binding_context.execution_profile,
+        binding_digest=binding_context.binding_digest,
+        _invoke_child=invoke_child,
+    )
 
 
 def bound_model_inference_invoker_from_prepared(
     prepared: PreparedCapabilityProviderInvocation,
-    *,
-    child_trace_event_recorder: Callable[[str], None] | None = None,
 ) -> Callable[[Any], BoundModelInferenceInvocationResult] | None:
-    binding_context = prepared.operation_binding_context
-    if not isinstance(binding_context, ModelInferenceProviderBindingContext):
-        return None
-    if not binding_context.downstream_required or binding_context.downstream is None:
-        return None
-    request_envelope = prepared.request_envelope
-    if not isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
-        return None
+    """Compatibility accessor for focused host tests; production retains the controller."""
 
-    primary = binding_context.primary
-    downstream = binding_context.downstream
-    if downstream.provider_id == primary.provider_id:
-        return None
-
-    def invoke_bound_model_inference(payload: Any) -> BoundModelInferenceInvocationResult:
-        try:
-            traced = invoke_model_inference_with_trace(
-                home=prepared.preparation.app_home,
-                caller_plugin_id=primary.provider_plugin_id,
-                command_origin=request_envelope.command_origin,
-                payload=payload,
-                provider_id=downstream.provider_id,
-                downstream_provider_id=None,
-                downstream_requirement_declarations=(),
-                plugin_source_roots=prepared.plugin_source_roots,
-                vault=prepared.vault,
-            )
-            result = bound_model_inference_result_from_trace(traced)
-            if result.trace_event_id is not None and child_trace_event_recorder is not None:
-                child_trace_event_recorder(result.trace_event_id)
-            return result
-        except Exception:
-            return bound_model_inference_unavailable_result()
-
-    return invoke_bound_model_inference
-
-
-def bound_model_inference_unavailable_result() -> BoundModelInferenceInvocationResult:
-    return BoundModelInferenceInvocationResult(
-        invocation_state="unavailable",
-        invocation_reason=BOUND_MODEL_INFERENCE_UNAVAILABLE_REASON,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-        trace_state="failed",
-        trace_reason=BOUND_MODEL_INFERENCE_UNAVAILABLE_REASON,
-        trace_event_id=None,
-        trace_event_sequence=None,
+    controller = composite_delegation_controller_from_prepared(
+        prepared,
+        model_event_context=model_invocation_context_from_prepared(prepared),
     )
-
-
-def bound_model_inference_result_from_trace(
-    traced: CapabilityProviderTracedInvocationResult,
-) -> BoundModelInferenceInvocationResult:
-    invocation = traced.invocation_result
-    response_envelope = (
-        invocation.response_envelope if invocation.invocation_state == "succeeded" else None
-    )
-    return BoundModelInferenceInvocationResult(
-        invocation_state=invocation.invocation_state,
-        invocation_reason=invocation.invocation_reason,
-        response_envelope=response_envelope,
-        provider_error_type=invocation.provider_error_type,
-        provider_error_reason=invocation.provider_error_reason,
-        response_error=invocation.response_error,
-        trace_state=traced.trace_state,
-        trace_reason=traced.trace_reason,
-        trace_event_id=traced.trace_event_id,
-        trace_event_sequence=traced.trace_event_sequence,
-    )
-
-
-def record_terminal_event_and_delegation_relations_best_effort(
-    *,
-    app_home: Path,
-    context: ModelInvocationEventContext,
-    result: CapabilityProviderInvocationResult,
-    child_model_inference_trace_event_ids: Iterable[str],
-) -> None:
-    terminal_event = record_terminal_event_best_effort(
-        app_home=app_home,
-        context=context,
-        result=result,
-    )
-    parent_model_invocation_event_id = terminal_event.id if terminal_event is not None else None
-    record_delegated_model_inference_relations_best_effort(
-        app_home=app_home,
-        parent_model_invocation_event_id=parent_model_invocation_event_id,
-        child_model_inference_trace_event_ids=child_model_inference_trace_event_ids,
-        actor_id=context.caller_plugin_id,
-    )
-
-
-def record_delegated_model_inference_relations_best_effort(
-    *,
-    app_home: Path,
-    parent_model_invocation_event_id: str | None,
-    child_model_inference_trace_event_ids: Iterable[str],
-    actor_id: str | None,
-) -> None:
-    if parent_model_invocation_event_id is None:
-        return
-    child_event_ids = tuple(
-        dict.fromkeys(
-            child_event_id
-            for child_event_id in child_model_inference_trace_event_ids
-            if child_event_id
-        )
-    )
-    if not child_event_ids:
-        return
-
-    try:
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            relation_store = SQLiteRelationStore(connection)
-            registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=relation_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            )
-            with SQLiteUnitOfWork(connection).transaction():
-                for child_trace_event_id in child_event_ids:
-                    participants = delegated_model_inference_relation_participants(
-                        parent_model_invocation_event_id=parent_model_invocation_event_id,
-                        child_model_inference_trace_event_id=child_trace_event_id,
-                    )
-                    if (
-                        relation_store.find_relation_by_type_and_participants(
-                            relation_type=(
-                                CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
-                            ),
-                            participants=participants,
-                        )
-                        is not None
-                    ):
-                        continue
-                    registry.create_relation_in_current_transaction(
-                        relation_type=(
-                            CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE
-                        ),
-                        participants=participants,
-                        actor_id=actor_id,
-                    )
-    except Exception:
-        return
-
-
-def delegated_model_inference_relation_participants(
-    *,
-    parent_model_invocation_event_id: str,
-    child_model_inference_trace_event_id: str,
-) -> tuple[RelationParticipant, RelationParticipant]:
-    return (
-        RelationParticipant(
-            role="parent_model_invocation_event",
-            target_type=RelationTargetType.EVENT,
-            target_id=parent_model_invocation_event_id,
-            position=1,
-        ),
-        RelationParticipant(
-            role="child_model_inference_trace_event",
-            target_type=RelationTargetType.EVENT,
-            target_id=child_model_inference_trace_event_id,
-            position=2,
-        ),
-    )
+    return None if controller is None else controller.invoke
 
 
 def model_invocation_record_failed_result(
@@ -613,17 +493,31 @@ def revalidate_prepared_model_inference_provider(
             request_envelope=None,
         )
 
+    binding_context = prepared.operation_binding_context
+    downstream_provider_id = None
+    if (
+        isinstance(binding_context, ModelInferenceProviderBindingContext)
+        and binding_context.downstream is not None
+    ):
+        downstream_provider_id = binding_context.downstream.provider_id
+
     current_prepared = prepare_model_inference_provider_invocation(
         home=prepared.preparation.app_home,
         caller_plugin_id=request_envelope.caller_plugin_id,
         command_origin=request_envelope.command_origin,
         payload=request_envelope.payload,
         provider_id=request_envelope.selected_provider_id,
+        downstream_provider_id=downstream_provider_id,
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
     )
     if current_prepared.preparation.preparation_state != "ready":
-        return current_prepared
+        return prepared_with_model_preparation_state(
+            prepared=current_prepared,
+            state="not_routed",
+            reason=MODEL_REVALIDATION_DRIFT_REASON,
+            request_envelope=None,
+        )
     current_request = current_prepared.request_envelope
     if not isinstance(current_request, CapabilityInvocationRequestEnvelope):
         return prepared_with_model_preparation_state(
@@ -655,6 +549,13 @@ def revalidate_prepared_model_inference_provider(
             reason=MODEL_REVALIDATION_DRIFT_REASON,
             request_envelope=None,
         )
+    if current_prepared.operation_binding_context != prepared.operation_binding_context:
+        return prepared_with_model_preparation_state(
+            prepared=current_prepared,
+            state="not_routed",
+            reason=MODEL_REVALIDATION_DRIFT_REASON,
+            request_envelope=None,
+        )
     return None
 
 
@@ -669,6 +570,14 @@ def prepare_model_inference_provider_invocation_result(
 ) -> PreparedCapabilityProviderInvocation:
     if prepared.preparation.preparation_state in {"command_denied", "payload_invalid"}:
         return prepared
+    caller_declarations = tuple(downstream_requirement_declarations)
+    if caller_declarations:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="not_routed",
+            reason=CALLER_SUPPLIED_DOWNSTREAM_REQUIREMENT_REASON,
+            request_envelope=None,
+        )
     if (
         prepared.preparation.preparation_state != "ready"
         and prepared.preparation.preparation_reason != GENERIC_HIGH_RISK_GRANT_REQUIRED_REASON
@@ -713,7 +622,6 @@ def prepare_model_inference_provider_invocation_result(
                 reason=decision.reason,
             ),
             downstream_provider_id=downstream_provider_id,
-            downstream_requirement_declarations=downstream_requirement_declarations,
         )
 
     if prepared.preparation.preparation_state != "ready":
@@ -735,7 +643,6 @@ def prepare_model_inference_provider_invocation_result(
     return prepared_with_model_inference_operation_binding_context(
         prepared=prepared,
         downstream_provider_id=downstream_provider_id,
-        downstream_requirement_declarations=downstream_requirement_declarations,
     )
 
 
@@ -743,9 +650,6 @@ def prepared_with_model_inference_operation_binding_context(
     *,
     prepared: PreparedCapabilityProviderInvocation,
     downstream_provider_id: str | None,
-    downstream_requirement_declarations: Iterable[
-        ModelInferenceDownstreamProviderRequirementDeclaration
-    ],
 ) -> PreparedCapabilityProviderInvocation:
     if prepared.operation_binding_context is not None:
         return prepared
@@ -754,11 +658,15 @@ def prepared_with_model_inference_operation_binding_context(
     preflight = prepared.preparation.preflight
     if preflight is None or preflight.selected_provider_id is None:
         return prepared
+    runtime = load_plugin_runtime_providers(
+        home=prepared.preparation.app_home,
+        plugin_source_roots=prepared.plugin_source_roots,
+    )
     plan = plan_model_inference_provider_bindings(
         active_capabilities=model_inference_active_capabilities_from_preflight(preflight),
         primary_provider_id=preflight.selected_provider_id,
         downstream_provider_id=downstream_provider_id,
-        downstream_requirement_declarations=downstream_requirement_declarations,
+        downstream_requirements=runtime.model_inference_downstream_requirements,
     )
     if plan.state != "ready":
         return prepared_with_model_preparation_state(
@@ -784,7 +692,64 @@ def prepared_with_model_inference_operation_binding_context(
             reason=MODEL_BINDING_CONTEXT_UNDELIVERABLE_REASON,
             request_envelope=None,
         )
-    return replace(prepared, operation_binding_context=binding_context)
+    return prepared_with_original_caller_downstream_authority(
+        replace(prepared, operation_binding_context=binding_context),
+        runtime_authorities=runtime.model_inference_authorities,
+    )
+
+
+def prepared_with_original_caller_downstream_authority(
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    runtime_authorities: Iterable[ModelInferenceProviderAuthorityDescriptor],
+) -> PreparedCapabilityProviderInvocation:
+    binding_context = prepared.operation_binding_context
+    if not isinstance(binding_context, ModelInferenceProviderBindingContext):
+        return prepared
+    downstream = binding_context.downstream
+    if not binding_context.downstream_required or downstream is None:
+        return prepared
+    preparation = prepared.preparation
+    if preparation.app_home is None:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="admission_denied",
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+            request_envelope=None,
+        )
+    authority = next(
+        (
+            candidate
+            for candidate in runtime_authorities
+            if candidate.provider_id == downstream.provider_id
+            and candidate.provider_plugin_id == downstream.provider_plugin_id
+        ),
+        None,
+    )
+    if authority is None:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="admission_denied",
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+            request_envelope=None,
+        )
+    decision = decide_model_inference_authority(
+        app_home=preparation.app_home,
+        caller_plugin_id=preparation.caller_plugin_id,
+        selected_provider_id=downstream.provider_id,
+        selected_provider_plugin_id=downstream.provider_plugin_id,
+        selected_risk_class=downstream.risk_class,
+        request_payload=model_request_payload(prepared, {}),
+        authority=authority,
+    )
+    if decision.allowed:
+        return prepared
+    return prepared_with_model_preparation_state(
+        prepared=prepared,
+        state="admission_denied",
+        reason=decision.reason,
+        request_envelope=None,
+    )
 
 
 def model_inference_active_capabilities_from_preflight(

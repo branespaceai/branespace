@@ -262,7 +262,7 @@ def invoke_provider_handler(
             try:
                 provider_return = handler_ref.handler(request_envelope, context)
             finally:
-                context._invalidate_bound_invoker()
+                context._invalidate_operation_scope()
         else:
             provider_return = handler_ref.handler(request_envelope)
     except Exception:

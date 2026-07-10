@@ -6,6 +6,10 @@ Date: 2026-07-06
 
 Accepted
 
+Order clarification, 2026-07-10: `latest`, `older`, `oldest`, and `newest` in
+this ADR refer only to relation append/ingestion sequence. They do not assert
+semantic occurrence chronology, which remains deferred.
+
 ## Context
 
 ADR-088 accepted the first conversation and message vocabulary:
@@ -263,13 +267,14 @@ ORDER BY source_event_sequence DESC, relation_id DESC
 LIMIT <N + 1>
 ```
 
-The extra row determines whether older messages exist. Returned messages
-should be presented in chronological display order, oldest to newest.
+The extra row determines whether earlier-ingested membership edges exist.
+Returned messages should be presented in append/ingestion display order,
+earliest appended to latest appended. This is not a semantic chronology.
 
 ### Older-Before Window
 
-Fetch the previous `N` membership edges older than the caller's oldest loaded
-cursor:
+Fetch the previous `N` membership edges earlier in append/ingestion order than
+the caller's earliest loaded cursor:
 
 ```text
 WHERE anchor_target_type = 'brane'
@@ -280,7 +285,8 @@ ORDER BY source_event_sequence DESC, relation_id DESC
 LIMIT <N + 1>
 ```
 
-Returned messages should again be presented oldest to newest.
+Returned messages should again be presented from earlier to later
+append/ingestion sequence.
 
 Cursor values are relation source event sequences. `before_cursor` is
 exclusive. Offset pagination is rejected.

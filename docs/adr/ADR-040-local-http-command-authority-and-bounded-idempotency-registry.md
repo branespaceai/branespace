@@ -6,6 +6,9 @@ Date: 2026-06-24
 
 Accepted
 
+Extended by ADR-041, which accepted the first narrowly scoped local HTTP
+capability invocation command using this authority and idempotency boundary.
+
 ## Context
 
 ADR-039 accepted the capability invocation HTTP command boundary. It did not

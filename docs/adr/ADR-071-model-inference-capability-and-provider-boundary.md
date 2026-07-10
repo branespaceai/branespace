@@ -8,11 +8,13 @@ Accepted
 
 ## Context
 
-The project has completed a read-only consolidation audit after ADR-070. The
-main result was positive: package boundaries are holding, the kernel remains
-abstract, source plugin discovery remains inert, HTTP mutation surfaces remain
-constrained, and no chat, model, artifact, or 3D scene behavior has leaked into
-the kernel.
+A read-only consolidation pass after ADR-070 reported that package boundaries
+were holding, the kernel remained abstract, source plugin discovery remained
+inert, HTTP mutation surfaces remained constrained, and no chat, model,
+artifact, or 3D scene behavior had leaked into the kernel. This records the
+evidence available to ADR-071; it is not a claim that an external or
+unpersisted audit checklist was exhaustively completed. The decision below
+does not depend on such a claim.
 
 The founder requirements now stress the architecture against the first real
 product loop:
@@ -32,7 +34,8 @@ first serious model work is expected to support official OpenAI, Anthropic, and
 Google Gemini APIs, while preserving room for local open-source models, user
 owned remote runtimes, future provider APIs, and third-party providers.
 
-The audit found that the current substrate points in the right direction:
+That consolidation pass reported that the current substrate pointed in the
+right direction:
 
 - capability providers can coexist;
 - runtime provider loading is separate from source discovery;

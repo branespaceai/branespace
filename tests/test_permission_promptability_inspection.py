@@ -4,11 +4,13 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.permissions import (
     inspect_system_permission_gate_promptability,
 )
 from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -87,6 +89,30 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
             self.assertEqual(permission_grant_rows(app_home), before_grant_rows)
             self.assertEqual(plugin_lifecycle_rows(app_home), before_lifecycle_rows)
             assert_no_permission_prompt_events(self, after_event_types)
+
+    def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            runtime_snapshot = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            with patch(
+                "branespace.app.services.capability_admissions.queries."
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("runtime loader must not be called"),
+            ):
+                result = inspect_system_permission_gate_promptability(
+                    home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    runtime_loading_result=runtime_snapshot,
+                )
+
+        self.assertEqual(result.promptability, "promptable")
+        self.assertEqual(result.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
 
     def test_permission_gate_after_grant_is_not_promptable_active(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

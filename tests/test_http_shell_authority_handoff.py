@@ -39,6 +39,7 @@ class StubRuntimeInspection:
 class StubMountedRuntime:
     def __init__(self) -> None:
         self.runtime_inspection = StubRuntimeInspection()
+        self.loading_result = None
         self.started = False
 
     def start(self) -> None:

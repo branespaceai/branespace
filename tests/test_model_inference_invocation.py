@@ -26,6 +26,9 @@ from branespace.app.services.model_inference import (
     read_model_invocation_terminal_event_after,
 )
 from branespace.app.services.model_inference import commands as model_inference_commands
+from branespace.app.services.model_inference import (
+    delegation_runtime as model_inference_delegation_runtime,
+)
 from branespace.app.services.model_inference.invocation_event_queries import (
     inspect_model_invocation_delegated_model_inference_links,
 )
@@ -38,7 +41,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.scoped_store import SQLiteScopedPermissionGrantStore
 from branespace.data_layer.sqlite.relations.store import read_relations_for_target
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.branes import Relation, RelationParticipant, RelationTargetType
 from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import (
@@ -202,6 +205,47 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertFalse(trace.payload_persisted)
             self.assertFalse(trace.response_data_persisted)
 
+    def test_caller_cannot_inject_downstream_requirement_topology(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            grant_model_infer(app_home)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("caller topology injection"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_requirement_declarations=(
+                    ModelInferenceDownstreamProviderRequirementDeclaration(
+                        primary_provider_id=MODEL_PROVIDER_ID,
+                    ),
+                ),
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(traced.invocation_result.invocation_state, "not_routed")
+            self.assertEqual(
+                traced.invocation_result.invocation_reason,
+                "caller-supplied downstream requirement declarations are not authoritative.",
+            )
+            self.assertFalse(call_log_path.exists())
+
     def test_context_aware_model_provider_receives_host_binding_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -213,6 +257,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
                 call_log_path=call_log_path,
                 context_aware_binding_context=True,
+                requires_model_infer=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -230,6 +275,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
             traced = invoke_model_inference_with_trace(
                 home=app_home,
@@ -238,11 +284,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             call_log_text = call_log_path.read_text(encoding="utf-8")
@@ -261,7 +302,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             ),
         )
         self.assertEqual(call_log_text, "called\n")
-        self.assertFalse(downstream_call_log_exists)
+        self.assertTrue(downstream_call_log_exists)
 
     def test_context_aware_provider_invokes_bound_downstream_model_inference(
         self,
@@ -303,11 +344,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("delegated hello"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             traces = list_capability_invocation_traces(home=app_home).traces
@@ -439,11 +475,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("adversarial child"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             invoker = model_inference_commands.bound_model_inference_invoker_from_prepared(prepared)
@@ -457,15 +488,14 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 ),
             ):
                 result = invoker(model_request("adversarial child"))
-            with (
-                patch.object(
-                    model_inference_commands,
-                    "invoke_model_inference_with_trace",
-                    side_effect=KeyboardInterrupt,
-                ),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                invoker(model_request("process control must propagate"))
+            with patch.object(
+                model_inference_commands,
+                "invoke_model_inference_with_trace",
+                side_effect=KeyboardInterrupt,
+            ) as forbidden_reinvocation:
+                second_result = invoker(model_request("second call must fail closed"))
+            forbidden_reinvocation.assert_not_called()
+            self.assertEqual(second_result.invocation_state, "unavailable")
 
         self.assertEqual(
             asdict(result),
@@ -489,7 +519,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertFalse(downstream_call_log_path.exists())
 
     def test_delegation_persistence_failures_do_not_reinvoke_providers(self) -> None:
-        for failure_kind in ("trace", "relation"):
+        for failure_kind in ("intent", "trace", "relation"):
             with self.subTest(failure_kind=failure_kind), tempfile.TemporaryDirectory() as tmpdir:
                 root = Path(tmpdir)
                 app_home = initialized_home(root)
@@ -526,15 +556,16 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     MODEL_CALLER_PLUGIN_ID,
                     plugin_source_root,
                 )
-                grant_scoped_model_infer(
-                    app_home,
-                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                    provider_id=MODEL_PROVIDER_ID,
-                    provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-                )
+                grant_model_infer(app_home)
                 grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
-                if failure_kind == "trace":
+                if failure_kind == "intent":
+                    persistence_failure = patch.object(
+                        model_inference_delegation_runtime,
+                        "record_delegation_intent_event",
+                        side_effect=RuntimeError("intent persistence unavailable"),
+                    )
+                elif failure_kind == "trace":
                     persistence_failure = patch(
                         "branespace.app.services.capability_invocation_traces.commands."
                         "record_trace_event",
@@ -542,7 +573,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     )
                 else:
                     persistence_failure = patch.object(
-                        model_inference_commands.SQLiteRelationStore,
+                        model_inference_delegation_runtime.SQLiteRelationStore,
                         "find_relation_by_type_and_participants",
                         side_effect=RuntimeError("relation persistence unavailable"),
                     )
@@ -554,21 +585,105 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                         payload=model_request(f"{failure_kind} persistence failure"),
                         provider_id=MODEL_PROVIDER_ID,
                         downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                        downstream_requirement_declarations=(
-                            ModelInferenceDownstreamProviderRequirementDeclaration(
-                                primary_provider_id=MODEL_PROVIDER_ID,
-                            ),
-                        ),
                         plugin_source_roots=(plugin_source_root,),
                     )
 
-                self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
-                self.assertEqual(primary_call_log_path.read_text(encoding="utf-8"), "called\n")
                 self.assertEqual(
-                    downstream_call_log_path.read_text(encoding="utf-8"),
-                    "called\n",
+                    traced.invocation_result.invocation_state,
+                    "provider_failed",
                 )
+                self.assertEqual(primary_call_log_path.read_text(encoding="utf-8"), "called\n")
+                if failure_kind == "intent":
+                    self.assertFalse(downstream_call_log_path.exists())
+                else:
+                    self.assertEqual(
+                        downstream_call_log_path.read_text(encoding="utf-8"),
+                        "called\n",
+                    )
                 self.assertGreater(failed_persistence.call_count, 0)
+
+    def test_composite_provider_must_invoke_bound_model_exactly_once(self) -> None:
+        cases = (
+            ("zero_calls", {"skip_bound_model": True}, False),
+            ("two_calls", {"delegate_twice": True}, True),
+        )
+        for name, primary_options, downstream_called in cases:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+                root = Path(tmpdir)
+                app_home = initialized_home(root)
+                plugin_source_root = root / "plugins"
+                primary_call_log_path = root / "primary-model-provider-calls.log"
+                downstream_call_log_path = root / "downstream-model-provider-calls.log"
+                write_model_provider_fixture(
+                    plugin_source_root,
+                    call_log_path=primary_call_log_path,
+                    requires_model_infer=True,
+                    **primary_options,
+                )
+                write_model_provider_fixture(
+                    plugin_source_root,
+                    plugin_dir_name="downstream_model_provider",
+                    plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                    provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    call_log_path=downstream_call_log_path,
+                )
+                write_model_caller_fixture(plugin_source_root)
+                install_enable_activate_plugin(
+                    app_home,
+                    MODEL_PROVIDER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                install_enable_activate_plugin(
+                    app_home,
+                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                install_enable_activate_plugin(
+                    app_home,
+                    MODEL_CALLER_PLUGIN_ID,
+                    plugin_source_root,
+                )
+                grant_model_infer(app_home)
+                grant_model_infer(
+                    app_home,
+                    caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                )
+
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request(name),
+                    provider_id=MODEL_PROVIDER_ID,
+                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+                request = traced.invocation_result.request_envelope
+                assert request is not None
+                terminal = read_model_invocation_terminal_event_after(
+                    database_path(app_home),
+                    invocation_id=request.invocation_id,
+                    after_sequence=0,
+                )
+                assert terminal is not None
+                relations = read_relations_for_target(
+                    database_path(app_home),
+                    target_type=RelationTargetType.EVENT.value,
+                    target_id=terminal.event_id,
+                    limit=10,
+                )
+                primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+                downstream_call_log_exists = downstream_call_log_path.exists()
+
+            self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+            self.assertEqual(primary_call_log_text, "called\n")
+            self.assertEqual(downstream_call_log_exists, downstream_called)
+            self.assertFalse(
+                any(
+                    relation.relation_type == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
+                    for relation in relations
+                )
+            )
 
     def test_bound_model_delegation_records_parent_child_trace_relation(
         self,
@@ -601,12 +716,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
-            grant_scoped_model_infer(
-                app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                provider_id=MODEL_PROVIDER_ID,
-                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-            )
+            grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
             traced = invoke_model_inference_with_trace(
@@ -616,11 +726,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("delegated relation"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             traces = list_capability_invocation_traces(home=app_home).traces
@@ -649,22 +754,11 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
         self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
         self.assertEqual(len(delegation_relations), 1)
-        self.assertEqual(
-            delegation_relations[0].participants,
-            (
-                RelationParticipant(
-                    role="parent_model_invocation_event",
-                    target_type=RelationTargetType.EVENT,
-                    target_id=parent_terminal.event_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="child_model_inference_trace_event",
-                    target_type=RelationTargetType.EVENT,
-                    target_id=child_trace.event_id,
-                    position=2,
-                ),
-            ),
+        assert_delegation_relation_participants(
+            self,
+            delegation_relations[0],
+            parent_event_id=parent_terminal.event_id,
+            child_trace_event_id=child_trace.event_id,
         )
 
     def test_bound_model_delegation_records_relation_for_denied_child_trace(
@@ -698,12 +792,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
-            grant_scoped_model_infer(
-                app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                provider_id=MODEL_PROVIDER_ID,
-                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-            )
+            grant_model_infer(app_home)
 
             traced = invoke_model_inference_with_trace(
                 home=app_home,
@@ -712,11 +801,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("delegated denied relation"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             traces = list_capability_invocation_traces(home=app_home).traces
@@ -746,7 +830,8 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             for relation in relations
             if relation.relation_type == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
         ]
-        self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+        self.assertIsNone(traced.invocation_result.response_envelope)
         self.assertEqual(child_trace.invocation_state, "admission_denied")
         self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
         self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
@@ -755,22 +840,11 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertEqual(inspected.relation_count, 1)
         self.assertIsNone(inspected.relations[0].relation_error)
         self.assertIsNone(inspected.relations[0].child_trace_event.invocation_id)
-        self.assertEqual(
-            delegation_relations[0].participants,
-            (
-                RelationParticipant(
-                    role="parent_model_invocation_event",
-                    target_type=RelationTargetType.EVENT,
-                    target_id=parent_terminal.event_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="child_model_inference_trace_event",
-                    target_type=RelationTargetType.EVENT,
-                    target_id=child_trace.event_id,
-                    position=2,
-                ),
-            ),
+        assert_delegation_relation_participants(
+            self,
+            delegation_relations[0],
+            parent_event_id=parent_terminal.event_id,
+            child_trace_event_id=child_trace.event_id,
         )
 
     def test_bound_model_delegation_records_relation_for_failed_child_traces(
@@ -781,8 +855,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 "name": "provider_failed",
                 "expected_state": "provider_failed",
                 "downstream_options": {
-                    "delegate_to_bound_model": True,
-                    "requires_model_infer": True,
+                    "raises_provider_error": True,
                 },
             },
             {
@@ -831,12 +904,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     MODEL_CALLER_PLUGIN_ID,
                     plugin_source_root,
                 )
-                grant_scoped_model_infer(
-                    app_home,
-                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                    provider_id=MODEL_PROVIDER_ID,
-                    provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-                )
+                grant_model_infer(app_home)
                 grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
                 traced = invoke_model_inference_with_trace(
@@ -846,11 +914,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     payload=model_request(f"delegated {case['name']} relation"),
                     provider_id=MODEL_PROVIDER_ID,
                     downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    downstream_requirement_declarations=(
-                        ModelInferenceDownstreamProviderRequirementDeclaration(
-                            primary_provider_id=MODEL_PROVIDER_ID,
-                        ),
-                    ),
                     plugin_source_roots=(plugin_source_root,),
                 )
                 traces = list_capability_invocation_traces(home=app_home).traces
@@ -875,27 +938,17 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 for relation in relations
                 if relation.relation_type == DELEGATED_MODEL_INFERENCE_RELATION_TYPE
             ]
-            self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
+            self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+            self.assertIsNone(traced.invocation_result.response_envelope)
             self.assertEqual(child_trace.invocation_state, case["expected_state"])
             self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
             self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
             self.assertEqual(len(delegation_relations), 1)
-            self.assertEqual(
-                delegation_relations[0].participants,
-                (
-                    RelationParticipant(
-                        role="parent_model_invocation_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=parent_terminal.event_id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="child_model_inference_trace_event",
-                        target_type=RelationTargetType.EVENT,
-                        target_id=child_trace.event_id,
-                        position=2,
-                    ),
-                ),
+            assert_delegation_relation_participants(
+                self,
+                delegation_relations[0],
+                parent_event_id=parent_terminal.event_id,
+                child_trace_event_id=child_trace.event_id,
             )
 
     def test_bound_model_delegation_result_hides_host_internals(self) -> None:
@@ -936,11 +989,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("delegated surface"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
@@ -996,11 +1044,15 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 provider_id=MODEL_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
             )
-            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
+            primary_call_log_exists = primary_call_log_path.exists()
             downstream_call_log_exists = downstream_call_log_path.exists()
 
-        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-        self.assertEqual(primary_call_log_text, "called\n")
+        self.assertEqual(traced.invocation_result.invocation_state, "not_routed")
+        self.assertEqual(
+            traced.invocation_result.invocation_reason,
+            "required downstream provider must be selected explicitly by the host.",
+        )
+        self.assertFalse(primary_call_log_exists)
         self.assertFalse(downstream_call_log_exists)
 
     def test_bound_model_delegation_rejects_provider_override_argument(
@@ -1043,11 +1095,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("override denied"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
@@ -1056,6 +1103,140 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
         self.assertEqual(primary_call_log_text, "called\n")
         self.assertFalse(downstream_call_log_exists)
+
+    def test_bound_model_delegation_rejects_child_model_override(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_with_model_override=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            grant_model_infer(app_home)
+            grant_model_infer(
+                app_home,
+                caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            )
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("model override denied"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
+            self.assertEqual(
+                primary_call_log_path.read_text(encoding="utf-8"),
+                "called\n",
+            )
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_original_caller_requires_exact_downstream_model_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            primary_call_log_path = root / "primary-model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=primary_call_log_path,
+                delegate_to_bound_model=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            grant_permission(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class="high",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            grant_scoped_model_infer(
+                app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                provider_id=MODEL_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                provider_class="composite_model",
+                data_egress_class="delegated",
+                connection_type_id=None,
+            )
+            grant_model_infer(
+                app_home,
+                caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            )
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("original caller lacks downstream grant"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(traced.invocation_result.invocation_state, "admission_denied")
+            self.assertEqual(
+                traced.invocation_result.invocation_reason,
+                "scoped model authority grant required",
+            )
+            self.assertFalse(primary_call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
 
     def test_bound_model_delegation_checks_delegator_model_authority(
         self,
@@ -1096,11 +1277,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("delegator lacks grant"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             traces = list_capability_invocation_traces(home=app_home).traces
@@ -1108,13 +1284,8 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             downstream_call_log_exists = downstream_call_log_path.exists()
 
         invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "succeeded")
-        self.assertIsNotNone(invocation.response_envelope)
-        assert invocation.response_envelope is not None
-        self.assertEqual(
-            invocation.response_envelope.data["output"][0]["text"],
-            "delegated: state=admission_denied; trace=recorded",
-        )
+        self.assertEqual(invocation.invocation_state, "provider_failed")
+        self.assertIsNone(invocation.response_envelope)
         self.assertEqual(primary_call_log_text, "called\n")
         self.assertFalse(downstream_call_log_exists)
         self.assertEqual(traces[-2].caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
@@ -1165,26 +1336,16 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("nested denied"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
-            downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
+            downstream_call_log_exists = downstream_call_log_path.exists()
 
         invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "succeeded")
-        self.assertIsNotNone(invocation.response_envelope)
-        assert invocation.response_envelope is not None
-        self.assertEqual(
-            invocation.response_envelope.data["output"][0]["text"],
-            "delegated: state=provider_failed; trace=recorded",
-        )
+        self.assertEqual(invocation.invocation_state, "provider_failed")
+        self.assertIsNone(invocation.response_envelope)
         self.assertEqual(primary_call_log_text, "called\n")
-        self.assertEqual(downstream_call_log_text, "called\n")
+        self.assertFalse(downstream_call_log_exists)
 
     def test_prepared_model_invocation_revalidates_downstream_binding_context(
         self,
@@ -1199,6 +1360,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
                 call_log_path=call_log_path,
                 context_aware_binding_context=True,
+                requires_model_infer=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -1216,6 +1378,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             prepared = prepare_model_inference_provider_invocation(
                 home=app_home,
                 caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
@@ -1223,11 +1386,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -1258,6 +1416,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             write_model_provider_fixture(
                 plugin_source_root,
                 call_log_path=call_log_path,
+                requires_model_infer=True,
                 context_aware_binding_context=True,
             )
             write_model_provider_fixture(
@@ -1276,6 +1435,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             prepared = prepare_model_inference_provider_invocation(
                 home=app_home,
                 caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
@@ -1283,11 +1443,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -1319,6 +1474,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             write_model_provider_fixture(
                 plugin_source_root,
                 call_log_path=call_log_path,
+                requires_model_infer=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -1344,19 +1500,14 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
 
             invocation = traced.invocation_result
-            self.assertEqual(invocation.invocation_state, "not_routed")
+            self.assertEqual(invocation.invocation_state, "unavailable")
             self.assertEqual(
                 invocation.invocation_reason,
-                "selected provider handler cannot receive model inference binding context.",
+                "capability admission unavailable.",
             )
             self.assertFalse(call_log_path.exists())
             self.assertFalse(downstream_call_log_path.exists())
@@ -1374,6 +1525,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
                 call_log_path=call_log_path,
                 context_aware_binding_context=True,
+                requires_model_infer=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -1391,6 +1543,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             prepared = prepare_model_inference_provider_invocation(
                 home=app_home,
                 caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
@@ -1398,11 +1551,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -1433,6 +1581,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
                 call_log_path=call_log_path,
                 context_aware_binding_context=True,
+                requires_model_infer=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -1450,12 +1599,14 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             prepared = prepare_model_inference_provider_invocation(
                 home=app_home,
                 caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
             )
             forged_primary = ModelInferenceProviderBindingContextBinding(
@@ -1470,6 +1621,8 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 operation_binding_context=ModelInferenceProviderBindingContext(
                     state="ready",
                     downstream_required=False,
+                    execution_profile=None,
+                    binding_digest="sha256:" + ("0" * 64),
                     primary=forged_primary,
                     downstream=None,
                     bindings=(forged_primary,),
@@ -1530,6 +1683,8 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 operation_binding_context=ModelInferenceProviderBindingContext(
                     state="ready",
                     downstream_required=True,
+                    execution_profile="model.infer.composite.single_hop.v1",
+                    binding_digest="sha256:" + ("0" * 64),
                     primary=primary,
                     downstream=downstream,
                     bindings=(primary, downstream),
@@ -1583,7 +1738,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(),
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -1609,6 +1763,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_root,
                 call_log_path=call_log_path,
                 context_aware_binding_context=True,
+                requires_model_infer=True,
             )
             write_model_provider_fixture(
                 plugin_source_root,
@@ -1627,6 +1782,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
             traced = invoke_model_inference_with_trace(
                 home=app_home,
@@ -1635,11 +1791,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 payload=model_request("hello context"),
                 provider_id=MODEL_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                downstream_requirement_declarations=(
-                    ModelInferenceDownstreamProviderRequirementDeclaration(
-                        primary_provider_id=MODEL_PROVIDER_ID,
-                    ),
-                ),
                 plugin_source_roots=(plugin_source_root,),
             )
 
@@ -1793,6 +1944,26 @@ def grant_model_infer(
         risk_class="high",
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+    scoped_subjects = (
+        (MODEL_PROVIDER_ID, MODEL_PROVIDER_PLUGIN_ID),
+        (DOWNSTREAM_MODEL_PROVIDER_ID, DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID),
+    )
+    for provider_id, provider_plugin_id in scoped_subjects:
+        grant_scoped_model_infer(
+            app_home,
+            caller_plugin_id=caller_plugin_id,
+            provider_id=provider_id,
+            provider_plugin_id=provider_plugin_id,
+        )
+        grant_scoped_model_infer(
+            app_home,
+            caller_plugin_id=caller_plugin_id,
+            provider_id=provider_id,
+            provider_plugin_id=provider_plugin_id,
+            provider_class="composite_model",
+            data_egress_class="delegated",
+            connection_type_id=None,
+        )
 
 
 def grant_scoped_model_infer(
@@ -1802,14 +1973,17 @@ def grant_scoped_model_infer(
     provider_id: str,
     provider_plugin_id: str,
     model_id: str = "deterministic.echo",
+    provider_class: str = FIXTURE_MODEL_PROVIDER_CLASS,
+    data_egress_class: str = FIXTURE_MODEL_DATA_EGRESS_CLASS,
+    connection_type_id: str | None = FIXTURE_MODEL_CONNECTION_TYPE_ID,
 ) -> None:
     scope = ModelInferenceAuthorityScope.from_parts(
         provider_id=provider_id,
         provider_plugin_id=provider_plugin_id,
-        provider_class=FIXTURE_MODEL_PROVIDER_CLASS,
+        provider_class=provider_class,
         model_id=model_id,
-        data_egress_class=FIXTURE_MODEL_DATA_EGRESS_CLASS,
-        connection_type_id=FIXTURE_MODEL_CONNECTION_TYPE_ID,
+        data_egress_class=data_egress_class,
+        connection_type_id=connection_type_id,
     )
     with closing(connect_database(database_path(app_home))) as connection:
         ScopedPermissionGrantService(
@@ -1835,10 +2009,14 @@ def write_model_provider_fixture(
     provider_id: str = MODEL_PROVIDER_ID,
     call_log_path: Path,
     invalid_response: bool = False,
+    raises_provider_error: bool = False,
     context_aware_binding_context: bool = False,
     delegate_to_bound_model: bool = False,
+    skip_bound_model: bool = False,
+    delegate_twice: bool = False,
     delegate_inspect_result_surface: bool = False,
     delegate_with_provider_override: bool = False,
+    delegate_with_model_override: bool = False,
     handlerless: bool = False,
     requires_model_infer: bool = False,
     declares_model_authority: bool = False,
@@ -1875,10 +2053,13 @@ def write_model_provider_fixture(
             "        },",
             "    }",
         )
+    if raises_provider_error:
+        response_lines = ("    raise RuntimeError('fixture provider failure')",)
     if context_aware_binding_context:
         response_lines = (
             "    binding_context = context.operation_binding_context",
             "    downstream = binding_context.downstream",
+            "    context.invoke_bound_model_inference(request.payload)",
             "    output_text = (",
             "        f'binding-context: {binding_context.state}; '",
             "        f'downstream_required={binding_context.downstream_required}; '",
@@ -1925,6 +2106,24 @@ def write_model_provider_fixture(
             "        },",
             "    }",
         )
+    if skip_bound_model:
+        response_lines = (
+            "    return {",
+            "        'schema_version': 1,",
+            "        'output': [{'type': 'text', 'text': 'skipped bound model'}],",
+            "        'stop_reason': 'complete',",
+            "    }",
+        )
+    if delegate_twice:
+        response_lines = (
+            "    context.invoke_bound_model_inference(request.payload)",
+            "    context.invoke_bound_model_inference(request.payload)",
+            "    return {",
+            "        'schema_version': 1,",
+            "        'output': [{'type': 'text', 'text': 'called bound model twice'}],",
+            "        'stop_reason': 'complete',",
+            "    }",
+        )
     if delegate_inspect_result_surface:
         response_lines = (
             "    child = context.invoke_bound_model_inference(request.payload)",
@@ -1969,10 +2168,26 @@ def write_model_provider_fixture(
             "        'stop_reason': 'complete',",
             "    }",
         )
+    if delegate_with_model_override:
+        response_lines = (
+            "    child_payload = dict(request.payload)",
+            "    child_payload['model'] = {'requested_model_id': 'other-model'}",
+            "    context.invoke_bound_model_inference(child_payload)",
+            "    return {",
+            "        'schema_version': 1,",
+            "        'output': [{'type': 'text', 'text': 'unexpected'}],",
+            "        'stop_reason': 'complete',",
+            "    }",
+        )
     if handlerless:
         authority_lines = model_authority_registration_lines(
             provider_id=provider_id,
             declares_model_authority=declares_model_authority,
+            composite=requires_model_infer,
+        )
+        requirement_lines = model_downstream_requirement_registration_lines(
+            provider_id=provider_id,
+            required=requires_model_infer,
         )
         module_lines = (
             "from __future__ import annotations",
@@ -1985,18 +2200,31 @@ def write_model_provider_fixture(
             "        risk_class='high',",
             "    )",
             *authority_lines,
+            *requirement_lines,
             "",
         )
     else:
         authority_lines = model_authority_registration_lines(
             provider_id=provider_id,
-            declares_model_authority=declares_model_authority,
+            declares_model_authority=(
+                declares_model_authority
+                or requires_model_infer
+                or plugin_id == DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID
+            ),
+            composite=requires_model_infer,
+        )
+        requirement_lines = model_downstream_requirement_registration_lines(
+            provider_id=provider_id,
+            required=requires_model_infer,
         )
         uses_context = (
             context_aware_binding_context
             or delegate_to_bound_model
+            or skip_bound_model
+            or delegate_twice
             or delegate_inspect_result_surface
             or delegate_with_provider_override
+            or delegate_with_model_override
         )
         handler_signature = "request, context" if uses_context else "request"
         module_lines = (
@@ -2019,6 +2247,7 @@ def write_model_provider_fixture(
             "        handler=handle,",
             "    )",
             *authority_lines,
+            *requirement_lines,
             "",
         )
     (plugin_dir / f"{module_name}.py").write_text(
@@ -2032,15 +2261,39 @@ def model_authority_registration_lines(
     *,
     provider_id: str,
     declares_model_authority: bool,
+    composite: bool,
 ) -> tuple[str, ...]:
     if not declares_model_authority:
         return ()
+    if composite:
+        return (
+            "    context.declare_model_inference_authority(",
+            f"        provider_id={provider_id!r},",
+            "        provider_class='composite_model',",
+            "        data_egress_class='delegated',",
+            "    )",
+        )
     return (
         "    context.declare_model_inference_authority(",
         f"        provider_id={provider_id!r},",
         f"        provider_class={FIXTURE_MODEL_PROVIDER_CLASS!r},",
         f"        data_egress_class={FIXTURE_MODEL_DATA_EGRESS_CLASS!r},",
         f"        connection_type_id={FIXTURE_MODEL_CONNECTION_TYPE_ID!r},",
+        "    )",
+    )
+
+
+def model_downstream_requirement_registration_lines(
+    *,
+    provider_id: str,
+    required: bool,
+) -> tuple[str, ...]:
+    if not required:
+        return ()
+    return (
+        "    context.declare_model_inference_downstream_requirement(",
+        f"        provider_id={provider_id!r},",
+        "        execution_profile='model.infer.composite.single_hop.v1',",
         "    )",
     )
 
@@ -2069,6 +2322,38 @@ def write_model_caller_fixture(source_root: Path) -> Path:
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
+
+
+def assert_delegation_relation_participants(
+    testcase: unittest.TestCase,
+    relation: Relation,
+    *,
+    parent_event_id: str,
+    child_trace_event_id: str,
+) -> None:
+    testcase.assertEqual(len(relation.participants), 3)
+    testcase.assertEqual(
+        relation.participants[:2],
+        (
+            RelationParticipant(
+                role="parent_model_invocation_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=parent_event_id,
+                position=1,
+            ),
+            RelationParticipant(
+                role="child_model_inference_trace_event",
+                target_type=RelationTargetType.EVENT,
+                target_id=child_trace_event_id,
+                position=2,
+            ),
+        ),
+    )
+    intent = relation.participants[2]
+    testcase.assertEqual(intent.role, "delegation_intent_event")
+    testcase.assertIs(intent.target_type, RelationTargetType.EVENT)
+    testcase.assertTrue(intent.target_id)
+    testcase.assertEqual(intent.position, 3)
 
 
 if __name__ == "__main__":

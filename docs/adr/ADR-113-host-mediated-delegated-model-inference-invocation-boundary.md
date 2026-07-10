@@ -6,15 +6,22 @@ Date: 2026-07-09
 
 Accepted
 
-Implementation status: originally accepted as a documentation-only boundary.
-ADR-114 later accepts and implements the runtime slice:
+Amended by ADR-115. Delegator-only downstream authority is insufficient;
+exactly one child attempt is host-enforced; all provider-context callbacks
+share one revocable lifetime; and best-effort provenance cannot support active
+composite use.
+
+Historical implementation status: originally accepted as a
+documentation-only boundary. ADR-114 later accepts and implements the runtime
+slice:
 `ProviderInvocationContext.invoke_bound_model_inference(payload)`, a sanitized
 provider-visible delegated result, best-effort durable parent/child relation
-recording, and metadata-only delegated relation inspection. Parent/child trace
-schema changes, model invocation event schema changes, migrations, tables,
-projections, routes, streams, Web Shell behavior, provider manifest fields,
-generic capability delegation, tool runtime behavior, and active agentic engine
-runtime activation remain out of scope.
+recording, and metadata-only delegated relation inspection. That best-effort
+relation is historical proof behavior and is insufficient under ADR-115.
+Parent/child trace schema changes, model invocation event schema changes,
+migrations, tables, projections, routes, streams, Web Shell behavior, provider
+manifest fields, generic capability delegation, tool runtime behavior, and
+active agentic engine runtime activation remain out of scope.
 
 ## Context
 
@@ -241,21 +248,27 @@ operation.
 The delegator is the selected primary provider plugin whose handler called the
 host-mediated delegation method.
 
-For the first implementation, the downstream `model.infer` capability
-admission should use:
+ADR-114 historically admitted the child `model.infer` operation as:
 
 ```text
 caller_plugin_id = delegator_plugin_id
 ```
 
-This requires the composite provider plugin to be an ordinary active plugin
-that declares it requires `model.infer` before it can delegate to a downstream
-model provider. Exact downstream scoped model authority under ADR-079 is then
-granted to the delegator plugin.
+That remains the ordinary child-call subject and requires exact downstream
+authority for the delegator, but it is not the complete delegated authority
+gate.
 
-The original caller's primary invocation remains separately admitted and
-traceable. It must not disappear. Future trace, model invocation, relation, or
-inspection contracts for delegated calls must preserve both identities:
+Before the primary handler executes, ADR-115 additionally requires the
+original caller to hold exact authority for the bound downstream provider and
+selected model. Both subjects must therefore hold exact downstream authority:
+
+```text
+original_caller_plugin_id -> exact downstream authority
+delegator_plugin_id -> exact downstream authority
+```
+
+Trace, model invocation, relation, and inspection contracts for delegated
+calls must preserve both identities:
 
 ```text
 original_caller_plugin_id
@@ -266,9 +279,9 @@ parent_invocation_id
 child_invocation_id
 ```
 
-A future ADR may add dual-subject permission grants if user policy needs both
-the original caller and delegator to hold exact downstream authority. Such a
-future policy must not weaken the delegator requirement accepted here.
+The original caller's primary composite-provider grant does not replace its
+downstream grant. Either missing exact grant fails closed before the
+corresponding provider call.
 
 ## Boundary Rules
 
@@ -432,19 +445,18 @@ If delegated provider execution completed but recording child trace metadata
 fails, the host must not invoke the downstream provider again to repair the
 trace.
 
-The delegated result must make trace failure visible through bounded status so
-the primary provider or host can fail closed or propagate a sanitized failure.
-Provider side effects must not be repeated by trace recovery.
+The delegated result must make trace failure visible through bounded status,
+and the parent must fail closed. Mandatory intent and terminal provenance under
+ADR-115 must not be downgraded to best effort. Provider side effects must not
+be repeated by trace recovery.
 
 ### 10. Agentic Engine Activation Remains Blocked Until Plugin Proof
 
-The agentic engine plugin may read immutable binding context for tests or
-inert runtime adapter experiments.
-
-It must not be activated as an active delegating composite `model.infer`
-provider until a plugin-side fixture proves it uses the ADR-114 context method
-without direct branespace app-service imports, private downstream provider
-selection, or provider-selection metadata.
+The agentic engine plugin may read immutable binding context for tests or inert
+runtime adapter experiments. A plugin-side fixture proving use of the ADR-114
+method is necessary but not sufficient for production activation. The provider
+must remain disabled or fail runtime validation until every ADR-115 activation
+gate passes across repositories.
 
 ## Non-Goals
 
@@ -470,7 +482,7 @@ After ADR-114, this boundary still does not accept:
 - relation payload attributes or a denormalized parent/child projection;
 - active registration of an agentic engine composite provider.
 
-## Runtime Shape And Remaining Implementation
+## Historical Runtime Shape And Remaining Implementation
 
 ADR-114 implements the runtime steps needed for bounded delegated model
 inference:
@@ -482,24 +494,28 @@ inference:
    provider is context-aware and the operation has a downstream binding.
 3. Use the bound downstream provider id from the immutable binding context,
    never from provider input.
-4. Invoke the existing model inference path with the delegator plugin id as
-   the downstream caller, while the original caller remains visible in the
-   separately recorded parent invocation.
-5. Record a best-effort durable
+4. Historically invoke the existing model inference path with the delegator
+   plugin id as the child caller. ADR-115 additionally requires original-caller
+   exact downstream authority before primary execution.
+5. Historically record a best-effort durable
    `core.model_invocation.delegated_model_inference` relation from the parent
    terminal model invocation event to each child `model.infer` capability trace
-   event.
+   event. ADR-115 supersedes best effort with mandatory intent and terminal
+   provenance for active use.
 6. Expose read-only metadata inspection through
    `inspect_model_invocation_delegated_model_inference_links(...)` and
    `inspect_delegated_model_inference_trace_parent_links(...)`.
 
-The remaining implementation should proceed in small test-first slices:
+The remaining implementation anticipated by ADR-113 was:
 
 1. Add cycle-control ancestry beyond the first-slice fail-closed rejection of
    self-recursive or nested delegated paths if needed.
-2. Only after plugin-side fixture proof passes, allow a source plugin such as the agentic
-   engine to register an active composite `model.infer` provider in a test
-   fixture.
+2. Only after plugin-side fixture proof passes, allow a source plugin such as
+   the agentic engine to register an active composite `model.infer` provider in
+   a test fixture.
+
+Those historical fixture steps do not lift the ADR-115 production activation
+gate.
 
 ## Verification Criteria
 
@@ -515,8 +531,9 @@ ADR-114 implements and tests these criteria:
   delegation is rejected fail-closed;
 - a legacy one-argument provider handler cannot use delegated invocation;
 - a context-aware primary provider can invoke exactly one bound downstream role;
-- downstream model authority is checked for the delegator plugin under
-  ADR-079;
+- the historical slice checks downstream model authority for the delegator
+  plugin under ADR-079; ADR-115 additionally requires original-caller exact
+  downstream authority before primary execution;
 - child model invocation started/terminal facts are recorded using ADR-080
   semantics before and after downstream provider execution;
 - child capability trace metadata remains secret-free and content-free under
@@ -527,17 +544,19 @@ ADR-114 implements and tests these criteria:
 - provider context exposes no active registry, handler callable, SQL
   connection, event store, permission store, or arbitrary app service.
 
-The current durable relation links endpoint facts. Original caller, delegator,
-primary provider, and downstream provider identities remain visible by reading
-the bounded parent model invocation event and child trace event metadata. Future
-work may add binding digests, ancestry chains, or denormalized projections if a
-later accepted boundary needs them.
+The historical durable relation links endpoint facts. Original caller,
+delegator, primary provider, and downstream provider identities remain visible
+by reading the bounded parent model invocation event and child trace event
+metadata. ADR-115 now requires a binding digest and mandatory intent/terminal
+provenance for active use. Ancestry chains and denormalized projections remain
+deferred.
 
 ## Consequences
 
 Positive consequences:
 
-- composite model providers get a safe path to delegate model inference;
+- composite model providers get a narrow proof path for delegated model
+  inference;
 - downstream provider choice remains host-owned and auditable;
 - provider plugins cannot discover or call arbitrary providers;
 - recursion is controlled at the host boundary rather than by provider
@@ -547,7 +566,8 @@ Positive consequences:
 Negative consequences:
 
 - agentic engine activation remains delayed;
-- downstream authority requires explicit grants for the delegator plugin;
-- richer delegated provenance such as binding digests and ancestry chains needs
-  later accepted boundaries if required;
+- downstream authority requires exact grants for both the original caller and
+  delegator plugin;
+- ADR-115 requires binding-digest provenance; richer ancestry chains remain
+  deferred;
 - a generic tool/capability runtime remains future work.

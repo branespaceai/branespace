@@ -6,6 +6,11 @@ Date: 2026-06-27
 
 Accepted
 
+Clarified on 2026-07-10: the generic permission grant identity remains
+caller/capability/risk. A selected provider is route and prompt context, not an
+extra field in that generic grant tuple; capability-specific scoped authority
+is governed by its own accepted schema.
+
 ## Context
 
 ADR-045 introduced the first first-party high-risk permission-gated dogfood
@@ -114,7 +119,7 @@ Required prompt subject facts:
 - selected capability name when it differs from the requested capability;
 - selected risk class;
 - denial or not-ready reason;
-- current effective grant state for the caller/capability/provider tuple;
+- current effective grant state for the generic caller/capability/risk tuple;
 - whether the caller is active;
 - whether the caller declares the required capability; and
 - diagnostic source, such as permission decision inspection, admission
@@ -184,8 +189,9 @@ revoke remain separate durable grant lifecycle operations.
 Promptability is not authority.
 
 A prompt may explain that a denied request could be recovered by granting a
-specific caller access to a specific high-risk capability/provider tuple. It
-must not:
+specific caller access to a specific high-risk capability at its registered
+risk. A route-selected provider may be explanatory context, but it does not
+change the generic caller/capability/risk grant identity. The prompt must not:
 
 - grant permission;
 - revoke permission;

@@ -16,7 +16,6 @@ from branespace.app.services.model_inference import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_latest_event_sequence
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.model_inference import (
     ModelInferenceContractValidationError,
     ModelInferenceResponse,
@@ -96,13 +95,12 @@ def run_context_bound_conversation_model_turn(
     reveal_output: bool = False,
     vault: SecretVault | None = None,
 ) -> ContextBoundConversationModelTurnResult:
-    require_conversation_command_allowed(
+    effective_command_origin = require_conversation_command_allowed(
         CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
         command_origin,
         actor_id,
     )
     app_home = resolve_home(home)
-    effective_command_origin = command_origin or LOCAL_CLI_COMMAND_ORIGIN
     source_roots = tuple(plugin_source_roots)
 
     _require_initialized_database(app_home)

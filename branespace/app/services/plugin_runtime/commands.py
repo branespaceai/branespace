@@ -21,6 +21,16 @@ from branespace.app.services.plugins.queries import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.model_inference_authority import (
+    DATA_EGRESS_CLASS_DELEGATED,
+    PROVIDER_CLASS_COMPOSITE_MODEL,
+)
+from branespace.kernel.domain.model_inference_composites import (
+    MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
+    ModelInferenceCompositeValidationError,
+    ModelInferenceDownstreamProviderRequirementDescriptor,
+)
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -69,6 +79,12 @@ class RuntimeRegistrationContext:
         default_factory=list,
         init=False,
     )
+    _model_inference_downstream_requirements: list[
+        ModelInferenceDownstreamProviderRequirementDescriptor
+    ] = field(
+        default_factory=list,
+        init=False,
+    )
     _app_lifecycle_hook_descriptors: list[AppLifecycleHookDescriptor] = field(
         default_factory=list,
         init=False,
@@ -91,6 +107,12 @@ class RuntimeRegistrationContext:
         self,
     ) -> tuple[ModelInferenceProviderAuthorityDescriptor, ...]:
         return tuple(self._model_inference_authorities)
+
+    @property
+    def model_inference_downstream_requirements(
+        self,
+    ) -> tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...]:
+        return tuple(self._model_inference_downstream_requirements)
 
     @property
     def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
@@ -156,6 +178,60 @@ class RuntimeRegistrationContext:
             )
         )
 
+    def declare_model_inference_downstream_requirement(
+        self,
+        *,
+        provider_id: str,
+        execution_profile: str,
+    ) -> None:
+        normalized_provider_id = require_non_empty("provider_id", provider_id)
+        if execution_profile != MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE:
+            raise CapabilityRegistrationError(
+                "model inference downstream execution profile is not supported."
+            )
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "model inference downstream requirement provider is not registered exactly once."
+            )
+        if matching_providers[0].capability_name != MODEL_INFER_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "model inference downstream requirement provider must provide model.infer."
+            )
+        matching_handlers = tuple(
+            handler
+            for handler in self._provider_handlers
+            if handler.provider_id == normalized_provider_id
+            and handler.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_handlers) != 1:
+            raise CapabilityRegistrationError(
+                "model inference downstream requirement provider must register exactly one handler."
+            )
+        if not matching_handlers[0].accepts_context:
+            raise CapabilityRegistrationError(
+                "model inference downstream requirement provider handler must accept context."
+            )
+        if any(
+            requirement.provider_id == normalized_provider_id
+            for requirement in self._model_inference_downstream_requirements
+        ):
+            raise CapabilityRegistrationError(
+                "model inference downstream requirement is already declared."
+            )
+        self._model_inference_downstream_requirements.append(
+            ModelInferenceDownstreamProviderRequirementDescriptor(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                execution_profile=execution_profile,
+            )
+        )
+
     def register_app_lifecycle_hook(
         self,
         *,
@@ -196,6 +272,9 @@ class RuntimeContribution:
     provider_descriptors: tuple[ActiveCapabilityProviderDescriptor, ...]
     provider_handlers: tuple[ProviderHandlerReference, ...]
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...]
+    model_inference_downstream_requirements: tuple[
+        ModelInferenceDownstreamProviderRequirementDescriptor, ...
+    ]
     app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
 
@@ -215,6 +294,9 @@ class PluginRuntimeLoadingResult:
     active_capabilities: ActiveCapabilityRegistry
     provider_handlers: tuple[ProviderHandlerReference, ...] = ()
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
+    model_inference_downstream_requirements: tuple[
+        ModelInferenceDownstreamProviderRequirementDescriptor, ...
+    ] = ()
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = ()
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...] = ()
     source_error_count: int = 0
@@ -425,6 +507,7 @@ def load_plugin_runtime_providers(
             provider_descriptors,
             provider_handlers,
             model_inference_authorities,
+            model_inference_downstream_requirements,
             app_lifecycle_hook_descriptors,
             app_lifecycle_hook_handlers,
         ) = load_runtime_contribution(activated)
@@ -437,6 +520,9 @@ def load_plugin_runtime_providers(
                     provider_descriptors=provider_descriptors,
                     provider_handlers=provider_handlers,
                     model_inference_authorities=model_inference_authorities,
+                    model_inference_downstream_requirements=(
+                        model_inference_downstream_requirements
+                    ),
                     app_lifecycle_hook_descriptors=app_lifecycle_hook_descriptors,
                     app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
                 )
@@ -447,6 +533,7 @@ def load_plugin_runtime_providers(
         active_capabilities,
         provider_handlers,
         model_inference_authorities,
+        model_inference_downstream_requirements,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
     ) = publish_runtime_contributions(
@@ -460,6 +547,7 @@ def load_plugin_runtime_providers(
         active_capabilities=active_capabilities,
         provider_handlers=provider_handlers,
         model_inference_authorities=model_inference_authorities,
+        model_inference_downstream_requirements=model_inference_downstream_requirements,
         app_lifecycle_hooks=app_lifecycle_hooks,
         app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
         source_error_count=len(discovery.errors),
@@ -672,6 +760,7 @@ def publish_runtime_contributions(
     ActiveCapabilityRegistry,
     tuple[ProviderHandlerReference, ...],
     tuple[ModelInferenceProviderAuthorityDescriptor, ...],
+    tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
@@ -719,6 +808,11 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for authority in contribution.model_inference_authorities
     )
+    model_inference_downstream_requirements = tuple(
+        requirement
+        for contribution in eligible_contributions
+        for requirement in contribution.model_inference_downstream_requirements
+    )
     app_lifecycle_hooks = tuple(
         hook
         for contribution in eligible_contributions
@@ -736,6 +830,7 @@ def publish_runtime_contributions(
             active_capabilities,
             provider_handlers,
             model_inference_authorities,
+            model_inference_downstream_requirements,
             app_lifecycle_hooks,
             app_lifecycle_hook_handlers,
         )
@@ -750,6 +845,7 @@ def publish_runtime_contributions(
         active_capabilities,
         provider_handlers,
         model_inference_authorities,
+        model_inference_downstream_requirements,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
     )
@@ -911,6 +1007,166 @@ def typed_model_inference_authorities_from_context(
     return tuple(authorities), None
 
 
+def typed_model_inference_downstream_requirements_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+) -> tuple[tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...], str | None]:
+    requirements: list[ModelInferenceDownstreamProviderRequirementDescriptor] = []
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
+    for handler in handlers:
+        handlers_by_id.setdefault(handler.provider_id, []).append(handler)
+
+    seen_provider_ids: set[str] = set()
+    for index, staged_requirement in enumerate(context.model_inference_downstream_requirements):
+        if not isinstance(
+            staged_requirement,
+            ModelInferenceDownstreamProviderRequirementDescriptor,
+        ):
+            return (), malformed_model_inference_downstream_requirement_detail(
+                index,
+                staged_requirement,
+            )
+        try:
+            requirement = ModelInferenceDownstreamProviderRequirementDescriptor(
+                provider_id=staged_requirement.provider_id,
+                provider_plugin_id=staged_requirement.provider_plugin_id,
+                execution_profile=staged_requirement.execution_profile,
+                role=staged_requirement.role,
+                capability_name=staged_requirement.capability_name,
+                required=staged_requirement.required,
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (f"invalid model inference downstream requirement at index {index}: {exc}")
+        if requirement.provider_plugin_id != context.plugin_id:
+            return (), (
+                "model inference downstream requirement plugin id does not match loaded plugin"
+            )
+        matching_providers = tuple(
+            provider
+            for provider in providers_by_id.get(requirement.provider_id, ())
+            if provider.provider_plugin_id == context.plugin_id
+        )
+        if len(matching_providers) != 1:
+            return (), (
+                "model inference downstream requirement has no unique same-plugin provider "
+                f"descriptor: {requirement.provider_id}."
+            )
+        if matching_providers[0].capability_name != MODEL_INFER_CAPABILITY_NAME:
+            return (), (
+                "model inference downstream requirement provider must provide model.infer: "
+                f"{requirement.provider_id}."
+            )
+        matching_handlers = tuple(
+            handler
+            for handler in handlers_by_id.get(requirement.provider_id, ())
+            if handler.provider_plugin_id == context.plugin_id
+            and handler.capability_name == MODEL_INFER_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            return (), (
+                "model inference downstream requirement provider must have exactly one "
+                f"same-plugin model.infer handler: {requirement.provider_id}."
+            )
+        if not matching_handlers[0].accepts_context:
+            return (), (
+                "model inference downstream requirement provider handler must accept context: "
+                f"{requirement.provider_id}."
+            )
+        if requirement.provider_id in seen_provider_ids:
+            return (), (
+                "model inference downstream requirement is already declared: "
+                f"{requirement.provider_id}."
+            )
+        seen_provider_ids.add(requirement.provider_id)
+        requirements.append(requirement)
+    return tuple(requirements), None
+
+
+def validate_model_inference_downstream_requirements_against_activated_contract(
+    activated: ActivatedPluginManifest,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    requirements: Iterable[ModelInferenceDownstreamProviderRequirementDescriptor],
+) -> str | None:
+    providers = tuple(providers)
+    requirements = tuple(requirements)
+    required_capabilities = set(activated.manifest.capabilities.requires)
+    provided_capabilities = {
+        capability.name for capability in activated.manifest.capabilities.provides
+    }
+
+    if requirements and MODEL_INFER_CAPABILITY_NAME not in required_capabilities:
+        return "activated plugin does not require model.infer"
+
+    if (
+        MODEL_INFER_CAPABILITY_NAME not in provided_capabilities
+        or MODEL_INFER_CAPABILITY_NAME not in required_capabilities
+    ):
+        return None
+
+    model_provider_ids = {
+        provider.provider_id
+        for provider in providers
+        if provider.provider_plugin_id == activated.plugin_id
+        and provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+    }
+    if not model_provider_ids:
+        return "plugin provides and requires model.infer but registered no model.infer provider"
+    declared_provider_ids = {requirement.provider_id for requirement in requirements}
+    missing_provider_ids = sorted(model_provider_ids - declared_provider_ids)
+    if missing_provider_ids:
+        return (
+            "model.infer provider lacks required downstream declaration: "
+            f"{missing_provider_ids[0]}."
+        )
+    return None
+
+
+def validate_model_inference_composite_authority_contract(
+    *,
+    authorities: Iterable[ModelInferenceProviderAuthorityDescriptor],
+    requirements: Iterable[ModelInferenceDownstreamProviderRequirementDescriptor],
+) -> str | None:
+    authorities = tuple(authorities)
+    requirements = tuple(requirements)
+    authorities_by_provider_id = {authority.provider_id: authority for authority in authorities}
+    requirement_provider_ids = {requirement.provider_id for requirement in requirements}
+
+    for requirement in requirements:
+        authority = authorities_by_provider_id.get(requirement.provider_id)
+        if authority is None:
+            return (
+                "model inference downstream requirement provider has no authority "
+                f"declaration: {requirement.provider_id}."
+            )
+        if (
+            authority.provider_class != PROVIDER_CLASS_COMPOSITE_MODEL
+            or authority.data_egress_class != DATA_EGRESS_CLASS_DELEGATED
+            or authority.connection_type_id is not None
+        ):
+            return (
+                "composite model provider authority must be composite_model/delegated "
+                f"without a primary connection type: {requirement.provider_id}."
+            )
+
+    for authority in authorities:
+        is_composite = (
+            authority.provider_class == PROVIDER_CLASS_COMPOSITE_MODEL
+            or authority.data_egress_class == DATA_EGRESS_CLASS_DELEGATED
+        )
+        if is_composite and authority.provider_id not in requirement_provider_ids:
+            return (
+                "composite model provider authority lacks a downstream requirement: "
+                f"{authority.provider_id}."
+            )
+    return None
+
+
 def malformed_provider_descriptor_detail(index: int, provider: Any) -> str:
     return (
         "malformed provider descriptor at index "
@@ -934,6 +1190,17 @@ def malformed_model_inference_authority_detail(index: int, authority: Any) -> st
     )
 
 
+def malformed_model_inference_downstream_requirement_detail(
+    index: int,
+    requirement: Any,
+) -> str:
+    return (
+        "malformed model inference downstream requirement at index "
+        f"{index}: expected ModelInferenceDownstreamProviderRequirementDescriptor, "
+        f"got {type(requirement).__name__}"
+    )
+
+
 def load_runtime_contribution(
     activated: ActivatedPluginManifest,
 ) -> tuple[
@@ -942,6 +1209,7 @@ def load_runtime_contribution(
     tuple[ActiveCapabilityProviderDescriptor, ...],
     tuple[ProviderHandlerReference, ...],
     tuple[ModelInferenceProviderAuthorityDescriptor, ...],
+    tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
 ]:
@@ -954,6 +1222,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -981,8 +1250,9 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
-    except CapabilityRegistrationError as exc:
+    except (CapabilityRegistrationError, ModelInferenceCompositeValidationError) as exc:
         return (
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
@@ -990,6 +1260,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1004,6 +1275,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1025,6 +1297,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
@@ -1035,6 +1308,7 @@ def load_runtime_contribution(
                 detail=staged_handler_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1061,12 +1335,50 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+        )
+
+    (
+        model_inference_downstream_requirements,
+        staged_downstream_requirement_error,
+    ) = typed_model_inference_downstream_requirements_from_context(
+        context,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+    )
+    if staged_downstream_requirement_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_downstream_requirement_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
         )
 
     validation_error = validate_providers_against_activated_contracts(
         activated,
         provider_descriptors,
     )
+    if validation_error is None:
+        validation_error = (
+            validate_model_inference_downstream_requirements_against_activated_contract(
+                activated,
+                providers=provider_descriptors,
+                requirements=model_inference_downstream_requirements,
+            )
+        )
+    if validation_error is None:
+        validation_error = validate_model_inference_composite_authority_contract(
+            authorities=model_inference_authorities,
+            requirements=model_inference_downstream_requirements,
+        )
     if validation_error is not None:
         return (
             PluginRuntimeLoadResult(
@@ -1075,6 +1387,7 @@ def load_runtime_contribution(
                 detail=validation_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1100,6 +1413,7 @@ def load_runtime_contribution(
         provider_descriptors,
         provider_handlers,
         model_inference_authorities,
+        model_inference_downstream_requirements,
         context.app_lifecycle_hook_descriptors,
         context.app_lifecycle_hook_handlers,
     )

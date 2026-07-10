@@ -269,7 +269,13 @@ def require_conversation_command_allowed(
     command_name: str,
     command_origin: str | None,
     actor_id: str | None,
-) -> None:
+) -> str:
+    if (
+        not isinstance(command_origin, str)
+        or not command_origin
+        or command_origin != command_origin.strip()
+    ):
+        raise ConversationCommandError("conversation command is not allowed from this origin.")
     try:
         CONVERSATION_COMMAND_POLICY.require_allowed(
             CommandRequest(
@@ -282,6 +288,7 @@ def require_conversation_command_allowed(
         raise ConversationCommandError(
             "conversation command is not allowed from this origin."
         ) from None
+    return command_origin
 
 
 def _require_initialized_database(app_home: Path) -> None:

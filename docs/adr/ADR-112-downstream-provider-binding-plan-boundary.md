@@ -6,11 +6,18 @@ Date: 2026-07-08
 
 Accepted
 
-Implementation status: documentation-only boundary. No `BindingPlan` storage,
-resolver, provider context extension, manifest schema, runtime loading change,
-provider routing change, permission grant change, model invocation change,
-migration, command, route, stream, Web Shell behavior, or agentic engine
-runtime registration is accepted by this ADR.
+Amended by ADR-115. Composite `model.infer` is limited to bounded model-like
+transformations; downstream requirements are loaded runtime declarations, not
+app-caller assertions; activation requires dual-subject exact downstream
+authority and mandatory delegation provenance.
+
+Historical implementation status: this ADR was accepted as a
+documentation-only boundary. No `BindingPlan` storage, resolver, provider
+context extension, manifest schema, runtime loading change, provider routing
+change, permission grant change, model invocation change, migration, command,
+route, stream, Web Shell behavior, or agentic engine runtime registration was
+accepted by this ADR. ADR-115 now governs the active contract and activation
+gate.
 
 ## Context
 
@@ -35,11 +42,13 @@ binding = operation-specific participation
 It also reserved the future `BindingPlan` concept but deliberately did not
 define concrete storage, APIs, schemas, or resolver behavior.
 
-The next architectural pressure comes from composite providers. An agentic
-engine plugin may eventually want to register as an active `model.infer`
-provider so a caller can ask it for a model-like response while the engine
-performs planning, context handling, tool use, verification, or other
-orchestration behind the provider boundary.
+The next architectural pressure came from composite providers. This ADR
+originally used an agentic engine performing planning, context handling, tool
+use, verification, or orchestration as an example behind `model.infer`. ADR-115
+supersedes that example: composite `model.infer` is limited to bounded
+model-like transformations such as filtering, verification, routing, or an
+ensemble. Planning, tools, memory, Jobs, Runs, Moves, retries, and loops require
+a distinct agent-runtime capability.
 
 That shape is valid only if the engine can call a separate downstream
 `model.infer` provider under kernel-mediated policy. branespace does not
@@ -142,11 +151,16 @@ branespace adopts this boundary:
 > `BindingPlan`, plus fail-closed cycle checks, scoped authority, and
 > traceable parent/child invocation facts.
 
+ADR-115 narrows this decision further: the provider's need for the downstream
+role comes from its validated loaded runtime declaration, while the app-service
+caller may select the explicit downstream provider for the operation but may
+not declare or override that requirement.
+
 This ADR applies ADR-097's BindingPlan concept to one concrete risk: active
 `model.infer` providers that need another `model.infer` provider downstream.
 
-Until an equivalent runtime boundary is implemented, the agentic engine plugin
-must not be registered as an active composite `model.infer` provider.
+ADR-114 later implemented a proof seam. That seam alone does not permit active
+registration: every ADR-115 activation requirement must also be satisfied.
 
 ## BindingPlan Vocabulary
 
@@ -192,6 +206,11 @@ provider call whose authority requires exact model scope under ADR-079.
 
 The downstream provider binding must be created by branespace host policy,
 profiles, explicit operation selection, or another accepted resolver path.
+
+The fact that the primary provider requires the downstream role must come from
+the primary provider's validated loaded runtime contribution. An app-service
+caller may explicitly select the operation's downstream provider id; it must
+not supply, synthesize, or override the provider requirement declaration.
 
 It must not come from:
 
@@ -249,13 +268,16 @@ Delegation must not skip:
 - trace recording;
 - response validation.
 
-A future ADR must define the exact delegated authority subject. It must account
-for both:
+ADR-115 defines the delegated authority subjects as both:
 
 - the original actor or caller that caused the operation;
 - the composite provider plugin that performs delegation.
 
-Neither identity may disappear from policy, trace, or audit context.
+Neither identity may disappear from policy, trace, or audit context. Before
+the primary handler executes, the original caller must hold exact downstream
+provider/model authority. Before the child handler executes, the delegator
+must independently hold the same exact downstream authority through the
+ordinary invocation path.
 
 ### 5. Provider Handlers Receive Bound Context, Not Ambient Power
 
@@ -282,15 +304,15 @@ provider, model, connection, secret, tool, route, or policy exception.
 
 ### 7. Trace And Idempotency Include Binding Identity
 
-Future durable traces for composite model inference should record bounded,
-secret-free binding identity:
+An active composite model invocation must record bounded, secret-free binding
+identity and the mandatory intent/terminal provenance required by ADR-115:
 
 - binding plan id or digest;
 - primary provider id;
 - downstream provider id when delegation occurs;
 - parent invocation id;
 - child invocation id;
-- caller/delegator identity fields accepted by the future authority ADR.
+- original-caller and delegator identity fields required by ADR-115.
 
 Raw prompts, raw model outputs, secrets, connection values, and provider
 private payloads remain excluded unless a later ADR accepts a narrower durable
@@ -306,33 +328,36 @@ operation outcome.
 Source manifests and documentation may describe an agentic engine's future
 adapter seam. That is inert contract planning.
 
-Runtime registration as an active composite `model.infer` provider requires a
-later implementation boundary that proves:
+Runtime registration as an active composite `model.infer` provider requires
+the ADR-115 implementation boundary to prove:
 
 - the host can resolve and inspect the downstream binding;
 - missing and ambiguous downstream bindings fail before unsafe execution;
 - self-recursive and cyclic plans are rejected;
-- downstream scoped model authority is enforced;
-- delegated invocation traces preserve parent/child causality;
+- exact downstream scoped model authority is enforced for both original caller
+  and delegator;
+- delegation intent and parent/child causality are mandatory durable facts;
 - no provider-specific SDK call or private provider import bypasses the
   capability path.
 
-Until then, an agentic engine plugin may remain source-only, documentation-only,
-or implement non-provider-local tests, but it must not be loaded as the active
-`model.infer` provider that delegates to `model.infer`.
+Until then, an agentic engine plugin may remain source-only,
+documentation-only, or implement non-provider-local tests, but its composite
+provider must fail runtime validation or remain disabled.
 
 ## Effect On The Agentic Engine Plugin
 
-The agentic engine plugin implementation thread was correct to avoid active
-composite `model.infer` registration.
+Historically, this ADR instructed the agentic engine implementation to avoid
+active composite `model.infer` registration until the first host-bound seam
+existed. ADR-114 supplied that proof seam, but ADR-115 found that the production
+gate was still incomplete.
 
 The safe near-term instruction is:
 
 ```text
-Do not register the agentic engine as an active model.infer provider yet.
-Keep the runtime adapter seam source-only or inert until branespace passes an
-explicit host-resolved downstream provider binding into provider invocation
-context and rejects self-recursive binding plans.
+Do not treat the agentic engine model.infer adapter as production-usable until
+it passes every ADR-115 gate: runtime-declared requirement, composite
+classification, explicit downstream selection, dual-subject exact authority,
+one-hop cardinality, mandatory provenance, and full operation revocation.
 ```
 
 The plugin may still define design documents, source-only contract vocabulary,
@@ -364,9 +389,13 @@ This ADR does not accept:
 - migrations, tables, projections, or indexes;
 - CLI commands, HTTP routes, or Web Shell controls.
 
-## Future Implementation Slices
+The list above records ADR-112's original scope. ADR-115 subsequently accepts a
+closed runtime downstream-requirement declaration; that later acceptance does
+not retroactively make caller-supplied requirement declarations authoritative.
 
-The likely implementation order is:
+## Historical Future Implementation Slices
+
+The implementation order anticipated when ADR-112 was written was:
 
 1. Define a small immutable operation binding context in app-service code, not
    in the kernel, and expose read-only diagnostics for resolved bindings.
@@ -402,7 +431,7 @@ Negative consequences:
 
 - agentic engine `model.infer` registration is intentionally delayed;
 - a real binding resolver remains future work;
-- delegated authority semantics need another ADR before implementation;
+- ADR-115 now supplies the dual-subject delegated authority semantics;
 - provider handler context must eventually grow in a carefully bounded way.
 
 ## Verification Criteria For The Future Runtime Boundary
@@ -417,7 +446,7 @@ A later implementation that claims this ADR must prove at least:
 - downstream invocation uses the bound provider id, not registry discovery;
 - downstream model authority remains provider/model scoped under ADR-079;
 - caller payload metadata cannot override the downstream binding;
-- traces expose bounded parent/child and binding identity without raw payloads
-  or secrets;
+- mandatory intent and terminal provenance expose bounded parent/child and
+  binding identity without raw payloads or secrets;
 - the agentic engine plugin cannot become active as a delegating
   `model.infer` provider until these checks exist.

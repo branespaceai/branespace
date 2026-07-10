@@ -9,6 +9,7 @@ from branespace.app.services.conversations import (
     CONVERSATION_CONTEXT_MODEL_TURN_COMMAND,
     CONVERSATION_CONTEXT_MODEL_TURN_COMPLETED_REASON,
     CONVERSATION_CONTEXT_MODEL_TURN_EMPTY_CONTEXT_REASON,
+    ConversationCommandError,
     append_text_message,
     create_text_message,
     run_context_bound_conversation_model_turn,
@@ -40,6 +41,32 @@ from tests.test_model_inference_scoped_authority import (
 
 
 class ContextBoundConversationModelTurnTests(unittest.TestCase):
+    def test_missing_command_origin_fails_before_home_or_runtime_work(self) -> None:
+        for command_origin in (None, ""):
+            with (
+                self.subTest(command_origin=command_origin),
+                patch(
+                    "branespace.app.services.conversations.context_model_turns.resolve_home"
+                ) as resolve_home,
+                self.assertRaisesRegex(
+                    ConversationCommandError,
+                    "conversation command is not allowed from this origin.",
+                ),
+            ):
+                run_context_bound_conversation_model_turn(
+                    home=Path("/unused"),
+                    plugin_source_roots=(),
+                    conversation_id="unused-conversation",
+                    input_text="unused input",
+                    caller_plugin_id="unused.caller",
+                    provider_id="unused.provider",
+                    model_id="unused.model",
+                    message_limit=1,
+                    text_character_budget=1,
+                    command_origin=command_origin,
+                )
+            resolve_home.assert_not_called()
+
     def test_successful_context_bound_turn_uses_prior_context_and_records_input_provenance(
         self,
     ) -> None:

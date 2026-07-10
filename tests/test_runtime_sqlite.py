@@ -24,6 +24,124 @@ from branespace.kernel.services.runtime.service import RuntimeService
 
 
 class RuntimeSQLiteIntegrationTests(unittest.TestCase):
+    def test_current_transaction_variants_compose_all_runtime_mutations_atomically(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                events = SQLiteEventStore(connection)
+                transactions = SQLiteUnitOfWork(connection)
+                service = RuntimeService(
+                    runtime=store,
+                    events=events,
+                    transactions=transactions,
+                )
+
+                with transactions.transaction():
+                    job = service.create_job_in_current_transaction(
+                        job_type="user.request",
+                        payload={"prompt": "hello"},
+                        actor_id="user",
+                    )
+                    running_job = service.transition_job_in_current_transaction(
+                        job_id=job.id,
+                        state=JobState.RUNNING,
+                        actor_id="system",
+                    )
+                    run = service.create_run_in_current_transaction(
+                        job_id=job.id,
+                        actor_id="system",
+                    )
+                    running_run = service.transition_run_in_current_transaction(
+                        run_id=run.id,
+                        state=RunState.RUNNING,
+                        actor_id="system",
+                    )
+                    move = service.create_move_in_current_transaction(
+                        run_id=run.id,
+                        move_type="capability.request",
+                        payload={"capability": "model.infer"},
+                        actor_id="system",
+                    )
+                    running_move = service.transition_move_in_current_transaction(
+                        move_id=move.id,
+                        state=MoveState.RUNNING,
+                        actor_id="system",
+                    )
+
+                persisted_events = events.list_events()
+
+            self.assertIs(running_job.state, JobState.RUNNING)
+            self.assertIs(running_run.state, RunState.RUNNING)
+            self.assertIs(running_move.state, MoveState.RUNNING)
+            self.assertEqual(
+                [event.event_type for event in persisted_events],
+                [
+                    "kernel.job.created",
+                    "kernel.job.state_changed",
+                    "kernel.run.created",
+                    "kernel.run.state_changed",
+                    "kernel.move.created",
+                    "kernel.move.state_changed",
+                ],
+            )
+
+    def test_outer_transaction_rolls_back_multiple_runtime_mutations_and_events(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                store = SQLiteRuntimeStore(connection)
+                events = SQLiteEventStore(connection)
+                transactions = SQLiteUnitOfWork(connection)
+                service = RuntimeService(
+                    runtime=store,
+                    events=events,
+                    transactions=transactions,
+                )
+
+                with (
+                    self.assertRaisesRegex(RuntimeError, "force rollback"),
+                    transactions.transaction(),
+                ):
+                    job = service.create_job_in_current_transaction(
+                        job_type="user.request",
+                        payload={},
+                        actor_id="user",
+                    )
+                    service.transition_job_in_current_transaction(
+                        job_id=job.id,
+                        state=JobState.RUNNING,
+                        actor_id="system",
+                    )
+                    run = service.create_run_in_current_transaction(
+                        job_id=job.id,
+                        actor_id="system",
+                    )
+                    service.transition_run_in_current_transaction(
+                        run_id=run.id,
+                        state=RunState.RUNNING,
+                        actor_id="system",
+                    )
+                    raise RuntimeError("force rollback")
+
+                row_counts = {
+                    table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                    for table in ("jobs", "runs", "moves", "events")
+                }
+
+            self.assertEqual(
+                row_counts,
+                {"jobs": 0, "runs": 0, "moves": 0, "events": 0},
+            )
+
     def test_create_and_transition_job_run_and_move_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

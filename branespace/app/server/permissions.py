@@ -16,6 +16,7 @@ from branespace.app.services.permissions import (
     list_permission_grants,
     recover_system_permission_gate_prompt_from_local_http,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.contracts.permissions import (
     InvalidPermissionGrantAuditEntryProjection,
@@ -79,9 +80,11 @@ class AppPermissionDecisionReader:
         *,
         app_home: Path,
         plugin_source_roots: tuple[str | Path, ...],
+        runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loading_result = runtime_loading_result
 
     def inspect_decision(
         self,
@@ -95,6 +98,7 @@ class AppPermissionDecisionReader:
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 plugin_source_roots=self._plugin_source_roots,
+                runtime_loading_result=self._runtime_loading_result,
             )
         )
 
@@ -105,15 +109,18 @@ class AppPermissionPromptabilityReader:
         *,
         app_home: Path,
         plugin_source_roots: tuple[str | Path, ...],
+        runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loading_result = runtime_loading_result
 
     def inspect_system_gate(self) -> PermissionPromptabilityProjection:
         return permission_promptability_projection_from_result(
             inspect_system_permission_gate_promptability(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                runtime_loading_result=self._runtime_loading_result,
             )
         )
 

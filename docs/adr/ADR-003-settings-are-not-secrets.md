@@ -6,6 +6,10 @@ Date: 2026-06-05
 
 Accepted
 
+Clarified on 2026-07-10: secret-like field detection is normalized and
+suffix-aware; provider prefixes, case changes, and punctuation changes must
+not bypass the durable secret boundary.
+
 ## Context
 
 branespace needs a scoped settings registry for kernel and plugin configuration.
@@ -26,6 +30,13 @@ Secret-like setting keys such as `api_key`, `password`, `token`, `secret`, or
 ```
 
 This reserves the secret boundary before a real vault exists.
+
+Key classification is normalized and suffix-aware. Case, punctuation,
+separator choice, and a provider or product prefix must not turn a secret field
+into an ordinary field. For example, `openai_api_key`, `private-key`,
+`Authorization`, and `session_cookie` remain secret-like. Explicit reference
+metadata such as `secret_ref` identifies a reference contract; it does not
+authorize embedding the referenced secret value.
 
 The same rule is applied recursively through JSON-like objects and arrays so
 nested raw secrets are not accidentally persisted into settings, the event

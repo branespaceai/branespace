@@ -19,6 +19,19 @@ SECRET_KEYS = frozenset(
         "credential",
     }
 )
+SECRET_KEY_SUFFIXES = SECRET_KEYS | frozenset(
+    {
+        "authorization",
+        "bearer_token",
+        "oauth_token",
+        "private_key",
+        "session_cookie",
+    }
+)
+SECRET_REFERENCE_KEYS = frozenset({"secret_ref", "secret_refs"})
+CAMEL_CASE_BOUNDARY_PATTERN = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+ACRONYM_BOUNDARY_PATTERN = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")
+NON_KEY_SEGMENT_PATTERN = re.compile(r"[^A-Za-z0-9]+")
 SECRET_REF_SEGMENT_PATTERN = re.compile(r"^[A-Za-z0-9._-]+$")
 SECRET_CONNECTION_ID_PATTERN = re.compile(r"^conn_[0-9a-f]{32}$")
 SECRET_REQUIREMENT_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
@@ -259,7 +272,19 @@ def has_secret_ref_marker(value: Any) -> bool:
 
 
 def is_secret_key(key: str) -> bool:
-    return key.lower() in SECRET_KEYS
+    normalized_key = normalize_secret_key(key)
+    if normalized_key in SECRET_REFERENCE_KEYS:
+        return False
+    return any(
+        normalized_key == suffix or normalized_key.endswith(f"_{suffix}")
+        for suffix in SECRET_KEY_SUFFIXES
+    )
+
+
+def normalize_secret_key(key: str) -> str:
+    acronym_separated = ACRONYM_BOUNDARY_PATTERN.sub("_", key)
+    camel_separated = CAMEL_CASE_BOUNDARY_PATTERN.sub("_", acronym_separated)
+    return NON_KEY_SEGMENT_PATTERN.sub("_", camel_separated).strip("_").lower()
 
 
 def is_secret_ref_value(value: Any) -> bool:

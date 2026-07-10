@@ -3,14 +3,19 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.services.capability_invocation_preflights import (
+    LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+)
 from branespace.app.services.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.contracts.services import HttpServices
@@ -35,6 +40,41 @@ LOCAL_HTTP_PREFLIGHT_PATH = "/api/v1/capability-invocations/local-http-preflight
 
 
 class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
+    def test_model_infer_preflight_is_denied_before_runtime_or_storage_work(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            with patch(
+                "branespace.app.services.capability_invocation_preflights.queries."
+                "inspect_capability_admission"
+            ) as inspect_admission:
+                response = TestClient(
+                    create_server_app_with_local_secret(
+                        app_home=app_home,
+                        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    )
+                ).get(
+                    LOCAL_HTTP_PREFLIGHT_PATH,
+                    headers=AUTHORIZATION,
+                    params={
+                        "caller_plugin_id": "fixture.model.caller",
+                        "capability_name": MODEL_INFER_CAPABILITY_NAME,
+                        "provider_id": "fixture.model.provider",
+                    },
+                )
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertFalse(body["command_allowed"])
+            self.assertEqual(body["preflight_state"], "command_denied")
+            self.assertEqual(
+                body["preflight_reason"],
+                LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            )
+            self.assertIsNone(body["admission_state"])
+            self.assertEqual(body["provider_count"], 0)
+            inspect_admission.assert_not_called()
+            self.assertFalse(app_home.exists())
+
     def test_local_http_preflight_requires_authority_before_query_validation_and_storage(
         self,
     ) -> None:

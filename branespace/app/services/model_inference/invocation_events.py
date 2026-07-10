@@ -39,12 +39,14 @@ from branespace.kernel.domain.model_invocations import (
     model_invocation_started_payload,
     model_invocation_terminal_payload,
 )
+from branespace.kernel.ports.events import EventAppender
 
 MODEL_INVOCATION_RECORD_FAILED_REASON = "model_invocation_record_failed"
 MODEL_RESPONSE_VALID_REASON = "model_response_valid"
 MODEL_PROVIDER_FAILED_REASON = "model_provider_failed"
 MODEL_RESPONSE_CONTRACT_INVALID_REASON = "model_response_contract_invalid"
 MODEL_GENERIC_RESPONSE_INVALID_REASON = "model_generic_response_invalid"
+MODEL_DELEGATION_PROVENANCE_FAILED_REASON = "model_delegation_provenance_failed"
 MODEL_PROVIDER_ERROR_TYPE = "provider_error"
 MODEL_RESPONSE_ERROR_TYPE = "response_error"
 
@@ -60,6 +62,7 @@ _TERMINAL_REASONS = frozenset(
         MODEL_PROVIDER_FAILED_REASON,
         MODEL_RESPONSE_CONTRACT_INVALID_REASON,
         MODEL_GENERIC_RESPONSE_INVALID_REASON,
+        MODEL_DELEGATION_PROVENANCE_FAILED_REASON,
     }
 )
 _GENERIC_RESPONSE_INVALID_EXACT_REASONS = frozenset(
@@ -86,6 +89,15 @@ class ModelInvocationEventContext:
     connection_type_id: str | None
     authority_scope_schema_id: str
     authority_scope_digest: str
+
+
+@dataclass(frozen=True)
+class ModelInvocationTerminalMetadata:
+    terminal_state: str
+    terminal_reason: str
+    provider_error_type: str | None
+    provider_error_reason: str | None
+    response_error: str | None
 
 
 def model_invocation_context_from_prepared(
@@ -188,6 +200,28 @@ def record_model_invocation_terminal_event(
     provider_error_reason: str | None,
     response_error: str | None,
 ) -> Event:
+    with closing(connect_existing_database(database_path(app_home))) as connection:
+        return record_model_invocation_terminal_event_in_current_transaction(
+            events=SQLiteEventStore(connection),
+            context=context,
+            terminal_state=terminal_state,
+            terminal_reason=terminal_reason,
+            provider_error_type=provider_error_type,
+            provider_error_reason=provider_error_reason,
+            response_error=response_error,
+        )
+
+
+def record_model_invocation_terminal_event_in_current_transaction(
+    *,
+    events: EventAppender,
+    context: ModelInvocationEventContext,
+    terminal_state: str,
+    terminal_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+) -> Event:
     _validate_terminal_metadata(
         terminal_reason=terminal_reason,
         provider_error_type=provider_error_type,
@@ -218,13 +252,12 @@ def record_model_invocation_terminal_event(
         payload_persisted=False,
         response_data_persisted=False,
     )
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        return SQLiteEventStore(connection).append(
-            event_type=_TERMINAL_EVENT_TYPES[terminal_state],
-            actor_id=context.caller_plugin_id,
-            source=MODEL_INVOCATION_EVENT_SOURCE,
-            payload=payload,
-        )
+    return events.append(
+        event_type=_TERMINAL_EVENT_TYPES[terminal_state],
+        actor_id=context.caller_plugin_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=payload,
+    )
 
 
 def _validate_terminal_metadata(
@@ -251,19 +284,33 @@ def record_terminal_event_best_effort(
     result: CapabilityProviderInvocationResult,
     terminal_reason: str | None = None,
 ) -> Event | None:
-    terminal_state = terminal_state_from_result(result)
+    metadata = terminal_metadata_from_result(result, terminal_reason=terminal_reason)
     try:
         return record_model_invocation_terminal_event(
             app_home=app_home,
             context=context,
-            terminal_state=terminal_state,
-            terminal_reason=terminal_reason or _terminal_reason_from_result(result),
-            provider_error_type=_provider_error_type_from_result(result),
-            provider_error_reason=_provider_error_reason_from_result(result),
-            response_error=_response_error_from_result(result),
+            terminal_state=metadata.terminal_state,
+            terminal_reason=metadata.terminal_reason,
+            provider_error_type=metadata.provider_error_type,
+            provider_error_reason=metadata.provider_error_reason,
+            response_error=metadata.response_error,
         )
     except Exception:
         return None
+
+
+def terminal_metadata_from_result(
+    result: CapabilityProviderInvocationResult,
+    *,
+    terminal_reason: str | None = None,
+) -> ModelInvocationTerminalMetadata:
+    return ModelInvocationTerminalMetadata(
+        terminal_state=terminal_state_from_result(result),
+        terminal_reason=terminal_reason or _terminal_reason_from_result(result),
+        provider_error_type=_provider_error_type_from_result(result),
+        provider_error_reason=_provider_error_reason_from_result(result),
+        response_error=_response_error_from_result(result),
+    )
 
 
 def terminal_state_from_result(result: CapabilityProviderInvocationResult) -> str:

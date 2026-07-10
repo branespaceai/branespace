@@ -3,7 +3,9 @@ from __future__ import annotations
 import unittest
 
 from branespace.kernel.domain.model_inference_authority import (
+    DATA_EGRESS_CLASS_DELEGATED,
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
+    PROVIDER_CLASS_COMPOSITE_MODEL,
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
     model_inference_authority_scope_digest,
@@ -78,6 +80,46 @@ class ModelInferenceAuthorityScopeTests(unittest.TestCase):
                 data_egress_class="none",
                 connection_type_id=None,
             )
+
+    def test_composite_model_scope_requires_delegated_data_egress(self) -> None:
+        scope = ModelInferenceAuthorityScope.from_parts(
+            provider_id="provider.composite",
+            provider_plugin_id="provider.plugin",
+            provider_class=PROVIDER_CLASS_COMPOSITE_MODEL,
+            model_id="model-1",
+            data_egress_class=DATA_EGRESS_CLASS_DELEGATED,
+            connection_type_id=None,
+        )
+
+        self.assertEqual(
+            scope.payload["provider"]["provider_class"],
+            PROVIDER_CLASS_COMPOSITE_MODEL,
+        )
+        self.assertEqual(
+            scope.payload["data_egress"]["class"],
+            DATA_EGRESS_CLASS_DELEGATED,
+        )
+
+        invalid_pairs = (
+            (PROVIDER_CLASS_COMPOSITE_MODEL, "local_process"),
+            ("local_runtime", DATA_EGRESS_CLASS_DELEGATED),
+        )
+        for provider_class, data_egress_class in invalid_pairs:
+            with (
+                self.subTest(
+                    provider_class=provider_class,
+                    data_egress_class=data_egress_class,
+                ),
+                self.assertRaises(ModelInferenceAuthorityValidationError),
+            ):
+                ModelInferenceAuthorityScope.from_parts(
+                    provider_id="provider.composite",
+                    provider_plugin_id="provider.plugin",
+                    provider_class=provider_class,
+                    model_id="model-1",
+                    data_egress_class=data_egress_class,
+                    connection_type_id=None,
+                )
 
 
 if __name__ == "__main__":

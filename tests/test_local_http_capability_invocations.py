@@ -5,7 +5,11 @@ import unittest
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.services.capability_invocation_preflights import (
+    LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+)
 from branespace.app.services.local_http_capability_invocations import (
     invoke_capability_from_local_http,
 )
@@ -20,6 +24,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.test_capability_admission_inspection import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
@@ -67,6 +72,36 @@ def assert_no_permission_prompt_events(
 
 
 class LocalHttpCapabilityInvocationTests(unittest.TestCase):
+    def test_model_infer_is_denied_before_preparation_or_storage_work(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            with patch(
+                "branespace.app.services.local_http_capability_invocations.commands."
+                "prepare_local_http_capability_provider_invocation"
+            ) as prepare:
+                result = invoke_capability_from_local_http(
+                    home=app_home,
+                    authority_scope=f"app_home:{app_home}",
+                    idempotency_key="request-1",
+                    caller_plugin_id="fixture.model.caller",
+                    capability_name=MODEL_INFER_CAPABILITY_NAME,
+                    provider_id="fixture.model.provider",
+                    payload={"secret": "must-not-be-processed"},
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    clock=fixed_clock,
+                )
+
+            self.assertEqual(result.result_state, "command_denied")
+            self.assertEqual(
+                result.result_reason,
+                LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            )
+            self.assertIsNone(result.idempotency_state)
+            self.assertIsNone(result.invocation_state)
+            self.assertIsNone(result.trace_event_id)
+            prepare.assert_not_called()
+            self.assertFalse(app_home.exists())
+
     def test_ready_first_attempt_invokes_once_traces_and_completes_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))

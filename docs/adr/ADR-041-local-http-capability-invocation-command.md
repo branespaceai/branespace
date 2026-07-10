@@ -4,7 +4,12 @@ Date: 2026-06-24
 
 ## Status
 
-Proposed
+Accepted
+
+Accepted on 2026-06-24.
+
+Amended by ADR-115: the generic HTTP capability invocation command excludes
+`model.infer`; this ADR does not authorize a model or agent HTTP surface.
 
 ## Context
 
@@ -106,6 +111,11 @@ Add exactly one synchronous local HTTP mutating command:
 ```http
 POST /api/v1/capability-invocations
 ```
+
+This generic endpoint must reject `capability_name=model.infer` before provider
+invocation and before idempotency reservation. A dedicated model or agent HTTP
+surface requires a separate accepted authority, egress, durability, and
+provenance boundary.
 
 The endpoint is allowed only because ADR-040 already added host-owned command
 authority and bounded idempotency. This ADR does not create a general HTTP

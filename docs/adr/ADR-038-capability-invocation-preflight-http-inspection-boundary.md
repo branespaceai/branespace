@@ -6,6 +6,11 @@ Date: 2026-06-23
 
 Accepted
 
+Amended on 2026-07-10: HTTP inspection must consume an already-mounted,
+sanitized runtime snapshot and must not import or execute plugin code. Earlier
+wording that permitted diagnostic runtime loading from server-configured source
+roots is superseded.
+
 ## Context
 
 ADR-030 introduced a command-aware, read-only capability invocation preflight
@@ -83,7 +88,7 @@ GET /api/v1/capability-invocations/preflight
 The route accepts caller, capability, and optional provider identifiers. It
 does not accept command origin, payloads, plugin source roots, runtime controls,
 or mutation controls. The app/server reader supplies the trusted subject origin
-`local.cli` and the server-configured plugin source roots.
+`local.cli` and an already-mounted, sanitized runtime snapshot.
 
 This provides useful route/admission/handler readiness diagnostics while
 keeping HTTP read-only. The response explicitly includes `command_origin:
@@ -256,7 +261,7 @@ branespace/surfaces/http/schemas/capability_invocation_preflights.py
 `app/server` wires the reader with:
 
 - configured `app_home`;
-- server-configured plugin source roots;
+- an already-mounted, sanitized runtime snapshot containing no callables; and
 - fixed subject command origin `local.cli`.
 
 The app/server adapter delegates to:
@@ -268,14 +273,16 @@ inspect_capability_invocation_preflight(
     capability_name=...,
     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     provider_id=...,
-    plugin_source_roots=source_roots,
+    runtime_snapshot=mounted_runtime_snapshot,
 )
 ```
 
-If implementation pressure shows duplicate runtime loading between server
-startup and preflight reads, add a narrow app-service helper that preserves the
-same DTO contract. Do not expose runtime callables, handler references, or
-plugin modules through HTTP contracts.
+The original implementation discussion allowed a narrow diagnostic runtime
+load here. That allowance is superseded. If no mounted sanitized snapshot is
+available, the read reports bounded unavailability; it does not scan source
+roots, import plugin modules, execute entrypoints, or reconstruct active
+runtime state. Do not expose runtime callables, handler references, or plugin
+modules through HTTP contracts.
 
 ## Relationship To HTTP Invocation
 

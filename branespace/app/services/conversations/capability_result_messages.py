@@ -17,7 +17,6 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.message_content import MESSAGE_CONTENT_SCHEMA_ID
 
@@ -53,7 +52,7 @@ def append_capability_result_message(
     command_origin: str | None,
     actor_id: str | None = None,
 ) -> CapabilityResultMessageAppendResult:
-    require_conversation_command_allowed(
+    effective_command_origin = require_conversation_command_allowed(
         CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
         command_origin,
         actor_id,
@@ -92,7 +91,7 @@ def append_capability_result_message(
     return CapabilityResultMessageAppendResult(
         app_home=app_home,
         command_name=CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
-        command_origin=command_origin if command_origin is not None else LOCAL_CLI_COMMAND_ORIGIN,
+        command_origin=effective_command_origin,
         content_schema_id=MESSAGE_CONTENT_SCHEMA_ID,
         conversation_id=conversation_id,
         message_id=record.message_id,

@@ -67,18 +67,23 @@ class SQLiteEventStore:
     def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
         return _events_by_type_from_connection(self._connection, event_types=event_types)
 
-    def _event_by_id(self, event_id: str) -> Event:
+    def get_event(self, event_id: str) -> Event | None:
+        normalized_event_id = require_non_empty("event_id", event_id)
         row = self._connection.execute(
             """
             SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
             FROM events
             WHERE id = ?
             """,
-            (event_id,),
+            (normalized_event_id,),
         ).fetchone()
-        if row is None:
+        return None if row is None else event_from_row(row)
+
+    def _event_by_id(self, event_id: str) -> Event:
+        event = self.get_event(event_id)
+        if event is None:
             raise EventValidationError(f"Event was not persisted: {event_id}")
-        return event_from_row(row)
+        return event
 
 
 class EventReadError(RuntimeError):

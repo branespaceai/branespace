@@ -6,6 +6,10 @@ Date: 2026-07-05
 
 Accepted
 
+Order clarification, 2026-07-10: relation source-event sequence is
+append/ingestion order only. It is a traversal cursor, not semantic occurrence
+time or a final conversation chronology.
+
 ## Context
 
 ADR-088 accepted conversation and message source vocabulary:
@@ -225,6 +229,9 @@ authoritative.
 ## Cursor Contract
 
 The first cursor is the integer event sequence of the relation source event.
+That sequence records when the relation entered this ledger. Imported,
+backfilled, or repaired facts therefore sort by local ingestion, not by when
+their represented message may have occurred elsewhere.
 
 Rules:
 
@@ -235,7 +242,7 @@ Rules:
 5. Offset pagination is rejected.
 6. Cursor values are traversal cursors only.
 
-The cursor does not define final message order semantics, chat timeline
+The append/ingestion cursor does not define final message order semantics, chat timeline
 semantics, author ordering, thread position, edit order, or UI sort policy.
 
 Reverse windows, before cursors, centered windows, and timeline jumps are

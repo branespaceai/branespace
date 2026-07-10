@@ -5,6 +5,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.capability_invocation_preflights import (
+    CAPABILITY_INVOCATION_COMMAND,
+    LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+)
 from branespace.app.services.capability_invocation_traces import (
     CapabilityProviderTracedInvocationResult,
     trace_capability_provider_invocation_result,
@@ -71,6 +75,30 @@ def invoke_capability_from_local_http(
     plugin_source_roots: Iterable[Path] = (),
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpCapabilityInvocationResult:
+    if capability_name == MODEL_INFER_CAPABILITY_NAME:
+        return LocalHttpCapabilityInvocationResult(
+            command_name=CAPABILITY_INVOCATION_COMMAND,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+            result_state="command_denied",
+            result_reason=LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            idempotency_state=None,
+            idempotency_reason=None,
+            idempotency_record_state=None,
+            idempotency_failure_category=None,
+            idempotency_failure_reason=None,
+            invocation_state=None,
+            invocation_reason=None,
+            request_envelope=None,
+            response_envelope=None,
+            trace_state=None,
+            trace_reason=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
     prepared = prepare_local_http_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,

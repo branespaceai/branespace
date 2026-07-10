@@ -5,11 +5,13 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.permissions.commands import grant_permission
 from branespace.app.services.permissions.decision_queries import (
     inspect_permission_decision,
 )
+from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.app.services.plugins.commands import (
     activate_plugin,
     enable_plugin,
@@ -195,6 +197,32 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertEqual(result.risk_class, "low")
             self.assertTrue(result.caller_active)
             self.assertTrue(result.caller_declares_capability)
+
+    def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            runtime_snapshot = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            with patch(
+                "branespace.app.services.permissions.decision_queries."
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("runtime loader must not be called"),
+            ):
+                result = inspect_permission_decision(
+                    home=app_home,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    runtime_loading_result=runtime_snapshot,
+                )
+
+        self.assertTrue(result.allowed)
+        self.assertEqual(result.provider_id, PROVIDER_ID)
 
     def test_active_caller_without_declared_requirement_denies(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

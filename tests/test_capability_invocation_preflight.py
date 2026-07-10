@@ -4,18 +4,25 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.capability_invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
+    LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
     inspect_capability_invocation_preflight,
 )
 from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import PermissionValidationError
 from tests.test_capability_admission_inspection import (
     BROKEN_RUNTIME_PLUGIN_ID,
@@ -56,6 +63,60 @@ RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.de
 
 
 class CapabilityInvocationPreflightTests(unittest.TestCase):
+    def test_local_http_model_infer_is_denied_before_admission_or_home_work(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            with patch(
+                "branespace.app.services.capability_invocation_preflights.queries."
+                "inspect_capability_admission"
+            ) as inspect_admission:
+                result = inspect_capability_invocation_preflight(
+                    home=app_home,
+                    caller_plugin_id="fixture.model.caller",
+                    capability_name=MODEL_INFER_CAPABILITY_NAME,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    provider_id="fixture.model.provider",
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                )
+
+            self.assertFalse(result.command_allowed)
+            self.assertEqual(result.preflight_state, "command_denied")
+            self.assertEqual(
+                result.preflight_reason,
+                LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            )
+            self.assertIsNone(result.admission_state)
+            self.assertEqual(result.provider_count, 0)
+            inspect_admission.assert_not_called()
+            self.assertFalse(app_home.exists())
+
+    def test_explicit_runtime_snapshot_bypasses_admission_runtime_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+            runtime_snapshot = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+
+            with patch(
+                "branespace.app.services.capability_admissions.queries."
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("runtime loader must not be called"),
+            ):
+                result = inspect_capability_invocation_preflight(
+                    home=app_home,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    runtime_loading_result=runtime_snapshot,
+                )
+
+        self.assertEqual(result.preflight_state, "ready")
+        self.assertEqual(result.selected_provider_id, PROVIDER_ID)
+
     def test_invalid_caller_id_rejects_before_home_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -165,8 +226,6 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
     def test_local_http_origin_is_admitted_without_creating_missing_database(
         self,
     ) -> None:
-        from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
-
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 

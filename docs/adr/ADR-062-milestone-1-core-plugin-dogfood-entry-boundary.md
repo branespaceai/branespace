@@ -8,9 +8,11 @@ Accepted
 
 ## Context
 
-ADR-061 closed the permission promptability and recovery dogfood audit with a
-clean baseline. The project is now operating in Milestone 1, whose blueprint
-goal is core plugins as dogfood:
+ADR-061 recorded the permission promptability and recovery dogfood audit
+boundary and the evidence persisted with that ADR. This ADR does not claim
+that an external or unpersisted checklist was exhaustively completed, and its
+architecture decision does not depend on such a claim. The project is now
+operating in Milestone 1, whose blueprint goal is core plugins as dogfood:
 
 ```text
 core.chat
@@ -82,7 +84,7 @@ Milestone 1 rule: core plugin manifests may declare inert contracts only when
 the contract type, ownership, and non-behavior are explicit.
 
 This is the chosen option. It keeps Milestone 1 moving while preserving the
-microkernel discipline from the substrate work and the permission audit.
+microkernel discipline from the substrate and permission-boundary work.
 
 ## Decision
 

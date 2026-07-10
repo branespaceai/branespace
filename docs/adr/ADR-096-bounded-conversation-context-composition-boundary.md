@@ -6,6 +6,10 @@ Date: 2026-07-06
 
 Accepted
 
+Order clarification, 2026-07-10: context recency in this temporary selector is
+relation append/ingestion recency only. It does not establish semantic message
+occurrence time or final conversation ordering.
+
 Implementation status: implemented as a trusted local read-only app-service
 and CLI context preview. Context-backed model turns remain deferred.
 
@@ -235,16 +239,19 @@ partial messages and keeps provenance understandable.
 
 ## Ordering Rule
 
-The context selector should preserve recency while returning readable order.
+The context selector should preserve append/ingestion recency while returning
+readable append order.
 
 Implementation guidance:
 
-1. Fetch latest candidates newest-first through relation adjacency.
-2. Apply the text budget from newest to oldest so recent context wins.
-3. Return included messages oldest to newest.
+1. Fetch the latest-ingested candidates first through relation adjacency.
+2. Apply the text budget from later to earlier ingestion so recently appended
+   context wins.
+3. Return included messages from earlier to later append sequence.
 
 This is context-selection policy, not a final conversation ordering contract.
-It does not define edits, deletions, branches, or role ordering.
+It does not define occurrence chronology, edits, deletions, branches, or role
+ordering.
 
 ## Content Reveal
 

@@ -6,6 +6,10 @@ Date: 2026-06-23
 
 Accepted
 
+Amended by ADR-032: `ready` additionally requires a validated handler for the
+selected provider; an admitted provider without a handler is
+`handler_missing`.
+
 ## Context
 
 ADR-027 made capability permission decisions inspectable without invoking a

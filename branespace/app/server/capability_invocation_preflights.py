@@ -8,6 +8,7 @@ from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightProviderResult,
     inspect_capability_invocation_preflight,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.contracts.capability_invocation_preflights import (
     CapabilityInvocationPreflightProjection,
@@ -21,9 +22,11 @@ class AppCapabilityInvocationPreflightReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loading_result = runtime_loading_result
 
     def inspect_preflight(
         self,
@@ -40,6 +43,7 @@ class AppCapabilityInvocationPreflightReader:
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 provider_id=provider_id,
                 plugin_source_roots=self._plugin_source_roots,
+                runtime_loading_result=self._runtime_loading_result,
             )
         )
 
@@ -50,9 +54,11 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loading_result = runtime_loading_result
 
     def inspect_preflight(
         self,
@@ -69,6 +75,7 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 provider_id=provider_id,
                 plugin_source_roots=self._plugin_source_roots,
+                runtime_loading_result=self._runtime_loading_result,
             )
         )
 

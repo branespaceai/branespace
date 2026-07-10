@@ -153,11 +153,13 @@ def create_server_app(
         capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime.loading_result,
         ),
         local_http_capability_invocation_preflight_reader=(
             AppLocalHttpCapabilityInvocationPreflightReader(
                 app_home=app_home,
                 plugin_source_roots=source_roots,
+                runtime_loading_result=mounted_runtime.loading_result,
             )
         ),
         capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
@@ -172,10 +174,12 @@ def create_server_app(
         permission_decision_reader=AppPermissionDecisionReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime.loading_result,
         ),
         permission_promptability_reader=AppPermissionPromptabilityReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime.loading_result,
         ),
         permission_recovery_command=AppPermissionRecoveryCommand(
             app_home=app_home,

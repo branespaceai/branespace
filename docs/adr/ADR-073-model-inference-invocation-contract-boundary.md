@@ -6,6 +6,10 @@ Date: 2026-07-01
 
 Accepted
 
+Reaffirmed by ADR-115: `model.infer` remains a primitive model
+transformation. Planning, tools, memory, Jobs, Runs, Moves, retries, and agent
+loops belong to a distinct agent-runtime capability.
+
 ## Context
 
 ADR-071 accepted `model.infer` as the first serious model inference capability

@@ -312,9 +312,9 @@ The 3D scene should use precomputed semantic edges and layouts. It should not ru
 
 ## 8. Local Data Layout
 
-### 8.1 Current Milestone 0 layout
+### 8.1 Foundational local layout
 
-The current blank-kernel implementation initializes this layout:
+Milestone 0 introduced this layout, which remains the current local-node base:
 
 ```text
 ~/.branespace/
@@ -331,7 +331,7 @@ The current blank-kernel implementation initializes this layout:
 ```
 
 SQLite is currently stored at `~/.branespace/data/branespace.sqlite3`.
-The current Milestone 0 schema includes the event ledger, brane registry,
+The current schema includes the event ledger, brane registry,
 relation registry, settings, jobs, runs, and moves.
 
 ### 8.2 Future target layout
@@ -437,10 +437,11 @@ validators, or active settings writes. The in-kernel active provider registry is
 explicitly `ActiveCapabilityRegistry`; it must not be populated from source
 discovery or declared capability catalogs.
 
-Installed, enabled, and disabled plugin states are durable local-node lifecycle
-state. They are not inferred from source catalog directories. Activation and
-runtime-loaded state remain future runtime concerns and must not be implied by
-installation or enablement.
+Installed, enabled, disabled, and activated plugin states are durable
+local-node lifecycle facts. They are not inferred from source catalog
+directories. Runtime loading is a separate process-local phase performed only
+for activated plugins and must not be implied by installation, enablement, or
+source discovery.
 
 Activation preflight may validate inert prerequisites for enabled plugins,
 including activation-phase manifest validity, source identity/version match,
@@ -762,17 +763,14 @@ First prompt should explicitly forbid frontend, chat, model calls, agents, embed
 
 ---
 
-## 18. Initial ADRs
+## 18. Architecture Decisions
 
-Accepted ADRs currently present:
+The initial ADR list below is historical planning context. The authoritative
+decision corpus is `docs/adr/`, including explicit amendment and supersession
+metadata. The project is currently in Milestone 1 substrate dogfooding, not the
+blank Milestone 0 implementation phase.
 
-- ADR-001: SQLite migrations are internal and forward-only.
-- ADR-002: The event ledger is append-only truth.
-- ADR-003: Settings are not secrets.
-- ADR-004: Plugin communication is kernel-mediated.
-- ADR-005: HTTP lives under surfaces.
-
-Planned ADR topics:
+Initial planned ADR topics included:
 
 - Artifacts are content-addressed files with SQLite metadata.
 - Embeddings are derived projections, not source of truth.

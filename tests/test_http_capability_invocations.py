@@ -10,6 +10,9 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.main import create_server_app
+from branespace.app.services.capability_invocation_preflights import (
+    LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+)
 from branespace.app.services.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -269,7 +272,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(trace_events[0].payload["command_origin"], "local.http")
             self.assertEqual(trace_events[0].payload["selected_risk_class"], "high")
 
-    def test_post_model_infer_declared_authority_denies_generic_grant_before_idempotency(
+    def test_post_model_infer_denies_generic_grant_before_idempotency(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -301,10 +304,10 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
-            self.assertEqual(body["result_state"], "admission_denied")
+            self.assertEqual(body["result_state"], "command_denied")
             self.assertEqual(
                 body["result_reason"],
-                "scoped model authority grant required",
+                LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
             )
             self.assertIsNone(body["idempotency_state"])
             self.assertIsNone(body["request_envelope"])
@@ -313,7 +316,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(len(command_idempotency_rows(app_home)), 0)
             self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
 
-    def test_post_model_infer_invalid_response_fails_without_projecting_response_data(
+    def test_post_model_infer_denies_before_provider_invocation_or_trace(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -363,18 +366,20 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
-            self.assertEqual(body["result_state"], "failed")
-            self.assertEqual(body["invocation_state"], "response_invalid")
+            self.assertEqual(body["result_state"], "command_denied")
+            self.assertEqual(
+                body["result_reason"],
+                LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            )
+            self.assertIsNone(body["idempotency_state"])
+            self.assertIsNone(body["invocation_state"])
             self.assertIsNone(body["response_envelope"])
             self.assertNotIn("secret-token-123", response.text)
-            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
-            rows = command_idempotency_rows(app_home)
-            self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["state"], "failed")
-            self.assertEqual(rows[0]["failure_reason"], "response_invalid")
-            self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
+            self.assertFalse(call_log_path.exists())
+            self.assertEqual(command_idempotency_rows(app_home), ())
+            self.assertEqual(capability_invocation_trace_events(app_home), ())
 
-    def test_post_scoped_model_infer_invalid_response_fails_after_scoped_grant(
+    def test_post_model_infer_denies_even_with_scoped_grant(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -403,16 +408,18 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
-            self.assertEqual(body["result_state"], "failed")
-            self.assertEqual(body["invocation_state"], "response_invalid")
+            self.assertEqual(body["result_state"], "command_denied")
+            self.assertEqual(
+                body["result_reason"],
+                LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            )
+            self.assertIsNone(body["idempotency_state"])
+            self.assertIsNone(body["invocation_state"])
             self.assertIsNone(body["response_envelope"])
             self.assertNotIn("secret-token-123", response.text)
-            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
-            rows = command_idempotency_rows(app_home)
-            self.assertEqual(len(rows), 1)
-            self.assertEqual(rows[0]["state"], "failed")
-            self.assertEqual(rows[0]["failure_reason"], "response_invalid")
-            self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
+            self.assertFalse(call_log_path.exists())
+            self.assertEqual(command_idempotency_rows(app_home), ())
+            self.assertEqual(capability_invocation_trace_events(app_home), ())
 
     def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

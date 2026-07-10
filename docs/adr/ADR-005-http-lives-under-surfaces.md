@@ -6,6 +6,12 @@ Date: 2026-06-10
 
 Accepted
 
+Operational clarification, 2026-07-10: protected mutations authenticate from
+bounded headers before parsing request bodies; read-only queries consume an
+already-mounted sanitized runtime snapshot and must not import or execute
+plugin code; the generic HTTP capability command does not admit `model.infer`
+under ADR-115.
+
 ## Context
 
 branespace will need a local HTTP server for status, local UI access, event
@@ -40,13 +46,26 @@ The package taxonomy is:
 - `plugins`: future feature, provider, channel, runtime, storage, UI, and device
   implementations.
 
-HTTP routes must be thin mappings:
+HTTP routes must be thin mappings. For unprotected reads, the ordinary shape
+is:
 
 ```text
 decode request
 -> validate schema
 -> authorize or policy-check when needed
 -> call one composed service, query, command, or capability boundary
+-> encode response
+```
+
+For a protected mutation, bounded authority and idempotency headers are read
+and authenticated before the body is parsed:
+
+```text
+read bounded authority headers
+-> authenticate
+-> decode request body
+-> validate schema
+-> call one admitted command boundary
 -> encode response
 ```
 
@@ -58,6 +77,11 @@ HTTP endpoints should be classified as one of:
   decisions.
 - **Stream**: observation of changing state, backed by durable cursors where
   possible.
+
+A Query must not import plugin modules, execute runtime entrypoints, mount or
+start plugin runtimes, or derive a fresh runtime by scanning source roots. If
+runtime diagnostics are needed, composition supplies an already-mounted,
+sanitized, non-callable snapshot.
 
 Long-running work must not run inside HTTP request handlers. It must be
 represented as durable jobs, runs, and moves. HTTP request handlers may create
@@ -87,6 +111,11 @@ the action is meaningful or risky.
 Plugin-defined HTTP routes are not allowed during the early kernel phase.
 Future plugin-visible behavior must go through kernel-mediated capabilities,
 events, branes, relations, projections, policies, and streams.
+
+The generic HTTP capability invocation command admitted by ADR-041 excludes
+`model.infer`. Model and agent invocation require dedicated surfaces whose
+authority, egress, durability, and provenance contracts are accepted
+explicitly; ADR-115 does not admit such an HTTP surface.
 
 ## Consequences
 
