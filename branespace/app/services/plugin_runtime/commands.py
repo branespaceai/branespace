@@ -21,6 +21,12 @@ from branespace.app.services.plugins.queries import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.agent_runs import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+    AgentRunContractValidationError,
+    AgentRunModelRequirementDescriptor,
+)
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -46,6 +52,7 @@ from branespace.kernel.services.plugins.activated_contracts import (
 from .dtos import (
     PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
+    ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
     AppLifecycleHookDescriptor,
     AppLifecycleHookInspectionResult,
@@ -85,6 +92,10 @@ class RuntimeRegistrationContext:
         default_factory=list,
         init=False,
     )
+    _agent_run_model_requirements: list[AgentRunModelRequirementDescriptor] = field(
+        default_factory=list,
+        init=False,
+    )
     _app_lifecycle_hook_descriptors: list[AppLifecycleHookDescriptor] = field(
         default_factory=list,
         init=False,
@@ -113,6 +124,12 @@ class RuntimeRegistrationContext:
         self,
     ) -> tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...]:
         return tuple(self._model_inference_downstream_requirements)
+
+    @property
+    def agent_run_model_requirements(
+        self,
+    ) -> tuple[AgentRunModelRequirementDescriptor, ...]:
+        return tuple(self._agent_run_model_requirements)
 
     @property
     def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
@@ -232,6 +249,75 @@ class RuntimeRegistrationContext:
             )
         )
 
+    def declare_agent_run_model_requirement(
+        self,
+        *,
+        provider_id: str,
+        execution_profile: str,
+    ) -> None:
+        try:
+            normalized_provider_id = require_non_empty("provider_id", provider_id)
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        if execution_profile != AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE:
+            raise CapabilityRegistrationError("agent run execution profile is not supported.")
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "agent run model requirement provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "agent run model requirement provider must provide agent.run."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            raise CapabilityRegistrationError("agent.run provider risk class must be high.")
+        matching_handlers = tuple(
+            handler
+            for handler in self._provider_handlers
+            if handler.provider_id == normalized_provider_id
+            and handler.provider_plugin_id == self.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            raise CapabilityRegistrationError(
+                "agent run model requirement provider must register exactly one handler."
+            )
+        try:
+            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(
+                "agent run model requirement provider handler declaration is invalid."
+            ) from exc
+        if exact_handler != matching_handlers[0]:
+            raise CapabilityRegistrationError(
+                "agent run model requirement provider handler declaration is invalid."
+            )
+        if not exact_handler.accepts_context:
+            raise CapabilityRegistrationError(
+                "agent run model requirement provider handler must accept context."
+            )
+        if any(
+            requirement.provider_id == normalized_provider_id
+            for requirement in self._agent_run_model_requirements
+        ):
+            raise CapabilityRegistrationError("agent run model requirement is already declared.")
+        try:
+            requirement = AgentRunModelRequirementDescriptor(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                execution_profile=execution_profile,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._agent_run_model_requirements.append(requirement)
+
     def register_app_lifecycle_hook(
         self,
         *,
@@ -265,6 +351,17 @@ class RuntimeEntrypointImportError(RuntimeError):
     """Raised when a plugin runtime entrypoint cannot be resolved."""
 
 
+def rematerialize_provider_handler_reference(
+    handler: ProviderHandlerReference,
+) -> ProviderHandlerReference:
+    return ProviderHandlerReference(
+        provider_id=handler.provider_id,
+        provider_plugin_id=handler.provider_plugin_id,
+        capability_name=handler.capability_name,
+        handler=handler.handler,
+    )
+
+
 @dataclass(frozen=True)
 class RuntimeContribution:
     plugin_result: PluginRuntimeLoadResult
@@ -277,6 +374,7 @@ class RuntimeContribution:
     ]
     app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
+    agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
 
 
 def active_plugin_descriptor_from_activated_manifest(
@@ -292,11 +390,13 @@ def active_plugin_descriptor_from_activated_manifest(
 class PluginRuntimeLoadingResult:
     plugin_results: tuple[PluginRuntimeLoadResult, ...]
     active_capabilities: ActiveCapabilityRegistry
+    activated_manifest_digests: tuple[ActivatedPluginManifestDigest, ...] = ()
     provider_handlers: tuple[ProviderHandlerReference, ...] = ()
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     model_inference_downstream_requirements: tuple[
         ModelInferenceDownstreamProviderRequirementDescriptor, ...
     ] = ()
+    agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
     app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = ()
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...] = ()
     source_error_count: int = 0
@@ -510,6 +610,7 @@ def load_plugin_runtime_providers(
             model_inference_downstream_requirements,
             app_lifecycle_hook_descriptors,
             app_lifecycle_hook_handlers,
+            agent_run_model_requirements,
         ) = load_runtime_contribution(activated)
         plugin_results.append(plugin_result)
         if active_plugin is not None:
@@ -525,6 +626,7 @@ def load_plugin_runtime_providers(
                     ),
                     app_lifecycle_hook_descriptors=app_lifecycle_hook_descriptors,
                     app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
+                    agent_run_model_requirements=agent_run_model_requirements,
                 )
             )
 
@@ -536,6 +638,7 @@ def load_plugin_runtime_providers(
         model_inference_downstream_requirements,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
+        agent_run_model_requirements,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -545,9 +648,17 @@ def load_plugin_runtime_providers(
     return PluginRuntimeLoadingResult(
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
+        activated_manifest_digests=tuple(
+            ActivatedPluginManifestDigest(
+                plugin_id=activated.plugin_id,
+                manifest_digest=activated.manifest_digest,
+            )
+            for activated in activated_plugins
+        ),
         provider_handlers=provider_handlers,
         model_inference_authorities=model_inference_authorities,
         model_inference_downstream_requirements=model_inference_downstream_requirements,
+        agent_run_model_requirements=agent_run_model_requirements,
         app_lifecycle_hooks=app_lifecycle_hooks,
         app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
         source_error_count=len(discovery.errors),
@@ -763,6 +874,7 @@ def publish_runtime_contributions(
     tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
+    tuple[AgentRunModelRequirementDescriptor, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -823,6 +935,11 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for handler in contribution.app_lifecycle_hook_handlers
     )
+    agent_run_model_requirements = tuple(
+        requirement
+        for contribution in eligible_contributions
+        for requirement in contribution.agent_run_model_requirements
+    )
 
     if not provider_validation_failures:
         return (
@@ -833,6 +950,7 @@ def publish_runtime_contributions(
             model_inference_downstream_requirements,
             app_lifecycle_hooks,
             app_lifecycle_hook_handlers,
+            agent_run_model_requirements,
         )
 
     return (
@@ -848,6 +966,7 @@ def publish_runtime_contributions(
         model_inference_downstream_requirements,
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
+        agent_run_model_requirements,
     )
 
 
@@ -1007,6 +1126,98 @@ def typed_model_inference_authorities_from_context(
     return tuple(authorities), None
 
 
+def typed_agent_run_model_requirements_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+) -> tuple[tuple[AgentRunModelRequirementDescriptor, ...], str | None]:
+    requirements: list[AgentRunModelRequirementDescriptor] = []
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
+    for handler in handlers:
+        handlers_by_id.setdefault(handler.provider_id, []).append(handler)
+
+    seen_provider_ids: set[str] = set()
+    for index, staged_requirement in enumerate(context.agent_run_model_requirements):
+        if not isinstance(staged_requirement, AgentRunModelRequirementDescriptor):
+            return (), malformed_agent_run_model_requirement_detail(
+                index,
+                staged_requirement,
+            )
+        try:
+            requirement = AgentRunModelRequirementDescriptor(
+                provider_id=staged_requirement.provider_id,
+                provider_plugin_id=staged_requirement.provider_plugin_id,
+                execution_profile=staged_requirement.execution_profile,
+            )
+            if (
+                staged_requirement != requirement
+                or staged_requirement.payload != requirement.payload
+                or staged_requirement.digest != requirement.digest
+            ):
+                raise ValueError("payload or digest does not match the exact requirement")
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid agent run model requirement at index {index}: {exc}"
+        if requirement.provider_plugin_id != context.plugin_id:
+            return (), "agent run model requirement plugin id does not match loaded plugin"
+        matching_providers = tuple(
+            provider
+            for provider in providers_by_id.get(requirement.provider_id, ())
+            if provider.provider_plugin_id == context.plugin_id
+        )
+        if len(matching_providers) != 1:
+            return (), (
+                "agent run model requirement has no unique same-plugin provider descriptor: "
+                f"{requirement.provider_id}."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            return (), (
+                "agent run model requirement provider must provide agent.run: "
+                f"{requirement.provider_id}."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            return (), f"agent.run provider risk class must be high: {requirement.provider_id}."
+        matching_handlers = tuple(
+            handler
+            for handler in handlers_by_id.get(requirement.provider_id, ())
+            if handler.provider_plugin_id == context.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            return (), (
+                "agent run model requirement provider must have exactly one same-plugin "
+                f"agent.run handler: {requirement.provider_id}."
+            )
+        try:
+            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (
+                "agent run model requirement provider handler declaration is invalid: "
+                f"{requirement.provider_id}: {exc}"
+            )
+        if exact_handler != matching_handlers[0]:
+            return (), (
+                "agent run model requirement provider handler declaration is invalid: "
+                f"{requirement.provider_id}."
+            )
+        if not exact_handler.accepts_context:
+            return (), (
+                "agent run model requirement provider handler must accept context: "
+                f"{requirement.provider_id}."
+            )
+        if requirement.provider_id in seen_provider_ids:
+            return (), (
+                f"agent run model requirement is already declared: {requirement.provider_id}."
+            )
+        seen_provider_ids.add(requirement.provider_id)
+        requirements.append(requirement)
+    return tuple(requirements), None
+
+
 def typed_model_inference_downstream_requirements_from_context(
     context: RuntimeRegistrationContext,
     *,
@@ -1085,6 +1296,66 @@ def typed_model_inference_downstream_requirements_from_context(
         seen_provider_ids.add(requirement.provider_id)
         requirements.append(requirement)
     return tuple(requirements), None
+
+
+def validate_agent_run_model_requirements_against_activated_contract(
+    activated: ActivatedPluginManifest,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+    requirements: Iterable[AgentRunModelRequirementDescriptor],
+) -> str | None:
+    agent_providers = tuple(
+        provider
+        for provider in providers
+        if provider.provider_plugin_id == activated.plugin_id
+        and provider.capability_name == AGENT_RUN_CAPABILITY_NAME
+    )
+    if not agent_providers:
+        return None
+
+    handlers = tuple(handlers)
+    for provider in agent_providers:
+        if provider.risk_class is not RiskClass.HIGH:
+            return f"agent.run provider risk class must be high: {provider.provider_id}."
+        matching_handlers = tuple(
+            handler
+            for handler in handlers
+            if handler.provider_id == provider.provider_id
+            and handler.provider_plugin_id == activated.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            return (
+                "agent.run provider must have exactly one matching handler: "
+                f"{provider.provider_id}."
+            )
+        try:
+            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (
+                f"agent.run provider handler declaration is invalid: {provider.provider_id}: {exc}"
+            )
+        if exact_handler != matching_handlers[0]:
+            return f"agent.run provider handler declaration is invalid: {provider.provider_id}."
+        if not exact_handler.accepts_context:
+            return f"agent.run provider handler must accept context: {provider.provider_id}."
+
+    if MODEL_INFER_CAPABILITY_NAME not in activated.manifest.capabilities.requires:
+        return "activated agent provider plugin does not require model.infer"
+
+    requirement_provider_ids = {requirement.provider_id for requirement in requirements}
+    missing_provider_ids = sorted(
+        provider.provider_id
+        for provider in agent_providers
+        if provider.provider_id not in requirement_provider_ids
+    )
+    if missing_provider_ids:
+        return (
+            "agent.run provider lacks required model requirement declaration: "
+            f"{missing_provider_ids[0]}."
+        )
+    return None
 
 
 def validate_model_inference_downstream_requirements_against_activated_contract(
@@ -1190,6 +1461,17 @@ def malformed_model_inference_authority_detail(index: int, authority: Any) -> st
     )
 
 
+def malformed_agent_run_model_requirement_detail(
+    index: int,
+    requirement: Any,
+) -> str:
+    return (
+        "malformed agent run model requirement at index "
+        f"{index}: expected AgentRunModelRequirementDescriptor, "
+        f"got {type(requirement).__name__}"
+    )
+
+
 def malformed_model_inference_downstream_requirement_detail(
     index: int,
     requirement: Any,
@@ -1212,6 +1494,7 @@ def load_runtime_contribution(
     tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...],
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
+    tuple[AgentRunModelRequirementDescriptor, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -1222,6 +1505,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1251,8 +1535,13 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
-    except (CapabilityRegistrationError, ModelInferenceCompositeValidationError) as exc:
+    except (
+        AgentRunContractValidationError,
+        CapabilityRegistrationError,
+        ModelInferenceCompositeValidationError,
+    ) as exc:
         return (
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
@@ -1260,6 +1549,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1275,6 +1565,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1298,6 +1589,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
@@ -1308,6 +1600,31 @@ def load_runtime_contribution(
                 detail=staged_handler_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    agent_run_model_requirements, staged_agent_requirement_error = (
+        typed_agent_run_model_requirements_from_context(
+            context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+        )
+    )
+    if staged_agent_requirement_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_agent_requirement_error,
+            ),
+            None,
+            (),
             (),
             (),
             (),
@@ -1330,6 +1647,7 @@ def load_runtime_contribution(
                 detail=staged_authority_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1360,12 +1678,20 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     validation_error = validate_providers_against_activated_contracts(
         activated,
         provider_descriptors,
     )
+    if validation_error is None:
+        validation_error = validate_agent_run_model_requirements_against_activated_contract(
+            activated,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+            requirements=agent_run_model_requirements,
+        )
     if validation_error is None:
         validation_error = (
             validate_model_inference_downstream_requirements_against_activated_contract(
@@ -1387,6 +1713,7 @@ def load_runtime_contribution(
                 detail=validation_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -1416,4 +1743,5 @@ def load_runtime_contribution(
         model_inference_downstream_requirements,
         context.app_lifecycle_hook_descriptors,
         context.app_lifecycle_hook_handlers,
+        agent_run_model_requirements,
     )

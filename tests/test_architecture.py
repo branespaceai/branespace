@@ -2597,6 +2597,8 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
         allowed_paths = {
             PACKAGE_ROOT / "app" / "services" / "capability_invocations" / "queries.py",
             PACKAGE_ROOT / "app" / "services" / "model_inference" / "commands.py",
+            # ADR-116's strict child uses the already-prepared leaf handler exactly once.
+            PACKAGE_ROOT / "app" / "services" / "agent_runs" / "model_child.py",
         }
         offenders = []
 
@@ -4083,6 +4085,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_prefix = ("app", "services", "plugin_runtime")
         allowed_paths = {
             Path("app") / "services" / "capability_invocations" / "queries.py",
+            # ADR-116 derives and revalidates the dedicated agent/model binding here.
+            Path("app") / "services" / "agent_runs" / "bindings.py",
         }
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -4670,6 +4674,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
+            Path("app/services/agent_runs"): {
+                "authority_commands.py",
+                "bindings.py",
+                "context.py",
+                "inspection.py",
+                "lifecycle.py",
+                "model_child.py",
+            },
             Path("app/services/conversations"): {
                 "capability_result_messages.py",
                 "contracts.py",

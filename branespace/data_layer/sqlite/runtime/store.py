@@ -53,6 +53,16 @@ class SQLiteRuntimeStore:
         ).fetchone()
         return None if row is None else job_from_row(row)
 
+    def list_jobs(self) -> tuple[Job, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT id, job_type, state, payload_json, created_at, updated_at
+            FROM jobs
+            ORDER BY created_at, id
+            """
+        ).fetchall()
+        return tuple(job_from_row(row) for row in rows)
+
     def update_job_state(self, *, job_id: str, state: JobState) -> Job:
         self._connection.execute(
             """
@@ -89,6 +99,19 @@ class SQLiteRuntimeStore:
             (run_id,),
         ).fetchone()
         return None if row is None else run_from_row(row)
+
+    def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
+        normalized_job_id = require_non_empty("job_id", job_id)
+        rows = self._connection.execute(
+            """
+            SELECT id, job_id, state, created_at, updated_at
+            FROM runs
+            WHERE job_id = ?
+            ORDER BY created_at, id
+            """,
+            (normalized_job_id,),
+        ).fetchall()
+        return tuple(run_from_row(row) for row in rows)
 
     def update_run_state(self, *, run_id: str, state: RunState) -> Run:
         self._connection.execute(

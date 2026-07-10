@@ -85,13 +85,14 @@ def ensure_local_main_conversation(
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
             registry = BraneRegistryService(
                 branes=SQLiteBraneStore(connection),
                 relations=SQLiteRelationStore(connection),
                 events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                transactions=transactions,
             )
-            with SQLiteUnitOfWork(connection).transaction():
+            with transactions.transaction() as scope:
                 current = _inspect_local_main_conversation(app_home)
                 if current.state != "missing":
                     return _main_result(
@@ -111,10 +112,12 @@ def ensure_local_main_conversation(
                     )
 
                 conversation = registry.create_brane_in_current_transaction(
+                    scope=scope,
                     brane_type=CORE_CONVERSATION_BRANE_TYPE,
                     actor_id=actor_id,
                 )
                 designation = registry.create_relation_in_current_transaction(
+                    scope=scope,
                     relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
                     participants=(
                         RelationParticipant(

@@ -9,12 +9,16 @@ from branespace.app.services.capability_invocations import (
     CapabilityProviderInvocationResult,
     invoke_capability_provider,
 )
+from branespace.app.services.capability_invocations.queries import (
+    generic_agent_run_denied_invocation_result,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
     inspect_database,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -47,6 +51,20 @@ def invoke_capability_provider_with_trace(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
+    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+        denied = generic_agent_run_denied_invocation_result(
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            requested_provider_id=provider_id,
+        )
+        return CapabilityProviderTracedInvocationResult(
+            invocation_result=denied,
+            trace_state=TRACE_SKIPPED_STATE,
+            trace_reason=TRACE_SKIPPED_REASON,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
     invocation_result = invoke_capability_provider(
         home=home,
         caller_plugin_id=caller_plugin_id,
@@ -64,6 +82,21 @@ def invoke_capability_provider_with_trace(
 def trace_capability_provider_invocation_result(
     invocation_result: CapabilityProviderInvocationResult,
 ) -> CapabilityProviderTracedInvocationResult:
+    if invocation_result.capability_name == AGENT_RUN_CAPABILITY_NAME:
+        denied = generic_agent_run_denied_invocation_result(
+            caller_plugin_id=invocation_result.caller_plugin_id,
+            command_origin=invocation_result.command_origin,
+            requested_provider_id=invocation_result.requested_provider_id,
+            preparation=invocation_result.preparation,
+        )
+        return CapabilityProviderTracedInvocationResult(
+            invocation_result=denied,
+            trace_state=TRACE_SKIPPED_STATE,
+            trace_reason=TRACE_SKIPPED_REASON,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
     if not is_trace_eligible(invocation_result):
         return CapabilityProviderTracedInvocationResult(
             invocation_result=invocation_result,
@@ -94,6 +127,8 @@ def trace_capability_provider_invocation_result(
 
 
 def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
+    if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
+        return False
     if not result.command_allowed:
         return False
     if result.invocation_state in UNTRACEABLE_INVOCATION_STATES:
@@ -111,6 +146,8 @@ def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
 
 
 def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
+    if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
+        raise ValueError("agent.run requires its dedicated atomic trace path.")
     if result.app_home is None:
         raise ValueError("trace-eligible invocation result must include app_home.")
 
@@ -124,6 +161,8 @@ def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
 
 
 def trace_payload_from_result(result: CapabilityProviderInvocationResult) -> dict[str, Any]:
+    if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
+        raise ValueError("agent.run requires its dedicated atomic trace path.")
     request_envelope = result.request_envelope
     selected_metadata = _selected_metadata(result)
     return dict(

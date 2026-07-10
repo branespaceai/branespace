@@ -148,12 +148,14 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             requirements,
             hooks,
             hook_handlers,
+            agent_requirements,
         ) = loaded
 
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
         self.assertIsNotNone(active_plugin)
         self.assertEqual(len(requirements), 1)
         self.assertEqual(requirements[0].provider_id, PROVIDER_ID)
+        self.assertEqual(agent_requirements, ())
 
         contribution = commands.RuntimeContribution(
             plugin_result=plugin_result,

@@ -7,7 +7,7 @@ from typing import Any
 
 from branespace.kernel.domain.events import Event, require_non_empty
 from branespace.kernel.ports.events import EventAppender, EventHandler, EventPublisher
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
 
 _EVENT_DISPATCH_BUFFERS: ContextVar[tuple[EventDispatchBuffer, ...]] = ContextVar(
     "event_dispatch_buffers",
@@ -92,26 +92,34 @@ class PublishingEventAppender:
 
 
 class PublishingTransactionManager:
-    def __init__(self, *, transactions: TransactionManager, publisher: EventPublisher) -> None:
+    def __init__(
+        self,
+        *,
+        transactions: ScopedTransactionManager,
+        publisher: EventPublisher,
+    ) -> None:
         self._transactions = transactions
         self._publisher = publisher
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Iterator[TransactionScope]:
         buffer = EventDispatchBuffer(publisher=self._publisher)
         buffers = _EVENT_DISPATCH_BUFFERS.get()
         token = _EVENT_DISPATCH_BUFFERS.set((*buffers, buffer))
         events_to_publish: tuple[Event, ...] = ()
 
         try:
-            with self._transactions.transaction():
-                yield
+            with self._transactions.transaction() as scope:
+                yield scope
             events_to_publish = tuple(buffer.events)
         finally:
             _EVENT_DISPATCH_BUFFERS.reset(token)
 
         for event in events_to_publish:
             self._publisher.publish(event)
+
+    def require_active(self, scope: TransactionScope | None) -> None:
+        self._transactions.require_active(scope)
 
 
 class EventDispatchBuffer:

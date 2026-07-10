@@ -22,6 +22,20 @@ class PluginRuntimeLoadState(StrEnum):
 
 
 @dataclass(frozen=True)
+class ActivatedPluginManifestDigest:
+    plugin_id: str
+    manifest_digest: str
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "plugin_id", require_non_empty("plugin_id", self.plugin_id))
+        object.__setattr__(
+            self,
+            "manifest_digest",
+            require_non_empty("manifest_digest", self.manifest_digest),
+        )
+
+
+@dataclass(frozen=True)
 class AppLifecycleHookDescriptor:
     hook_id: str
     hook_plugin_id: str

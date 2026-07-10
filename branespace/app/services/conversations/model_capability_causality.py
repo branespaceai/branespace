@@ -263,13 +263,14 @@ def create_model_capability_request_relation(
     try:
         with closing(connect_database(database_path(app_home))) as connection:
             relation_store = SQLiteRelationStore(connection)
+            transactions = SQLiteUnitOfWork(connection)
             registry = BraneRegistryService(
                 branes=SQLiteBraneStore(connection),
                 relations=relation_store,
                 events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                transactions=transactions,
             )
-            with SQLiteUnitOfWork(connection).transaction():
+            with transactions.transaction() as scope:
                 existing_relation = find_existing_model_capability_request_relation_in_connection(
                     relation_store,
                     model_invocation_event_id=model_invocation_event_id,
@@ -278,6 +279,7 @@ def create_model_capability_request_relation(
                 if existing_relation is not None:
                     return existing_relation, False
                 relation = registry.create_relation_in_current_transaction(
+                    scope=scope,
                     relation_type=(
                         CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE
                     ),

@@ -7,6 +7,7 @@ from typing import Any
 
 from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
+from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.runtime.service import RuntimeService
 
 
@@ -93,6 +94,57 @@ class RuntimeServiceTests(unittest.TestCase):
         self.assertEqual(transactions.calls, [])
         self.assertEqual(events.appended, [])
 
+    def test_all_current_transaction_methods_require_active_scope(self) -> None:
+        store = FakeRuntimeStore()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = RuntimeService(runtime=store, events=events, transactions=transactions)
+        operations = {
+            "create_job": lambda: service.create_job_in_current_transaction(
+                scope=None,
+                job_type="user.request",
+                payload={},
+                actor_id=None,
+            ),
+            "transition_job": lambda: service.transition_job_in_current_transaction(
+                scope=None,
+                job_id="job-1",
+                state=JobState.RUNNING,
+                actor_id=None,
+            ),
+            "create_run": lambda: service.create_run_in_current_transaction(
+                scope=None,
+                job_id="job-1",
+                actor_id=None,
+            ),
+            "transition_run": lambda: service.transition_run_in_current_transaction(
+                scope=None,
+                run_id="run-1",
+                state="running",
+                actor_id=None,
+            ),
+            "create_move": lambda: service.create_move_in_current_transaction(
+                scope=None,
+                run_id="run-1",
+                move_type="model.infer",
+                payload={},
+                actor_id=None,
+            ),
+            "transition_move": lambda: service.transition_move_in_current_transaction(
+                scope=None,
+                move_id="move-1",
+                state="running",
+                actor_id=None,
+            ),
+        }
+
+        for name, operation in operations.items():
+            with self.subTest(method=name), self.assertRaises(TransactionScopeError):
+                operation()
+
+        self.assertEqual(store.jobs, {})
+        self.assertEqual(events.appended, [])
+
 
 class FakeRuntimeStore:
     def __init__(self) -> None:
@@ -163,17 +215,26 @@ class FakeEventAppender:
 class FakeTransactionManager:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self._active_scopes: set[TransactionScope] = set()
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Iterator[TransactionScope]:
+        scope = TransactionScope()
         self.calls.append("begin")
+        self._active_scopes.add(scope)
         try:
-            yield
+            yield scope
         except Exception:
             self.calls.append("rollback")
             raise
         else:
             self.calls.append("commit")
+        finally:
+            self._active_scopes.discard(scope)
+
+    def require_active(self, scope: TransactionScope | None) -> None:
+        if scope is None or scope not in self._active_scopes:
+            raise TransactionScopeError("active transaction scope required")
 
 
 if __name__ == "__main__":

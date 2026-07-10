@@ -8,12 +8,30 @@ from typing import Any
 from branespace.app.services.capability_invocation_envelopes import (
     prepare_capability_invocation_envelope,
 )
+from branespace.app.services.capability_invocation_preflights import (
+    CAPABILITY_INVOCATION_COMMAND,
+    GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
+    decide_capability_invocation_command,
+)
 from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
     load_plugin_runtime_providers,
 )
 from branespace.app.services.runtime_connection_context import ProviderInvocationContext
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
+from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE as PROVIDER_FAILED_ERROR_TYPE,
+)
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON as PROVIDER_FAILED_REASON,
+)
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
+)
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_SUCCEEDED_REASON as PROVIDER_SUCCEEDED_REASON,
+)
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
@@ -27,10 +45,6 @@ from .dtos import (
     PreparedCapabilityProviderInvocation,
 )
 
-PROVIDER_FAILED_REASON = "provider handler raised an exception."
-PROVIDER_FAILED_ERROR_TYPE = "ProviderError"
-PROVIDER_SUCCEEDED_REASON = "provider handler returned a JSON object."
-RESPONSE_INVALID_REASON = "provider response was not a valid JSON object."
 HANDLER_MISSING_AT_INVOCATION_REASON = (
     "selected provider handler was not available at invocation time."
 )
@@ -48,6 +62,13 @@ def invoke_capability_provider(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderInvocationResult:
+    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+        return generic_agent_run_denied_invocation_result(
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            requested_provider_id=provider_id,
+        )
+
     prepared = prepare_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
@@ -72,6 +93,18 @@ def prepare_capability_provider_invocation(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> PreparedCapabilityProviderInvocation:
+    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+        return _prepare_untyped_capability_provider_invocation(
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            command_origin=command_origin,
+            payload=payload,
+            provider_id=provider_id,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+        )
+
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
         from branespace.app.services.model_inference import (
             prepare_model_inference_provider_invocation,
@@ -132,7 +165,17 @@ def _prepare_untyped_capability_provider_invocation(
 def invoke_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> CapabilityProviderInvocationResult:
-    if prepared_capability_name(prepared) == MODEL_INFER_CAPABILITY_NAME:
+    capability_name = prepared_capability_name(prepared)
+    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+        preparation = prepared.preparation
+        return generic_agent_run_denied_invocation_result(
+            caller_plugin_id=preparation.caller_plugin_id,
+            command_origin=preparation.command_origin,
+            requested_provider_id=preparation.requested_provider_id,
+            preparation=preparation,
+        )
+
+    if capability_name == MODEL_INFER_CAPABILITY_NAME:
         from branespace.app.services.model_inference import (
             invoke_prepared_model_inference_provider,
         )
@@ -142,13 +185,50 @@ def invoke_prepared_capability_provider(
     return _invoke_untyped_prepared_capability_provider(prepared)
 
 
+def generic_agent_run_denied_invocation_result(
+    *,
+    caller_plugin_id: str,
+    command_origin: str,
+    requested_provider_id: str | None,
+    preparation: Any | None = None,
+) -> CapabilityProviderInvocationResult:
+    decision = decide_capability_invocation_command(command_origin=command_origin)
+    reason = GENERIC_AGENT_RUN_UNSUPPORTED_REASON if decision.allowed else decision.reason
+    return CapabilityProviderInvocationResult(
+        app_home=None,
+        command_name=CAPABILITY_INVOCATION_COMMAND,
+        command_origin=decision.origin,
+        command_allowed=False,
+        command_reason=reason,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=AGENT_RUN_CAPABILITY_NAME,
+        requested_provider_id=requested_provider_id,
+        invocation_state="command_denied",
+        invocation_reason=reason,
+        preparation=preparation,
+        request_envelope=None,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
 def _invoke_untyped_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
     revalidate: bool = True,
     bound_model_inference_invoker: Callable[[Any], Any] | None = None,
+    pre_handler_check: Callable[[], str | None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
+    if prepared_capability_name(prepared) == AGENT_RUN_CAPABILITY_NAME:
+        return generic_agent_run_denied_invocation_result(
+            caller_plugin_id=preparation.caller_plugin_id,
+            command_origin=preparation.command_origin,
+            requested_provider_id=preparation.requested_provider_id,
+            preparation=preparation,
+        )
     if preparation.preparation_state != "ready":
         return result_from_preparation(preparation=preparation)
 
@@ -174,6 +254,36 @@ def _invoke_untyped_prepared_capability_provider(
     )
     if handler_ref is None:
         return handler_missing_result(preparation=preparation)
+
+    if pre_handler_check is not None:
+        try:
+            pre_handler_failure = pre_handler_check()
+        except Exception:
+            pre_handler_failure = "unavailable"
+        if pre_handler_failure is not None:
+            authority_denied = pre_handler_failure == "authority_denied"
+            return CapabilityProviderInvocationResult(
+                app_home=preparation.app_home,
+                command_name=preparation.command_name,
+                command_origin=preparation.command_origin,
+                command_allowed=preparation.command_allowed,
+                command_reason=preparation.command_reason,
+                caller_plugin_id=preparation.caller_plugin_id,
+                capability_name=preparation.capability_name,
+                requested_provider_id=preparation.requested_provider_id,
+                invocation_state=("admission_denied" if authority_denied else "unavailable"),
+                invocation_reason=(
+                    "pre-handler authority revalidation denied."
+                    if authority_denied
+                    else "pre-handler revalidation unavailable."
+                ),
+                preparation=preparation,
+                request_envelope=request_envelope,
+                response_envelope=None,
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
 
     return invoke_provider_handler(
         preparation=preparation,
@@ -243,6 +353,17 @@ def invoke_provider_handler(
     operation_binding_context: Any | None = None,
     bound_model_inference_invoker: Callable[[Any], Any] | None = None,
 ) -> CapabilityProviderInvocationResult:
+    if (
+        request_envelope.capability_name == AGENT_RUN_CAPABILITY_NAME
+        or request_envelope.selected_capability_name == AGENT_RUN_CAPABILITY_NAME
+        or getattr(handler_ref, "capability_name", None) == AGENT_RUN_CAPABILITY_NAME
+    ):
+        return generic_agent_run_denied_invocation_result(
+            caller_plugin_id=request_envelope.caller_plugin_id,
+            command_origin=request_envelope.command_origin,
+            requested_provider_id=request_envelope.requested_provider_id,
+            preparation=preparation,
+        )
     revealed_secret_values: set[str] = set()
 
     def record_revealed_secret(raw_value: str) -> None:
@@ -353,7 +474,7 @@ def result_from_provider_return(
             capability_name=request_envelope.selected_capability_name,
             data=provider_return,
         )
-    except CapabilityInvocationValidationError as exc:
+    except CapabilityInvocationValidationError:
         return CapabilityProviderInvocationResult(
             app_home=preparation.app_home,
             command_name=preparation.command_name,
@@ -364,13 +485,13 @@ def result_from_provider_return(
             capability_name=preparation.capability_name,
             requested_provider_id=preparation.requested_provider_id,
             invocation_state="response_invalid",
-            invocation_reason=str(exc),
+            invocation_reason=RESPONSE_INVALID_REASON,
             preparation=preparation,
             request_envelope=request_envelope,
             response_envelope=None,
             provider_error_type=None,
             provider_error_reason=None,
-            response_error=str(exc),
+            response_error=RESPONSE_INVALID_REASON,
         )
     except Exception:
         return CapabilityProviderInvocationResult(

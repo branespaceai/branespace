@@ -41,33 +41,39 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
                     transactions=transactions,
                 )
 
-                with transactions.transaction():
+                with transactions.transaction() as scope:
                     job = service.create_job_in_current_transaction(
+                        scope=scope,
                         job_type="user.request",
                         payload={"prompt": "hello"},
                         actor_id="user",
                     )
                     running_job = service.transition_job_in_current_transaction(
+                        scope=scope,
                         job_id=job.id,
                         state=JobState.RUNNING,
                         actor_id="system",
                     )
                     run = service.create_run_in_current_transaction(
+                        scope=scope,
                         job_id=job.id,
                         actor_id="system",
                     )
                     running_run = service.transition_run_in_current_transaction(
+                        scope=scope,
                         run_id=run.id,
                         state=RunState.RUNNING,
                         actor_id="system",
                     )
                     move = service.create_move_in_current_transaction(
+                        scope=scope,
                         run_id=run.id,
                         move_type="capability.request",
                         payload={"capability": "model.infer"},
                         actor_id="system",
                     )
                     running_move = service.transition_move_in_current_transaction(
+                        scope=scope,
                         move_id=move.id,
                         state=MoveState.RUNNING,
                         actor_id="system",
@@ -109,23 +115,27 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
 
                 with (
                     self.assertRaisesRegex(RuntimeError, "force rollback"),
-                    transactions.transaction(),
+                    transactions.transaction() as scope,
                 ):
                     job = service.create_job_in_current_transaction(
+                        scope=scope,
                         job_type="user.request",
                         payload={},
                         actor_id="user",
                     )
                     service.transition_job_in_current_transaction(
+                        scope=scope,
                         job_id=job.id,
                         state=JobState.RUNNING,
                         actor_id="system",
                     )
                     run = service.create_run_in_current_transaction(
+                        scope=scope,
                         job_id=job.id,
                         actor_id="system",
                     )
                     service.transition_run_in_current_transaction(
+                        scope=scope,
                         run_id=run.id,
                         state=RunState.RUNNING,
                         actor_id="system",

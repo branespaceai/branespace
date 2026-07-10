@@ -14,10 +14,12 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
+    read_scoped_permission_grant_snapshot,
     read_scoped_permission_grants,
 )
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import (
+    ScopedPermissionGrant,
     ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
 )
@@ -84,6 +86,44 @@ class ScopedPermissionGrantSQLiteTests(unittest.TestCase):
 
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].caller_plugin_id, "core.chat")
+
+    def test_exact_grant_snapshot_preserves_input_order_and_missing_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteScopedPermissionGrantStore(connection).grant(
+                    caller_plugin_id="core.chat",
+                    capability_name="model.infer",
+                    risk_class=RiskClass.HIGH,
+                    authority_scope_schema_id="model.infer.authority_scope.v1",
+                    authority_scope=SCOPE,
+                    authority_scope_digest=DIGEST,
+                    granted_by="user",
+                )
+
+            records = read_scoped_permission_grant_snapshot(
+                database_path(app_home),
+                grants=(
+                    ScopedPermissionGrant(
+                        caller_plugin_id="core.chat",
+                        capability_name="model.infer",
+                        risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id="model.infer.authority_scope.v1",
+                        authority_scope_digest=DIGEST,
+                    ),
+                    ScopedPermissionGrant(
+                        caller_plugin_id="core.missing",
+                        capability_name="model.infer",
+                        risk_class=RiskClass.HIGH,
+                        authority_scope_schema_id="model.infer.authority_scope.v1",
+                        authority_scope_digest=DIGEST,
+                    ),
+                ),
+            )
+
+        self.assertIsNotNone(records[0])
+        self.assertIsNone(records[1])
 
     def test_scoped_grant_schema_rejects_invalid_direct_writes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -13,6 +13,10 @@ from branespace.kernel.domain.json_values import freeze_json_like
 CAPABILITY_INVOCATION_TRACED_EVENT_TYPE = "kernel.capability.invocation.traced"
 CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE = "kernel.capabilities.invocation"
 CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION = 1
+CAPABILITY_INVOCATION_SUCCEEDED_REASON = "provider handler returned a JSON object."
+CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON = "provider handler raised an exception."
+CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE = "ProviderError"
+CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON = "provider response was not a valid JSON object."
 CAPABILITY_INVOCATION_TRACE_PAYLOAD_FIELDS = frozenset(
     {
         "schema_version",

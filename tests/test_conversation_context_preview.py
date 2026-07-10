@@ -574,14 +574,16 @@ def attach_extra_text_content_object(app_home: Path, *, message_id: str, text: s
         message_content_bytes_from_text_blocks((text,))
     )
     with closing(connect_database(database_path(app_home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            transactions=transactions,
         )
-        with SQLiteUnitOfWork(connection).transaction():
+        with transactions.transaction() as scope:
             relation = registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
                 participants=(
                     RelationParticipant(
@@ -622,18 +624,21 @@ def append_raw_content_message(
 ) -> tuple[str, str]:
     stored_object = LocalObjectStore(root=app_home / "objects").put(content_bytes)
     with closing(connect_database(database_path(app_home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            transactions=transactions,
         )
-        with SQLiteUnitOfWork(connection).transaction():
+        with transactions.transaction() as scope:
             message = registry.create_brane_in_current_transaction(
+                scope=scope,
                 brane_type=CORE_MESSAGE_BRANE_TYPE,
                 actor_id="test",
             )
             registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
                 participants=(
                     RelationParticipant(
@@ -652,6 +657,7 @@ def append_raw_content_message(
                 actor_id="test",
             )
             registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
                 participants=(
                     RelationParticipant(

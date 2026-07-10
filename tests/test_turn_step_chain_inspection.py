@@ -258,14 +258,16 @@ def create_model_input_relation(
     terminal_event_id: str,
 ) -> str:
     with closing(connect_database(database_path(app_home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            transactions=transactions,
         )
-        with SQLiteUnitOfWork(connection).transaction():
+        with transactions.transaction() as scope:
             relation = registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
                 participants=(
                     RelationParticipant(
@@ -293,14 +295,16 @@ def create_capability_result_relation(
     trace_event_id: str,
 ) -> str:
     with closing(connect_database(database_path(app_home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            transactions=transactions,
         )
-        with SQLiteUnitOfWork(connection).transaction():
+        with transactions.transaction() as scope:
             relation = registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
                 participants=(
                     RelationParticipant(

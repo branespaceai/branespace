@@ -9,6 +9,7 @@ from branespace.app.services.capability_admissions import (
     inspect_capability_admission,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -29,6 +30,9 @@ from .dtos import (
 CAPABILITY_INVOCATION_COMMAND = "kernel.capability_invocations.invoke"
 LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON = (
     "model.infer is not available through the generic local HTTP capability surface."
+)
+GENERIC_AGENT_RUN_UNSUPPORTED_REASON = (
+    "agent.run is not available through generic capability invocation."
 )
 
 CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
@@ -72,6 +76,16 @@ def inspect_capability_invocation_preflight(
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
             command_reason=command_decision.reason,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+        )
+
+    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+        return command_denied_result(
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_reason=GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,

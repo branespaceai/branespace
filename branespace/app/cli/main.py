@@ -25,6 +25,15 @@ from branespace.app.server.main import (
     ShellAuthorityHandoffLaunchUrlError,
     run_server,
 )
+from branespace.app.services.agent_runs import (
+    AgentRunAuthorityCommandResult,
+    AgentRunInspectionResult,
+    AgentRunInvocationResult,
+    grant_agent_run_authority,
+    inspect_agent_run,
+    invoke_agent_run,
+    revoke_agent_run_authority,
+)
 from branespace.app.services.capability_admissions import (
     CapabilityAdmissionInspectionResult,
     inspect_capability_admission,
@@ -186,6 +195,10 @@ from branespace.data_layer.sqlite.database.manager import (
     MIGRATION_TABLE,
     database_path,
     initialize_database_with_result,
+)
+from branespace.kernel.domain.agent_runs import (
+    AGENT_RUN_AUTHORITY_GRANT_COMMAND,
+    AGENT_RUN_AUTHORITY_REVOKE_COMMAND,
 )
 from branespace.kernel.domain.capability_binding import CapabilityRoleBindingRequirement
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -1296,6 +1309,83 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_window_parser.set_defaults(func=run_conversations_window)
 
+    agent_runs_parser = subcommands.add_parser(
+        "agent-runs",
+        description="Invoke and authorize bounded agent runs through trusted local commands.",
+        help="Invoke and authorize bounded agent runs through trusted local commands.",
+    )
+    agent_runs_subcommands = agent_runs_parser.add_subparsers(
+        dest="agent_runs_command",
+        required=True,
+    )
+    agent_runs_invoke_parser = agent_runs_subcommands.add_parser(
+        "invoke",
+        help="Invoke one bounded agent run through the trusted local CLI path.",
+    )
+    add_home_argument(agent_runs_invoke_parser)
+    add_plugin_source_roots_argument(agent_runs_invoke_parser)
+    agent_runs_invoke_parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Original caller plugin id requesting the agent run.",
+    )
+    agent_runs_invoke_parser.add_argument(
+        "--agent-provider-id",
+        required=True,
+        help="Explicit active agent provider id to invoke.",
+    )
+    agent_runs_invoke_parser.add_argument(
+        "--model-provider-id",
+        required=True,
+        help="Explicit active leaf model provider id to bind.",
+    )
+    agent_runs_invoke_parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact leaf provider model id to bind.",
+    )
+    agent_runs_invoke_parser.add_argument(
+        "--goal-text",
+        dest="goal_text_blocks",
+        action="append",
+        required=True,
+        help="Ordered goal text block. May be repeated.",
+    )
+    agent_runs_invoke_parser.set_defaults(func=run_agent_runs_invoke)
+
+    agent_runs_inspect_parser = agent_runs_subcommands.add_parser(
+        "inspect",
+        help="Inspect one durable agent run through a fresh read-only connection.",
+    )
+    agent_runs_inspect_parser.add_argument(
+        "job_id",
+        help="Exact durable agent-run Job id to inspect.",
+    )
+    add_home_argument(agent_runs_inspect_parser)
+    agent_runs_inspect_parser.set_defaults(func=run_agent_runs_inspect)
+
+    agent_runs_authority_parser = agent_runs_subcommands.add_parser(
+        "authority",
+        help="Grant or revoke exact trusted local agent-run authority.",
+    )
+    agent_runs_authority_subcommands = agent_runs_authority_parser.add_subparsers(
+        dest="agent_runs_authority_command",
+        required=True,
+    )
+    agent_runs_authority_grant_parser = agent_runs_authority_subcommands.add_parser(
+        "grant",
+        help="Grant exact authority for one caller, agent provider, and leaf model.",
+    )
+    add_agent_run_authority_arguments(agent_runs_authority_grant_parser)
+    agent_runs_authority_grant_parser.set_defaults(func=run_agent_runs_authority_grant)
+
+    agent_runs_authority_revoke_parser = agent_runs_authority_subcommands.add_parser(
+        "revoke",
+        help="Revoke exact authority for one caller, agent provider, and leaf model.",
+    )
+    add_agent_run_authority_arguments(agent_runs_authority_revoke_parser)
+    agent_runs_authority_revoke_parser.set_defaults(func=run_agent_runs_authority_revoke)
+
     model_inference_parser = subcommands.add_parser(
         "model-inference",
         description="Invoke models through trusted local model inference commands.",
@@ -1525,6 +1615,36 @@ def add_plugin_source_roots_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_agent_run_authority_arguments(parser: argparse.ArgumentParser) -> None:
+    add_home_argument(parser)
+    add_plugin_source_roots_argument(parser)
+    parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id whose exact agent-run authority should change.",
+    )
+    parser.add_argument(
+        "--agent-provider-id",
+        required=True,
+        help="Exact active agent provider id in the authority scope.",
+    )
+    parser.add_argument(
+        "--model-provider-id",
+        required=True,
+        help="Exact active leaf model provider id in the authority scope.",
+    )
+    parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact leaf provider model id in the authority scope.",
+    )
+    parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who changed authority.",
+    )
+
+
 def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
     return tuple(args.plugin_source_roots or ())
 
@@ -1545,12 +1665,26 @@ def is_model_inference_authority_command_argv(argv: Sequence[str]) -> bool:
     return command == "model-inference" and group == "authority"
 
 
+def is_agent_runs_command_argv(argv: Sequence[str]) -> bool:
+    return bool(argv) and argv[0] == "agent-runs"
+
+
 def is_conversation_command_argv(argv: Sequence[str]) -> bool:
     return bool(argv) and argv[0] == "conversations"
 
 
 def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
     if not is_model_inference_authority_command_argv(argv) or len(argv) < 3:
+        return False
+    return argv[2] not in {"grant", "revoke", "-h", "--help"}
+
+
+def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
+    if not is_agent_runs_command_argv(argv) or len(argv) < 2:
+        return False
+    if argv[1] not in {"invoke", "inspect", "authority", "-h", "--help"}:
+        return True
+    if argv[1] != "authority" or len(argv) < 3:
         return False
     return argv[2] not in {"grant", "revoke", "-h", "--help"}
 
@@ -1614,6 +1748,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
     return (
         is_secret_bearing_command_argv(argv)
+        or is_agent_runs_command_argv(argv)
         or is_model_inference_authority_command_argv(argv)
         or is_conversation_command_argv(argv)
     )
@@ -1639,6 +1774,8 @@ def raise_sanitized_parse_error() -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
     if requires_sanitized_parse_errors(argv):
+        if has_malformed_agent_runs_leaf(argv):
+            raise_sanitized_parse_error()
         if has_malformed_model_inference_authority_leaf(argv):
             raise_sanitized_parse_error()
         if has_malformed_conversation_leaf(argv):
@@ -2384,6 +2521,71 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_agent_runs_invoke(args: argparse.Namespace) -> int:
+    try:
+        result = invoke_agent_run(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            request_payload=agent_run_request_payload_from_args(args),
+            agent_provider_id=args.agent_provider_id,
+            model_provider_id=args.model_provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except OSError, RuntimeError, ValueError:
+        print("Agent run invocation failed.", file=sys.stderr)
+        return 1
+
+    print_agent_run_invocation_result(result)
+    return 0 if result.invocation_state == "succeeded" else 1
+
+
+def run_agent_runs_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = inspect_agent_run(home=args.home, job_id=args.job_id)
+    except OSError, RuntimeError, ValueError:
+        print("Agent run inspection failed.", file=sys.stderr)
+        return 1
+
+    state = sanitized_agent_run_inspection_state(result.inspection_state)
+    print_agent_run_inspection_result(result, state=state)
+    return 0 if state in {"interrupted", "completed", "failed"} else 1
+
+
+def run_agent_runs_authority_grant(args: argparse.Namespace) -> int:
+    return run_agent_runs_authority_command(args, operation="grant")
+
+
+def run_agent_runs_authority_revoke(args: argparse.Namespace) -> int:
+    return run_agent_runs_authority_command(args, operation="revoke")
+
+
+def run_agent_runs_authority_command(
+    args: argparse.Namespace,
+    *,
+    operation: str,
+) -> int:
+    command = grant_agent_run_authority if operation == "grant" else revoke_agent_run_authority
+    try:
+        result = command(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            agent_provider_id=args.agent_provider_id,
+            model_provider_id=args.model_provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except OSError, RuntimeError, ValueError:
+        print(f"Agent run authority {operation} failed.", file=sys.stderr)
+        return 1
+
+    print_agent_run_authority_command_result(result)
+    return 0
+
+
 def run_model_inference_invoke(args: argparse.Namespace) -> int:
     try:
         result = invoke_local_model_inference(
@@ -2834,6 +3036,14 @@ def model_inference_input_text_from_args(args: argparse.Namespace) -> str:
     if args.input_text is not None:
         return args.input_text
     return sys.stdin.read()
+
+
+def agent_run_request_payload_from_args(args: argparse.Namespace) -> dict[str, object]:
+    return {
+        "schema_version": 1,
+        "goal": [{"type": "text", "text": text} for text in args.goal_text_blocks],
+        "metadata": {},
+    }
 
 
 def conversation_text_from_args(args: argparse.Namespace) -> str:
@@ -3443,6 +3653,237 @@ def print_local_model_inference_result(result: LocalModelInferenceInvocationResu
     print("output_text:")
     for text in result.text_outputs:
         print(text)
+
+
+def print_agent_run_invocation_result(result: AgentRunInvocationResult) -> None:
+    state = sanitized_agent_run_invocation_state(result.invocation_state)
+    print(f"Branespace home: {sanitized_agent_run_output_value(result.app_home)}")
+    print(f"Agent run: {state}")
+    print(f"reason: {sanitized_agent_run_invocation_reason(state, result.invocation_reason)}")
+    print(f"command_name: {sanitized_agent_run_output_value(result.command_name)}")
+    print(f"command_origin: {sanitized_agent_run_output_value(result.command_origin)}")
+    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
+    print(
+        "requested_agent_provider_id: "
+        f"{sanitized_agent_run_output_value(result.requested_agent_provider_id)}"
+    )
+    print(
+        "requested_model_provider_id: "
+        f"{sanitized_agent_run_output_value(result.requested_model_provider_id)}"
+    )
+    print(f"selected_model_id: {sanitized_agent_run_output_value(result.selected_model_id)}")
+    print(
+        "agent_run_invocation_id: "
+        f"{sanitized_agent_run_output_value(result.agent_run_invocation_id)}"
+    )
+    print(f"job_id: {sanitized_agent_run_output_value(result.job_id)}")
+    print(f"run_id: {sanitized_agent_run_output_value(result.run_id)}")
+    print(f"move_id: {sanitized_agent_run_output_value(result.move_id)}")
+    print(
+        "child_model_invocation_id: "
+        f"{sanitized_agent_run_output_value(result.child_model_invocation_id)}"
+    )
+    print(f"trace_event_id: {sanitized_agent_run_output_value(result.trace_event_id)}")
+    print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
+    if state != "succeeded" or result.response_envelope is None:
+        print("output_text: none")
+        return
+    print("output_text:")
+    for text in result.response_envelope.text_outputs:
+        print(text)
+
+
+def print_agent_run_inspection_result(
+    result: AgentRunInspectionResult,
+    *,
+    state: str | None = None,
+) -> None:
+    resolved_state = state or sanitized_agent_run_inspection_state(result.inspection_state)
+    print(f"Branespace home: {sanitized_agent_run_output_value(result.app_home)}")
+    print(f"Agent run inspection: {resolved_state}")
+    print(
+        f"reason: {sanitized_agent_run_inspection_reason(resolved_state, result.inspection_reason)}"
+    )
+    print(f"job_id: {sanitized_agent_run_output_value(result.job_id)}")
+    print(
+        "agent_run_invocation_id: "
+        f"{sanitized_agent_run_output_value(result.agent_run_invocation_id)}"
+    )
+    print(f"run_id: {sanitized_agent_run_output_value(result.run_id)}")
+    print(f"move_id: {sanitized_agent_run_output_value(result.move_id)}")
+    print(
+        "child_model_invocation_id: "
+        f"{sanitized_agent_run_output_value(result.child_model_invocation_id)}"
+    )
+    print(f"job_state: {sanitized_agent_run_output_value(result.job_state)}")
+    print(f"run_state: {sanitized_agent_run_output_value(result.run_state)}")
+    print(f"move_state: {sanitized_agent_run_output_value(result.move_state)}")
+    print(f"relation_id: {sanitized_agent_run_output_value(result.relation_id)}")
+    print(f"outer_trace_event_id: {sanitized_agent_run_output_value(result.outer_trace_event_id)}")
+    print(
+        "failure_closure_event_id: "
+        f"{sanitized_agent_run_output_value(result.failure_closure_event_id)}"
+    )
+    print(f"validation_error_count: {len(result.errors)}")
+
+
+def sanitized_agent_run_invocation_state(state: str) -> str:
+    if state in {
+        "succeeded",
+        "command_denied",
+        "payload_invalid",
+        "unavailable",
+        "not_routed",
+        "handler_missing",
+        "admission_denied",
+        "failed",
+        "outcome_unknown",
+    }:
+        return state
+    return "unavailable"
+
+
+def sanitized_agent_run_invocation_reason(state: str, reason: str) -> str:
+    safe_reasons = {
+        "agent run completed.",
+        "agent run command denied.",
+        "agent run request payload is invalid.",
+        "agent run home is unavailable.",
+        "agent run binding is unavailable.",
+        "agent run handler is unavailable.",
+        "exact agent run authority is required.",
+        "agent run lifecycle initialization failed.",
+        "agent_lifecycle_invalid",
+        "agent run durable outcome is unknown.",
+        "agent run terminalization is unavailable.",
+        "bound_model_cardinality_violated",
+        "bound_model_not_attempted",
+        "bound_model_authority_denied",
+        "bound_model_request_invalid",
+        "bound_model_unavailable",
+        "bound_model_provenance_invalid",
+        "bound_model_response_invalid",
+        "bound_model_failed",
+        "agent_authority_denied",
+        "agent_provider_failed",
+        "agent_provider_result_invalid",
+        "agent_terminal_provenance_failed",
+        "agent_terminalization_failed",
+    }
+    if reason in safe_reasons:
+        return reason
+    return {
+        "succeeded": "agent run completed.",
+        "command_denied": "agent run command denied.",
+        "payload_invalid": "agent run request payload is invalid.",
+        "unavailable": "agent run is unavailable.",
+        "not_routed": "agent run binding is unavailable.",
+        "handler_missing": "agent run handler is unavailable.",
+        "admission_denied": "exact agent run authority is required.",
+        "failed": "agent run failed.",
+        "outcome_unknown": "agent run durable outcome is unknown.",
+    }[state]
+
+
+def sanitized_agent_run_inspection_state(state: str) -> str:
+    if state in {"interrupted", "completed", "failed", "invalid", "unavailable"}:
+        return state
+    return "invalid"
+
+
+def sanitized_agent_run_inspection_reason(state: str, reason: str) -> str:
+    safe_reasons = {
+        "agent run has a canonical interrupted running state.",
+        "agent run completed with canonical durable facts.",
+        "database_missing",
+        "database_unavailable",
+        "database_incompatible",
+        "agent_lifecycle_invalid",
+        "agent_run_facts_unavailable",
+        "bound_model_provenance_invalid",
+        "bound_model_cardinality_violated",
+        "bound_model_not_attempted",
+        "bound_model_authority_denied",
+        "bound_model_request_invalid",
+        "bound_model_unavailable",
+        "bound_model_response_invalid",
+        "bound_model_failed",
+        "agent_authority_denied",
+        "agent_provider_failed",
+        "agent_provider_result_invalid",
+        "agent_terminal_provenance_failed",
+        "agent_terminalization_failed",
+    }
+    if reason in safe_reasons:
+        return reason
+    return {
+        "interrupted": "agent_run_interrupted",
+        "completed": "agent_run_completed",
+        "failed": "agent_run_failed",
+        "invalid": "agent_lifecycle_invalid",
+        "unavailable": "agent_run_facts_unavailable",
+    }[state]
+
+
+def sanitized_agent_run_output_value(value: object | None) -> str:
+    if value is None:
+        return "none"
+    rendered = str(value)
+    if not rendered or rendered != rendered.strip() or not rendered.isprintable():
+        return "invalid"
+    return rendered
+
+
+def print_agent_run_authority_command_result(
+    result: AgentRunAuthorityCommandResult,
+) -> None:
+    operation = result.operation if result.operation in {"grant", "revoke"} else "unknown"
+    status = result.status if result.status in {"active", "revoked"} else "unavailable"
+    command_name = {
+        "grant": AGENT_RUN_AUTHORITY_GRANT_COMMAND,
+        "revoke": AGENT_RUN_AUTHORITY_REVOKE_COMMAND,
+    }.get(operation, "unknown")
+    print(f"Agent run authority {operation}: {status}")
+    print(f"command_name: {command_name}")
+    print(f"command_origin: {LOCAL_CLI_COMMAND_ORIGIN}")
+    print(f"app_home: {sanitized_agent_run_output_value(result.app_home)}")
+    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
+    print(f"capability_name: {sanitized_agent_run_output_value(result.capability_name)}")
+    print(f"risk_class: {sanitized_agent_run_output_value(result.risk_class)}")
+    print(f"agent_provider_id: {sanitized_agent_run_output_value(result.agent_provider_id)}")
+    print(
+        "agent_provider_plugin_id: "
+        f"{sanitized_agent_run_output_value(result.agent_provider_plugin_id)}"
+    )
+    print(f"model_provider_id: {sanitized_agent_run_output_value(result.model_provider_id)}")
+    print(
+        "model_provider_plugin_id: "
+        f"{sanitized_agent_run_output_value(result.model_provider_plugin_id)}"
+    )
+    print(f"selected_model_id: {sanitized_agent_run_output_value(result.selected_model_id)}")
+    print(f"execution_profile: {sanitized_agent_run_output_value(result.execution_profile)}")
+    print(f"binding_digest: {sanitized_agent_run_output_value(result.binding_digest)}")
+    print(
+        "authority_scope_schema_id: "
+        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
+    )
+    print(
+        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
+    )
+    print(
+        "model_authority_scope_schema_id: "
+        f"{sanitized_agent_run_output_value(result.model_authority_scope_schema_id)}"
+    )
+    print(
+        "model_authority_scope_digest: "
+        f"{sanitized_agent_run_output_value(result.model_authority_scope_digest)}"
+    )
+    if operation == "grant":
+        print(f"already_granted: {yes_no(result.already_granted)}")
+        print(f"reactivated: {yes_no(result.reactivated)}")
+    elif operation == "revoke":
+        print(f"grant_found: {yes_no(result.grant_found)}")
+        print(f"already_revoked: {yes_no(result.already_revoked)}")
 
 
 def print_model_inference_authority_command_result(

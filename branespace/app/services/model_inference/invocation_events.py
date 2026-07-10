@@ -8,7 +8,6 @@ from branespace.app.services.capability_invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
 )
-from branespace.app.services.capability_invocations.queries import RESPONSE_INVALID_REASON
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
@@ -18,6 +17,9 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
+)
 from branespace.kernel.domain.capability_invocations import CapabilityInvocationRequestEnvelope
 from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.model_inference import (
@@ -31,24 +33,23 @@ from branespace.kernel.domain.model_inference_authority import (
     ModelInferenceAuthorityValidationError,
 )
 from branespace.kernel.domain.model_invocations import (
+    MODEL_DELEGATION_PROVENANCE_FAILED_REASON,
+    MODEL_GENERIC_RESPONSE_INVALID_REASON,
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
     MODEL_INVOCATION_FAILED_EVENT_TYPE,
+    MODEL_INVOCATION_RECORD_FAILED_REASON,
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
+    MODEL_PROVIDER_ERROR_TYPE,
+    MODEL_PROVIDER_FAILED_REASON,
+    MODEL_RESPONSE_CONTRACT_INVALID_REASON,
+    MODEL_RESPONSE_ERROR_TYPE,
+    MODEL_RESPONSE_VALID_REASON,
     model_invocation_started_payload,
     model_invocation_terminal_payload,
 )
 from branespace.kernel.ports.events import EventAppender
-
-MODEL_INVOCATION_RECORD_FAILED_REASON = "model_invocation_record_failed"
-MODEL_RESPONSE_VALID_REASON = "model_response_valid"
-MODEL_PROVIDER_FAILED_REASON = "model_provider_failed"
-MODEL_RESPONSE_CONTRACT_INVALID_REASON = "model_response_contract_invalid"
-MODEL_GENERIC_RESPONSE_INVALID_REASON = "model_generic_response_invalid"
-MODEL_DELEGATION_PROVENANCE_FAILED_REASON = "model_delegation_provenance_failed"
-MODEL_PROVIDER_ERROR_TYPE = "provider_error"
-MODEL_RESPONSE_ERROR_TYPE = "response_error"
 
 _TERMINAL_EVENT_TYPES = {
     "completed": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,

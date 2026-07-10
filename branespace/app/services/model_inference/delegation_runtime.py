@@ -10,10 +10,6 @@ from branespace.app.services.capability_invocation_traces import (
     CapabilityProviderTracedInvocationResult,
 )
 from branespace.app.services.capability_invocations import CapabilityProviderInvocationResult
-from branespace.app.services.capability_invocations.queries import (
-    PROVIDER_FAILED_ERROR_TYPE,
-    PROVIDER_FAILED_REASON,
-)
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -23,6 +19,12 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE as PROVIDER_FAILED_ERROR_TYPE,
+)
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON as PROVIDER_FAILED_REASON,
+)
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -211,7 +213,7 @@ def finalize_composite_model_delegation(
                 events=events,
                 transactions=transactions,
             )
-            with transactions.transaction():
+            with transactions.transaction() as scope:
                 intent = require_delegation_intent_event(
                     events=events,
                     event_id=controller.intent_event_id,
@@ -264,6 +266,7 @@ def finalize_composite_model_delegation(
                         "delegation relation already exists."
                     )
                 registry.create_relation_in_current_transaction(
+                    scope=scope,
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=participants,
                     actor_id=context.caller_plugin_id,

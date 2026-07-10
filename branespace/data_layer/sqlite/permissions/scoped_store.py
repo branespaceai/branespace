@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -333,6 +333,38 @@ def read_scoped_permission_grants(
     except (OSError, sqlite3.Error, OverflowError) as exc:
         raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_READ_FAILED_REASON) from exc
     except (JsonCodecError, ScopedPermissionValidationError) as exc:
+        raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from exc
+
+
+def read_scoped_permission_grant_snapshot(
+    database_path: Path,
+    *,
+    grants: Sequence[ScopedPermissionGrant],
+) -> tuple[ScopedPermissionGrantRecord | None, ...]:
+    """Read exact scoped grants from one SQLite snapshot in input order."""
+
+    try:
+        connection = connect_readonly_database(database_path)
+        try:
+            connection.execute("BEGIN")
+            store = SQLiteScopedPermissionGrantStore(connection)
+            records = tuple(
+                store.get(
+                    caller_plugin_id=grant.caller_plugin_id,
+                    capability_name=grant.capability_name,
+                    risk_class=grant.risk_class,
+                    authority_scope_schema_id=grant.authority_scope_schema_id,
+                    authority_scope_digest=grant.authority_scope_digest,
+                )
+                for grant in grants
+            )
+            connection.execute("ROLLBACK")
+            return records
+        finally:
+            connection.close()
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_READ_FAILED_REASON) from exc
+    except (JsonCodecError, PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from exc
 
 

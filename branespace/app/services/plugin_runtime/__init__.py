@@ -10,6 +10,7 @@ from branespace.app.services.plugin_runtime.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
+    ActivatedPluginManifestDigest,
     ActiveProviderInspectionResult,
     AppLifecycleHookDeliveryInspectionResult,
     AppLifecycleHookDescriptor,
@@ -37,6 +38,11 @@ from branespace.app.services.plugin_runtime.mount import (
     load_and_mount_plugin_runtime,
     mount_plugin_runtime,
 )
+from branespace.kernel.domain.agent_runs import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+    AgentRunModelRequirementDescriptor,
+)
 from branespace.kernel.domain.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE,
@@ -44,11 +50,14 @@ from branespace.kernel.domain.model_inference_composites import (
 )
 
 __all__ = [
+    "AGENT_RUN_CAPABILITY_NAME",
+    "AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE",
     "APP_LIFECYCLE_READY_SIGNAL",
     "MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE",
     "MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE",
     "PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE",
     "PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE",
+    "ActivatedPluginManifestDigest",
     "AppLifecycleHookDescriptor",
     "AppLifecycleHookDeliveryInspectionResult",
     "AppLifecycleHookDeliveryResult",
@@ -59,6 +68,7 @@ __all__ = [
     "AppLifecycleSignalDeliveryResult",
     "AppLifecycleSignalContext",
     "ActiveProviderInspectionResult",
+    "AgentRunModelRequirementDescriptor",
     "ModelInferenceDownstreamProviderRequirementDescriptor",
     "ModelInferenceProviderAuthorityDescriptor",
     "PluginRuntimeInspectionResult",

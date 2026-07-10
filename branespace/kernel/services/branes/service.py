@@ -22,7 +22,7 @@ from branespace.kernel.domain.branes import (
 from branespace.kernel.ports.branes import BraneStore
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.relations import RelationStore
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
 
 
 class BraneRegistryService:
@@ -32,7 +32,7 @@ class BraneRegistryService:
         branes: BraneStore,
         relations: RelationStore,
         events: EventAppender,
-        transactions: TransactionManager,
+        transactions: ScopedTransactionManager,
     ) -> None:
         self._branes = branes
         self._relations = relations
@@ -42,8 +42,9 @@ class BraneRegistryService:
     def create_brane(self, *, brane_type: str, actor_id: str | None) -> Brane:
         normalized_brane_type = require_non_empty("brane_type", brane_type)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.create_brane_in_current_transaction(
+                scope=scope,
                 brane_type=normalized_brane_type,
                 actor_id=actor_id,
             )
@@ -51,9 +52,11 @@ class BraneRegistryService:
     def create_brane_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         brane_type: str,
         actor_id: str | None,
     ) -> Brane:
+        self._transactions.require_active(scope)
         normalized_brane_type = require_non_empty("brane_type", brane_type)
         brane_id = new_id()
 
@@ -87,8 +90,9 @@ class BraneRegistryService:
         normalized_weight = validate_relation_weight(weight)
         normalized_schema_version = validate_relation_schema_version(schema_version)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=normalized_relation_type,
                 participants=normalized_participants,
                 actor_id=actor_id,
@@ -99,12 +103,14 @@ class BraneRegistryService:
     def create_relation_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         relation_type: str,
         participants: Sequence[RelationParticipant],
         actor_id: str | None,
         weight: float = 1.0,
         schema_version: int = 1,
     ) -> Relation:
+        self._transactions.require_active(scope)
         normalized_relation_type = require_non_empty("relation_type", relation_type)
         normalized_participants = tuple(participants)
         validate_relation_participants(normalized_participants)

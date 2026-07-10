@@ -28,6 +28,7 @@ from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -151,13 +152,15 @@ class LocalMainConversationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             with closing(connect_database(database_path(app_home))) as connection:
-                registry = brane_service(connection)
-                with SQLiteUnitOfWork(connection).transaction():
+                transactions = SQLiteUnitOfWork(connection)
+                registry = brane_service(connection, transactions=transactions)
+                with transactions.transaction() as scope:
                     message = registry.create_brane_in_current_transaction(
+                        scope=scope,
                         brane_type="core.message",
                         actor_id=None,
                     )
-                    create_main_designation_relation(registry, message.id)
+                    create_main_designation_relation(registry, scope, message.id)
 
             inspected = inspect_local_main_conversation(home=app_home)
             ensured = ensure_local_main_conversation(
@@ -177,13 +180,16 @@ class LocalMainConversationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             with closing(connect_database(database_path(app_home))) as connection:
-                registry = brane_service(connection)
-                with SQLiteUnitOfWork(connection).transaction():
+                transactions = SQLiteUnitOfWork(connection)
+                registry = brane_service(connection, transactions=transactions)
+                with transactions.transaction() as scope:
                     conversation = registry.create_brane_in_current_transaction(
+                        scope=scope,
                         brane_type="core.conversation",
                         actor_id=None,
                     )
                     registry.create_relation_in_current_transaction(
+                        scope=scope,
                         relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
                         participants=(
                             RelationParticipant(
@@ -222,17 +228,21 @@ class LocalMainConversationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             with closing(connect_database(database_path(app_home))) as connection:
-                registry = brane_service(connection)
-                with SQLiteUnitOfWork(connection).transaction():
+                transactions = SQLiteUnitOfWork(connection)
+                registry = brane_service(connection, transactions=transactions)
+                with transactions.transaction() as scope:
                     conversation_a = registry.create_brane_in_current_transaction(
+                        scope=scope,
                         brane_type="core.conversation",
                         actor_id=None,
                     )
                     conversation_b = registry.create_brane_in_current_transaction(
+                        scope=scope,
                         brane_type="core.conversation",
                         actor_id=None,
                     )
                     registry.create_relation_in_current_transaction(
+                        scope=scope,
                         relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
                         participants=(
                             RelationParticipant(
@@ -377,31 +387,39 @@ def initialized_home(tmpdir: str) -> Path:
     return app_home
 
 
-def brane_service(connection) -> BraneRegistryService:
+def brane_service(
+    connection,
+    *,
+    transactions: SQLiteUnitOfWork,
+) -> BraneRegistryService:
     return BraneRegistryService(
         branes=SQLiteBraneStore(connection),
         relations=SQLiteRelationStore(connection),
         events=SQLiteEventStore(connection),
-        transactions=SQLiteUnitOfWork(connection),
+        transactions=transactions,
     )
 
 
 def create_manual_main_designation(app_home: Path) -> None:
     with closing(connect_database(database_path(app_home))) as connection:
-        registry = brane_service(connection)
-        with SQLiteUnitOfWork(connection).transaction():
+        transactions = SQLiteUnitOfWork(connection)
+        registry = brane_service(connection, transactions=transactions)
+        with transactions.transaction() as scope:
             conversation = registry.create_brane_in_current_transaction(
+                scope=scope,
                 brane_type="core.conversation",
                 actor_id=None,
             )
-            create_main_designation_relation(registry, conversation.id)
+            create_main_designation_relation(registry, scope, conversation.id)
 
 
 def create_main_designation_relation(
     registry: BraneRegistryService,
+    scope: TransactionScope,
     conversation_id: str,
 ) -> None:
     registry.create_relation_in_current_transaction(
+        scope=scope,
         relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
         participants=(
             RelationParticipant(

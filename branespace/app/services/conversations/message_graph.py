@@ -31,6 +31,7 @@ from branespace.kernel.domain.message_content import (
     message_content_bytes_from_text_blocks,
 )
 from branespace.kernel.domain.objects import ObjectStoreIntegrityError, StoredObject
+from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .contracts import (
@@ -73,10 +74,12 @@ def record_text_blocks_message_for_conversation(
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
-            registry = _brane_registry(connection)
-            with SQLiteUnitOfWork(connection).transaction():
+            transactions = SQLiteUnitOfWork(connection)
+            registry = _brane_registry(connection, transactions=transactions)
+            with transactions.transaction() as scope:
                 record = _record_message_graph_in_current_transaction(
                     registry=registry,
+                    scope=scope,
                     conversation_id=conversation_id,
                     content_object_id=stored_object.object_id.value,
                     content_size_bytes=stored_object.size_bytes,
@@ -101,10 +104,12 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
-            registry = _brane_registry(connection)
-            with SQLiteUnitOfWork(connection).transaction():
+            transactions = SQLiteUnitOfWork(connection)
+            registry = _brane_registry(connection, transactions=transactions)
+            with transactions.transaction() as scope:
                 record = _record_message_graph_in_current_transaction(
                     registry=registry,
+                    scope=scope,
                     conversation_id=conversation_id,
                     content_object_id=stored_object.object_id.value,
                     content_size_bytes=stored_object.size_bytes,
@@ -114,6 +119,7 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
                     provenance_relation = (
                         _record_message_model_invocation_relation_in_current_transaction(
                             registry=registry,
+                            scope=scope,
                             message_id=record.message_id,
                             terminal_event_id=terminal_event_id,
                             relation_type=relation_type,
@@ -145,10 +151,12 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
-            registry = _brane_registry(connection)
-            with SQLiteUnitOfWork(connection).transaction():
+            transactions = SQLiteUnitOfWork(connection)
+            registry = _brane_registry(connection, transactions=transactions)
+            with transactions.transaction() as scope:
                 record = _record_message_graph_in_current_transaction(
                     registry=registry,
+                    scope=scope,
                     conversation_id=conversation_id,
                     content_object_id=stored_object.object_id.value,
                     content_size_bytes=stored_object.size_bytes,
@@ -157,6 +165,7 @@ def record_text_blocks_message_with_capability_invocation_relation_for_conversat
                 try:
                     provenance_relation = _record_message_event_relation_in_current_transaction(
                         registry=registry,
+                        scope=scope,
                         message_id=record.message_id,
                         event_id=trace_event_id,
                         event_role="capability_invocation_event",
@@ -193,18 +202,23 @@ def _store_text_blocks_content(app_home: Path, text_blocks: Sequence[str]) -> St
     return stored_object
 
 
-def _brane_registry(connection) -> BraneRegistryService:
+def _brane_registry(
+    connection,
+    *,
+    transactions: SQLiteUnitOfWork,
+) -> BraneRegistryService:
     return BraneRegistryService(
         branes=SQLiteBraneStore(connection),
         relations=SQLiteRelationStore(connection),
         events=SQLiteEventStore(connection),
-        transactions=SQLiteUnitOfWork(connection),
+        transactions=transactions,
     )
 
 
 def _record_message_graph_in_current_transaction(
     *,
     registry: BraneRegistryService,
+    scope: TransactionScope,
     conversation_id: str,
     content_object_id: str,
     content_size_bytes: int,
@@ -217,10 +231,12 @@ def _record_message_graph_in_current_transaction(
         raise BraneValidationError("expected core.conversation.")
 
     message = registry.create_brane_in_current_transaction(
+        scope=scope,
         brane_type=CORE_MESSAGE_BRANE_TYPE,
         actor_id=actor_id,
     )
     conversation_message_relation = registry.create_relation_in_current_transaction(
+        scope=scope,
         relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
         participants=(
             RelationParticipant(
@@ -239,6 +255,7 @@ def _record_message_graph_in_current_transaction(
         actor_id=actor_id,
     )
     message_content_relation = registry.create_relation_in_current_transaction(
+        scope=scope,
         relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
         participants=(
             RelationParticipant(
@@ -275,10 +292,12 @@ def record_message_model_invocation_relation(
 ) -> str:
     try:
         with closing(connect_database(database_path(app_home))) as connection:
-            registry = _brane_registry(connection)
-            with SQLiteUnitOfWork(connection).transaction():
+            transactions = SQLiteUnitOfWork(connection)
+            registry = _brane_registry(connection, transactions=transactions)
+            with transactions.transaction() as scope:
                 relation = _record_message_model_invocation_relation_in_current_transaction(
                     registry=registry,
+                    scope=scope,
                     message_id=message_id,
                     terminal_event_id=terminal_event_id,
                     relation_type=relation_type,
@@ -300,12 +319,14 @@ def record_message_model_invocation_relations(
 ) -> tuple[str, ...]:
     try:
         with closing(connect_database(database_path(app_home))) as connection:
-            registry = _brane_registry(connection)
-            with SQLiteUnitOfWork(connection).transaction():
+            transactions = SQLiteUnitOfWork(connection)
+            registry = _brane_registry(connection, transactions=transactions)
+            with transactions.transaction() as scope:
                 relation_ids: list[str] = []
                 for message_id in message_ids:
                     relation = _record_message_model_invocation_relation_in_current_transaction(
                         registry=registry,
+                        scope=scope,
                         message_id=message_id,
                         terminal_event_id=terminal_event_id,
                         relation_type=relation_type,
@@ -321,6 +342,7 @@ def record_message_model_invocation_relations(
 def _record_message_model_invocation_relation_in_current_transaction(
     *,
     registry: BraneRegistryService,
+    scope: TransactionScope,
     message_id: str,
     terminal_event_id: str,
     relation_type: str,
@@ -328,6 +350,7 @@ def _record_message_model_invocation_relation_in_current_transaction(
 ) -> Relation:
     return _record_message_event_relation_in_current_transaction(
         registry=registry,
+        scope=scope,
         message_id=message_id,
         event_id=terminal_event_id,
         event_role="model_invocation_event",
@@ -339,6 +362,7 @@ def _record_message_model_invocation_relation_in_current_transaction(
 def _record_message_event_relation_in_current_transaction(
     *,
     registry: BraneRegistryService,
+    scope: TransactionScope,
     message_id: str,
     event_id: str,
     event_role: str,
@@ -350,6 +374,7 @@ def _record_message_event_relation_in_current_transaction(
         raise BraneValidationError("expected core.message.")
 
     return registry.create_relation_in_current_transaction(
+        scope=scope,
         relation_type=relation_type,
         participants=(
             RelationParticipant(

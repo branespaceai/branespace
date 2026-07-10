@@ -4,6 +4,7 @@ from branespace.app.services.capability_invocation_preflights.dtos import (
 )
 from branespace.app.services.capability_invocation_preflights.queries import (
     CAPABILITY_INVOCATION_COMMAND,
+    GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
     decide_capability_invocation_command,
     inspect_capability_invocation_preflight,
@@ -11,6 +12,7 @@ from branespace.app.services.capability_invocation_preflights.queries import (
 
 __all__ = [
     "CAPABILITY_INVOCATION_COMMAND",
+    "GENERIC_AGENT_RUN_UNSUPPORTED_REASON",
     "LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON",
     "CapabilityInvocationPreflightInspectionResult",
     "CapabilityInvocationPreflightProviderResult",

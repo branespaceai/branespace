@@ -31,7 +31,7 @@ from branespace.kernel.domain.runtime import (
 )
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.runtime import RuntimeStore
-from branespace.kernel.ports.transactions import TransactionManager
+from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
 
 
 class RuntimeService:
@@ -40,7 +40,7 @@ class RuntimeService:
         *,
         runtime: RuntimeStore,
         events: EventAppender,
-        transactions: TransactionManager,
+        transactions: ScopedTransactionManager,
     ) -> None:
         self._runtime = runtime
         self._events = events
@@ -56,8 +56,9 @@ class RuntimeService:
         normalized_job_type = require_non_empty("job_type", job_type)
         validate_payload(payload)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.create_job_in_current_transaction(
+                scope=scope,
                 job_type=normalized_job_type,
                 payload=payload,
                 actor_id=actor_id,
@@ -66,10 +67,12 @@ class RuntimeService:
     def create_job_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         job_type: str,
         payload: Mapping[str, Any],
         actor_id: str | None,
     ) -> Job:
+        self._transactions.require_active(scope)
         normalized_job_type = require_non_empty("job_type", job_type)
         validate_payload(payload)
 
@@ -97,8 +100,9 @@ class RuntimeService:
         normalized_job_id = require_non_empty("job_id", job_id)
         normalized_state = validate_job_state(state)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.transition_job_in_current_transaction(
+                scope=scope,
                 job_id=normalized_job_id,
                 state=normalized_state,
                 actor_id=actor_id,
@@ -107,10 +111,12 @@ class RuntimeService:
     def transition_job_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         job_id: str,
         state: JobState | str,
         actor_id: str | None,
     ) -> Job:
+        self._transactions.require_active(scope)
         normalized_job_id = require_non_empty("job_id", job_id)
         normalized_state = validate_job_state(state)
 
@@ -135,8 +141,9 @@ class RuntimeService:
     def create_run(self, *, job_id: str, actor_id: str | None) -> Run:
         normalized_job_id = require_non_empty("job_id", job_id)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.create_run_in_current_transaction(
+                scope=scope,
                 job_id=normalized_job_id,
                 actor_id=actor_id,
             )
@@ -144,9 +151,11 @@ class RuntimeService:
     def create_run_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         job_id: str,
         actor_id: str | None,
     ) -> Run:
+        self._transactions.require_active(scope)
         normalized_job_id = require_non_empty("job_id", job_id)
 
         job = self._required_job(normalized_job_id)
@@ -175,8 +184,9 @@ class RuntimeService:
         normalized_run_id = require_non_empty("run_id", run_id)
         normalized_state = validate_run_state_value(state)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.transition_run_in_current_transaction(
+                scope=scope,
                 run_id=normalized_run_id,
                 state=normalized_state,
                 actor_id=actor_id,
@@ -185,10 +195,12 @@ class RuntimeService:
     def transition_run_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         run_id: str,
         state: RunState | str,
         actor_id: str | None,
     ) -> Run:
+        self._transactions.require_active(scope)
         normalized_run_id = require_non_empty("run_id", run_id)
         normalized_state = validate_run_state_value(state)
 
@@ -223,8 +235,9 @@ class RuntimeService:
         normalized_move_type = require_non_empty("move_type", move_type)
         validate_payload(payload)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.create_move_in_current_transaction(
+                scope=scope,
                 run_id=normalized_run_id,
                 move_type=normalized_move_type,
                 payload=payload,
@@ -234,11 +247,13 @@ class RuntimeService:
     def create_move_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         run_id: str,
         move_type: str,
         payload: Mapping[str, Any],
         actor_id: str | None,
     ) -> Move:
+        self._transactions.require_active(scope)
         normalized_run_id = require_non_empty("run_id", run_id)
         normalized_move_type = require_non_empty("move_type", move_type)
         validate_payload(payload)
@@ -276,8 +291,9 @@ class RuntimeService:
         normalized_move_id = require_non_empty("move_id", move_id)
         normalized_state = validate_move_state_value(state)
 
-        with self._transactions.transaction():
+        with self._transactions.transaction() as scope:
             return self.transition_move_in_current_transaction(
+                scope=scope,
                 move_id=normalized_move_id,
                 state=normalized_state,
                 actor_id=actor_id,
@@ -286,10 +302,12 @@ class RuntimeService:
     def transition_move_in_current_transaction(
         self,
         *,
+        scope: TransactionScope | None,
         move_id: str,
         state: MoveState | str,
         actor_id: str | None,
     ) -> Move:
+        self._transactions.require_active(scope)
         normalized_move_id = require_non_empty("move_id", move_id)
         normalized_state = validate_move_state_value(state)
 

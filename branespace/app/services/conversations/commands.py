@@ -150,22 +150,26 @@ def create_text_message(
 
     try:
         with closing(connect_database(database_path(app_home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
             registry = BraneRegistryService(
                 branes=SQLiteBraneStore(connection),
                 relations=SQLiteRelationStore(connection),
                 events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                transactions=transactions,
             )
-            with SQLiteUnitOfWork(connection).transaction():
+            with transactions.transaction() as scope:
                 conversation = registry.create_brane_in_current_transaction(
+                    scope=scope,
                     brane_type=CORE_CONVERSATION_BRANE_TYPE,
                     actor_id=actor_id,
                 )
                 message = registry.create_brane_in_current_transaction(
+                    scope=scope,
                     brane_type=CORE_MESSAGE_BRANE_TYPE,
                     actor_id=actor_id,
                 )
                 conversation_message_relation = registry.create_relation_in_current_transaction(
+                    scope=scope,
                     relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
                     participants=(
                         RelationParticipant(
@@ -184,6 +188,7 @@ def create_text_message(
                     actor_id=actor_id,
                 )
                 message_content_relation = registry.create_relation_in_current_transaction(
+                    scope=scope,
                     relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
                     participants=(
                         RelationParticipant(

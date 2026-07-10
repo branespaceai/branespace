@@ -185,14 +185,16 @@ def create_malformed_model_anchor_relation(
     trace_event_id: str,
 ) -> str:
     with closing(connect_database(database_path(app_home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            transactions=transactions,
         )
-        with SQLiteUnitOfWork(connection).transaction():
+        with transactions.transaction() as scope:
             relation = registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
                 participants=(
                     RelationParticipant(
@@ -221,14 +223,16 @@ def create_extra_participant_model_anchor_relation(
     extra_event_id: str,
 ) -> str:
     with closing(connect_database(database_path(app_home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(connection),
             relations=SQLiteRelationStore(connection),
             events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
+            transactions=transactions,
         )
-        with SQLiteUnitOfWork(connection).transaction():
+        with transactions.transaction() as scope:
             relation = registry.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type=CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
                 participants=(
                     RelationParticipant(

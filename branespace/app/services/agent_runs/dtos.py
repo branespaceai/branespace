@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunInvocationResult:
+    app_home: Path | None
+    command_name: str
+    command_origin: str
+    command_allowed: bool
+    command_reason: str
+    caller_plugin_id: str
+    requested_agent_provider_id: str
+    requested_model_provider_id: str
+    selected_model_id: str
+    invocation_state: str
+    invocation_reason: str
+    agent_run_invocation_id: str | None = None
+    job_id: str | None = None
+    run_id: str | None = None
+    move_id: str | None = None
+    child_model_invocation_id: str | None = None
+    response_envelope: Any | None = None
+    trace_event_id: str | None = None
+    trace_event_sequence: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunAuthorityCommandResult:
+    app_home: Path
+    operation: str
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    agent_provider_id: str
+    agent_provider_plugin_id: str
+    model_provider_id: str
+    model_provider_plugin_id: str
+    selected_model_id: str
+    execution_profile: str
+    binding_digest: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+    model_authority_scope_schema_id: str
+    model_authority_scope_digest: str
+    status: str
+    already_granted: bool = False
+    reactivated: bool = False
+    grant_found: bool = False
+    already_revoked: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class AgentRunInspectionResult:
+    app_home: Path
+    job_id: str
+    inspection_state: str
+    inspection_reason: str
+    agent_run_invocation_id: str | None
+    run_id: str | None
+    move_id: str | None
+    child_model_invocation_id: str | None
+    job_state: str | None
+    run_state: str | None
+    move_state: str | None
+    relation_id: str | None
+    outer_trace_event_id: str | None
+    failure_closure_event_id: str | None
+    errors: tuple[str, ...] = ()

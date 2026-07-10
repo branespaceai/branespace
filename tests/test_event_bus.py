@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.events import Event
+from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.events.bus import (
     EventBusDispatchError,
@@ -268,23 +269,32 @@ class FakeEventPublisher:
 class FakeTransactionManager:
     def __init__(self, *, call_order: list[str]) -> None:
         self._call_order = call_order
+        self._active_scope: TransactionScope | None = None
 
     def transaction(self):
-        return FakeTransaction(self._call_order)
+        return FakeTransaction(self)
+
+    def require_active(self, scope: TransactionScope | None) -> None:
+        if scope is None or scope is not self._active_scope:
+            raise TransactionScopeError("fake transaction scope is not active")
 
 
 class FakeTransaction:
-    def __init__(self, call_order: list[str]) -> None:
-        self._call_order = call_order
+    def __init__(self, manager: FakeTransactionManager) -> None:
+        self._manager = manager
 
-    def __enter__(self) -> None:
-        self._call_order.append("begin")
+    def __enter__(self) -> TransactionScope:
+        self._manager._call_order.append("begin")
+        scope = TransactionScope()
+        self._manager._active_scope = scope
+        return scope
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self._manager._active_scope = None
         if exc_type is None:
-            self._call_order.append("commit")
+            self._manager._call_order.append("commit")
         else:
-            self._call_order.append("rollback")
+            self._manager._call_order.append("rollback")
         return None
 
 

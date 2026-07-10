@@ -13,6 +13,7 @@ from branespace.kernel.domain.branes import (
     RelationTargetType,
 )
 from branespace.kernel.domain.events import Event
+from branespace.kernel.ports.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
@@ -224,8 +225,9 @@ class BraneRegistryServiceTests(unittest.TestCase):
             transactions=transactions,
         )
 
-        with transactions.transaction():
+        with transactions.transaction() as scope:
             brane = service.create_brane_in_current_transaction(
+                scope=scope,
                 brane_type="core.conversation",
                 actor_id="user",
             )
@@ -257,8 +259,9 @@ class BraneRegistryServiceTests(unittest.TestCase):
         events.appended.clear()
         transactions.calls.clear()
 
-        with transactions.transaction():
+        with transactions.transaction() as scope:
             relation = service.create_relation_in_current_transaction(
+                scope=scope,
                 relation_type="core.conversation.has_message",
                 participants=(
                     RelationParticipant(
@@ -339,6 +342,35 @@ class BraneRegistryServiceTests(unittest.TestCase):
 
         self.assertEqual(relation.participants[1].target_type, RelationTargetType.EVENT)
         self.assertEqual(transactions.calls[-1], "commit")
+
+    def test_all_current_transaction_methods_require_active_scope(self) -> None:
+        store = FakeBraneRegistry()
+        events = FakeEventAppender()
+        transactions = FakeTransactionManager()
+        service = BraneRegistryService(
+            branes=store,
+            relations=store,
+            events=events,
+            transactions=transactions,
+        )
+
+        with self.assertRaises(TransactionScopeError):
+            service.create_brane_in_current_transaction(
+                scope=None,
+                brane_type="core.message",
+                actor_id=None,
+            )
+        with self.assertRaises(TransactionScopeError):
+            service.create_relation_in_current_transaction(
+                scope=None,
+                relation_type="core.related",
+                participants=(),
+                actor_id=None,
+            )
+
+        self.assertEqual(store.branes, {})
+        self.assertEqual(store.relations, {})
+        self.assertEqual(events.appended, [])
 
 
 class FakeBraneRegistry:
@@ -425,17 +457,26 @@ class FakeEventAppender:
 class FakeTransactionManager:
     def __init__(self) -> None:
         self.calls: list[str] = []
+        self._active_scopes: set[TransactionScope] = set()
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Iterator[TransactionScope]:
+        scope = TransactionScope()
         self.calls.append("begin")
+        self._active_scopes.add(scope)
         try:
-            yield
+            yield scope
         except Exception:
             self.calls.append("rollback")
             raise
         else:
             self.calls.append("commit")
+        finally:
+            self._active_scopes.discard(scope)
+
+    def require_active(self, scope: TransactionScope | None) -> None:
+        if scope is None or scope not in self._active_scopes:
+            raise TransactionScopeError("active transaction scope required")
 
 
 if __name__ == "__main__":

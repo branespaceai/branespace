@@ -1,0 +1,28 @@
+{
+  "id": "ai.branespace.core.agent_runtime",
+  "name": "Core Agent Runtime",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [
+      {
+        "name": "agent.run",
+        "risk_class": "high"
+      }
+    ],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [
+    "core.move.attempted_model_inference"
+  ],
+  "event_types": [
+    "kernel.agent.move.model_inference.intent_recorded",
+    "kernel.agent.run.failure_closed"
+  ],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

@@ -3,10 +3,35 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
+from threading import get_ident
+
+from branespace.kernel.ports.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionError,
+    TransactionRollbackOutcomeUnknownError,
+    TransactionScope,
+    TransactionScopeError,
+)
 
 
-class TransactionError(RuntimeError):
-    """Raised when a data-layer transaction cannot be started safely."""
+class _SQLiteTransactionScope(TransactionScope):
+    __slots__ = ("_active", "_connection", "_manager", "_outcome", "_thread_id")
+
+    def __init__(
+        self,
+        *,
+        manager: SQLiteUnitOfWork,
+        connection: sqlite3.Connection,
+    ) -> None:
+        self._manager = manager
+        self._connection = connection
+        self._thread_id = get_ident()
+        self._active = True
+        self._outcome = "active"
+
+    def _finish(self, outcome: str) -> None:
+        self._active = False
+        self._outcome = outcome
 
 
 class SQLiteUnitOfWork:
@@ -14,24 +39,89 @@ class SQLiteUnitOfWork:
         self._connection = connection
 
     @contextmanager
-    def transaction(self) -> Iterator[None]:
+    def transaction(self) -> Iterator[TransactionScope]:
         if self._connection.in_transaction:
             raise TransactionError("Cannot start a nested SQLite transaction.")
 
         self._connection.execute("BEGIN IMMEDIATE")
+        scope = _SQLiteTransactionScope(manager=self, connection=self._connection)
         try:
-            yield
-        except Exception:
-            rollback_active_transaction(self._connection)
+            yield scope
+        except BaseException as body_exc:
+            if not self._connection.in_transaction:
+                scope._finish("unknown")
+                raise TransactionRollbackOutcomeUnknownError(
+                    "SQLite transaction ended before rollback could be dispatched."
+                ) from body_exc
+            try:
+                rollback_active_transaction(self._connection)
+            except BaseException as exc:
+                scope._finish("unknown")
+                raise TransactionRollbackOutcomeUnknownError(
+                    "SQLite transaction rollback could not be confirmed after a body failure."
+                ) from exc
+            scope._finish("rolled_back")
             raise
         else:
+            scope._finish("commit_pending")
             try:
                 self._connection.execute("COMMIT")
-            except Exception:
-                rollback_active_transaction(self._connection)
-                raise
+            except BaseException as exc:
+                if self._connection.in_transaction:
+                    try:
+                        rollback_active_transaction(self._connection)
+                    except BaseException as rollback_exc:
+                        scope._finish("unknown")
+                        raise TransactionCommitOutcomeUnknownError(
+                            "SQLite COMMIT failed and rollback could not be confirmed."
+                        ) from rollback_exc
+                    scope._finish("rolled_back")
+                    raise
+                scope._finish("unknown")
+                raise TransactionCommitOutcomeUnknownError(
+                    "SQLite COMMIT was dispatched but its outcome could not be confirmed."
+                ) from exc
+            if self._connection.in_transaction:
+                scope._finish("unknown")
+                raise TransactionCommitOutcomeUnknownError(
+                    "SQLite COMMIT returned without ending the active transaction."
+                )
+            scope._finish("committed")
+
+    def require_active(self, scope: TransactionScope | None) -> None:
+        if scope is None:
+            raise TransactionScopeError("An active transaction scope is required.")
+        if not isinstance(scope, _SQLiteTransactionScope):
+            raise TransactionScopeError("Transaction scope is foreign to SQLite.")
+        if scope._manager is not self or scope._connection is not self._connection:
+            raise TransactionScopeError(
+                "Transaction scope does not belong to this SQLite transaction manager."
+            )
+        if not scope._active:
+            raise TransactionScopeError("Transaction scope is no longer active.")
+        if scope._thread_id != get_ident():
+            raise TransactionScopeError("Transaction scope cannot be used from another thread.")
+        if not self._connection.in_transaction:
+            raise TransactionScopeError("Transaction scope has no active SQLite transaction.")
+
+    def require_rolled_back(self, scope: TransactionScope | None) -> None:
+        if scope is None:
+            raise TransactionScopeError("A rolled-back transaction scope is required.")
+        if not isinstance(scope, _SQLiteTransactionScope):
+            raise TransactionScopeError("Transaction scope is foreign to SQLite.")
+        if scope._manager is not self or scope._connection is not self._connection:
+            raise TransactionScopeError(
+                "Transaction scope does not belong to this SQLite transaction manager."
+            )
+        if scope._thread_id != get_ident():
+            raise TransactionScopeError("Transaction scope cannot be used from another thread.")
+        if scope._outcome != "rolled_back":
+            raise TransactionScopeError("Transaction scope has no confirmed rollback.")
 
 
 def rollback_active_transaction(connection: sqlite3.Connection) -> None:
+    if not connection.in_transaction:
+        return
+    connection.execute("ROLLBACK")
     if connection.in_transaction:
-        connection.execute("ROLLBACK")
+        raise TransactionError("SQLite ROLLBACK did not end the active transaction.")
