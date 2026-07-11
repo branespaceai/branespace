@@ -3,6 +3,7 @@ from __future__ import annotations
 from pydantic import BaseModel
 
 from branespace.surfaces.http.contracts.plugins import (
+    ActivatedPluginRuntimeIdentityProjection,
     ActiveProviderRuntimeProjection,
     AppLifecycleHookDeliveryRuntimeProjection,
     AppLifecycleHookRuntimeProjection,
@@ -16,6 +17,7 @@ from branespace.surfaces.http.contracts.plugins import (
     PluginRuntimeLoadProjection,
     PluginSourceConflictProjection,
     PluginSourceErrorProjection,
+    ProviderContractSidecarRuntimeProjection,
 )
 
 
@@ -244,6 +246,50 @@ class ActiveProviderRuntimeResponse(BaseModel):
         )
 
 
+class ActivatedPluginRuntimeIdentityResponse(BaseModel):
+    plugin_id: str
+    manifest_digest: str
+    runtime_artifact_revision: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        identity: ActivatedPluginRuntimeIdentityProjection,
+    ) -> ActivatedPluginRuntimeIdentityResponse:
+        return cls(
+            plugin_id=identity.plugin_id,
+            manifest_digest=identity.manifest_digest,
+            runtime_artifact_revision=identity.runtime_artifact_revision,
+        )
+
+
+class ProviderContractSidecarRuntimeResponse(BaseModel):
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    activated_manifest_digest: str
+    runtime_artifact_revision: str
+    steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+
+    @classmethod
+    def from_projection(
+        cls,
+        sidecar: ProviderContractSidecarRuntimeProjection,
+    ) -> ProviderContractSidecarRuntimeResponse:
+        return cls(
+            provider_id=sidecar.provider_id,
+            provider_plugin_id=sidecar.provider_plugin_id,
+            capability_name=sidecar.capability_name,
+            activated_manifest_digest=sidecar.activated_manifest_digest,
+            runtime_artifact_revision=sidecar.runtime_artifact_revision,
+            steward_plugin_id=sidecar.steward_plugin_id,
+            contract_id=sidecar.contract_id,
+            contract_digest=sidecar.contract_digest,
+        )
+
+
 class AppLifecycleHookRuntimeResponse(BaseModel):
     hook_id: str
     hook_plugin_id: str
@@ -320,11 +366,17 @@ class PluginRuntimeInspectionResponse(BaseModel):
     failed_provider_validation_count: int
     active_provider_count: int
     provider_handler_count: int
+    provider_contract_sidecar_count: int
+    provider_contract_sidecar_omitted_count: int
+    activated_plugin_count: int
+    activated_plugin_omitted_count: int
     app_lifecycle_hook_count: int
     started: bool
     app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryRuntimeResponse | None
     plugin_results: tuple[PluginRuntimeLoadResponse, ...]
     active_providers: tuple[ActiveProviderRuntimeResponse, ...]
+    provider_contract_sidecars: tuple[ProviderContractSidecarRuntimeResponse, ...]
+    activated_plugins: tuple[ActivatedPluginRuntimeIdentityResponse, ...]
     app_lifecycle_hooks: tuple[AppLifecycleHookRuntimeResponse, ...]
 
     @classmethod
@@ -346,6 +398,12 @@ class PluginRuntimeInspectionResponse(BaseModel):
             failed_provider_validation_count=projection.failed_provider_validation_count,
             active_provider_count=projection.active_provider_count,
             provider_handler_count=projection.provider_handler_count,
+            provider_contract_sidecar_count=projection.provider_contract_sidecar_count,
+            provider_contract_sidecar_omitted_count=(
+                projection.provider_contract_sidecar_omitted_count
+            ),
+            activated_plugin_count=projection.activated_plugin_count,
+            activated_plugin_omitted_count=projection.activated_plugin_omitted_count,
             app_lifecycle_hook_count=projection.app_lifecycle_hook_count,
             started=projection.started,
             app_lifecycle_ready_delivery=(
@@ -362,6 +420,14 @@ class PluginRuntimeInspectionResponse(BaseModel):
             active_providers=tuple(
                 ActiveProviderRuntimeResponse.from_projection(provider)
                 for provider in projection.active_providers
+            ),
+            provider_contract_sidecars=tuple(
+                ProviderContractSidecarRuntimeResponse.from_projection(sidecar)
+                for sidecar in projection.provider_contract_sidecars
+            ),
+            activated_plugins=tuple(
+                ActivatedPluginRuntimeIdentityResponse.from_projection(identity)
+                for identity in projection.activated_plugins
             ),
             app_lifecycle_hooks=tuple(
                 AppLifecycleHookRuntimeResponse.from_projection(hook)

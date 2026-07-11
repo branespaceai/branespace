@@ -12,12 +12,14 @@ from branespace.app.services.plugin_runtime import (
     record_plugin_runtime_observation,
 )
 from branespace.surfaces.http.contracts.plugins import (
+    ActivatedPluginRuntimeIdentityProjection,
     ActiveProviderRuntimeProjection,
     AppLifecycleHookDeliveryRuntimeProjection,
     AppLifecycleHookRuntimeProjection,
     AppLifecycleSignalDeliveryRuntimeProjection,
     PluginRuntimeInspectionProjection,
     PluginRuntimeLoadProjection,
+    ProviderContractSidecarRuntimeProjection,
 )
 
 
@@ -75,6 +77,10 @@ def plugin_runtime_inspection_projection_from_result(
         failed_provider_validation_count=result.failed_provider_validation_count,
         active_provider_count=result.active_provider_count,
         provider_handler_count=result.provider_handler_count,
+        provider_contract_sidecar_count=result.provider_contract_sidecar_count,
+        provider_contract_sidecar_omitted_count=(result.provider_contract_sidecar_omitted_count),
+        activated_plugin_count=result.activated_plugin_count,
+        activated_plugin_omitted_count=result.activated_plugin_omitted_count,
         app_lifecycle_hook_count=result.app_lifecycle_hook_count,
         started=result.started,
         app_lifecycle_ready_delivery=(
@@ -101,6 +107,27 @@ def plugin_runtime_inspection_projection_from_result(
                 handler_registered=provider.handler_registered,
             )
             for provider in result.active_providers
+        ),
+        provider_contract_sidecars=tuple(
+            ProviderContractSidecarRuntimeProjection(
+                provider_id=sidecar.provider_id,
+                provider_plugin_id=sidecar.provider_plugin_id,
+                capability_name=sidecar.capability_name,
+                activated_manifest_digest=sidecar.activated_manifest_digest,
+                runtime_artifact_revision=sidecar.runtime_artifact_revision,
+                steward_plugin_id=sidecar.steward_plugin_id,
+                contract_id=sidecar.contract_id,
+                contract_digest=sidecar.contract_digest,
+            )
+            for sidecar in result.provider_contract_sidecars
+        ),
+        activated_plugins=tuple(
+            ActivatedPluginRuntimeIdentityProjection(
+                plugin_id=activated.plugin_id,
+                manifest_digest=activated.manifest_digest,
+                runtime_artifact_revision=activated.runtime_artifact_revision,
+            )
+            for activated in result.activated_plugins
         ),
         app_lifecycle_hooks=tuple(
             AppLifecycleHookRuntimeProjection(

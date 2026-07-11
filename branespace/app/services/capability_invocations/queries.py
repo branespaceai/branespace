@@ -123,6 +123,7 @@ def prepare_capability_provider_invocation(
             provider_id=provider_id,
             plugin_source_roots=plugin_source_roots,
             vault=vault,
+            runtime_loading_result=runtime_loading_result,
         )
 
     return _prepare_untyped_capability_provider_invocation(
@@ -161,13 +162,16 @@ def _prepare_untyped_capability_provider_invocation(
         plugin_source_roots=source_roots,
         runtime_loading_result=runtime_loading_result,
     )
+    mounted_runtime = runtime_loading_result
+    if mounted_runtime is None and preparation.preflight is not None:
+        mounted_runtime = getattr(preparation.preflight, "runtime_loading_result", None)
     return PreparedCapabilityProviderInvocation(
         preparation=preparation,
         request_envelope=preparation.request_envelope,
         response_envelope=None,
         plugin_source_roots=source_roots,
         vault=vault,
-        runtime_loading_result=runtime_loading_result,
+        runtime_loading_result=mounted_runtime,
     )
 
 

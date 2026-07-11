@@ -251,7 +251,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
 
         loaded = load_contribution(register=register)
 
-        assert_failed_provider_validation(loaded, "handler declaration is invalid")
+        assert_failed_provider_validation(loaded, "handler must accept context")
 
     def test_loading_rejects_manifest_without_model_infer_requirement(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:

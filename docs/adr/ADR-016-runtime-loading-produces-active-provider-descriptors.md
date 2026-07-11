@@ -11,6 +11,10 @@ references do not change a mounted runtime generation. A running server uses
 one startup-mounted provider/handler snapshot for both preflight and invocation;
 changed executable releases require explicit lifecycle rollover and restart.
 
+Extended by ADR-118: revision-pinned plugin modules execute from one bounded
+host-verified byte snapshot, provider contract identities publish as separate
+sidecars, and the four-field active provider descriptor remains unchanged.
+
 ## Context
 
 branespace now has inert source discovery, durable installed/enabled/disabled

@@ -23,6 +23,11 @@ from branespace.kernel.domain.plugins import (
     validate_lifecycle_identifier,
     validate_lifecycle_string,
 )
+from branespace.kernel.domain.runtime_artifacts import (
+    RuntimeArtifactValidationError,
+    validate_runtime_artifact_digest,
+    validate_runtime_artifact_paths,
+)
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.transactions import TransactionManager
 from branespace.kernel.services.plugins.activation_preflight import (
@@ -38,6 +43,9 @@ from branespace.kernel.services.plugins.source_catalog import SourceManifestConf
 
 ACTIVATION_MIGRATION_PHASE_REQUIRED = "activation_migration_phase_required"
 ACTIVATION_MIGRATION_PHASE_FAILED = "activation_migration_phase_failed"
+ACTIVATION_RUNTIME_ARTIFACT_PHASE_REQUIRED = "activation_runtime_artifact_phase_required"
+ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED = "activation_runtime_artifact_phase_failed"
+ACTIVATION_RUNTIME_ARTIFACT_DRIFT = "activation_runtime_artifact_drift"
 ACTIVATION_MANIFEST_MISSING = "activation_manifest_missing"
 
 
@@ -50,6 +58,7 @@ class PluginActivationStatus:
     manifest_digest: str
     event_id: str
     event_sequence: int
+    runtime_artifact_revision: str | None = None
     failure_code: str | None = None
     failure_detail: str | None = None
 
@@ -68,6 +77,7 @@ class PluginActivationResult:
     activated: bool
     event_appended: bool
     already_activated: bool
+    runtime_artifact_revision: str | None = None
     failure_code: str | None = None
     failure_detail: str | None = None
 
@@ -126,6 +136,101 @@ class PluginMigrationPhaseResult:
         )
 
 
+@dataclass(frozen=True)
+class PluginRuntimeArtifactPhaseResult:
+    plugin_id: str
+    manifest_digest: str
+    succeeded: bool
+    artifact_paths: tuple[str, ...] = ()
+    runtime_artifact_revision: str | None = None
+    failure_detail: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "plugin_id",
+            validate_lifecycle_identifier("plugin_id", self.plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "manifest_digest",
+            validate_activation_runtime_artifact_digest("manifest_digest", self.manifest_digest),
+        )
+        if type(self.succeeded) is not bool:
+            raise PluginActivationError("runtime artifact phase succeeded must be a boolean.")
+        try:
+            artifact_paths = validate_runtime_artifact_paths(self.artifact_paths)
+        except RuntimeArtifactValidationError as exc:
+            raise PluginActivationError(str(exc)) from exc
+        object.__setattr__(self, "artifact_paths", artifact_paths)
+        if not artifact_paths:
+            raise PluginActivationError("runtime artifact phase requires artifact paths.")
+        if self.succeeded:
+            if self.runtime_artifact_revision is None:
+                raise PluginActivationError(
+                    "successful runtime artifact phase requires a revision."
+                )
+            object.__setattr__(
+                self,
+                "runtime_artifact_revision",
+                validate_activation_runtime_artifact_digest(
+                    "runtime_artifact_revision", self.runtime_artifact_revision
+                ),
+            )
+            if self.failure_detail is not None:
+                raise PluginActivationError(
+                    "successful runtime artifact phase cannot contain a failure detail."
+                )
+        else:
+            if self.runtime_artifact_revision is not None:
+                raise PluginActivationError(
+                    "failed runtime artifact phase cannot contain a revision."
+                )
+            if self.failure_detail is None:
+                raise PluginActivationError(
+                    "failed runtime artifact phase requires a failure detail."
+                )
+            object.__setattr__(
+                self,
+                "failure_detail",
+                validate_lifecycle_string("failure_detail", self.failure_detail),
+            )
+
+    @classmethod
+    def completed(
+        cls,
+        *,
+        plugin_id: str,
+        manifest_digest: str,
+        runtime_artifact_revision: str,
+        artifact_paths: tuple[str, ...],
+    ) -> PluginRuntimeArtifactPhaseResult:
+        return cls(
+            plugin_id=plugin_id,
+            manifest_digest=manifest_digest,
+            succeeded=True,
+            artifact_paths=artifact_paths,
+            runtime_artifact_revision=runtime_artifact_revision,
+        )
+
+    @classmethod
+    def failed(
+        cls,
+        *,
+        plugin_id: str,
+        manifest_digest: str,
+        artifact_paths: tuple[str, ...],
+        failure_detail: str,
+    ) -> PluginRuntimeArtifactPhaseResult:
+        return cls(
+            plugin_id=plugin_id,
+            manifest_digest=manifest_digest,
+            succeeded=False,
+            artifact_paths=artifact_paths,
+            failure_detail=failure_detail,
+        )
+
+
 def manifest_contract_digest(manifest: PluginManifest) -> str:
     payload_json = json.dumps(
         manifest_contract_payload(manifest),
@@ -180,6 +285,8 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
         "migrations": list(manifest.migrations),
         "settings_schema": to_json_compatible(manifest.settings_schema),
     }
+    if manifest.runtime_artifacts:
+        payload["runtime_artifacts"] = list(manifest.runtime_artifacts)
     if manifest.metadata_facet_schemas:
         payload["metadata_facet_schemas"] = [
             {
@@ -223,6 +330,14 @@ def activation_statuses_from_events(
             ),
             event_id=event.id,
             event_sequence=event.sequence,
+            runtime_artifact_revision=(
+                validate_activation_runtime_artifact_digest(
+                    "runtime_artifact_revision",
+                    event.payload["runtime_artifact_revision"],
+                )
+                if event.payload.get("runtime_artifact_revision") is not None
+                else None
+            ),
             failure_code=event.payload.get("failure_code"),
             failure_detail=event.payload.get("failure_detail"),
         )
@@ -245,6 +360,7 @@ def plugin_is_currently_activated(
         status.version == lifecycle_record.version
         and status.manifest_path == manifest_path
         and status.manifest_digest == manifest_contract_digest(manifest)
+        and bool(status.runtime_artifact_revision) == bool(manifest.runtime_artifacts)
     )
 
 
@@ -268,6 +384,10 @@ class PluginActivationService:
         read_existing_activation_events: Callable[[], Iterable[Event]],
         actor_id: str | None,
         migration_phase_result: PluginMigrationPhaseResult | None = None,
+        runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None = None,
+        runtime_artifact_phase_validator: (
+            Callable[[PluginRuntimeArtifactPhaseResult], bool] | None
+        ) = None,
     ) -> PluginActivationResult:
         normalized_plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
         activation_candidates = tuple(activation_candidates)
@@ -318,13 +438,66 @@ class PluginActivationService:
                     f"plugin has no activation manifest candidate: {normalized_plugin_id}."
                 )
 
-            statuses = activation_statuses_from_events(read_existing_activation_events())
+            runtime_artifact_revision = None
+            if manifest.runtime_artifacts:
+                artifact_failure = runtime_artifact_phase_failure(
+                    plugin_id=normalized_plugin_id,
+                    manifest_digest=manifest_digest,
+                    artifact_paths=manifest.runtime_artifacts,
+                    runtime_artifact_phase_result=runtime_artifact_phase_result,
+                )
+                if artifact_failure is not None:
+                    failure_code, failure_detail = artifact_failure
+                    return self._record_failure(
+                        lifecycle_record=lifecycle_record,
+                        manifest_path=candidate_manifest_path,
+                        manifest_digest=manifest_digest,
+                        failure_code=failure_code,
+                        failure_detail=failure_detail,
+                        actor_id=actor_id,
+                    )
+                assert runtime_artifact_phase_result is not None
+                runtime_artifact_revision = runtime_artifact_phase_result.runtime_artifact_revision
+
+            existing_activation_events = tuple(read_existing_activation_events())
+            statuses = activation_statuses_from_events(existing_activation_events)
+            if runtime_artifact_revision_changed_for_release(
+                events=existing_activation_events,
+                lifecycle_record=lifecycle_record,
+                manifest_path=candidate_manifest_path,
+                runtime_artifact_revision=runtime_artifact_revision,
+            ):
+                return self._record_failure(
+                    lifecycle_record=lifecycle_record,
+                    manifest_path=candidate_manifest_path,
+                    manifest_digest=manifest_digest,
+                    failure_code=ACTIVATION_RUNTIME_ARTIFACT_DRIFT,
+                    failure_detail=(
+                        "runtime artifact identity changed without a new plugin release identity."
+                    ),
+                    actor_id=actor_id,
+                )
             if plugin_is_currently_activated(
                 lifecycle_record=lifecycle_record,
                 manifest_path=candidate_manifest_path,
                 manifest=manifest,
                 statuses=statuses,
             ):
+                artifact_revalidation_failure = runtime_artifact_phase_revalidation_failure(
+                    manifest=manifest,
+                    runtime_artifact_phase_result=runtime_artifact_phase_result,
+                    runtime_artifact_phase_validator=runtime_artifact_phase_validator,
+                )
+                if artifact_revalidation_failure is not None:
+                    failure_code, failure_detail = artifact_revalidation_failure
+                    return self._record_failure(
+                        lifecycle_record=lifecycle_record,
+                        manifest_path=candidate_manifest_path,
+                        manifest_digest=manifest_digest,
+                        failure_code=failure_code,
+                        failure_detail=failure_detail,
+                        actor_id=actor_id,
+                    )
                 return PluginActivationResult(
                     plugin_id=lifecycle_record.plugin_id,
                     name=lifecycle_record.name,
@@ -334,6 +507,7 @@ class PluginActivationService:
                     activated=True,
                     event_appended=False,
                     already_activated=True,
+                    runtime_artifact_revision=runtime_artifact_revision,
                 )
 
             if manifest.migrations:
@@ -353,17 +527,36 @@ class PluginActivationService:
                         actor_id=actor_id,
                     )
 
+            artifact_revalidation_failure = runtime_artifact_phase_revalidation_failure(
+                manifest=manifest,
+                runtime_artifact_phase_result=runtime_artifact_phase_result,
+                runtime_artifact_phase_validator=runtime_artifact_phase_validator,
+            )
+            if artifact_revalidation_failure is not None:
+                failure_code, failure_detail = artifact_revalidation_failure
+                return self._record_failure(
+                    lifecycle_record=lifecycle_record,
+                    manifest_path=candidate_manifest_path,
+                    manifest_digest=manifest_digest,
+                    failure_code=failure_code,
+                    failure_detail=failure_detail,
+                    actor_id=actor_id,
+                )
+
+            success_payload = {
+                "plugin_id": lifecycle_record.plugin_id,
+                "name": lifecycle_record.name,
+                "version": lifecycle_record.version,
+                "manifest_path": candidate_manifest_path,
+                "manifest_digest": manifest_digest,
+            }
+            if runtime_artifact_revision is not None:
+                success_payload["runtime_artifact_revision"] = runtime_artifact_revision
             event = self._events.append(
                 event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
                 actor_id=actor_id,
                 source=PLUGIN_EVENT_SOURCE,
-                payload={
-                    "plugin_id": lifecycle_record.plugin_id,
-                    "name": lifecycle_record.name,
-                    "version": lifecycle_record.version,
-                    "manifest_path": candidate_manifest_path,
-                    "manifest_digest": manifest_digest,
-                },
+                payload=success_payload,
             )
 
         return PluginActivationResult(
@@ -375,6 +568,7 @@ class PluginActivationService:
             activated=True,
             event_appended=bool(event.id),
             already_activated=False,
+            runtime_artifact_revision=runtime_artifact_revision,
         )
 
     def _record_failure(
@@ -445,6 +639,54 @@ def activation_candidate_for(
     return None
 
 
+def validate_activation_runtime_artifact_digest(field_name: str, value: Any) -> str:
+    try:
+        return validate_runtime_artifact_digest(value, field_name=field_name)
+    except RuntimeArtifactValidationError as exc:
+        raise PluginActivationError(str(exc)) from exc
+
+
+def runtime_artifact_revision_changed_for_release(
+    *,
+    events: Iterable[Event],
+    lifecycle_record: PluginLifecycleRecord,
+    manifest_path: str,
+    runtime_artifact_revision: str | None,
+) -> bool:
+    for event in events:
+        if event.event_type != PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE:
+            continue
+        event_plugin_id = validate_lifecycle_identifier("plugin_id", event.payload["plugin_id"])
+        raw_event_name = event.payload.get("name")
+        event_name = (
+            validate_lifecycle_string("name", raw_event_name)
+            if raw_event_name is not None
+            else lifecycle_record.name
+        )
+        event_version = validate_lifecycle_string("version", event.payload["version"])
+        event_manifest_path = validate_lifecycle_string(
+            "manifest_path", event.payload["manifest_path"]
+        )
+        if (
+            event_plugin_id != lifecycle_record.plugin_id
+            or event_name != lifecycle_record.name
+            or event_version != lifecycle_record.version
+            or event_manifest_path != manifest_path
+        ):
+            continue
+        prior_revision = (
+            validate_activation_runtime_artifact_digest(
+                "runtime_artifact_revision",
+                event.payload["runtime_artifact_revision"],
+            )
+            if event.payload.get("runtime_artifact_revision") is not None
+            else None
+        )
+        if prior_revision != runtime_artifact_revision:
+            return True
+    return False
+
+
 def migration_phase_failure(
     *,
     plugin_id: str,
@@ -468,4 +710,61 @@ def migration_phase_failure(
             migration_phase_result.failure_detail or f"plugin migration phase failed: {plugin_id}.",
         )
 
+    return None
+
+
+def runtime_artifact_phase_failure(
+    *,
+    plugin_id: str,
+    manifest_digest: str | None,
+    artifact_paths: tuple[str, ...],
+    runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None,
+) -> tuple[str, str] | None:
+    if (
+        runtime_artifact_phase_result is None
+        or manifest_digest is None
+        or runtime_artifact_phase_result.plugin_id != plugin_id
+        or runtime_artifact_phase_result.manifest_digest != manifest_digest
+        or runtime_artifact_phase_result.artifact_paths != artifact_paths
+    ):
+        return (
+            ACTIVATION_RUNTIME_ARTIFACT_PHASE_REQUIRED,
+            f"plugin {plugin_id} declares runtime artifacts; staging phase is not current.",
+        )
+    if not runtime_artifact_phase_result.succeeded:
+        return (
+            ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED,
+            runtime_artifact_phase_result.failure_detail
+            or f"runtime artifact staging failed: {plugin_id}.",
+        )
+    if runtime_artifact_phase_result.runtime_artifact_revision is None:
+        return (
+            ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED,
+            f"runtime artifact staging produced no revision: {plugin_id}.",
+        )
+    return None
+
+
+def runtime_artifact_phase_revalidation_failure(
+    *,
+    manifest: PluginManifest,
+    runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None,
+    runtime_artifact_phase_validator: (Callable[[PluginRuntimeArtifactPhaseResult], bool] | None),
+) -> tuple[str, str] | None:
+    if not manifest.runtime_artifacts:
+        return None
+    if runtime_artifact_phase_result is None or runtime_artifact_phase_validator is None:
+        return (
+            ACTIVATION_RUNTIME_ARTIFACT_PHASE_REQUIRED,
+            "runtime artifact staging requires final host verification.",
+        )
+    try:
+        valid = runtime_artifact_phase_validator(runtime_artifact_phase_result)
+    except Exception:
+        valid = False
+    if type(valid) is not bool or not valid:
+        return (
+            ACTIVATION_RUNTIME_ARTIFACT_PHASE_FAILED,
+            "runtime artifact stage failed final host verification.",
+        )
     return None

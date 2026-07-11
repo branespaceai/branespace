@@ -529,7 +529,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.providers, ())
 
-    def test_runtime_import_failure_is_unavailable(self) -> None:
+    def test_runtime_import_failure_for_requested_capability_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)

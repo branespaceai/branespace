@@ -10,7 +10,7 @@ from branespace.app.services.capability_invocations.dtos import (
 )
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
-    load_plugin_runtime_providers,
+    PluginRuntimeLoadingResult,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -121,8 +121,7 @@ def model_invocation_context_from_prepared(
         return None
 
     authority = _selected_model_inference_authority(
-        app_home=app_home,
-        plugin_source_roots=prepared.plugin_source_roots,
+        runtime_loading_result=_runtime_loading_result_from_prepared(prepared),
         selected_provider_id=request_envelope.selected_provider_id,
         selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
     )
@@ -324,22 +323,30 @@ def terminal_state_from_result(result: CapabilityProviderInvocationResult) -> st
 
 def _selected_model_inference_authority(
     *,
-    app_home: Path,
-    plugin_source_roots: tuple[Path, ...],
+    runtime_loading_result: PluginRuntimeLoadingResult | None,
     selected_provider_id: str,
     selected_provider_plugin_id: str,
 ) -> ModelInferenceProviderAuthorityDescriptor | None:
-    runtime = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
-    for authority in runtime.model_inference_authorities:
+    if runtime_loading_result is None:
+        return None
+    for authority in runtime_loading_result.model_inference_authorities:
         if (
             authority.provider_id == selected_provider_id
             and authority.provider_plugin_id == selected_provider_plugin_id
         ):
             return authority
     return None
+
+
+def _runtime_loading_result_from_prepared(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> PluginRuntimeLoadingResult | None:
+    runtime = prepared.runtime_loading_result
+    if isinstance(runtime, PluginRuntimeLoadingResult):
+        return runtime
+    preflight = getattr(prepared.preparation, "preflight", None)
+    runtime = getattr(preflight, "runtime_loading_result", None)
+    return runtime if isinstance(runtime, PluginRuntimeLoadingResult) else None
 
 
 def _terminal_reason_from_result(result: CapabilityProviderInvocationResult) -> str:

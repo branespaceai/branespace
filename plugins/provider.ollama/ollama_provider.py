@@ -25,6 +25,11 @@ OLLAMA_PROVIDER_CLASS = "local_runtime"
 OLLAMA_DATA_EGRESS_CLASS = "local_process"
 OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434/api"
 OLLAMA_GENERATE_TIMEOUT_SECONDS = 30
+MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
+MODEL_INFER_CONTRACT_ID = "model.infer.v1"
+MODEL_INFER_CONTRACT_DIGEST = (
+    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
+)
 _LOOPBACK_HOSTS = frozenset(("localhost", "127.0.0.1", "::1"))
 
 
@@ -194,6 +199,12 @@ def register(context) -> None:
         capability_name=MODEL_INFER_CAPABILITY_NAME,
         risk_class="high",
         handler=handle_model_infer,
+    )
+    context.declare_provider_contract(
+        provider_id=OLLAMA_PROVIDER_ID,
+        steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=MODEL_INFER_CONTRACT_ID,
+        contract_digest=MODEL_INFER_CONTRACT_DIGEST,
     )
     context.declare_model_inference_authority(
         provider_id=OLLAMA_PROVIDER_ID,

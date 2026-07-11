@@ -5,6 +5,11 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.plugin_runtime_artifacts import (
+    PluginRuntimeArtifactError,
+    stage_plugin_runtime_artifacts,
+    verify_plugin_runtime_artifact_stage,
+)
 from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
@@ -41,6 +46,7 @@ from branespace.kernel.services.plugins.activation import (
     PluginActivationError,
     PluginActivationService,
     PluginMigrationPhaseResult,
+    PluginRuntimeArtifactPhaseResult,
     activation_candidate_for,
     activation_statuses_from_events,
     manifest_contract_digest,
@@ -285,6 +291,11 @@ def activate_plugin(
 
     discovery = discover_source_plugins(plugin_source_roots)
     activation_candidates = discover_activation_manifest_candidates(discovery)
+    runtime_artifact_phase_result = activation_runtime_artifact_phase_result(
+        app_home=app_home,
+        plugin_id=plugin_id,
+        activation_candidates=activation_candidates,
+    )
     migration_phase_result = activation_migration_phase_result(
         app_home=app_home,
         db_path=db_path,
@@ -315,6 +326,13 @@ def activate_plugin(
                 ),
                 actor_id=actor_id,
                 migration_phase_result=migration_phase_result,
+                runtime_artifact_phase_result=runtime_artifact_phase_result,
+                runtime_artifact_phase_validator=lambda phase: (
+                    activation_runtime_artifact_phase_is_current(
+                        app_home=app_home,
+                        phase=phase,
+                    )
+                ),
             )
     except (PluginLifecycleValidationError, PluginActivationError) as exc:
         raise PluginActivationCommandError(str(exc)) from exc
@@ -328,9 +346,63 @@ def activate_plugin(
         event_appended=result.event_appended,
         manifest_path=result.manifest_path,
         manifest_digest=result.manifest_digest,
+        runtime_artifact_revision=result.runtime_artifact_revision,
         failure_code=result.failure_code,
         failure_detail=result.failure_detail,
     )
+
+
+def activation_runtime_artifact_phase_result(
+    *,
+    app_home: Path,
+    plugin_id: str,
+    activation_candidates: tuple[ActivationManifestCandidate, ...],
+) -> PluginRuntimeArtifactPhaseResult | None:
+    candidate = activation_candidate_for(plugin_id, activation_candidates)
+    if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
+        return None
+    manifest = candidate.manifest
+    if not manifest.runtime_artifacts:
+        return None
+    manifest_digest = manifest_contract_digest(manifest)
+    try:
+        staged = stage_plugin_runtime_artifacts(
+            app_home=app_home,
+            plugin_id=manifest.id,
+            source_root=Path(candidate.manifest_path).parent,
+            artifact_paths=manifest.runtime_artifacts,
+        )
+    except (PluginRuntimeArtifactError, ValueError) as exc:
+        return PluginRuntimeArtifactPhaseResult.failed(
+            plugin_id=manifest.id,
+            manifest_digest=manifest_digest,
+            artifact_paths=manifest.runtime_artifacts,
+            failure_detail=str(exc),
+        )
+    return PluginRuntimeArtifactPhaseResult.completed(
+        plugin_id=manifest.id,
+        manifest_digest=manifest_digest,
+        artifact_paths=tuple(artifact.path for artifact in staged.artifacts),
+        runtime_artifact_revision=staged.runtime_artifact_revision,
+    )
+
+
+def activation_runtime_artifact_phase_is_current(
+    *,
+    app_home: Path,
+    phase: PluginRuntimeArtifactPhaseResult,
+) -> bool:
+    if not phase.succeeded or phase.runtime_artifact_revision is None:
+        return False
+    try:
+        staged = verify_plugin_runtime_artifact_stage(
+            app_home=app_home,
+            plugin_id=phase.plugin_id,
+            runtime_artifact_revision=phase.runtime_artifact_revision,
+        )
+    except PluginRuntimeArtifactError, ValueError:
+        return False
+    return tuple(artifact.path for artifact in staged.artifacts) == phase.artifact_paths
 
 
 def activation_migration_phase_result(

@@ -31,6 +31,11 @@ Implementation status: documentation-only boundary. No resolver, manifest
 claim schema, profile branes, routes, migrations, runtime loading changes, or
 selection machinery is accepted by this ADR.
 
+Extended by ADR-118: exact runtime provider sidecars now exist as host-enriched
+facts, but no consumer/provider intersection, precedence rule, selection, or
+binding enforcement is accepted. A later binding decision must opt in
+explicitly.
+
 ## Context
 
 ADR-063 accepted the inter-plugin composition membrane:

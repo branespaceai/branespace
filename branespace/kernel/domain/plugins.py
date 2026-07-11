@@ -26,6 +26,10 @@ from branespace.kernel.domain.json_values import (
     validate_json_object,
 )
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.runtime_artifacts import (
+    RuntimeArtifactValidationError,
+    validate_runtime_artifact_paths,
+)
 from branespace.kernel.domain.secrets import is_secret_key
 
 REQUIRED_MANIFEST_FIELDS = frozenset(
@@ -45,7 +49,9 @@ REQUIRED_MANIFEST_FIELDS = frozenset(
         "settings_schema",
     }
 )
-OPTIONAL_MANIFEST_FIELDS = frozenset({"metadata_facet_schemas", "connection_types"})
+OPTIONAL_MANIFEST_FIELDS = frozenset(
+    {"metadata_facet_schemas", "connection_types", "runtime_artifacts"}
+)
 MANIFEST_FIELDS = REQUIRED_MANIFEST_FIELDS | OPTIONAL_MANIFEST_FIELDS
 CAPABILITY_FIELDS = frozenset({"contracts", "provides", "requires", "contract_requirements"})
 PROVIDED_CAPABILITY_REQUIRED_FIELDS = frozenset({"name", "risk_class"})
@@ -394,6 +400,7 @@ class PluginManifest:
     streams: tuple[str, ...]
     migrations: tuple[str, ...]
     settings_schema: Mapping[str, Any]
+    runtime_artifacts: tuple[str, ...]
     metadata_facet_schemas: tuple[PluginMetadataFacetSchema, ...]
     connection_types: tuple[PluginConnectionType, ...]
 
@@ -449,6 +456,9 @@ class PluginManifest:
             streams=validate_identifier_sequence("streams", value["streams"]),
             migrations=validate_migrations(value["migrations"]),
             settings_schema=validate_settings_schema(value["settings_schema"]),
+            runtime_artifacts=validate_manifest_runtime_artifacts(
+                value.get("runtime_artifacts", ())
+            ),
             metadata_facet_schemas=validate_metadata_facet_schemas(
                 value.get("metadata_facet_schemas", ())
             ),
@@ -500,6 +510,7 @@ def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("projections")
         and not value.get("streams")
         and not value.get("migrations")
+        and not value.get("runtime_artifacts", ())
         and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
     )
@@ -520,6 +531,7 @@ def is_capability_requirement_only_manifest(value: Mapping[str, Any]) -> bool:
         and not value.get("projections")
         and not value.get("streams")
         and not value.get("migrations")
+        and not value.get("runtime_artifacts", ())
         and not value.get("settings_schema")
         and not value.get("metadata_facet_schemas", ())
         and not value.get("connection_types", ())
@@ -598,6 +610,13 @@ def validate_migrations(value: Any) -> tuple[str, ...]:
     if isinstance(value, str) or not isinstance(value, Sequence):
         raise PluginManifestValidationError("migrations must be a list.")
     return tuple(validate_migration_path(item) for item in value)
+
+
+def validate_manifest_runtime_artifacts(value: Any) -> tuple[str, ...]:
+    try:
+        return validate_runtime_artifact_paths(value)
+    except RuntimeArtifactValidationError as exc:
+        raise PluginManifestValidationError(str(exc)) from exc
 
 
 def validate_migration_path(value: Any) -> str:

@@ -1014,7 +1014,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(delivery.failed_count, 1)
         failed = delivery.hook_results[0]
         self.assertEqual(failed.state, AppLifecycleHookDeliveryState.FAILED)
-        self.assertIn("RuntimeError: boom", failed.detail)
+        self.assertEqual(failed.detail, "app lifecycle hook failed.")
+        self.assertNotIn("boom", repr(delivery))
         self.assertLessEqual(len(failed.detail), 240)
         self.assertEqual(
             delivery.hook_results[1].state,
@@ -2568,7 +2569,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.FAILED_IMPORT)
         self.assertEqual(plugin_result.provider_ids, ())
         self.assertIn("runtime entrypoint module", plugin_result.detail)
-        self.assertIn("not under activated plugin directory", plugin_result.detail)
+        self.assertEqual(
+            plugin_result.detail,
+            "runtime entrypoint module is absent from the activated plugin runtime.",
+        )
 
     def test_runtime_loading_rejects_namespace_package_entrypoint_escape(
         self,
@@ -2863,9 +2867,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             plugin_result.state,
             PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
         )
-        self.assertIn(
-            "provider_id must be distinct from provider_plugin_id",
+        self.assertEqual(
             plugin_result.detail,
+            "python runtime registration failed validation.",
         )
 
     def test_runtime_loading_malformed_staged_provider_fails_only_that_plugin(
@@ -3279,7 +3283,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             plugin_result.state,
             PluginRuntimeLoadState.FAILED_IMPORT,
         )
-        self.assertEqual(plugin_result.detail, "fixture import boom")
+        self.assertEqual(plugin_result.detail, "python runtime entrypoint import failed.")
 
 
 def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> Path:

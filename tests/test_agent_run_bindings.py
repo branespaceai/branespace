@@ -205,6 +205,10 @@ class AgentRunBindingRejectionTests(unittest.TestCase):
         )
         authority = model_authority_descriptor()
         manifests = base.activated_manifest_digests
+        malformed_manifest = object.__new__(ActivatedPluginManifestDigest)
+        object.__setattr__(malformed_manifest, "plugin_id", AGENT_PLUGIN_ID)
+        object.__setattr__(malformed_manifest, "manifest_digest", "not-a-digest")
+        object.__setattr__(malformed_manifest, "runtime_artifact_revision", None)
 
         cases = (
             (replace(base, provider_handlers=(model_ref,)), "agent provider must have exactly one"),
@@ -296,10 +300,7 @@ class AgentRunBindingRejectionTests(unittest.TestCase):
                 replace(
                     base,
                     activated_manifest_digests=(
-                        ActivatedPluginManifestDigest(
-                            plugin_id=AGENT_PLUGIN_ID,
-                            manifest_digest="not-a-digest",
-                        ),
+                        malformed_manifest,
                         manifests[1],
                     ),
                 ),

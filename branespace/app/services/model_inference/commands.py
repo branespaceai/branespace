@@ -36,6 +36,7 @@ from branespace.app.services.model_inference.invocation_events import (
 )
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -248,6 +249,7 @@ def invoke_model_inference_with_trace(
     ] = (),
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
     invocation_result = invoke_model_inference(
         home=home,
@@ -259,6 +261,7 @@ def invoke_model_inference_with_trace(
         downstream_requirement_declarations=downstream_requirement_declarations,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
     return trace_capability_provider_invocation_result(invocation_result)
 
@@ -276,6 +279,7 @@ def invoke_model_inference(
     ] = (),
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> CapabilityProviderInvocationResult:
     prepared = prepare_model_inference_provider_invocation(
         home=home,
@@ -287,6 +291,7 @@ def invoke_model_inference(
         downstream_requirement_declarations=downstream_requirement_declarations,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
 
     return invoke_prepared_model_inference_provider(prepared)
@@ -384,6 +389,9 @@ def composite_delegation_controller_from_prepared(
     model_id = selected_model_id(request_envelope.payload)
     if model_id is None or downstream.provider_id == primary.provider_id:
         return None
+    runtime_generation = prepared.runtime_loading_result
+    if not isinstance(runtime_generation, PluginRuntimeLoadingResult):
+        return None
 
     def invoke_child(payload: Any) -> CapabilityProviderTracedInvocationResult:
         return invoke_model_inference_with_trace(
@@ -394,6 +402,7 @@ def composite_delegation_controller_from_prepared(
             provider_id=downstream.provider_id,
             plugin_source_roots=prepared.plugin_source_roots,
             vault=prepared.vault,
+            runtime_loading_result=runtime_generation,
         )
 
     return CompositeModelDelegationController(
@@ -461,6 +470,7 @@ def prepare_model_inference_provider_invocation(
     ] = (),
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> PreparedCapabilityProviderInvocation:
     prepared = _prepare_untyped_capability_provider_invocation(
         home=home,
@@ -471,6 +481,7 @@ def prepare_model_inference_provider_invocation(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
 
     return prepare_model_inference_provider_invocation_result(
@@ -510,6 +521,7 @@ def revalidate_prepared_model_inference_provider(
         downstream_provider_id=downstream_provider_id,
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
+        runtime_loading_result=prepared.runtime_loading_result,
     )
     if current_prepared.preparation.preparation_state != "ready":
         return prepared_with_model_preparation_state(
@@ -658,10 +670,7 @@ def prepared_with_model_inference_operation_binding_context(
     preflight = prepared.preparation.preflight
     if preflight is None or preflight.selected_provider_id is None:
         return prepared
-    runtime = load_plugin_runtime_providers(
-        home=prepared.preparation.app_home,
-        plugin_source_roots=prepared.plugin_source_roots,
-    )
+    runtime = runtime_loading_result_for_prepared(prepared)
     plan = plan_model_inference_provider_bindings(
         active_capabilities=model_inference_active_capabilities_from_preflight(preflight),
         primary_provider_id=preflight.selected_provider_id,
@@ -917,10 +926,7 @@ def selected_model_inference_authority(
     ):
         return None
 
-    runtime = load_plugin_runtime_providers(
-        home=preparation.app_home,
-        plugin_source_roots=prepared.plugin_source_roots,
-    )
+    runtime = runtime_loading_result_for_prepared(prepared)
     for authority in runtime.model_inference_authorities:
         if (
             authority.provider_id == preflight.selected_provider_id
@@ -928,6 +934,17 @@ def selected_model_inference_authority(
         ):
             return authority
     return None
+
+
+def runtime_loading_result_for_prepared(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> PluginRuntimeLoadingResult:
+    if isinstance(prepared.runtime_loading_result, PluginRuntimeLoadingResult):
+        return prepared.runtime_loading_result
+    return load_plugin_runtime_providers(
+        home=prepared.preparation.app_home,
+        plugin_source_roots=prepared.plugin_source_roots,
+    )
 
 
 def scoped_model_authority_route_eligible(

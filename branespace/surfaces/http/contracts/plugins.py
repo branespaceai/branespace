@@ -99,6 +99,25 @@ class ActiveProviderRuntimeProjection:
 
 
 @dataclass(frozen=True)
+class ActivatedPluginRuntimeIdentityProjection:
+    plugin_id: str
+    manifest_digest: str
+    runtime_artifact_revision: str | None
+
+
+@dataclass(frozen=True)
+class ProviderContractSidecarRuntimeProjection:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    activated_manifest_digest: str
+    runtime_artifact_revision: str
+    steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+
+
+@dataclass(frozen=True)
 class AppLifecycleHookRuntimeProjection:
     hook_id: str
     hook_plugin_id: str
@@ -138,11 +157,17 @@ class PluginRuntimeInspectionProjection:
     failed_provider_validation_count: int
     active_provider_count: int
     provider_handler_count: int
+    provider_contract_sidecar_count: int
+    provider_contract_sidecar_omitted_count: int
+    activated_plugin_count: int
+    activated_plugin_omitted_count: int
     app_lifecycle_hook_count: int
     started: bool
     app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryRuntimeProjection | None
     plugin_results: tuple[PluginRuntimeLoadProjection, ...]
     active_providers: tuple[ActiveProviderRuntimeProjection, ...]
+    provider_contract_sidecars: tuple[ProviderContractSidecarRuntimeProjection, ...]
+    activated_plugins: tuple[ActivatedPluginRuntimeIdentityProjection, ...]
     app_lifecycle_hooks: tuple[AppLifecycleHookRuntimeProjection, ...]
 
 

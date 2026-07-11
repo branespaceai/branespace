@@ -257,12 +257,12 @@ def deliver_app_lifecycle_signal(
                         "delivered",
                     )
                 )
-        except Exception as exc:
+        except Exception:
             results.append(
                 delivery_result(
                     descriptor,
                     AppLifecycleHookDeliveryState.FAILED,
-                    bounded_exception_detail(exc),
+                    "app lifecycle hook failed.",
                 )
             )
     return AppLifecycleSignalDeliveryResult(
@@ -295,10 +295,6 @@ def delivery_result(
         state=state,
         detail=bounded_detail(detail),
     )
-
-
-def bounded_exception_detail(exc: Exception) -> str:
-    return bounded_detail(f"{type(exc).__name__}: {exc}")
 
 
 def bounded_detail(detail: str, *, limit: int = 240) -> str:

@@ -10,6 +10,10 @@ Amended by ADR-115: `composite_model` / `delegated` is an exact provider/egress
 pair, and delegated inference requires exact downstream authority for both the
 original caller and the delegator.
 
+Extended by ADR-118: runtime artifact revisions and provider contract sidecars
+are inspectable identity facts, not model authority. ADR-118 does not alter
+grant matching, provider/model scope, or reauthorization semantics.
+
 ## Context
 
 ADR-071 accepted `model.infer` as a provider-agnostic, policy-gated model

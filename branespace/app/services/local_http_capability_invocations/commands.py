@@ -226,6 +226,7 @@ def prepare_local_http_capability_provider_invocation(
             payload=payload,
             provider_id=provider_id,
             plugin_source_roots=plugin_source_roots,
+            runtime_loading_result=runtime_loading_result,
         )
 
     return prepare_capability_provider_invocation(

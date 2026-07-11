@@ -4,8 +4,8 @@ import json
 import math
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.capability_invocations import (
@@ -638,7 +638,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertEqual(not_routed.invocation_state, "not_routed")
             self.assertIsNone(not_routed.response_envelope)
 
-    def test_ready_preparation_missing_invocation_handler_returns_handler_missing(
+    def test_ready_preparation_with_missing_mounted_handler_revalidates_handler_missing(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -646,29 +646,33 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
-            with patch(
-                "branespace.app.services.capability_invocations.queries."
-                "load_plugin_runtime_providers",
-            ) as runtime_loader:
-                runtime_loader.return_value = SimpleNamespace(provider_handlers=())
+            prepared = prepare_capability_provider_invocation(
+                home=app_home,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={},
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            )
+            self.assertEqual(prepared.preparation.preparation_state, "ready")
+            runtime_generation = prepared.runtime_loading_result
+            self.assertIsNotNone(runtime_generation)
+            runtime_without_handlers = replace(runtime_generation, provider_handlers=())
 
-                result = invoke_capability_provider(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload={},
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            result = invoke_prepared_capability_provider(
+                replace(
+                    prepared,
+                    runtime_loading_result=runtime_without_handlers,
                 )
+            )
 
             self.assertEqual(result.invocation_state, "handler_missing")
             self.assertEqual(
                 result.invocation_reason,
-                "selected provider handler was not available at invocation time.",
+                "selected provider has no registered handler.",
             )
-            self.assertIsNotNone(result.request_envelope)
+            self.assertIsNone(result.request_envelope)
             self.assertIsNone(result.response_envelope)
-            runtime_loader.assert_called_once()
 
     def test_provider_exception_maps_to_provider_failed_without_message_leakage(
         self,

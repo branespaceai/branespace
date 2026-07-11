@@ -34,6 +34,11 @@ ceiling on future multi-Move, multi-agent, memory, tool, or computer-resource
 profiles. ADR-116 does not broaden composite `model.infer` or grant model
 providers Job/Run/Move authority.
 
+Extended by ADR-118: composite and terminal model providers may identify their
+staged runtime bytes and exact source contract package through sidecars. This
+does not change one-hop delegation, downstream binding, dual authority, or
+agent-runtime separation.
+
 ## Context
 
 ADR-073 established that `model.infer` is a primitive model transformation. It

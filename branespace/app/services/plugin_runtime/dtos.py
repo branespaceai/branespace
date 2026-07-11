@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -10,6 +11,7 @@ from typing import Any
 APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
 PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
 PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE = "kernel.plugins.runtime"
+_SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 class PluginRuntimeLoadState(StrEnum):
@@ -25,14 +27,24 @@ class PluginRuntimeLoadState(StrEnum):
 class ActivatedPluginManifestDigest:
     plugin_id: str
     manifest_digest: str
+    runtime_artifact_revision: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "plugin_id", require_non_empty("plugin_id", self.plugin_id))
         object.__setattr__(
             self,
             "manifest_digest",
-            require_non_empty("manifest_digest", self.manifest_digest),
+            validate_sha256_digest("manifest_digest", self.manifest_digest),
         )
+        if self.runtime_artifact_revision is not None:
+            object.__setattr__(
+                self,
+                "runtime_artifact_revision",
+                validate_sha256_digest(
+                    "runtime_artifact_revision",
+                    self.runtime_artifact_revision,
+                ),
+            )
 
 
 @dataclass(frozen=True)
@@ -156,12 +168,49 @@ class PluginRuntimeObservationResult:
 
 
 @dataclass(frozen=True)
+class ProviderContractSidecarResult:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    activated_manifest_digest: str
+    runtime_artifact_revision: str
+    steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "provider_id",
+            "provider_plugin_id",
+            "capability_name",
+            "steward_plugin_id",
+            "contract_id",
+        ):
+            object.__setattr__(
+                self,
+                field_name,
+                require_non_empty(field_name, getattr(self, field_name)),
+            )
+        for field_name in (
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+            "contract_digest",
+        ):
+            object.__setattr__(
+                self,
+                field_name,
+                validate_sha256_digest(field_name, getattr(self, field_name)),
+            )
+
+
+@dataclass(frozen=True)
 class PluginRuntimeLoadResult:
     plugin_id: str
     state: PluginRuntimeLoadState
     detail: str
     provider_ids: tuple[str, ...] = ()
     provider_handler_ids: tuple[str, ...] = ()
+    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -193,6 +242,12 @@ class PluginRuntimeInspectionResult:
     app_lifecycle_hook_count: int
     app_lifecycle_hooks: tuple[AppLifecycleHookInspectionResult, ...]
     provider_handler_count: int = 0
+    provider_contract_sidecar_count: int = 0
+    provider_contract_sidecar_omitted_count: int = 0
+    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
+    activated_plugin_count: int = 0
+    activated_plugin_omitted_count: int = 0
+    activated_plugins: tuple[ActivatedPluginManifestDigest, ...] = ()
     started: bool = False
     app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryInspectionResult | None = None
 
@@ -200,8 +255,16 @@ class PluginRuntimeInspectionResult:
 def require_non_empty(field_name: str, value: str) -> str:
     if not isinstance(value, str):
         raise ValueError(f"{field_name} must be a string.")
-    if value != value.strip() or not value:
+    value = value if type(value) is str else str.__str__(value)
+    if type(value) is not str or value != value.strip() or not value:
         raise ValueError(f"{field_name} must not be empty or padded.")
+    return value
+
+
+def validate_sha256_digest(field_name: str, value: str) -> str:
+    value = require_non_empty(field_name, value)
+    if _SHA256_DIGEST_PATTERN.fullmatch(value) is None:
+        raise ValueError(f"{field_name} must be a lowercase SHA-256 digest.")
     return value
 
 

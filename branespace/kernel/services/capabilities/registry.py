@@ -66,6 +66,7 @@ class ActivePluginDescriptor:
 
 class ActiveCapabilityRegistry:
     def __init__(self) -> None:
+        self._sealed = False
         self._plugin_ids: set[str] = set()
         self._provider_ids: set[str] = set()
         self._providers_by_capability: dict[str, set[str]] = {}
@@ -88,7 +89,15 @@ class ActiveCapabilityRegistry:
             registry.register_provider(provider)
         return registry
 
+    def seal(self) -> None:
+        self._sealed = True
+
+    @property
+    def sealed(self) -> bool:
+        return self._sealed
+
     def register_active_plugin(self, descriptor: ActivePluginDescriptor) -> None:
+        self._require_mutable()
         if descriptor.plugin_id in self._plugin_ids:
             raise CapabilityRegistrationError(
                 f"plugin is already registered: {descriptor.plugin_id}."
@@ -108,6 +117,7 @@ class ActiveCapabilityRegistry:
             )
 
     def register_provider(self, descriptor: ActiveCapabilityProviderDescriptor) -> None:
+        self._require_mutable()
         if descriptor.provider_plugin_id not in self._plugin_ids:
             raise CapabilityRegistrationError(
                 "provider plugin must be registered before its providers."
@@ -200,6 +210,10 @@ class ActiveCapabilityRegistry:
 
     def plugin_requires(self, plugin_id: str, capability_name: str) -> bool:
         return capability_name in self._required_by_plugin.get(plugin_id, ())
+
+    def _require_mutable(self) -> None:
+        if self._sealed:
+            raise CapabilityRegistrationError("active capability registry is sealed.")
 
 
 def sorted_tuple(values: Iterable[str]) -> tuple[str, ...]:

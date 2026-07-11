@@ -76,6 +76,7 @@ class PluginActivationCommandResult:
     event_appended: bool
     manifest_path: str | None
     manifest_digest: str | None
+    runtime_artifact_revision: str | None = None
     failure_code: str | None = None
     failure_detail: str | None = None
 

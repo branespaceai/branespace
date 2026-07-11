@@ -22,6 +22,11 @@ field and malformed lone-surrogate acceptance; and removal of the inert
 `core.agent_runtime` source-provision claim. It does not authorize new provider
 routing, permission, binding, or successful invocation behavior.
 
+Extended by ADR-118: a runtime provider may now declare an exact source package
+reference as a host-enriched sidecar keyed by provider id, activated manifest
+digest, and host-derived runtime artifact revision. Source references remain
+inert, and sidecar presence still does not authorize routing or binding.
+
 ## Context
 
 branespace has stable capability-family names such as:

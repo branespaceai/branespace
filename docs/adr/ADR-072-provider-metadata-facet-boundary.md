@@ -10,6 +10,10 @@ Extended by ADR-117: capability-contract package identities and digests are
 source compatibility metadata, not provider metadata facets and not runtime
 conformance. The active provider descriptor remains unchanged.
 
+Extended by ADR-118: provider contract sidecars are separate host-enriched
+runtime identity facts, not provider metadata facets. They do not expand the
+four-field active provider descriptor.
+
 ## Context
 
 ADR-071 accepted `model.infer` as the first serious model inference capability

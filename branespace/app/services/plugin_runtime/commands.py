@@ -1,15 +1,24 @@
 from __future__ import annotations
 
 import importlib
+import importlib.abc
+import importlib.util
+import inspect
 import sys
 import threading
-from collections.abc import Iterable, Mapping
-from contextlib import closing, contextmanager
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import closing, contextmanager, nullcontext, suppress
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from types import ModuleType
+from types import CodeType, ModuleType
 from typing import Any
 
+from branespace.app.runtime.plugin_runtime_artifacts import (
+    PluginRuntimeArtifactError,
+    PluginRuntimeArtifactSnapshot,
+    snapshot_plugin_runtime_artifact_stage,
+    verify_plugin_runtime_artifact_stage,
+)
 from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
@@ -27,6 +36,7 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunContractValidationError,
     AgentRunModelRequirementDescriptor,
 )
+from branespace.kernel.domain.capability_contracts import CapabilityContractReferenceDirection
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -38,6 +48,12 @@ from branespace.kernel.domain.model_inference_composites import (
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.services.capabilities.provider_contracts import (
+    ProviderContractClaim,
+    ProviderContractSidecarValidationError,
+    materialize_provider_contract_sidecars,
+    provider_contract_identity,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -48,6 +64,11 @@ from branespace.kernel.services.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
+from branespace.kernel.services.plugins.capability_contract_catalog import (
+    CapabilityContractCatalogError,
+    DeclaredCapabilityContractCatalog,
+)
+from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 from .dtos import (
     PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
@@ -61,6 +82,7 @@ from .dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     PluginRuntimeObservationResult,
+    ProviderContractSidecarResult,
     ProviderHandler,
     ProviderHandlerReference,
     require_non_empty,
@@ -69,6 +91,8 @@ from .dtos import (
 from .lifecycle import AppLifecycleHookHandler, AppLifecycleHookHandlerReference
 
 _PLUGIN_RUNTIME_IMPORT_LOCK = threading.RLock()
+RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
+RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
 
 
 @dataclass(frozen=True)
@@ -79,6 +103,10 @@ class RuntimeRegistrationContext:
         init=False,
     )
     _provider_handlers: list[ProviderHandlerReference] = field(
+        default_factory=list,
+        init=False,
+    )
+    _provider_contract_claims: list[ProviderContractClaim] = field(
         default_factory=list,
         init=False,
     )
@@ -112,6 +140,10 @@ class RuntimeRegistrationContext:
     @property
     def provider_handlers(self) -> tuple[ProviderHandlerReference, ...]:
         return tuple(self._provider_handlers)
+
+    @property
+    def provider_contract_claims(self) -> tuple[ProviderContractClaim, ...]:
+        return tuple(self._provider_contract_claims)
 
     @property
     def model_inference_authorities(
@@ -194,6 +226,40 @@ class RuntimeRegistrationContext:
                 connection_type_id=connection_type_id,
             )
         )
+
+    def declare_provider_contract(
+        self,
+        *,
+        provider_id: str,
+        steward_plugin_id: str,
+        contract_id: str,
+        contract_digest: str,
+    ) -> None:
+        claim = ProviderContractClaim(
+            provider_id=provider_id,
+            steward_plugin_id=steward_plugin_id,
+            contract_id=contract_id,
+            contract_digest=contract_digest,
+        )
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == claim.provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise ProviderContractSidecarValidationError(
+                "provider contract claim provider is not registered exactly once."
+            )
+        identity = provider_contract_identity(claim)
+        if any(
+            provider_contract_identity(existing) == identity
+            for existing in self._provider_contract_claims
+        ):
+            raise ProviderContractSidecarValidationError(
+                "provider contract claim identity must be unique."
+            )
+        self._provider_contract_claims.append(claim)
 
     def declare_model_inference_downstream_requirement(
         self,
@@ -351,14 +417,26 @@ class RuntimeEntrypointImportError(RuntimeError):
     """Raised when a plugin runtime entrypoint cannot be resolved."""
 
 
+class RuntimeEntrypointExecutionError(RuntimeError):
+    """Raised with a fixed diagnostic when plugin entrypoint execution fails."""
+
+
+class RuntimeRegistrationValidationError(RuntimeError):
+    """Raised with a fixed diagnostic for registration-time contract failures."""
+
+
+class RuntimeProviderValidationError(RuntimeError):
+    """Raised when a loaded runtime contribution violates provider invariants."""
+
+
 def rematerialize_provider_handler_reference(
     handler: ProviderHandlerReference,
 ) -> ProviderHandlerReference:
     return ProviderHandlerReference(
-        provider_id=handler.provider_id,
-        provider_plugin_id=handler.provider_plugin_id,
-        capability_name=handler.capability_name,
-        handler=handler.handler,
+        provider_id=object.__getattribute__(handler, "provider_id"),
+        provider_plugin_id=object.__getattribute__(handler, "provider_plugin_id"),
+        capability_name=object.__getattribute__(handler, "capability_name"),
+        handler=object.__getattribute__(handler, "handler"),
     )
 
 
@@ -374,6 +452,7 @@ class RuntimeContribution:
     ]
     app_lifecycle_hook_descriptors: tuple[AppLifecycleHookDescriptor, ...]
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
+    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
     agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
 
 
@@ -392,6 +471,7 @@ class PluginRuntimeLoadingResult:
     active_capabilities: ActiveCapabilityRegistry
     activated_manifest_digests: tuple[ActivatedPluginManifestDigest, ...] = ()
     provider_handlers: tuple[ProviderHandlerReference, ...] = ()
+    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
     model_inference_downstream_requirements: tuple[
         ModelInferenceDownstreamProviderRequirementDescriptor, ...
@@ -406,11 +486,20 @@ class PluginRuntimeLoadingResult:
 
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:
-        return cls(plugin_results=(), active_capabilities=ActiveCapabilityRegistry())
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(),
+            providers=(),
+        )
+        active_capabilities.seal()
+        return cls(plugin_results=(), active_capabilities=active_capabilities)
 
     @property
     def provider_handler_count(self) -> int:
         return len(self.provider_handlers)
+
+    @property
+    def provider_contract_sidecar_count(self) -> int:
+        return len(self.provider_contract_sidecars)
 
 
 def runtime_inspection_from_loading_result(
@@ -419,6 +508,23 @@ def runtime_inspection_from_loading_result(
     source_roots: Iterable[Path],
 ) -> PluginRuntimeInspectionResult:
     source_roots = tuple(source_roots)
+    sidecars, sidecar_omitted_count = bounded_runtime_identity_records(
+        result.provider_contract_sidecars,
+        field_names=(
+            "provider_id",
+            "provider_plugin_id",
+            "capability_name",
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+            "steward_plugin_id",
+            "contract_id",
+            "contract_digest",
+        ),
+    )
+    activated_plugins, activated_plugin_omitted_count = bounded_runtime_identity_records(
+        result.activated_manifest_digests,
+        field_names=("plugin_id", "manifest_digest", "runtime_artifact_revision"),
+    )
     provider_handlers_by_id = {handler.provider_id: handler for handler in result.provider_handlers}
     return PluginRuntimeInspectionResult(
         source_roots=source_roots,
@@ -426,7 +532,10 @@ def runtime_inspection_from_loading_result(
         source_conflict_count=result.source_conflict_count,
         lifecycle_error=result.lifecycle_error,
         activation_error=result.activation_error,
-        plugin_results=result.plugin_results,
+        plugin_results=tuple(
+            replace(plugin_result, provider_contract_sidecars=())
+            for plugin_result in result.plugin_results
+        ),
         loaded_plugin_count=count_plugin_results(
             result.plugin_results,
             PluginRuntimeLoadState.LOADED,
@@ -465,7 +574,38 @@ def runtime_inspection_from_loading_result(
             for descriptor in result.app_lifecycle_hooks
         ),
         provider_handler_count=result.provider_handler_count,
+        provider_contract_sidecar_count=result.provider_contract_sidecar_count,
+        provider_contract_sidecar_omitted_count=sidecar_omitted_count,
+        provider_contract_sidecars=sidecars,
+        activated_plugin_count=len(result.activated_manifest_digests),
+        activated_plugin_omitted_count=activated_plugin_omitted_count,
+        activated_plugins=activated_plugins,
     )
+
+
+def bounded_runtime_identity_records(
+    records: Iterable[Any],
+    *,
+    field_names: tuple[str, ...],
+) -> tuple[tuple[Any, ...], int]:
+    selected: list[Any] = []
+    omitted_count = 0
+    used_bytes = 0
+    for record in records:
+        record_bytes = sum(
+            len(value.encode("utf-8"))
+            for field_name in field_names
+            if (value := getattr(record, field_name)) is not None
+        )
+        if (
+            len(selected) == RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT
+            or used_bytes + record_bytes > RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT
+        ):
+            omitted_count += 1
+            continue
+        selected.append(record)
+        used_bytes += record_bytes
+    return tuple(selected), omitted_count
 
 
 def count_plugin_results(
@@ -611,7 +751,11 @@ def load_plugin_runtime_providers(
             app_lifecycle_hook_descriptors,
             app_lifecycle_hook_handlers,
             agent_run_model_requirements,
-        ) = load_runtime_contribution(activated)
+        ) = load_runtime_contribution(
+            activated,
+            app_home=app_home,
+            source_records=discovery.records,
+        )
         plugin_results.append(plugin_result)
         if active_plugin is not None:
             contributions.append(
@@ -620,6 +764,7 @@ def load_plugin_runtime_providers(
                     active_plugin=active_plugin,
                     provider_descriptors=provider_descriptors,
                     provider_handlers=provider_handlers,
+                    provider_contract_sidecars=plugin_result.provider_contract_sidecars,
                     model_inference_authorities=model_inference_authorities,
                     model_inference_downstream_requirements=(
                         model_inference_downstream_requirements
@@ -639,6 +784,7 @@ def load_plugin_runtime_providers(
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
         agent_run_model_requirements,
+        provider_contract_sidecars,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -649,13 +795,20 @@ def load_plugin_runtime_providers(
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
         activated_manifest_digests=tuple(
-            ActivatedPluginManifestDigest(
-                plugin_id=activated.plugin_id,
-                manifest_digest=activated.manifest_digest,
+            sorted(
+                (
+                    ActivatedPluginManifestDigest(
+                        plugin_id=activated.plugin_id,
+                        manifest_digest=activated.manifest_digest,
+                        runtime_artifact_revision=activated.runtime_artifact_revision,
+                    )
+                    for activated in activated_plugins
+                ),
+                key=lambda identity: identity.plugin_id,
             )
-            for activated in activated_plugins
         ),
         provider_handlers=provider_handlers,
+        provider_contract_sidecars=provider_contract_sidecars,
         model_inference_authorities=model_inference_authorities,
         model_inference_downstream_requirements=model_inference_downstream_requirements,
         agent_run_model_requirements=agent_run_model_requirements,
@@ -666,6 +819,154 @@ def load_plugin_runtime_providers(
         lifecycle_error=lifecycle_error,
         activation_error=activation_error,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class _RuntimeArtifactModuleRecord:
+    module_name: str
+    relative_path: str
+    content: bytes
+    is_package: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _RuntimeArtifactImportProvenance:
+    code_objects: tuple[CodeType, ...] = field(repr=False)
+
+    def contains_callable(self, value: Any) -> bool:
+        code = runtime_callable_code(value)
+        return code is not None and any(code is candidate for candidate in self.code_objects)
+
+
+class _RuntimeArtifactModuleLoader(importlib.abc.Loader):
+    def __init__(
+        self,
+        *,
+        record: _RuntimeArtifactModuleRecord,
+        root_path: Path,
+        code_recorder: Callable[[CodeType], None],
+    ) -> None:
+        self._record = record
+        self._origin = str(root_path / record.relative_path)
+        self._code_recorder = code_recorder
+
+    def create_module(self, spec: Any) -> None:
+        return None
+
+    def exec_module(self, module: ModuleType) -> None:
+        code = compile(
+            self._record.content,
+            self._origin,
+            "exec",
+            dont_inherit=True,
+        )
+        self._code_recorder(code)
+        exec(code, module.__dict__)
+
+    def get_filename(self, fullname: str) -> str:
+        return self._origin
+
+    def is_package(self, fullname: str) -> bool:
+        return self._record.is_package
+
+
+class _RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
+    def __init__(self, snapshot: PluginRuntimeArtifactSnapshot) -> None:
+        self._root_path = snapshot.root_path
+        self._records = runtime_artifact_module_records(snapshot)
+        self._code_objects: list[CodeType] = []
+
+    def find_spec(
+        self,
+        fullname: str,
+        path: Any = None,
+        target: ModuleType | None = None,
+    ) -> Any | None:
+        record = self._records.get(fullname)
+        if record is None:
+            return None
+        loader = _RuntimeArtifactModuleLoader(
+            record=record,
+            root_path=self._root_path,
+            code_recorder=self._record_compiled_code,
+        )
+        spec = importlib.util.spec_from_loader(
+            fullname,
+            loader,
+            origin=loader.get_filename(fullname),
+            is_package=record.is_package,
+        )
+        if spec is not None:
+            spec.has_location = True
+            if record.is_package:
+                spec.submodule_search_locations = []
+        return spec
+
+    def provenance(self) -> _RuntimeArtifactImportProvenance:
+        return _RuntimeArtifactImportProvenance(code_objects=tuple(self._code_objects))
+
+    def _record_compiled_code(self, code: CodeType) -> None:
+        for candidate in nested_code_objects(code):
+            if not any(candidate is existing for existing in self._code_objects):
+                self._code_objects.append(candidate)
+
+
+def runtime_artifact_module_records(
+    snapshot: PluginRuntimeArtifactSnapshot,
+) -> dict[str, _RuntimeArtifactModuleRecord]:
+    records: dict[str, _RuntimeArtifactModuleRecord] = {}
+    for relative_path, content in snapshot.contents:
+        components = relative_path.split("/")
+        if not components[-1].endswith(".py"):
+            continue
+        if components[-1] == "__init__.py":
+            module_parts = components[:-1]
+            is_package = True
+        else:
+            module_parts = (*components[:-1], components[-1][:-3])
+            is_package = False
+        if not module_parts or any(not part.isidentifier() for part in module_parts):
+            continue
+        module_name = ".".join(module_parts)
+        record = _RuntimeArtifactModuleRecord(
+            module_name=module_name,
+            relative_path=relative_path,
+            content=content,
+            is_package=is_package,
+        )
+        existing = records.get(module_name)
+        if existing is None or (existing.is_package and not record.is_package):
+            records[module_name] = record
+    return records
+
+
+def nested_code_objects(code: CodeType) -> tuple[CodeType, ...]:
+    nested = [code]
+    for constant in code.co_consts:
+        if isinstance(constant, CodeType):
+            nested.extend(nested_code_objects(constant))
+    return tuple(nested)
+
+
+def runtime_callable_code(value: Any) -> CodeType | None:
+    if inspect.isfunction(value):
+        return value.__code__
+    if inspect.ismethod(value) and inspect.isfunction(value.__func__):
+        return value.__func__.__code__
+    return None
+
+
+@contextmanager
+def runtime_artifact_snapshot_importer(
+    snapshot: PluginRuntimeArtifactSnapshot,
+) -> Iterator[_RuntimeArtifactModuleFinder]:
+    finder = _RuntimeArtifactModuleFinder(snapshot)
+    sys.meta_path.insert(0, finder)
+    try:
+        yield finder
+    finally:
+        with suppress(ValueError):
+            sys.meta_path.remove(finder)
 
 
 @contextmanager
@@ -724,53 +1025,158 @@ def run_runtime_entrypoint(
     *,
     manifest_path: str,
     context: RuntimeRegistrationContext,
-) -> None:
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None = None,
+) -> _RuntimeArtifactImportProvenance | None:
     module_name, separator, attribute_name = entrypoint.partition(":")
     if separator != ":" or not module_name or not attribute_name:
         raise RuntimeEntrypointImportError("python entrypoint must use module:attribute format")
-    plugin_module_path = resolve_plugin_local_module_path(
-        module_name,
-        plugin_dir=Path(manifest_path).parent,
-    )
+    plugin_dir = Path(manifest_path).parent
+    if runtime_artifact_snapshot is None:
+        plugin_module_path = resolve_plugin_local_module_path(
+            module_name,
+            plugin_dir=plugin_dir,
+        )
+        parent_package_error = (
+            plugin_local_parent_package_error(
+                module_name,
+                expected_path=plugin_module_path,
+                plugin_dir=plugin_dir,
+            )
+            if plugin_module_path is not None
+            else None
+        )
+        import_context = nullcontext(None)
+        path_context = plugin_import_path(manifest_path)
+    else:
+        plugin_module_path = runtime_artifact_entrypoint_module_path(
+            module_name,
+            snapshot=runtime_artifact_snapshot,
+        )
+        parent_package_error = runtime_artifact_parent_package_error(
+            module_name,
+            snapshot=runtime_artifact_snapshot,
+        )
+        import_context = runtime_artifact_snapshot_importer(runtime_artifact_snapshot)
+        path_context = nullcontext()
     if plugin_module_path is None:
         raise RuntimeEntrypointImportError(
-            "runtime entrypoint module "
-            f"{module_name!r} is not under activated plugin directory "
-            f"{Path(manifest_path).parent}"
+            "runtime entrypoint module is absent from the activated plugin runtime."
         )
-    plugin_dir = Path(manifest_path).parent
-    parent_package_error = plugin_local_parent_package_error(
-        module_name,
-        expected_path=plugin_module_path,
-        plugin_dir=plugin_dir,
-    )
     if parent_package_error is not None:
         raise RuntimeEntrypointImportError(parent_package_error)
     with (
         _PLUGIN_RUNTIME_IMPORT_LOCK,
         isolated_runtime_modules(module_name, manifest_path=manifest_path),
-        plugin_import_path(manifest_path),
+        import_context as artifact_finder,
+        path_context,
     ):
         try:
             module: ModuleType = importlib.import_module(module_name)
-            origin_error = imported_module_origin_error(
-                module_name,
-                module,
-                expected_path=plugin_module_path,
-                plugin_dir=plugin_dir,
-            )
-            if origin_error is not None:
-                raise RuntimeEntrypointImportError(origin_error)
+        except Exception as exc:
+            raise RuntimeEntrypointImportError("python runtime entrypoint import failed.") from exc
+        origin_error = imported_module_origin_error(
+            module_name,
+            module,
+            expected_path=plugin_module_path,
+            plugin_dir=plugin_dir,
+        )
+        if origin_error is not None:
+            raise RuntimeEntrypointImportError(origin_error)
+        try:
             target = module
             for part in attribute_name.split("."):
                 target = getattr(target, part)
-            if not callable(target):
-                raise RuntimeError("python runtime entrypoint is not callable")
-        except RuntimeEntrypointImportError:
-            raise
         except Exception as exc:
-            raise RuntimeEntrypointImportError(str(exc)) from exc
-        target(context)
+            raise RuntimeEntrypointImportError("python runtime entrypoint import failed.") from exc
+        if not callable(target):
+            raise RuntimeEntrypointImportError("python runtime entrypoint import failed.")
+        if runtime_artifact_snapshot is not None:
+            if not isinstance(artifact_finder, _RuntimeArtifactModuleFinder):
+                raise RuntimeProviderValidationError(
+                    "runtime entrypoint provenance is unavailable."
+                )
+            _require_handler_origin(
+                target,
+                provenance=artifact_finder.provenance(),
+                handler_kind="runtime entrypoint",
+            )
+        try:
+            target(context)
+        except (
+            AgentRunContractValidationError,
+            CapabilityRegistrationError,
+            ModelInferenceCompositeValidationError,
+            ProviderContractSidecarValidationError,
+            RuntimeProviderValidationError,
+        ) as exc:
+            raise RuntimeRegistrationValidationError(
+                "python runtime registration failed validation."
+            ) from exc
+        except Exception as exc:
+            raise RuntimeEntrypointExecutionError("python runtime entrypoint failed.") from exc
+        return artifact_finder.provenance() if artifact_finder is not None else None
+
+
+def runtime_artifact_entrypoint_module_path(
+    module_name: str,
+    *,
+    snapshot: PluginRuntimeArtifactSnapshot,
+) -> Path | None:
+    record = runtime_artifact_module_records(snapshot).get(module_name)
+    if record is None:
+        return None
+    return snapshot.root_path / record.relative_path
+
+
+def runtime_artifact_parent_package_error(
+    module_name: str,
+    *,
+    snapshot: PluginRuntimeArtifactSnapshot,
+) -> str | None:
+    records = runtime_artifact_module_records(snapshot)
+    module_parts = module_name.split(".")
+    for index in range(1, len(module_parts)):
+        parent_name = ".".join(module_parts[:index])
+        parent = records.get(parent_name)
+        if parent is None or not parent.is_package:
+            return "runtime entrypoint parent package is absent from the activated artifact set."
+    return None
+
+
+def _require_handler_origin(
+    handler: Any,
+    *,
+    provenance: _RuntimeArtifactImportProvenance,
+    handler_kind: str,
+) -> None:
+    if not provenance.contains_callable(handler):
+        raise RuntimeProviderValidationError(
+            f"{handler_kind} must originate from the loaded plugin runtime artifact."
+        )
+
+
+def runtime_handler_origin_error(
+    *,
+    provider_handlers: Iterable[ProviderHandlerReference],
+    lifecycle_handlers: Iterable[AppLifecycleHookHandlerReference],
+    provenance: _RuntimeArtifactImportProvenance,
+) -> str | None:
+    try:
+        for handler_ref in provider_handlers:
+            _require_handler_origin(
+                handler_ref.handler,
+                provenance=provenance,
+                handler_kind="provider handler",
+            )
+        for handler_ref in lifecycle_handlers:
+            _require_handler_origin(
+                handler_ref.handler,
+                provenance=provenance,
+                handler_kind="app lifecycle handler",
+            )
+    except RuntimeProviderValidationError as exc:
+        return str(exc)
+    return None
 
 
 def resolve_plugin_local_module_path(module_name: str, *, plugin_dir: Path) -> Path | None:
@@ -832,7 +1238,7 @@ def module_file_matches(module: ModuleType, expected_path: Path) -> bool:
         return False
     try:
         return Path(module_file).resolve(strict=True) == expected_path.resolve(strict=True)
-    except FileNotFoundError:
+    except OSError, RuntimeError, ValueError:
         return False
 
 
@@ -846,19 +1252,7 @@ def imported_module_origin_error(
     if module_file_matches(module, expected_path):
         return None
 
-    module_file = getattr(module, "__file__", None)
-    if module_file is None:
-        origin = "no module __file__"
-    else:
-        try:
-            origin = str(Path(module_file).resolve(strict=True))
-        except FileNotFoundError:
-            origin = str(module_file)
-    return (
-        "runtime entrypoint module "
-        f"{module_name!r} imported from {origin}, expected plugin-local file "
-        f"{expected_path.resolve()} under activated plugin directory {plugin_dir}"
-    )
+    return "runtime entrypoint module did not originate from the activated plugin runtime."
 
 
 def publish_runtime_contributions(
@@ -875,6 +1269,7 @@ def publish_runtime_contributions(
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
     tuple[AgentRunModelRequirementDescriptor, ...],
+    tuple[ProviderContractSidecarResult, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -897,8 +1292,13 @@ def publish_runtime_contributions(
                 for provider in contribution.provider_descriptors
             ],
         )
+        active_capabilities.seal()
     except CapabilityRegistrationError as exc:
-        active_capabilities = ActiveCapabilityRegistry()
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(),
+            providers=(),
+        )
+        active_capabilities.seal()
         for contribution in eligible_contributions:
             provider_validation_failures.setdefault(
                 contribution.plugin_result.plugin_id,
@@ -914,6 +1314,21 @@ def publish_runtime_contributions(
         handler
         for contribution in eligible_contributions
         for handler in contribution.provider_handlers
+    )
+    provider_contract_sidecars = tuple(
+        sorted(
+            (
+                sidecar
+                for contribution in eligible_contributions
+                for sidecar in contribution.provider_contract_sidecars
+            ),
+            key=lambda sidecar: (
+                sidecar.provider_id,
+                sidecar.steward_plugin_id,
+                sidecar.contract_id,
+                sidecar.contract_digest,
+            ),
+        )
     )
     model_inference_authorities = tuple(
         authority
@@ -951,6 +1366,7 @@ def publish_runtime_contributions(
             app_lifecycle_hooks,
             app_lifecycle_hook_handlers,
             agent_run_model_requirements,
+            provider_contract_sidecars,
         )
 
     return (
@@ -967,6 +1383,7 @@ def publish_runtime_contributions(
         app_lifecycle_hooks,
         app_lifecycle_hook_handlers,
         agent_run_model_requirements,
+        provider_contract_sidecars,
     )
 
 
@@ -1075,26 +1492,263 @@ def validate_providers_against_activated_contracts(
     return None
 
 
+def provider_contract_sidecars_for(
+    activated: ActivatedPluginManifest,
+    *,
+    claims: tuple[ProviderContractClaim, ...],
+    providers: tuple[ActiveCapabilityProviderDescriptor, ...],
+    source_records: Iterable[SourcePluginRecord],
+) -> tuple[tuple[ProviderContractSidecarResult, ...], str | None]:
+    if not claims:
+        return (), None
+    if not activated.manifest.runtime_artifacts:
+        return (), "provider contract claims require a declared runtime artifact set"
+    if activated.runtime_artifact_revision is None:
+        return (), "provider contract claims require an activated runtime artifact revision"
+
+    source_error = validate_provider_contract_claim_sources(
+        activated,
+        claims=claims,
+        providers=providers,
+        source_records=source_records,
+    )
+    if source_error is not None:
+        return (), source_error
+
+    try:
+        sidecars = materialize_provider_contract_sidecars(
+            claims=claims,
+            provider_descriptors=providers,
+            activated_manifest_digest=activated.manifest_digest,
+            runtime_artifact_revision=activated.runtime_artifact_revision,
+        )
+        return (
+            tuple(
+                ProviderContractSidecarResult(
+                    provider_id=sidecar.provider_id,
+                    provider_plugin_id=sidecar.provider_plugin_id,
+                    capability_name=sidecar.capability_name,
+                    activated_manifest_digest=sidecar.activated_manifest_digest,
+                    runtime_artifact_revision=sidecar.runtime_artifact_revision,
+                    steward_plugin_id=sidecar.steward_plugin_id,
+                    contract_id=sidecar.contract_id,
+                    contract_digest=sidecar.contract_digest,
+                )
+                for sidecar in sidecars
+            ),
+            None,
+        )
+    except ProviderContractSidecarValidationError as exc:
+        return (), str(exc)
+
+
+def validate_provider_contract_claim_sources(
+    activated: ActivatedPluginManifest,
+    *,
+    claims: tuple[ProviderContractClaim, ...],
+    providers: tuple[ActiveCapabilityProviderDescriptor, ...],
+    source_records: Iterable[SourcePluginRecord],
+) -> str | None:
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    provided_by_name = {
+        provided.name: provided for provided in activated.manifest.capabilities.provides
+    }
+    provider_capabilities_by_id: dict[str, str] = {}
+
+    for claim in claims:
+        matching_providers = tuple(
+            provider
+            for provider in providers_by_id.get(claim.provider_id, ())
+            if provider.provider_plugin_id == activated.plugin_id
+        )
+        if len(matching_providers) != 1:
+            return "provider contract claim must match one same-plugin provider descriptor"
+        provider_capabilities_by_id[claim.provider_id] = matching_providers[0].capability_name
+        provided = provided_by_name.get(matching_providers[0].capability_name)
+        if provided is None:
+            return "provider contract claim capability is absent from the activated manifest"
+        matching_manifest_references = tuple(
+            reference
+            for reference in provided.contract_references
+            if reference.steward_plugin_id == claim.steward_plugin_id
+            and reference.contract_id == claim.contract_id
+            and reference.contract_digest == claim.contract_digest
+        )
+        if len(matching_manifest_references) != 1:
+            return "provider contract claim has no exact activated provided-capability reference"
+
+    records = tuple(source_records)
+    declaring_records = tuple(
+        record
+        for record in records
+        if record.manifest.id == activated.plugin_id
+        and record.manifest_path == activated.manifest_path
+    )
+    if len(declaring_records) != 1:
+        return "provider contract claim has no unique activated source record"
+    steward_ids = {claim.steward_plugin_id for claim in claims}
+    scoped_records = tuple(
+        record
+        for record in records
+        if record is declaring_records[0] or record.manifest.id in steward_ids
+    )
+    try:
+        catalog = DeclaredCapabilityContractCatalog.from_source_records(scoped_records)
+    except CapabilityContractCatalogError as exc:
+        return f"provider contract source catalog is invalid: {exc}"
+
+    for claim in claims:
+        matching_catalog_references = tuple(
+            reference
+            for reference in catalog.references()
+            if reference.declaring_plugin_id == activated.plugin_id
+            and reference.direction is CapabilityContractReferenceDirection.PROVIDES
+            and reference.capability_name == provider_capabilities_by_id[claim.provider_id]
+            and reference.declared_steward_plugin_id == claim.steward_plugin_id
+            and reference.contract_id == claim.contract_id
+            and reference.declared_contract_digest == claim.contract_digest
+        )
+        if len(matching_catalog_references) != 1:
+            return "provider contract claim has no unique source-catalog reference"
+        resolved = matching_catalog_references[0]
+        if not resolved.reference_resolved:
+            failures = ", ".join(resolved.failure_codes)
+            return f"provider contract claim source reference is unresolved: {failures}"
+    return None
+
+
 def typed_provider_descriptors_from_context(
     context: RuntimeRegistrationContext,
 ) -> tuple[tuple[ActiveCapabilityProviderDescriptor, ...], str | None]:
+    try:
+        staged_providers = context.provider_descriptors
+    except Exception:
+        return (), "provider descriptor declarations could not be read"
     providers: list[ActiveCapabilityProviderDescriptor] = []
-    for index, provider in enumerate(context.provider_descriptors):
-        if not isinstance(provider, ActiveCapabilityProviderDescriptor):
+    for index, provider in enumerate(staged_providers):
+        if type(provider) is not ActiveCapabilityProviderDescriptor:
             return (), malformed_provider_descriptor_detail(index, provider)
-        providers.append(provider)
+        try:
+            providers.append(
+                ActiveCapabilityProviderDescriptor(
+                    provider_id=object.__getattribute__(provider, "provider_id"),
+                    provider_plugin_id=object.__getattribute__(provider, "provider_plugin_id"),
+                    capability_name=object.__getattribute__(provider, "capability_name"),
+                    risk_class=object.__getattribute__(provider, "risk_class"),
+                )
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid provider descriptor at index {index}: {exc}"
     return tuple(providers), None
 
 
 def typed_provider_handlers_from_context(
     context: RuntimeRegistrationContext,
 ) -> tuple[tuple[ProviderHandlerReference, ...], str | None]:
+    try:
+        staged_handlers = context.provider_handlers
+    except Exception:
+        return (), "provider handler declarations could not be read"
     handlers: list[ProviderHandlerReference] = []
-    for index, handler in enumerate(context.provider_handlers):
-        if not isinstance(handler, ProviderHandlerReference):
+    for index, handler in enumerate(staged_handlers):
+        if type(handler) is not ProviderHandlerReference:
             return (), malformed_provider_handler_detail(index, handler)
-        handlers.append(handler)
+        try:
+            handlers.append(rematerialize_provider_handler_reference(handler))
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid provider handler at index {index}: {exc}"
     return tuple(handlers), None
+
+
+def typed_provider_contract_claims_from_context(
+    context: RuntimeRegistrationContext,
+) -> tuple[tuple[ProviderContractClaim, ...], str | None]:
+    try:
+        staged_claims = context.provider_contract_claims
+    except Exception:
+        return (), "provider contract claim declarations could not be read"
+    claims: list[ProviderContractClaim] = []
+    for index, claim in enumerate(staged_claims):
+        if type(claim) is not ProviderContractClaim:
+            return (), malformed_provider_contract_claim_detail(index, claim)
+        try:
+            claims.append(
+                ProviderContractClaim(
+                    provider_id=object.__getattribute__(claim, "provider_id"),
+                    steward_plugin_id=object.__getattribute__(claim, "steward_plugin_id"),
+                    contract_id=object.__getattribute__(claim, "contract_id"),
+                    contract_digest=object.__getattribute__(claim, "contract_digest"),
+                )
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid provider contract claim at index {index}: {exc}"
+    return tuple(claims), None
+
+
+def typed_app_lifecycle_contributions_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    plugin_id: str,
+) -> tuple[
+    tuple[AppLifecycleHookDescriptor, ...],
+    tuple[AppLifecycleHookHandlerReference, ...],
+    str | None,
+]:
+    try:
+        staged_descriptors = context.app_lifecycle_hook_descriptors
+        staged_handlers = context.app_lifecycle_hook_handlers
+    except Exception:
+        return (), (), "app lifecycle declarations could not be read"
+
+    descriptors: list[AppLifecycleHookDescriptor] = []
+    descriptors_by_id: dict[str, AppLifecycleHookDescriptor] = {}
+    for index, descriptor in enumerate(staged_descriptors):
+        if type(descriptor) is not AppLifecycleHookDescriptor:
+            return (), (), f"malformed app lifecycle descriptor at index {index}"
+        try:
+            exact = AppLifecycleHookDescriptor(
+                hook_id=object.__getattribute__(descriptor, "hook_id"),
+                hook_plugin_id=object.__getattribute__(descriptor, "hook_plugin_id"),
+                signal_name=object.__getattribute__(descriptor, "signal_name"),
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (), f"invalid app lifecycle descriptor at index {index}: {exc}"
+        if exact.hook_plugin_id != plugin_id:
+            return (), (), "app lifecycle descriptor plugin id does not match loaded plugin"
+        if exact.hook_id in descriptors_by_id:
+            return (), (), f"app lifecycle hook id is already registered: {exact.hook_id}."
+        descriptors_by_id[exact.hook_id] = exact
+        descriptors.append(exact)
+
+    handlers: list[AppLifecycleHookHandlerReference] = []
+    handled_hook_ids: set[str] = set()
+    for index, handler in enumerate(staged_handlers):
+        if type(handler) is not AppLifecycleHookHandlerReference:
+            return (), (), f"malformed app lifecycle handler at index {index}"
+        try:
+            exact = AppLifecycleHookHandlerReference(
+                hook_id=object.__getattribute__(handler, "hook_id"),
+                hook_plugin_id=object.__getattribute__(handler, "hook_plugin_id"),
+                signal_name=object.__getattribute__(handler, "signal_name"),
+                handler=object.__getattribute__(handler, "handler"),
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (), f"invalid app lifecycle handler at index {index}: {exc}"
+        descriptor = descriptors_by_id.get(exact.hook_id)
+        if descriptor is None:
+            return (), (), f"app lifecycle handler has no descriptor: {exact.hook_id}."
+        if (
+            exact.hook_plugin_id != descriptor.hook_plugin_id
+            or exact.signal_name != descriptor.signal_name
+        ):
+            return (), (), f"app lifecycle handler does not match descriptor: {exact.hook_id}."
+        if exact.hook_id in handled_hook_ids:
+            return (), (), f"app lifecycle handler is already registered: {exact.hook_id}."
+        handled_hook_ids.add(exact.hook_id)
+        handlers.append(exact)
+    return tuple(descriptors), tuple(handlers), None
 
 
 def typed_model_inference_authorities_from_context(
@@ -1453,6 +2107,13 @@ def malformed_provider_handler_detail(index: int, handler: Any) -> str:
     )
 
 
+def malformed_provider_contract_claim_detail(index: int, claim: Any) -> str:
+    return (
+        "malformed provider contract claim at index "
+        f"{index}: expected ProviderContractClaim, got {type(claim).__name__}"
+    )
+
+
 def malformed_model_inference_authority_detail(index: int, authority: Any) -> str:
     return (
         "malformed model inference authority at index "
@@ -1485,6 +2146,9 @@ def malformed_model_inference_downstream_requirement_detail(
 
 def load_runtime_contribution(
     activated: ActivatedPluginManifest,
+    *,
+    app_home: Path | None = None,
+    source_records: Iterable[SourcePluginRecord] = (),
 ) -> tuple[
     PluginRuntimeLoadResult,
     ActivePluginDescriptor | None,
@@ -1514,13 +2178,58 @@ def load_runtime_contribution(
             (),
         )
 
+    runtime_manifest_path = activated.manifest_path
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None = None
+    if activated.runtime_artifact_revision is not None:
+        try:
+            if app_home is None:
+                raise ValueError("runtime artifact loading requires an explicit app home.")
+            staged = snapshot_plugin_runtime_artifact_stage(
+                app_home=app_home,
+                plugin_id=activated.plugin_id,
+                runtime_artifact_revision=activated.runtime_artifact_revision,
+            )
+            runtime_artifact_snapshot = staged
+            if tuple(artifact.path for artifact in staged.artifacts) != (
+                activated.manifest.runtime_artifacts
+            ):
+                raise PluginRuntimeArtifactError(
+                    "runtime artifact stage does not match the activated artifact set."
+                )
+        except (PluginRuntimeArtifactError, ValueError) as exc:
+            return (
+                PluginRuntimeLoadResult(
+                    plugin_id=activated.plugin_id,
+                    state=PluginRuntimeLoadState.FAILED_IMPORT,
+                    detail=str(exc),
+                ),
+                None,
+                (),
+                (),
+                (),
+                (),
+                (),
+                (),
+                (),
+            )
+        runtime_manifest_path = str(staged.root_path / "plugin.json")
+
     context = RuntimeRegistrationContext(plugin_id=activated.plugin_id)
+    runtime_import_provenance: _RuntimeArtifactImportProvenance | None = None
     try:
-        run_runtime_entrypoint(
-            entrypoint,
-            manifest_path=activated.manifest_path,
-            context=context,
-        )
+        if runtime_artifact_snapshot is None:
+            runtime_import_provenance = run_runtime_entrypoint(
+                entrypoint,
+                manifest_path=runtime_manifest_path,
+                context=context,
+            )
+        else:
+            runtime_import_provenance = run_runtime_entrypoint(
+                entrypoint,
+                manifest_path=runtime_manifest_path,
+                context=context,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            )
     except RuntimeEntrypointImportError as exc:
         return (
             PluginRuntimeLoadResult(
@@ -1537,10 +2246,59 @@ def load_runtime_contribution(
             (),
             (),
         )
+    except RuntimeRegistrationValidationError:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail="python runtime registration failed validation.",
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+    except RuntimeEntrypointExecutionError:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+                detail="python runtime entrypoint failed.",
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+    except RuntimeProviderValidationError as exc:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=str(exc),
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
     except (
         AgentRunContractValidationError,
         CapabilityRegistrationError,
         ModelInferenceCompositeValidationError,
+        ProviderContractSidecarValidationError,
     ) as exc:
         return (
             PluginRuntimeLoadResult(
@@ -1557,12 +2315,12 @@ def load_runtime_contribution(
             (),
             (),
         )
-    except Exception as exc:
+    except Exception:
         return (
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-                detail=str(exc),
+                detail="python runtime entrypoint failed.",
             ),
             None,
             (),
@@ -1573,6 +2331,40 @@ def load_runtime_contribution(
             (),
             (),
         )
+
+    if activated.runtime_artifact_revision is not None:
+        try:
+            if app_home is None:
+                raise PluginRuntimeArtifactError(
+                    "runtime artifact loading requires an explicit app home."
+                )
+            verified_after_entrypoint = verify_plugin_runtime_artifact_stage(
+                app_home=app_home,
+                plugin_id=activated.plugin_id,
+                runtime_artifact_revision=activated.runtime_artifact_revision,
+            )
+            if tuple(artifact.path for artifact in verified_after_entrypoint.artifacts) != (
+                activated.manifest.runtime_artifacts
+            ):
+                raise PluginRuntimeArtifactError(
+                    "runtime artifact stage does not match the activated artifact set."
+                )
+        except PluginRuntimeArtifactError as exc:
+            return (
+                PluginRuntimeLoadResult(
+                    plugin_id=activated.plugin_id,
+                    state=PluginRuntimeLoadState.FAILED_IMPORT,
+                    detail=str(exc),
+                ),
+                None,
+                (),
+                (),
+                (),
+                (),
+                (),
+                (),
+                (),
+            )
 
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
     if staged_descriptor_error is not None:
@@ -1598,6 +2390,77 @@ def load_runtime_contribution(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
                 detail=staged_handler_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    (
+        app_lifecycle_hook_descriptors,
+        app_lifecycle_hook_handlers,
+        staged_lifecycle_error,
+    ) = typed_app_lifecycle_contributions_from_context(
+        context,
+        plugin_id=activated.plugin_id,
+    )
+    if staged_lifecycle_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_lifecycle_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+    handler_origin_error = None
+    if activated.runtime_artifact_revision is not None:
+        if runtime_import_provenance is None:
+            handler_origin_error = "runtime handler provenance is unavailable."
+        else:
+            handler_origin_error = runtime_handler_origin_error(
+                provider_handlers=provider_handlers,
+                lifecycle_handlers=app_lifecycle_hook_handlers,
+                provenance=runtime_import_provenance,
+            )
+    if handler_origin_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=handler_origin_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    provider_contract_claims, staged_contract_claim_error = (
+        typed_provider_contract_claims_from_context(context)
+    )
+    if staged_contract_claim_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_contract_claim_error,
             ),
             None,
             (),
@@ -1722,6 +2585,29 @@ def load_runtime_contribution(
             (),
         )
 
+    provider_contract_sidecars, sidecar_error = provider_contract_sidecars_for(
+        activated,
+        claims=provider_contract_claims,
+        providers=provider_descriptors,
+        source_records=source_records,
+    )
+    if sidecar_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=sidecar_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
     active_plugin = ActivePluginDescriptor(
         plugin_id=activated.plugin_id,
         required_capabilities=activated.manifest.capabilities.requires,
@@ -1735,13 +2621,14 @@ def load_runtime_contribution(
             provider_handler_ids=tuple(
                 sorted(handler.provider_id for handler in provider_handlers)
             ),
+            provider_contract_sidecars=provider_contract_sidecars,
         ),
         active_plugin,
         provider_descriptors,
         provider_handlers,
         model_inference_authorities,
         model_inference_downstream_requirements,
-        context.app_lifecycle_hook_descriptors,
-        context.app_lifecycle_hook_handlers,
+        app_lifecycle_hook_descriptors,
+        app_lifecycle_hook_handlers,
         agent_run_model_requirements,
     )

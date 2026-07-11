@@ -7,12 +7,14 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.capability_admissions import queries as capability_admission_queries
 from branespace.app.services.capability_invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
 )
 from branespace.app.services.capability_invocation_traces import (
     list_capability_invocation_traces,
 )
+from branespace.app.services.capability_invocations import queries as capability_invocation_queries
 from branespace.app.services.capability_invocations.queries import invoke_provider_handler
 from branespace.app.services.model_inference import (
     MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
@@ -33,7 +35,10 @@ from branespace.app.services.model_inference.invocation_event_queries import (
     inspect_model_invocation_delegated_model_inference_links,
 )
 from branespace.app.services.permissions.commands import grant_permission
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
+from branespace.app.services.plugin_runtime import (
+    ProviderHandlerReference,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.plugins.commands import disable_plugin
 from branespace.app.services.runtime_connection_context import RuntimeConnectionResolutionError
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -89,6 +94,95 @@ def model_request(text: str = "hello") -> dict[str, object]:
 
 
 class ModelInferenceInvocationTests(unittest.TestCase):
+    def test_prepared_model_invocation_loads_and_retains_one_default_runtime_generation(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            actual_loader = capability_admission_queries.load_plugin_runtime_providers
+            load_count = 0
+
+            def load_once(*args, **kwargs):
+                nonlocal load_count
+                load_count += 1
+                return actual_loader(*args, **kwargs)
+
+            with (
+                patch.object(
+                    capability_admission_queries,
+                    "load_plugin_runtime_providers",
+                    side_effect=load_once,
+                ),
+                patch.object(
+                    model_inference_commands,
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("model inference reloaded the runtime"),
+                ),
+                patch.object(
+                    capability_invocation_queries,
+                    "load_plugin_runtime_providers",
+                    side_effect=AssertionError("provider invocation reloaded the runtime"),
+                ),
+            ):
+                prepared = prepare_model_inference_provider_invocation(
+                    home=app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("one default generation"),
+                    provider_id=MODEL_PROVIDER_ID,
+                    plugin_source_roots=(plugin_source_root,),
+                )
+                result = invoke_prepared_model_inference_provider(prepared)
+
+            self.assertEqual(load_count, 1)
+            self.assertIsNotNone(prepared.runtime_loading_result)
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+
+    def test_prepared_model_invocation_uses_one_supplied_runtime_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            runtime_generation = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("one runtime generation"),
+                provider_id=MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+                runtime_loading_result=runtime_generation,
+            )
+
+            with patch.object(
+                model_inference_commands,
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("model invocation reloaded the runtime"),
+            ):
+                result = invoke_prepared_model_inference_provider(prepared)
+
+            self.assertIs(prepared.runtime_loading_result, runtime_generation)
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+
     def test_denies_high_risk_model_infer_before_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -336,16 +430,32 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-
-            traced = invoke_model_inference_with_trace(
+            runtime_generation = load_plugin_runtime_providers(
                 home=app_home,
-                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=model_request("delegated hello"),
-                provider_id=MODEL_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
             )
+            runtime_arguments = []
+            actual_invoke_model_inference = model_inference_commands.invoke_model_inference
+
+            def invoke_with_runtime_capture(**kwargs):
+                runtime_arguments.append(kwargs.get("runtime_loading_result"))
+                return actual_invoke_model_inference(**kwargs)
+
+            with patch.object(
+                model_inference_commands,
+                "invoke_model_inference",
+                side_effect=invoke_with_runtime_capture,
+            ):
+                traced = invoke_model_inference_with_trace(
+                    home=app_home,
+                    caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    payload=model_request("delegated hello"),
+                    provider_id=MODEL_PROVIDER_ID,
+                    downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                    plugin_source_roots=(plugin_source_root,),
+                    runtime_loading_result=runtime_generation,
+                )
             traces = list_capability_invocation_traces(home=app_home).traces
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
             downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
@@ -360,6 +470,8 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         )
         self.assertEqual(primary_call_log_text, "called\n")
         self.assertEqual(downstream_call_log_text, "called\n")
+        self.assertEqual(len(runtime_arguments), 2)
+        self.assertTrue(all(item is runtime_generation for item in runtime_arguments))
         self.assertEqual(traced.trace_state, "recorded")
         self.assertEqual(
             [(trace.caller_plugin_id, trace.selected_provider_id) for trace in traces[-2:]],
@@ -1394,6 +1506,13 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
+            prepared = replace(
+                prepared,
+                runtime_loading_result=load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                ),
+            )
             result = invoke_prepared_model_inference_provider(prepared)
 
             self.assertEqual(result.invocation_state, "not_routed")
@@ -1454,6 +1573,13 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 call_log_path=downstream_call_log_path,
                 handlerless=True,
             )
+            prepared = replace(
+                prepared,
+                runtime_loading_result=load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                ),
+            )
             result = invoke_prepared_model_inference_provider(prepared)
 
             self.assertEqual(result.invocation_state, "not_routed")
@@ -1509,6 +1635,10 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 invocation.invocation_reason,
                 "capability admission unavailable.",
             )
+            self.assertEqual(
+                invocation.preparation.preflight.runtime_failed_provider_validation_count,
+                1,
+            )
             self.assertFalse(call_log_path.exists())
             self.assertFalse(downstream_call_log_path.exists())
 
@@ -1557,6 +1687,13 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             write_model_provider_fixture(
                 plugin_source_root,
                 call_log_path=call_log_path,
+            )
+            prepared = replace(
+                prepared,
+                runtime_loading_result=load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                ),
             )
             result = invoke_prepared_model_inference_provider(prepared)
 

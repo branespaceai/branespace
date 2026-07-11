@@ -26,16 +26,17 @@ ADR-001 -> ADR-005
 
 plugin lifecycle and runtime
 ADR-007 -> ADR-008 -> ADR-016 -> ADR-023 -> ADR-063 -> ADR-097 -> ADR-117
+        -> ADR-118
 
 HTTP command authority
 ADR-038 -> ADR-041 -> ADR-044 -> ADR-077
 
 model inference
 ADR-071 -> ADR-073 -> ADR-078 -> ADR-079 -> ADR-080 -> ADR-081
-        -> ADR-112 -> ADR-113 -> ADR-114 -> ADR-115 -> ADR-117
+        -> ADR-112 -> ADR-113 -> ADR-114 -> ADR-115 -> ADR-117 -> ADR-118
 
 agent runtime
-ADR-115 -> ADR-116 -> ADR-117
+ADR-115 -> ADR-116 -> ADR-117 -> ADR-118
 
 conversation substrate
 ADR-083 -> ADR-091 -> ADR-095 -> ADR-096 -> ADR-102 -> ADR-111
@@ -62,6 +63,13 @@ activation, authority, or invocation eligibility. ADR-117 also amends the
 durable plugin lifecycle so installing a changed release identity replaces its
 metadata atomically and resets it to `installed`; explicit enablement,
 activation, and any required reauthorization still follow.
+
+ADR-118 is authoritative for manifest-declared runtime artifact sets,
+host-derived activated artifact revisions, verified-byte Python module loading,
+and provider-scoped contract sidecars. Sidecars are runtime identity claims,
+not semantic proof, authority, routing, or binding. Runtime inspection bounds
+the new identity collections and exposes omitted counts. The existing
+`agent.run.binding.v1` schema remains unchanged.
 
 ## Consistency Audits
 

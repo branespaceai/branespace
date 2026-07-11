@@ -19,6 +19,13 @@ Amended by ADR-117 on 2026-07-11: the inert
 an exact `agent.run` capability-contract package is deferred until the provider
 handler request/response membrane and general profile semantics are accepted.
 
+Extended by ADR-118 on 2026-07-11: activated plugins may expose a host-derived
+runtime artifact revision and exact provider contract sidecars. The existing
+`agent.run.binding.v1` payload remains unchanged and does not become an
+exact-code or sidecar-enforced binding. A later binding/profile version must
+decide explicitly whether durable cross-generation work pins artifact
+revisions.
+
 This clarification accepts only that permanent ownership boundary. It accepts
 no new execution profile, schema, repeated-role semantic, budget contract,
 recoverable-Move grammar, controller, checkpoint, continuation, rebinding, or
@@ -382,8 +389,10 @@ It is never provider or caller input.
 Both activated manifest digests participate in the binding. An honest agent or
 model plugin manifest/version change therefore invalidates the composed
 `agent.run` grant and requires explicit reauthorization. This does not claim
-code-signing or same-version source integrity; the first-party release/trust
-gate remains necessary until package integrity is accepted separately.
+code-signing or same-version source integrity. ADR-118 later adds a host-derived
+local runtime artifact identity and verified-byte loader, but does not add that
+revision to `agent.run.binding.v1`, prove publisher trust, or remove the
+first-party release/trust gate.
 
 The caller and provider cannot supply or override the binding or digest.
 

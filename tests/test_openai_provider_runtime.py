@@ -80,6 +80,16 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
             for authority in runtime.model_inference_authorities
             if authority.provider_id == OPENAI_PROVIDER_ID
         )
+        sidecar = next(
+            sidecar
+            for sidecar in runtime.provider_contract_sidecars
+            if sidecar.provider_id == OPENAI_PROVIDER_ID
+        )
+        runtime_identity = next(
+            identity
+            for identity in runtime.activated_manifest_digests
+            if identity.plugin_id == OPENAI_PLUGIN_ID
+        )
         self.assertEqual(provider.provider_plugin_id, OPENAI_PLUGIN_ID)
         self.assertEqual(provider.capability_name, MODEL_INFER_CAPABILITY_NAME)
         self.assertIs(provider.risk_class, RiskClass.HIGH)
@@ -88,6 +98,19 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(authority.provider_class, "cloud_api")
         self.assertEqual(authority.data_egress_class, "external_provider")
         self.assertEqual(authority.connection_type_id, OPENAI_CONNECTION_TYPE_ID)
+        self.assertEqual(sidecar.provider_plugin_id, OPENAI_PLUGIN_ID)
+        self.assertEqual(sidecar.capability_name, MODEL_INFER_CAPABILITY_NAME)
+        self.assertEqual(sidecar.steward_plugin_id, "ai.branespace.core.models")
+        self.assertEqual(sidecar.contract_id, "model.infer.v1")
+        self.assertEqual(
+            sidecar.contract_digest,
+            "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        )
+        self.assertEqual(sidecar.activated_manifest_digest, runtime_identity.manifest_digest)
+        self.assertEqual(
+            sidecar.runtime_artifact_revision,
+            runtime_identity.runtime_artifact_revision,
+        )
 
     def test_openai_runtime_invokes_responses_api_and_returns_model_response(self) -> None:
         fake_http = RecordingOpenAIHTTP(

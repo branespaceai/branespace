@@ -22,6 +22,7 @@ class ActivatedPluginManifest:
     manifest_path: str
     manifest_digest: str
     manifest: PluginManifest
+    runtime_artifact_revision: str | None = None
 
 
 def currently_activated_plugin_manifests(
@@ -62,6 +63,9 @@ def currently_activated_plugin_manifests(
                 manifest_path=candidate.manifest_path,
                 manifest_digest=manifest_contract_digest(candidate.manifest),
                 manifest=candidate.manifest,
+                runtime_artifact_revision=activation_statuses[
+                    lifecycle_record.plugin_id
+                ].runtime_artifact_revision,
             )
         )
 

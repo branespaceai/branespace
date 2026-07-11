@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from branespace.app.services.plugin_runtime import (
@@ -116,6 +116,10 @@ def inspect_capability_admission(
     handler_provider_ids = set(handler_accepts_context_by_provider_id)
     provider_handler_count = runtime_inspection.provider_handler_count
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
+    caller_runtime_failed = plugin_runtime_contribution_failed(
+        runtime_result.plugin_results,
+        plugin_id=permission_request.caller_plugin_id,
+    )
     caller_active = runtime_result.active_capabilities.has_plugin(
         permission_request.caller_plugin_id
     )
@@ -125,41 +129,47 @@ def inspect_capability_admission(
     )
 
     if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:
-        return unavailable_result(
-            app_home=app_home,
-            permission_request=permission_request,
-            requested_provider_id=route_request.provider_id,
-            database_error=None,
-            grant_read_error=None,
-            runtime_lifecycle_error=runtime_result.lifecycle_error,
-            runtime_activation_error=runtime_result.activation_error,
-            runtime_failures=runtime_failures,
-            source_error_count=runtime_result.source_error_count,
-            source_conflict_count=runtime_result.source_conflict_count,
-            caller_active=caller_active,
-            caller_declares_capability=caller_declares_capability,
-            provider_handler_count=provider_handler_count,
+        return result_with_runtime_loading_result(
+            unavailable_result(
+                app_home=app_home,
+                permission_request=permission_request,
+                requested_provider_id=route_request.provider_id,
+                database_error=None,
+                grant_read_error=None,
+                runtime_lifecycle_error=runtime_result.lifecycle_error,
+                runtime_activation_error=runtime_result.activation_error,
+                runtime_failures=runtime_failures,
+                source_error_count=runtime_result.source_error_count,
+                source_conflict_count=runtime_result.source_conflict_count,
+                caller_active=caller_active,
+                caller_declares_capability=caller_declares_capability,
+                provider_handler_count=provider_handler_count,
+            ),
+            runtime_result,
         )
 
     if (
         runtime_result.lifecycle_error is not None
         or runtime_result.activation_error is not None
-        or runtime_failures.has_failures
+        or caller_runtime_failed
     ):
-        return unavailable_result(
-            app_home=app_home,
-            permission_request=permission_request,
-            requested_provider_id=route_request.provider_id,
-            database_error=None,
-            grant_read_error=None,
-            runtime_lifecycle_error=runtime_result.lifecycle_error,
-            runtime_activation_error=runtime_result.activation_error,
-            runtime_failures=runtime_failures,
-            source_error_count=runtime_result.source_error_count,
-            source_conflict_count=runtime_result.source_conflict_count,
-            caller_active=caller_active,
-            caller_declares_capability=caller_declares_capability,
-            provider_handler_count=provider_handler_count,
+        return result_with_runtime_loading_result(
+            unavailable_result(
+                app_home=app_home,
+                permission_request=permission_request,
+                requested_provider_id=route_request.provider_id,
+                database_error=None,
+                grant_read_error=None,
+                runtime_lifecycle_error=runtime_result.lifecycle_error,
+                runtime_activation_error=runtime_result.activation_error,
+                runtime_failures=runtime_failures,
+                source_error_count=runtime_result.source_error_count,
+                source_conflict_count=runtime_result.source_conflict_count,
+                caller_active=caller_active,
+                caller_declares_capability=caller_declares_capability,
+                provider_handler_count=provider_handler_count,
+            ),
+            runtime_result,
         )
 
     try:
@@ -171,53 +181,81 @@ def inspect_capability_admission(
             )
         )
     except PermissionGrantReadError as exc:
-        return unavailable_result(
-            app_home=app_home,
-            permission_request=permission_request,
-            requested_provider_id=route_request.provider_id,
-            database_error=None,
-            grant_read_error=str(exc),
-            runtime_lifecycle_error=None,
-            runtime_activation_error=None,
-            runtime_failures=runtime_failures,
-            source_error_count=runtime_result.source_error_count,
-            source_conflict_count=runtime_result.source_conflict_count,
-            caller_active=caller_active,
-            caller_declares_capability=caller_declares_capability,
-            provider_handler_count=provider_handler_count,
+        return result_with_runtime_loading_result(
+            unavailable_result(
+                app_home=app_home,
+                permission_request=permission_request,
+                requested_provider_id=route_request.provider_id,
+                database_error=None,
+                grant_read_error=str(exc),
+                runtime_lifecycle_error=None,
+                runtime_activation_error=None,
+                runtime_failures=runtime_failures,
+                source_error_count=runtime_result.source_error_count,
+                source_conflict_count=runtime_result.source_conflict_count,
+                caller_active=caller_active,
+                caller_declares_capability=caller_declares_capability,
+                provider_handler_count=provider_handler_count,
+            ),
+            runtime_result,
         )
 
     route_decision = CapabilityRoutePolicy(runtime_result.active_capabilities).decide(route_request)
 
     if route_decision.state is not CapabilityRouteState.SELECTED:
-        return not_routed_result(
-            app_home=app_home,
-            permission_request=permission_request,
-            decision=route_decision,
-            runtime_failures=runtime_failures,
-            source_error_count=runtime_result.source_error_count,
-            source_conflict_count=runtime_result.source_conflict_count,
-            caller_active=caller_active,
-            caller_declares_capability=caller_declares_capability,
-            provider_handler_count=provider_handler_count,
-            handler_provider_ids=handler_provider_ids,
-            handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
+        if runtime_failures.has_failures:
+            return result_with_runtime_loading_result(
+                unavailable_result(
+                    app_home=app_home,
+                    permission_request=permission_request,
+                    requested_provider_id=route_request.provider_id,
+                    database_error=None,
+                    grant_read_error=None,
+                    runtime_lifecycle_error=runtime_result.lifecycle_error,
+                    runtime_activation_error=runtime_result.activation_error,
+                    runtime_failures=runtime_failures,
+                    source_error_count=runtime_result.source_error_count,
+                    source_conflict_count=runtime_result.source_conflict_count,
+                    caller_active=caller_active,
+                    caller_declares_capability=caller_declares_capability,
+                    provider_handler_count=provider_handler_count,
+                ),
+                runtime_result,
+            )
+        return result_with_runtime_loading_result(
+            not_routed_result(
+                app_home=app_home,
+                permission_request=permission_request,
+                decision=route_decision,
+                runtime_failures=runtime_failures,
+                source_error_count=runtime_result.source_error_count,
+                source_conflict_count=runtime_result.source_conflict_count,
+                caller_active=caller_active,
+                caller_declares_capability=caller_declares_capability,
+                provider_handler_count=provider_handler_count,
+                handler_provider_ids=handler_provider_ids,
+                handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
+            ),
+            runtime_result,
         )
 
     selected_provider = route_decision.selected_provider
     if selected_provider is None:
-        return not_routed_result(
-            app_home=app_home,
-            permission_request=permission_request,
-            decision=route_decision,
-            runtime_failures=runtime_failures,
-            source_error_count=runtime_result.source_error_count,
-            source_conflict_count=runtime_result.source_conflict_count,
-            caller_active=caller_active,
-            caller_declares_capability=caller_declares_capability,
-            provider_handler_count=provider_handler_count,
-            handler_provider_ids=handler_provider_ids,
-            handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
+        return result_with_runtime_loading_result(
+            not_routed_result(
+                app_home=app_home,
+                permission_request=permission_request,
+                decision=route_decision,
+                runtime_failures=runtime_failures,
+                source_error_count=runtime_result.source_error_count,
+                source_conflict_count=runtime_result.source_conflict_count,
+                caller_active=caller_active,
+                caller_declares_capability=caller_declares_capability,
+                provider_handler_count=provider_handler_count,
+                handler_provider_ids=handler_provider_ids,
+                handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
+            ),
+            runtime_result,
         )
 
     permission_decision = PermissionBroker(
@@ -228,20 +266,23 @@ def inspect_capability_admission(
         active_descriptor_from_route_provider(selected_provider),
     )
 
-    return selected_result(
-        app_home=app_home,
-        permission_request=permission_request,
-        route_decision=route_decision,
-        permission_allowed=permission_decision.allowed,
-        permission_reason=permission_decision.reason,
-        runtime_failures=runtime_failures,
-        source_error_count=runtime_result.source_error_count,
-        source_conflict_count=runtime_result.source_conflict_count,
-        caller_active=caller_active,
-        caller_declares_capability=caller_declares_capability,
-        provider_handler_count=provider_handler_count,
-        handler_provider_ids=handler_provider_ids,
-        handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
+    return result_with_runtime_loading_result(
+        selected_result(
+            app_home=app_home,
+            permission_request=permission_request,
+            route_decision=route_decision,
+            permission_allowed=permission_decision.allowed,
+            permission_reason=permission_decision.reason,
+            runtime_failures=runtime_failures,
+            source_error_count=runtime_result.source_error_count,
+            source_conflict_count=runtime_result.source_conflict_count,
+            caller_active=caller_active,
+            caller_declares_capability=caller_declares_capability,
+            provider_handler_count=provider_handler_count,
+            handler_provider_ids=handler_provider_ids,
+            handler_accepts_context_by_provider_id=handler_accepts_context_by_provider_id,
+        ),
+        runtime_result,
     )
 
 
@@ -263,6 +304,30 @@ def runtime_failure_diagnostics(
             PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
         ),
     )
+
+
+def plugin_runtime_contribution_failed(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+    *,
+    plugin_id: str,
+) -> bool:
+    return any(
+        result.plugin_id == plugin_id
+        and result.state
+        in {
+            PluginRuntimeLoadState.FAILED_IMPORT,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        }
+        for result in plugin_results
+    )
+
+
+def result_with_runtime_loading_result(
+    result: CapabilityAdmissionInspectionResult,
+    runtime_loading_result: PluginRuntimeLoadingResult,
+) -> CapabilityAdmissionInspectionResult:
+    return replace(result, runtime_loading_result=runtime_loading_result)
 
 
 def count_runtime_results(

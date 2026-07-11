@@ -21,6 +21,7 @@ from branespace.app.services.plugin_runtime.dtos import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     PluginRuntimeObservationResult,
+    ProviderContractSidecarResult,
     ProviderHandler,
     ProviderHandlerReference,
 )
@@ -77,6 +78,7 @@ __all__ = [
     "PluginRuntimeLoadState",
     "PluginRuntimeObservationRecorder",
     "PluginRuntimeObservationResult",
+    "ProviderContractSidecarResult",
     "ProviderHandler",
     "ProviderHandlerReference",
     "RuntimeRegistrationContext",

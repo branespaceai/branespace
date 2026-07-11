@@ -4990,6 +4990,7 @@ def print_plugin_activation_result(result: PluginActivationCommandResult) -> Non
     print("runtime_loaded: no")
     print(f"manifest: {result.manifest_path or 'none'}")
     print(f"manifest_digest: {result.manifest_digest or 'none'}")
+    print(f"runtime_artifact_revision: {result.runtime_artifact_revision or 'none'}")
     if result.failure_code is not None:
         print(f"failure_code: {result.failure_code}")
     if result.failure_detail is not None:

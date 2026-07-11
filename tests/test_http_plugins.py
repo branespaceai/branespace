@@ -285,7 +285,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 source_root=str(plugin_source_root),
                 manifest_path=str(manifest_path),
             )
-            activate_plugin(
+            activation_result = activate_plugin(
                 home=app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(plugin_source_root,),
@@ -320,6 +320,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     "failed_provider_validation_count": 0,
                     "active_provider_count": 1,
                     "provider_handler_count": 1,
+                    "provider_contract_sidecar_count": 0,
+                    "provider_contract_sidecar_omitted_count": 0,
+                    "activated_plugin_count": 1,
+                    "activated_plugin_omitted_count": 0,
                     "app_lifecycle_hook_count": 1,
                     "started": False,
                     "app_lifecycle_ready_delivery": None,
@@ -339,6 +343,14 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                             "capability_name": "model.chat.infer",
                             "risk_class": "low",
                             "handler_registered": True,
+                        }
+                    ],
+                    "provider_contract_sidecars": [],
+                    "activated_plugins": [
+                        {
+                            "plugin_id": plugin_id,
+                            "manifest_digest": activation_result.manifest_digest,
+                            "runtime_artifact_revision": None,
                         }
                     ],
                     "app_lifecycle_hooks": [
@@ -756,15 +768,16 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertEqual(delivery.delivered_count, 0)
             self.assertEqual(delivery.failed_count, 1)
             self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
-            self.assertIn("ValueError: data must be a JSON object", delivery.hook_results[0].detail)
+            self.assertEqual(delivery.hook_results[0].detail, "app lifecycle hook failed.")
             self.assertEqual(
                 response.json()["app_lifecycle_ready_delivery"]["failed_count"],
                 1,
             )
-            self.assertIn(
-                "ValueError: data must be a JSON object",
+            self.assertEqual(
                 response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["detail"],
+                "app lifecycle hook failed.",
             )
+            self.assertNotIn("data must be a JSON object", response.text)
 
     def test_server_lifespan_records_lifecycle_hook_failure_without_failing_startup(
         self,
@@ -832,7 +845,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertEqual(delivery.delivered_count, 0)
             self.assertEqual(delivery.failed_count, 1)
             self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
-            self.assertIn("RuntimeError: fixture ready failure", delivery.hook_results[0].detail)
+            self.assertEqual(delivery.hook_results[0].detail, "app lifecycle hook failed.")
             self.assertIn("started", response.json())
             self.assertIn("app_lifecycle_ready_delivery", response.json())
             self.assertTrue(response.json()["started"])
@@ -844,10 +857,11 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["state"],
                 "failed",
             )
-            self.assertIn(
-                "RuntimeError: fixture ready failure",
+            self.assertEqual(
                 response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["detail"],
+                "app lifecycle hook failed.",
             )
+            self.assertNotIn("fixture ready failure", response.text)
 
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         from branespace.app.server.main import create_server_app

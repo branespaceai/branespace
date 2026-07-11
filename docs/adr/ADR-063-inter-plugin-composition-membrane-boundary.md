@@ -24,6 +24,11 @@ provider selection, provider-specific request/configuration field, unbounded
 registry, generic capability invoker, or service locator may cross the
 composition membrane.
 
+Extended by ADR-118: an exact provider may publish a host-enriched runtime
+contract sidecar through the registration membrane. The sidecar contains only
+versioned contract/runtime identities; it is not direct plugin communication,
+authority, routing, or semantic proof.
+
 ## Context
 
 ADR-062 defined the Milestone 1 core plugin dogfood entry boundary. It paused

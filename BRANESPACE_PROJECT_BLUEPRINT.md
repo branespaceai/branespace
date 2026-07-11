@@ -251,6 +251,15 @@ These declarations are inert. Resolving one proves neither runtime-provider
 conformance, source trust, activation, authority, binding, nor selection; those
 remain separate host-mediated contracts.
 
+An activated provider may separately declare an exact source package through a
+host-enriched runtime sidecar. The host binds that sidecar to the provider id,
+activated manifest digest, and a content-derived revision over a bounded
+manifest-declared artifact set. Revision-pinned Python modules execute from the
+verified byte snapshot, not from mutable plugin source or a later pathname
+read. Sidecars remain identity claims rather than semantic proof, authority,
+selection, or binding; a later operation-specific contract must opt into their
+enforcement explicitly.
+
 Plugin manifests do not grant permissions. Capability requirements declare
 request intent only; durable permission grants are local-node policy state.
 

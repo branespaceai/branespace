@@ -23,6 +23,11 @@ OPENAI_PROVIDER_CLASS = "cloud_api"
 OPENAI_DATA_EGRESS_CLASS = "external_provider"
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 OPENAI_TIMEOUT_SECONDS = 30
+MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
+MODEL_INFER_CONTRACT_ID = "model.infer.v1"
+MODEL_INFER_CONTRACT_DIGEST = (
+    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
+)
 
 
 class OpenAIProviderRuntimeError(RuntimeError):
@@ -150,6 +155,12 @@ def register(context) -> None:
         capability_name=MODEL_INFER_CAPABILITY_NAME,
         risk_class="high",
         handler=handle_model_infer,
+    )
+    context.declare_provider_contract(
+        provider_id=OPENAI_PROVIDER_ID,
+        steward_plugin_id=MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=MODEL_INFER_CONTRACT_ID,
+        contract_digest=MODEL_INFER_CONTRACT_DIGEST,
     )
     context.declare_model_inference_authority(
         provider_id=OPENAI_PROVIDER_ID,

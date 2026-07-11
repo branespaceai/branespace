@@ -11,6 +11,11 @@ release identity replaces the durable release metadata atomically, resets the
 durable state to `installed`, and appends
 `kernel.plugin.release.replaced`. Exact release reinstalls remain idempotent.
 
+Extended by ADR-118: non-empty manifest-declared runtime artifacts are staged
+and host-reverified before activation success. A successful release identity
+cannot adopt a different runtime artifact revision through repeated activation;
+explicit release replacement is required.
+
 ## Context
 
 Milestone 1 needs plugin lifecycle state before first-party feature plugins can

@@ -231,6 +231,7 @@ def result_from_admission(
             selected_provider_handler_accepts_context_from_admission(admission)
         ),
         handler_ready=handler_ready_from_admission(admission),
+        runtime_loading_result=admission.runtime_loading_result,
     )
 
 

@@ -422,6 +422,31 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
 
         self.assertEqual(registry.provider_for("uninstalled.run"), "core.uninstalled.default")
 
+    def test_registry_built_for_publication_is_sealed(self) -> None:
+        registry = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(active_plugin("core.models"),),
+            providers=(
+                active_provider(
+                    "core.models.default",
+                    provider_plugin_id="core.models",
+                    capability_name="model.infer",
+                ),
+            ),
+        )
+        registry.seal()
+
+        self.assertTrue(registry.sealed)
+        with self.assertRaisesRegex(CapabilityRegistrationError, "registry is sealed"):
+            registry.register_active_plugin(active_plugin("core.late"))
+        with self.assertRaisesRegex(CapabilityRegistrationError, "registry is sealed"):
+            registry.register_provider(
+                active_provider(
+                    "core.models.late",
+                    provider_plugin_id="core.models",
+                    capability_name="model.infer",
+                )
+            )
+
 
 def active_plugin(
     plugin_id: str,

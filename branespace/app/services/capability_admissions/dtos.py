@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -48,3 +49,4 @@ class CapabilityAdmissionInspectionResult:
     provider_handler_count: int = 0
     selected_provider_handler_registered: bool | None = None
     selected_provider_handler_accepts_context: bool | None = None
+    runtime_loading_result: Any | None = field(default=None, repr=False, compare=False)
