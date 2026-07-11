@@ -6,6 +6,11 @@ Date: 2026-06-29
 
 Accepted
 
+Extended by ADR-117: plugins may publish inert, versioned source
+capability-contract packages and exact provided/required compatibility
+references through the kernel-mediated manifest vocabulary. These claims do
+not create routing, binding, authority, invocation, or runtime conformance.
+
 Extended by ADR-116: future agent-runtime profiles compose agent, model,
 memory, tool, computer-resource, and child/peer-agent participants only through
 versioned kernel-mediated contracts and finite typed operation-bound roles.

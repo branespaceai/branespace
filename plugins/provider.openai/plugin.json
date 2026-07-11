@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.provider.openai",
   "name": "OpenAI Provider",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "provider",
   "entrypoints": {
     "python": "openai_provider:register"
@@ -10,7 +10,14 @@
     "provides": [
       {
         "name": "model.infer",
-        "risk_class": "high"
+        "risk_class": "high",
+        "contract_references": [
+          {
+            "steward_plugin_id": "ai.branespace.core.models",
+            "contract_id": "model.infer.v1",
+            "contract_digest": "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
+          }
+        ]
       }
     ],
     "requires": []

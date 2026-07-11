@@ -13,6 +13,9 @@ from branespace.app.runtime.plugin_sources import (
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.plugins.capability_contract_catalog import (
+    DeclaredCapabilityContractCatalog,
+)
 from branespace.kernel.services.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
@@ -375,16 +378,21 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIn(CORE_MODELS_PLUGIN_ID, records_by_id)
         manifest = records_by_id[CORE_MODELS_PLUGIN_ID].manifest
         capability_catalog = CapabilityCatalog.from_manifests([manifest])
+        capability_contract_catalog = DeclaredCapabilityContractCatalog.from_source_records(
+            [records_by_id[CORE_MODELS_PLUGIN_ID]]
+        )
         metadata_facet_catalog = DeclaredPluginMetadataFacetSchemaCatalog.from_manifests(
             [manifest],
         )
         active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(len(manifest.capabilities.provides), 1)
-        provided = manifest.capabilities.provides[0]
-        self.assertEqual(provided.name, MODEL_INFER_CAPABILITY)
-        self.assertIs(provided.risk_class, RiskClass.HIGH)
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(len(manifest.capabilities.contracts), 1)
+        self.assertEqual(
+            manifest.capabilities.contracts[0].contract_id,
+            "model.infer.v1",
+        )
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.brane_types, ())
         self.assertEqual(
@@ -429,14 +437,17 @@ class PluginSourceCatalogTests(unittest.TestCase):
         )
         self.assertEqual(
             capability_catalog.providers_for(MODEL_INFER_CAPABILITY),
-            (CORE_MODELS_PLUGIN_ID,),
+            (),
         )
         declarations = capability_catalog.provided_declarations_for(
             MODEL_INFER_CAPABILITY,
         )
-        self.assertEqual(len(declarations), 1)
-        self.assertEqual(declarations[0].plugin_id, CORE_MODELS_PLUGIN_ID)
-        self.assertIs(declarations[0].risk_class, RiskClass.HIGH)
+        self.assertEqual(declarations, ())
+        self.assertEqual(capability_contract_catalog.package_count(), 1)
+        self.assertEqual(
+            capability_contract_catalog.packages()[0].contract_digest,
+            "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
+        )
         self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
 
     def test_repository_core_context_assembly_declares_source_only_context_contracts(

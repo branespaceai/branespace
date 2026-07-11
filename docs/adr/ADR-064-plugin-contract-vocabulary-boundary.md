@@ -7,13 +7,20 @@ Date: 2026-06-29
 Accepted
 
 Extended by ADR-116: `ai.branespace.core.agent_runtime` is the inert
-source-catalog steward for `agent.run`, the accepted `agent.run.*.v1`
-identities, `kernel.agent.move.model_inference.intent_recorded`,
+source-catalog steward for the accepted `agent.run.*.v1` identities,
+`kernel.agent.move.model_inference.intent_recorded`,
 `kernel.agent.run.failure_closed`, and
 `core.move.attempted_model_inference`. It is not an activation/runtime
 prerequisite. Stewardship is non-exclusive; ADR-116's contract-specific
 authority policy, not ownership, makes the Core agent-run host the sole v1
 durable-fact author.
+
+Amended by ADR-117: capability contracts may now be declared as exact
+versioned semantic/request/response packages with source-only compatibility
+references. This does not version the other named contract families and does
+not make source declarations active behavior, authority, or provider
+conformance. The inert `core.agent_runtime` manifest no longer claims
+`provides: agent.run`; its exact capability-package migration remains deferred.
 
 ## Context
 
@@ -240,13 +247,16 @@ source-discovery behavior, or load-order priority.
 
 ## Versioning And Compatibility
 
-ADR-064 does not implement contract versioning.
+At ADR-064 acceptance, the repository did not implement contract versioning.
+ADR-117 later implements a deliberately narrow form for capability contract
+packages only.
 
-The plugin manifest `version` is the plugin package version. It is not a
-contract version. A future ADR may add per-contract version metadata if a real
-schema evolution slice needs it.
+The plugin manifest `version` remains the plugin package version. It is not a
+contract version. Under ADR-117, a capability package instead carries exact
+versioned contract, semantic-profile, request-schema, and response-schema
+identities plus a content digest.
 
-Until then:
+For contract families not covered by ADR-117:
 
 - do not assume a manifest version identifies contract compatibility;
 - do not add opportunistic `v2` suffixes without a compatibility decision;
@@ -287,7 +297,7 @@ ADR-064 does not import, vendor, probe, depend on, or design against that path.
 
 ## Non-Goals
 
-ADR-064 does not add:
+At its acceptance revision, ADR-064 did not add:
 
 - manifest schema fields;
 - `extension_contracts`;

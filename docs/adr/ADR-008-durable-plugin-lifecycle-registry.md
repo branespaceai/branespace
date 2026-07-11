@@ -6,6 +6,11 @@ Date: 2026-06-13
 
 Accepted
 
+Amended by ADR-117: installing the same plugin id from a changed source
+release identity replaces the durable release metadata atomically, resets the
+durable state to `installed`, and appends
+`kernel.plugin.release.replaced`. Exact release reinstalls remain idempotent.
+
 ## Context
 
 Milestone 1 needs plugin lifecycle state before first-party feature plugins can
@@ -41,8 +46,25 @@ by this decision.
 Lifecycle transitions append durable events:
 
 - `kernel.plugin.installed`
+- `kernel.plugin.release.replaced`
 - `kernel.plugin.enabled`
 - `kernel.plugin.disabled`
+
+A source release identity is the exact tuple of plugin id, name, version,
+source root, and manifest path. Installing an already-known plugin id has two
+closed outcomes:
+
+- an exact identity match returns the existing lifecycle record without a
+  mutation or event; or
+- any identity change atomically replaces the name, version, source root, and
+  manifest path, preserves `installed_at`, advances `updated_at`, resets state
+  to `installed`, and appends `kernel.plugin.release.replaced` with explicit
+  before/after identity and state snapshots.
+
+Release replacement never preserves enablement implicitly. The user must
+explicitly enable and activate the replacement release. Existing activation
+facts and exact manifest-bound authority remain in the ledger but do not match
+the replacement identity.
 
 Installing a plugin from a source catalog does not activate it, import runtime
 code, run migrations, register active capability providers, or grant
@@ -68,3 +90,8 @@ runtime loading. Activation preflight may verify declared plugin migration file
 presence beside the plugin manifest, but it must not read migration contents,
 parse, apply, or record those migrations before a deliberate
 activation/migration execution subsystem exists.
+
+Release replacement is intentionally neutral about upgrade versus downgrade;
+the local user selects an explicit configured source. Future marketplace or
+trust policy may constrain allowed version transitions without changing this
+durable lifecycle primitive.

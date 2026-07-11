@@ -9,11 +9,13 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.capability_invocations import AppCapabilityInvocationCommand
 from branespace.app.server.main import create_server_app
 from branespace.app.services.capability_invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
 from branespace.app.services.permissions.commands import grant_permission
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -74,6 +76,38 @@ IDEMPOTENCY = {"Idempotency-Key": "request-1"}
 
 
 class HttpCapabilityInvocationTests(unittest.TestCase):
+    def test_server_command_forwards_its_startup_runtime_generation(self) -> None:
+        runtime_generation = PluginRuntimeLoadingResult.empty()
+        command = AppCapabilityInvocationCommand(
+            app_home=Path("/tmp/brane-home"),
+            plugin_source_roots=(Path("/tmp/plugins"),),
+            runtime_loading_result=runtime_generation,
+        )
+        projection = object()
+
+        with (
+            patch(
+                "branespace.app.server.capability_invocations.invoke_capability_from_local_http",
+                return_value=object(),
+            ) as invoke,
+            patch(
+                "branespace.app.server.capability_invocations."
+                "capability_invocation_command_projection_from_result",
+                return_value=projection,
+            ),
+        ):
+            result = command.invoke(
+                authority_scope="local",
+                idempotency_key="request-1",
+                caller_plugin_id="fixture.caller",
+                capability_name="fixture.capability",
+                provider_id=None,
+                payload={},
+            )
+
+        self.assertIs(result, projection)
+        self.assertIs(invoke.call_args.kwargs["runtime_loading_result"], runtime_generation)
+
     def test_post_requires_authority_before_body_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

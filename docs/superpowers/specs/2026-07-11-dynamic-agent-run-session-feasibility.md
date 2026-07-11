@@ -68,9 +68,9 @@ provenance, failure closure, commit-uncertainty behavior, and restart
 inspection.
 
 The complete Core suite passed 2,044 tests at that revision. The external
-agentic-engine source passed its current 55-test suite against the exact Core
-revision, but the external ADR-116 production gate remains open for the reasons
-recorded below.
+ADR-116 production gate subsequently closed at immutable agentic-engine commit
+`a6c2c596e9857c272990d7e3569cc16b86909e1f`: all 62 external tests passed
+against that exact clean Core revision, as recorded below.
 
 The generic Runtime substrate already stores multiple Moves per Run and orders
 them by host-assigned sequence. That storage capability does not define a
@@ -604,8 +604,8 @@ side-effect and retry-safety classification
 default result-disclosure and content-persistence policy
 ```
 
-Each provider declares conformance to an exact contract digest plus its own
-operational descriptor:
+A future atomically published runtime sidecar must declare each exact provider's
+conformance to a contract digest plus its operational descriptor:
 
 ```text
 provider/plugin identity and activated manifest digest
@@ -615,12 +615,14 @@ readiness and resource-lifecycle semantics
 supported result-disclosure contract
 ```
 
-ADR-064 does not yet provide a general extension-contract manifest field or
-per-contract version/conformance metadata, and no accepted memory or
-computer-resource contract steward exists. Marketplace-compatible dependency
-inspection is therefore not implementable from current declarations. The
-contract-packaging and conformance mechanism must be accepted before the role
-plan treats these declarations as machine-checkable.
+ADR-117 now provides bounded source contract packages and exact compatibility
+references. Those source claims are not runtime conformance. No accepted
+runtime provider sidecar, memory contract steward, or computer-resource
+contract steward exists. A role plan may inspect ADR-117 source data, but it
+must fail closed unless a separately accepted runtime sidecar binds the exact
+provider, activated manifest digest, runtime artifact revision, and contract
+digest. Resolved source references alone are never machine-checkable runtime
+evidence.
 
 Role authority must be dual-subject and operation-specific: the original caller
 authorizes the exact composed role plan, and the delegating engine independently
@@ -814,14 +816,18 @@ tools or private engine adapters.
 Completed prerequisites:
 
 - the external ADR-116 gate is closed and immutably pinned; and
-- the permanent exact-cardinality/engine-ownership correction is accepted.
+- the permanent exact-cardinality/engine-ownership correction is accepted; and
+- ADR-117 source contract packaging and declared compatibility references are
+  implemented without claiming runtime conformance.
 
 Next sequence:
 
-1. Design host-readable capability I/O contracts and provider conformance.
-2. Design contract packaging, separate memory/resource stewardship, the finite
-   operation role plan, composed authority, budgets, connection selection, and
-   frontend binding/rebinding boundary.
+1. Design and implement atomic runtime provider conformance sidecars tied to
+   activated manifest and runtime artifact revisions.
+2. Design separate memory/resource stewardship, the finite operation role
+   plan, composed authority, budgets, connection selection, and frontend
+   binding/rebinding boundary. Enforcement must intersect trusted ADR-117
+   source packages with exact runtime sidecars and fail closed otherwise.
 3. Accept and implement the dynamically sized sequential agent-run protocol,
    preserving ADR-116 unchanged.
 4. Prove variable proposal counts and recoverable failure with test providers,

@@ -6,6 +6,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from branespace.kernel.domain.capability_contracts import (
+    capability_contract_package_manifest_value,
+    capability_contract_reference_manifest_value,
+    required_capability_contract_requirement_manifest_value,
+)
 from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.json_values import to_json_compatible
 from branespace.kernel.domain.plugins import (
@@ -132,19 +137,41 @@ def manifest_contract_digest(manifest: PluginManifest) -> str:
 
 
 def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
+    provided_capabilities: list[dict[str, Any]] = []
+    for capability in manifest.capabilities.provides:
+        provided_payload: dict[str, Any] = {
+            "name": capability.name,
+            "risk_class": capability.risk_class.value,
+        }
+        if capability.contract_references:
+            provided_payload["contract_references"] = [
+                capability_contract_reference_manifest_value(reference)
+                for reference in capability.contract_references
+            ]
+        provided_capabilities.append(provided_payload)
+
+    capabilities_payload: dict[str, Any] = {
+        "provides": provided_capabilities,
+        "requires": list(manifest.capabilities.requires),
+    }
+    if manifest.capabilities.contracts:
+        capabilities_payload["contracts"] = [
+            capability_contract_package_manifest_value(package)
+            for package in manifest.capabilities.contracts
+        ]
+    if manifest.capabilities.contract_requirements:
+        capabilities_payload["contract_requirements"] = [
+            required_capability_contract_requirement_manifest_value(requirement)
+            for requirement in manifest.capabilities.contract_requirements
+        ]
+
     payload: dict[str, Any] = {
         "id": manifest.id,
         "name": manifest.name,
         "version": manifest.version,
         "type": manifest.type,
         "entrypoints": dict(manifest.entrypoints),
-        "capabilities": {
-            "provides": [
-                {"name": capability.name, "risk_class": capability.risk_class.value}
-                for capability in manifest.capabilities.provides
-            ],
-            "requires": list(manifest.capabilities.requires),
-        },
+        "capabilities": capabilities_payload,
         "brane_types": list(manifest.brane_types),
         "relation_types": list(manifest.relation_types),
         "event_types": list(manifest.event_types),

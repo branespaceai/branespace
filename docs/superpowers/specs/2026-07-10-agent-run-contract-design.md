@@ -9,6 +9,11 @@ Accepted. Normative companion to ADR-116.
 This exact revision was accepted in the same documentation commit as ADR-116.
 ADR-116 prevails if wording conflicts.
 
+Amended by ADR-117 on 2026-07-11: the inert `core.agent_runtime` manifest no
+longer claims `provides: agent.run`. It continues to declare the accepted event
+and relation names; exact `agent.run` package stewardship is deferred until the
+provider-handler/public-response membrane is designed.
+
 ## Goal
 
 Define one durable, synchronous, model-only agent operation:
@@ -908,18 +913,20 @@ exact completed three-event terminal lifecycle suffix. Duplicate or alternate
 contract relations, traces, or terminal lifecycle events are invalid even when
 one canonical-looking record exists.
 
-The source-catalog steward for `agent.run`, the accepted
-`agent.run.*.v1` schemas/roles/profile/types,
+The source-catalog steward for the accepted `agent.run.*.v1`
+schemas/roles/profile/types,
 `kernel.agent.move.model_inference.intent_recorded`,
 `kernel.agent.run.failure_closed`, and
 `core.move.attempted_model_inference` is the source-only first-party contract
 plugin `ai.branespace.core.agent_runtime`, declared at
 `plugins/core.agent_runtime/plugin.json`.
 
-Its manifest declares the capability, both event types, and the relation type.
-It has no runtime entrypoint or provider handler and is not installed, enabled,
-activated, or runtime-loaded as an `agent.run` prerequisite. Its declarations
-grant no write authority.
+Its manifest declares both event types and the relation type, but not
+`provides: agent.run`. It has no runtime entrypoint or provider handler and is
+not installed, enabled, activated, or runtime-loaded as an `agent.run`
+prerequisite. Its declarations grant no write authority. Exact capability
+package stewardship is deferred because the provider-handler result and public
+response are distinct and the general profile is not yet accepted.
 
 Stewardship grants neither runtime authority nor exclusive authorship. The
 accepted v1 authority policy, not ownership, makes the Core agent-run host the
@@ -1259,7 +1266,8 @@ The implementation belongs in these existing architectural layers:
 - `app/services/plugin_runtime`: narrow profile declaration and runtime-provider
   validation;
 - `plugins/core.agent_runtime/plugin.json`: inert source-catalog stewardship for
-  the capability, schema/profile/type identities, agent events, and relation.
+  schema/profile/type identities, agent events, and relation, without a source
+  provision claim.
 
 The application layer also needs narrowly scoped helpers that do not currently
 exist:

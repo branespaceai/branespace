@@ -238,10 +238,18 @@ capability, brane type, event type, relation type, projection, or stream
 contract. Hard dependencies on specific plugins should be rare and explicitly
 justified.
 
-Capability risk is part of the registered capability contract. Callers request a
-capability by name; they do not provide the effective risk class for the request.
-The kernel derives policy from the registered descriptor so callers cannot
-downgrade high-impact actions by mislabeling them as low-risk.
+Capability risk is part of the runtime registered capability/provider
+descriptor, not caller input and not a source-only versioned contract package.
+Callers request a capability by name; they do not provide the effective risk
+class for the request. The kernel derives policy from the registered descriptor
+so callers cannot downgrade high-impact actions by mislabeling them as low-risk.
+
+Source manifests may declare exact versioned capability packages that bind a
+steward, semantic profile, request schema, and response schema, and plugins may
+reference exact package digests as provider or consumer compatibility claims.
+These declarations are inert. Resolving one proves neither runtime-provider
+conformance, source trust, activation, authority, binding, nor selection; those
+remain separate host-mediated contracts.
 
 Plugin manifests do not grant permissions. Capability requirements declare
 request intent only; durable permission grants are local-node policy state.

@@ -10,6 +10,7 @@ from branespace.app.services.local_http_capability_invocations import (
     LocalHttpCapabilityInvocationResult,
     invoke_capability_from_local_http,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.surfaces.http.contracts.capability_invocations import (
     CapabilityInvocationCommandProjection,
     CapabilityInvocationEnvelopeMetadataProjection,
@@ -23,9 +24,11 @@ class AppCapabilityInvocationCommand:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        runtime_loading_result: PluginRuntimeLoadingResult,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loading_result = runtime_loading_result
 
     def invoke(
         self,
@@ -47,6 +50,7 @@ class AppCapabilityInvocationCommand:
                 provider_id=provider_id,
                 payload=payload,
                 plugin_source_roots=self._plugin_source_roots,
+                runtime_loading_result=self._runtime_loading_result,
             )
         )
 

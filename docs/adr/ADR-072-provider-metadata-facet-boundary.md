@@ -6,6 +6,10 @@ Date: 2026-07-01
 
 Accepted
 
+Extended by ADR-117: capability-contract package identities and digests are
+source compatibility metadata, not provider metadata facets and not runtime
+conformance. The active provider descriptor remains unchanged.
+
 ## Context
 
 ADR-071 accepted `model.infer` as the first serious model inference capability

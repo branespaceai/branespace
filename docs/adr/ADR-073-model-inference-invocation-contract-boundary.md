@@ -10,12 +10,21 @@ Reaffirmed by ADR-115: `model.infer` remains a primitive model
 transformation. Planning, tools, memory, Jobs, Runs, Moves, retries, and agent
 loops belong to a distinct agent-runtime capability.
 
+Amended by ADR-117: `ai.branespace.core.models` is the inert declared steward
+of the exact `model.infer.v1` capability package, not a source provider. The
+durable v1 generation object contains only optional positive-integer
+`max_output_tokens`; the conceptual `temperature` placeholder below was never
+implemented and is removed. Contract strings are Unicode scalar sequences;
+the prior Python helper's accidental acceptance of lone surrogate code points
+was malformed transport behavior and is explicitly rejected.
+
 ## Context
 
 ADR-071 accepted `model.infer` as the first serious model inference capability
 boundary. ADR-072 accepted provider metadata facets so providers can describe
 capability-specific metadata without expanding `ActiveCapabilityProviderDescriptor`.
-The repository now has a source-only `core.models` manifest declaring:
+At ADR-073 acceptance, the repository had a source-only `core.models` manifest
+conceptually declaring:
 
 ```text
 capability: model.infer
@@ -156,9 +165,8 @@ input:
     text: non-empty string
 generation:
   max_output_tokens?: positive integer
-  temperature?: number in an accepted range
 model:
-  requested_model_id?: string
+  requested_model_id?: non-empty unpadded Unicode-scalar string
 metadata: object
 ```
 
@@ -168,14 +176,16 @@ The first response is conceptually:
 schema_version: 1
 output:
   - type: text
-    text: string
+    text: Unicode-scalar string
 stop_reason?: string
 usage?: object
 provider_trace?: object
 ```
 
 The exact implementation may use Python value objects, validators, or schema
-helpers, but the durable contract is the JSON shape above.
+helpers, but the durable contract is the JSON shape above. All string values
+in the accepted v1 request and response contain Unicode scalar values only;
+U+D800 through U+DFFF are invalid.
 
 ## Boundary Rules
 

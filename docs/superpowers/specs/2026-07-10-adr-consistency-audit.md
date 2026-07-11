@@ -303,6 +303,31 @@ ownership, recoverable-versus-fatal outcome taxonomy, and no-implicit-retry
 crash semantics. A provider-native tool-call adapter is downstream of those
 canonical contracts, not their source.
 
+### ADR-117 source contract-package follow-up
+
+ADR-117 implements the source-description portion of the previously deferred
+contract work. It adds bounded, versioned capability-contract packages plus
+exact provided and required compatibility references. Those declarations are
+inert source claims: they do not prove runtime provider conformance, trust,
+selection, activation, authority, or invocation eligibility.
+
+The implementation reconciles three older decisions explicitly:
+
+- ADR-008 now permits atomic replacement of a changed durable plugin release
+  identity, resets the lifecycle to `installed`, and preserves exact-reinstall
+  idempotency;
+- ADR-064's historical statement that per-contract versioning was absent now
+  points to ADR-117's narrow capability-contract package boundary; and
+- ADR-073 now distinguishes `core.models` stewardship from concrete
+  `model.infer` provision, removes the never-implemented `temperature` field,
+  and records rejection of malformed lone-surrogate transport strings.
+
+Runtime provider conformance remains deferred. It requires an atomically
+published provider-specific sidecar tied to activated manifest and runtime
+artifact revisions, followed by operation-scoped exact-contract intersection
+and policy enforcement. A resolved ADR-117 source reference cannot substitute
+for that proof.
+
 ## Deferred Decisions
 
 The following remain intentionally unimplemented and must not be inferred from
@@ -312,7 +337,7 @@ this audit:
 - a dynamically sized sequential agent-run protocol and its lifecycle;
 - provider-facing Job/Run/Move mutation authority;
 - typed capability request/result descriptors, finite operation role plans,
-  host-authored budgets, binding revision, contract packaging/conformance, and
+  host-authored budgets, binding revision, runtime provider conformance, and
   per-operation connection selection;
 - tool execution or any generic bound capability invocation;
 - multi-agent, memory, and computer-resource agent roles beyond ADR-116's

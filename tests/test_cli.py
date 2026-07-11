@@ -5651,6 +5651,85 @@ class BranespaceCliTests(unittest.TestCase):
             self.assertEqual(len(records), 1)
             self.assertEqual(event_types, ("kernel.plugin.installed",))
 
+    def test_plugins_install_replaces_changed_release_and_reports_new_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = root / ".branespace"
+            plugin_source_root = root / "plugin-sources"
+            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+                version="0.1.0",
+            )
+            self.run_cli(["init", "--home", str(app_home)])
+            first_code, _, first_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+            enable_code, _, enable_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "enable",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                ]
+            )
+            write_manifest(
+                manifest_path,
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+                version="0.1.1",
+            )
+
+            replace_code, replace_stdout, replace_stderr = self.run_cli(
+                [
+                    "plugins",
+                    "install",
+                    "ai.branespace.fixture.provider",
+                    "--home",
+                    str(app_home),
+                    "--plugin-source-root",
+                    str(plugin_source_root),
+                ]
+            )
+
+            self.assertEqual(first_code, 0)
+            self.assertEqual(first_stderr, "")
+            self.assertEqual(enable_code, 0)
+            self.assertEqual(enable_stderr, "")
+            self.assertEqual(replace_code, 0)
+            self.assertEqual(replace_stderr, "")
+            self.assertIn(
+                "Replaced plugin release: ai.branespace.fixture.provider",
+                replace_stdout,
+            )
+            self.assertIn("version: 0.1.1", replace_stdout)
+            self.assertIn("state: installed", replace_stdout)
+            self.assertIn("enabled: no", replace_stdout)
+            self.assertIn("activated: no", replace_stdout)
+            records, event_types = lifecycle_records_and_event_types(app_home)
+            self.assertEqual(len(records), 1)
+            self.assertEqual(records[0].version, "0.1.1")
+            self.assertEqual(records[0].state, PluginLifecycleState.INSTALLED)
+            self.assertEqual(
+                event_types,
+                (
+                    "kernel.plugin.installed",
+                    "kernel.plugin.enabled",
+                    "kernel.plugin.release.replaced",
+                ),
+            )
+
     def test_plugins_install_requires_initialized_database_without_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -7129,6 +7208,7 @@ def write_manifest(
     *,
     plugin_id: str,
     name: str | None = None,
+    version: str = "0.1.0",
     provides: tuple[str, ...] = (),
     requires: tuple[str, ...] = (),
     brane_types: tuple[str, ...] = (),
@@ -7146,7 +7226,7 @@ def write_manifest(
             {
                 "id": plugin_id,
                 "name": name or plugin_id,
-                "version": "0.1.0",
+                "version": version,
                 "type": "feature",
                 "entrypoints": entrypoints or {},
                 "capabilities": {

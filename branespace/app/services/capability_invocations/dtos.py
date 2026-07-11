@@ -33,3 +33,4 @@ class PreparedCapabilityProviderInvocation:
     plugin_source_roots: tuple[Path, ...]
     vault: Any | None = None
     operation_binding_context: Any | None = None
+    runtime_loading_result: Any | None = None

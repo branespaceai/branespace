@@ -2078,7 +2078,9 @@ def run_plugins_install(args: argparse.Namespace) -> int:
         print(str(exc), file=sys.stderr)
         return 1
 
-    if result.already_installed:
+    if result.release_replaced:
+        print(f"Replaced plugin release: {result.plugin_id}")
+    elif result.already_installed:
         print(f"Plugin already installed: {result.plugin_id}")
     else:
         print(f"Installed plugin: {result.plugin_id}")

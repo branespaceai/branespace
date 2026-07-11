@@ -85,6 +85,54 @@ class SQLitePluginLifecycleStore:
         ).fetchone()
         return None if row is None else record_from_row(row)
 
+    def replace_release(
+        self,
+        *,
+        plugin_id: str,
+        name: str,
+        version: str,
+        source_root: str,
+        manifest_path: str,
+    ) -> PluginLifecycleRecord:
+        normalized_plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
+        normalized_name = validate_lifecycle_string("name", name)
+        normalized_version = validate_lifecycle_version(version)
+        normalized_source_root = validate_lifecycle_string("source_root", source_root)
+        normalized_manifest_path = validate_lifecycle_string("manifest_path", manifest_path)
+        cursor = self._connection.execute(
+            """
+            UPDATE plugin_lifecycle
+            SET
+                name = ?,
+                version = ?,
+                state = ?,
+                source_root = ?,
+                manifest_path = ?,
+                updated_at = max(
+                    strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                    strftime(
+                        '%Y-%m-%dT%H:%M:%fZ',
+                        updated_at,
+                        '+0.001 seconds'
+                    )
+                )
+            WHERE plugin_id = ?
+            """,
+            (
+                normalized_name,
+                normalized_version,
+                PluginLifecycleState.INSTALLED.value,
+                normalized_source_root,
+                normalized_manifest_path,
+                normalized_plugin_id,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise PluginLifecycleValidationError(
+                f"plugin is not installed: {normalized_plugin_id}."
+            )
+        return self._record_by_plugin_id(normalized_plugin_id)
+
     def update_state(
         self,
         *,

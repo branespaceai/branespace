@@ -151,13 +151,12 @@ def install_plugin(
     try:
         with closing(connect_database(db_path)) as connection:
             lifecycle = SQLitePluginLifecycleStore(connection)
-            already_installed = lifecycle.get(plugin_id) is not None
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
                 events=SQLiteEventStore(connection),
                 transactions=SQLiteUnitOfWork(connection),
             )
-            record = service.install_from_source_catalog(
+            outcome = service.install_from_source_catalog_with_outcome(
                 plugin_id=plugin_id,
                 source_catalog=discovery,
                 actor_id=actor_id,
@@ -165,13 +164,15 @@ def install_plugin(
     except PluginLifecycleValidationError as exc:
         raise PluginInstallError(str(exc)) from exc
 
+    record = outcome.record
     return PluginInstallResult(
         plugin_id=record.plugin_id,
         name=record.name,
         version=record.version,
         state=record.state.value,
         enabled=record.state is PluginLifecycleState.ENABLED,
-        already_installed=already_installed,
+        already_installed=outcome.already_installed,
+        release_replaced=outcome.release_replaced,
     )
 
 

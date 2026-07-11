@@ -3488,17 +3488,24 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(plugin_files, ["plugin.json"])
         self.assertEqual(manifest["id"], "ai.branespace.core.models")
         self.assertEqual(manifest["entrypoints"], {})
+        self.assertEqual(manifest["version"], "0.1.1")
+        self.assertEqual(manifest["capabilities"]["provides"], [])
+        self.assertEqual(manifest["capabilities"]["requires"], [])
+        self.assertEqual(len(manifest["capabilities"]["contracts"]), 1)
+        model_contract = manifest["capabilities"]["contracts"][0]
+        self.assertEqual(model_contract["contract_id"], "model.infer.v1")
+        self.assertEqual(model_contract["capability_name"], "model.infer")
         self.assertEqual(
-            manifest["capabilities"],
-            {
-                "provides": [
-                    {
-                        "name": "model.infer",
-                        "risk_class": "high",
-                    },
-                ],
-                "requires": [],
-            },
+            model_contract["semantic_profile"]["profile_id"],
+            "model.infer.semantics.v1",
+        )
+        self.assertEqual(
+            model_contract["request_schema"]["schema_id"],
+            "model.infer.request.v1",
+        )
+        self.assertEqual(
+            model_contract["response_schema"]["schema_id"],
+            "model.infer.response.v1",
         )
         self.assertEqual(manifest["brane_types"], [])
         self.assertEqual(
@@ -10390,7 +10397,22 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
         self.assertEqual(
             manifest["capabilities"],
             {
-                "provides": [{"name": "model.infer", "risk_class": "high"}],
+                "provides": [
+                    {
+                        "name": "model.infer",
+                        "risk_class": "high",
+                        "contract_references": [
+                            {
+                                "steward_plugin_id": "ai.branespace.core.models",
+                                "contract_id": "model.infer.v1",
+                                "contract_digest": (
+                                    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6"
+                                    "715c4a36d4fbb58cf9118391"
+                                ),
+                            }
+                        ],
+                    }
+                ],
                 "requires": [],
             },
         )

@@ -32,6 +32,7 @@ def prepare_capability_invocation_envelope(
     payload: Any,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    runtime_loading_result: Any | None = None,
 ) -> CapabilityInvocationEnvelopePreparationResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -106,6 +107,7 @@ def prepare_capability_invocation_envelope(
         command_origin=command_decision.origin,
         provider_id=route_request.provider_id,
         plugin_source_roots=plugin_source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
 
     if preflight.preflight_state != "ready":

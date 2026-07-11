@@ -94,6 +94,12 @@ runtime modules. The active provider registry is explicitly named
 `ActiveCapabilityRegistry` to keep it distinct from declared capability
 catalogs.
 
+Capability source data may also declare an exact versioned package containing
+bounded semantic, request-schema, and response-schema content, plus exact
+provider/consumer compatibility references. These remain source claims only:
+resolution proves neither runtime-provider conformance, trust, activation,
+authority, nor provider selection.
+
 Activation is event-backed contract admission only. It appends activation phase
 events and derives current activation status from those events plus explicit
 source manifests. It does not load runtime code, register active capability

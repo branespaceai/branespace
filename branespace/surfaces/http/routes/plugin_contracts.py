@@ -5,6 +5,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException
 
 from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.contracts.plugin_contracts import (
+    PluginContractCatalogProjectionLimitExceeded,
+)
 from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.schemas.plugin_contracts import PluginContractCatalogResponse
 
@@ -21,4 +24,8 @@ def get_plugin_contracts(
             status_code=503,
             detail="Plugin contract catalog service was not configured.",
         )
-    return PluginContractCatalogResponse.from_projection(reader.list_plugin_contracts())
+    try:
+        projection = reader.list_plugin_contracts()
+    except PluginContractCatalogProjectionLimitExceeded as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    return PluginContractCatalogResponse.from_projection(projection)

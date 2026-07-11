@@ -149,6 +149,7 @@ def create_server_app(
         capability_invocation_command=AppCapabilityInvocationCommand(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime.loading_result,
         ),
         capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
             app_home=app_home,

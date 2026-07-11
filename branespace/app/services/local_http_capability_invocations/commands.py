@@ -25,6 +25,7 @@ from branespace.app.services.command_idempotency import (
     fail_command_idempotency,
     reserve_command_idempotency,
 )
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
 from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -76,6 +77,7 @@ def invoke_capability_from_local_http(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     clock: Callable[[], datetime] = utc_now,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> LocalHttpCapabilityInvocationResult:
     if capability_name == AGENT_RUN_CAPABILITY_NAME:
         return LocalHttpCapabilityInvocationResult(
@@ -132,6 +134,7 @@ def invoke_capability_from_local_http(
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
     preparation = prepared.preparation
     if preparation.preparation_state != "ready":
@@ -209,6 +212,7 @@ def prepare_local_http_capability_provider_invocation(
     payload: Any,
     provider_id: str | None,
     plugin_source_roots: Iterable[Path],
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> PreparedCapabilityProviderInvocation:
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
         from branespace.app.services.model_inference import (
@@ -232,6 +236,7 @@ def prepare_local_http_capability_provider_invocation(
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
 
 

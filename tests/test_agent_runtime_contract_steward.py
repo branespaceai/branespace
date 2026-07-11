@@ -5,12 +5,10 @@ from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.kernel.domain.agent_runs import (
-    AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_FAILURE_CLOSED_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_RECORDED_EVENT_TYPE,
     CORE_MOVE_ATTEMPTED_MODEL_INFERENCE_RELATION_TYPE,
 )
-from branespace.kernel.domain.permissions import RiskClass
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
@@ -29,11 +27,10 @@ class AgentRuntimeContractStewardTests(unittest.TestCase):
         self.assertEqual(len(matching), 1)
         manifest = matching[0].manifest
         self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.version, "0.1.1")
         self.assertEqual(manifest.capabilities.requires, ())
-        self.assertEqual(len(manifest.capabilities.provides), 1)
-        provided = manifest.capabilities.provides[0]
-        self.assertEqual(provided.name, AGENT_RUN_CAPABILITY_NAME)
-        self.assertIs(provided.risk_class, RiskClass.HIGH)
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.contracts, ())
         self.assertEqual(
             manifest.event_types,
             (

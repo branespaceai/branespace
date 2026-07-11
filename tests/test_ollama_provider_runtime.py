@@ -48,11 +48,27 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
+        self.assertEqual(manifest["version"], "0.1.1")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(
             manifest["capabilities"],
             {
-                "provides": [{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
+                "provides": [
+                    {
+                        "name": MODEL_INFER_CAPABILITY_NAME,
+                        "risk_class": "high",
+                        "contract_references": [
+                            {
+                                "steward_plugin_id": "ai.branespace.core.models",
+                                "contract_id": "model.infer.v1",
+                                "contract_digest": (
+                                    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6"
+                                    "715c4a36d4fbb58cf9118391"
+                                ),
+                            }
+                        ],
+                    }
+                ],
                 "requires": [],
             },
         )

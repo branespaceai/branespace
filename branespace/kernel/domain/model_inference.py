@@ -120,6 +120,9 @@ def selected_model_id(payload: Any) -> str | None:
     model_id = model.get("requested_model_id")
     if not isinstance(model_id, str):
         return None
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in str.__iter__(model_id)):
+        return None
+    model_id = model_id if type(model_id) is str else str.__str__(model_id)
     if not model_id or model_id != model_id.strip():
         return None
     return model_id
@@ -187,6 +190,7 @@ def _validate_text_blocks(
             raise ModelInferenceContractValidationError(
                 f"{field_name} block text must be a string."
             )
+        _require_unicode_scalar_string(text, f"{field_name} block text")
         if require_non_empty_text and not text:
             raise ModelInferenceContractValidationError(
                 f"{field_name} block text must be non-empty.",
@@ -240,9 +244,17 @@ def _validate_provider_trace(value: Any) -> None:
 def _require_non_empty_unpadded_string(value: Any, field_name: str) -> None:
     if not isinstance(value, str):
         raise ModelInferenceContractValidationError(f"{field_name} must be a string.")
+    _require_unicode_scalar_string(value, field_name)
     if not value or value != value.strip():
         raise ModelInferenceContractValidationError(
             f"{field_name} must not be empty or padded.",
+        )
+
+
+def _require_unicode_scalar_string(value: str, field_name: str) -> None:
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+        raise ModelInferenceContractValidationError(
+            f"{field_name} must contain only Unicode scalar values."
         )
 
 

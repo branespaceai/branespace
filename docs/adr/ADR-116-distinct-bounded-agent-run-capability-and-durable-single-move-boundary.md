@@ -13,6 +13,12 @@ conformance proof. Future general agent profiles must leave continuation and
 termination to the agentic-engine plugin within host-owned typed roles, policy,
 budgets, lifecycle, and provenance.
 
+Amended by ADR-117 on 2026-07-11: the inert
+`ai.branespace.core.agent_runtime` manifest no longer declares
+`provides: agent.run`. Its named event and relation stewardship remains, while
+an exact `agent.run` capability-contract package is deferred until the provider
+handler request/response membrane and general profile semantics are accepted.
+
 This clarification accepts only that permanent ownership boundary. It accepts
 no new execution profile, schema, repeated-role semantic, budget contract,
 recoverable-Move grammar, controller, checkpoint, continuation, rebinding, or
@@ -601,19 +607,20 @@ The source-only first-party contract plugin
 `plugins/core.agent_runtime/plugin.json`, is the source-catalog steward for:
 
 ```text
-agent.run
 the accepted agent.run.*.v1 schemas, roles, profile, Job type, and Move type
 kernel.agent.move.model_inference.intent_recorded
 kernel.agent.run.failure_closed
 core.move.attempted_model_inference
 ```
 
-Its manifest declares the capability, both event types, and the relation type.
-It has no runtime entrypoint or provider handler. It is inert source-catalog
-stewardship only and is not installed, enabled, activated, or runtime-loaded as
-a prerequisite for `agent.run`. Its declarations grant no write authority. If
-activation of non-executable contract-only manifests is later required, that
-requires a separate activation-boundary decision.
+Its manifest declares both event types and the relation type. It deliberately
+does not declare `provides: agent.run`: source provision is a claim about a
+plugin's possible provider surface, not a representation of inert stewardship.
+An exact ADR-117 `agent.run` package is also deferred because ADR-116's public
+response and provider-handler result are distinct contracts and the general
+profile semantics are not yet accepted. The plugin has no runtime entrypoint
+or provider handler. It is not installed, enabled, activated, or runtime-loaded
+as a prerequisite for `agent.run`. Its declarations grant no write authority.
 
 Stewardship grants neither runtime authority nor exclusive authorship. For
 `agent.run.single_move.model_only.v1`, the accepted contract-specific authority
@@ -1142,13 +1149,14 @@ composition membrane.
 ### ADR-064
 
 ```text
-Extended by ADR-116: ai.branespace.core.agent_runtime is the inert source-catalog
-steward for agent.run, the accepted agent.run.*.v1 identities,
+Extended by ADR-116 and amended by ADR-117:
+ai.branespace.core.agent_runtime is the inert source-catalog steward for the
+accepted agent.run.*.v1 identities,
 kernel.agent.move.model_inference.intent_recorded,
 kernel.agent.run.failure_closed, and core.move.attempted_model_inference. It is
-not an activation/runtime prerequisite. Stewardship is non-exclusive;
-ADR-116's contract-specific authority policy, not ownership, makes the Core
-agent-run host the sole v1 durable-fact author.
+not an activation/runtime prerequisite and does not claim `provides: agent.run`.
+Stewardship is non-exclusive; ADR-116's contract-specific authority policy,
+not ownership, makes the Core agent-run host the sole v1 durable-fact author.
 ```
 
 ### ADR-080

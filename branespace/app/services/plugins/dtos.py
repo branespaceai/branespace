@@ -53,6 +53,7 @@ class PluginInstallResult:
     state: str
     enabled: bool
     already_installed: bool
+    release_replaced: bool
 
 
 @dataclass(frozen=True)

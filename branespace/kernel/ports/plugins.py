@@ -18,6 +18,16 @@ class PluginLifecycleStore(Protocol):
 
     def get(self, plugin_id: str) -> PluginLifecycleRecord | None: ...
 
+    def replace_release(
+        self,
+        *,
+        plugin_id: str,
+        name: str,
+        version: str,
+        source_root: str,
+        manifest_path: str,
+    ) -> PluginLifecycleRecord: ...
+
     def update_state(
         self,
         *,

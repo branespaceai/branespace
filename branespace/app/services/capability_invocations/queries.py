@@ -14,6 +14,7 @@ from branespace.app.services.capability_invocation_preflights import (
     decide_capability_invocation_command,
 )
 from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadingResult,
     ProviderHandlerReference,
     load_plugin_runtime_providers,
 )
@@ -61,6 +62,7 @@ def invoke_capability_provider(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> CapabilityProviderInvocationResult:
     if capability_name == AGENT_RUN_CAPABILITY_NAME:
         return generic_agent_run_denied_invocation_result(
@@ -78,6 +80,7 @@ def invoke_capability_provider(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
     return invoke_prepared_capability_provider(prepared)
 
@@ -92,6 +95,7 @@ def prepare_capability_provider_invocation(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> PreparedCapabilityProviderInvocation:
     if capability_name == AGENT_RUN_CAPABILITY_NAME:
         return _prepare_untyped_capability_provider_invocation(
@@ -103,6 +107,7 @@ def prepare_capability_provider_invocation(
             provider_id=provider_id,
             plugin_source_roots=plugin_source_roots,
             vault=vault,
+            runtime_loading_result=runtime_loading_result,
         )
 
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
@@ -129,6 +134,7 @@ def prepare_capability_provider_invocation(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
 
 
@@ -142,6 +148,7 @@ def _prepare_untyped_capability_provider_invocation(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> PreparedCapabilityProviderInvocation:
     source_roots = tuple(plugin_source_roots)
     preparation = prepare_capability_invocation_envelope(
@@ -152,6 +159,7 @@ def _prepare_untyped_capability_provider_invocation(
         payload=payload,
         provider_id=provider_id,
         plugin_source_roots=source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
     return PreparedCapabilityProviderInvocation(
         preparation=preparation,
@@ -159,6 +167,7 @@ def _prepare_untyped_capability_provider_invocation(
         response_envelope=None,
         plugin_source_roots=source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
 
 
@@ -244,10 +253,12 @@ def _invoke_untyped_prepared_capability_provider(
         if current_preparation is not None:
             return result_from_preparation(preparation=current_preparation)
 
-    runtime = load_plugin_runtime_providers(
-        home=preparation.app_home,
-        plugin_source_roots=prepared.plugin_source_roots,
-    )
+    runtime = prepared.runtime_loading_result
+    if runtime is None:
+        runtime = load_plugin_runtime_providers(
+            home=preparation.app_home,
+            plugin_source_roots=prepared.plugin_source_roots,
+        )
     handler_ref = selected_provider_handler(
         runtime.provider_handlers,
         request_envelope=request_envelope,
@@ -316,6 +327,7 @@ def revalidate_prepared_invocation(
         payload=request_envelope.payload,
         provider_id=request_envelope.selected_provider_id,
         plugin_source_roots=prepared.plugin_source_roots,
+        runtime_loading_result=prepared.runtime_loading_result,
     )
     if current_preparation.preparation_state != "ready":
         return current_preparation

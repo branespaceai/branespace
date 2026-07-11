@@ -51,6 +51,7 @@ class ModelInferenceContractTests(unittest.TestCase):
             {"model": {}},
             {"model": {"requested_model_id": ""}},
             {"model": {"requested_model_id": " padded "}},
+            {"model": {"requested_model_id": "invalid\ud800model"}},
             {"model": {"requested_model_id": 123}},
             {"model": []},
             [],
@@ -144,6 +145,22 @@ class ModelInferenceContractTests(unittest.TestCase):
 
             self.assertNotIn("secret-token-123", str(raised.exception))
 
+    def test_request_rejects_lone_surrogates(self) -> None:
+        invalid_payloads = (
+            text_request_payload("invalid\ud800text"),
+            {
+                **text_request_payload(),
+                "model": {"requested_model_id": "invalid\udfffmodel"},
+            },
+        )
+
+        for payload in invalid_payloads:
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(ModelInferenceContractValidationError),
+            ):
+                ModelInferenceRequest.from_payload(payload)
+
     def test_response_accepts_text_output_and_freezes_it(self) -> None:
         payload = text_response_payload()
         payload["provider_trace"] = {
@@ -231,6 +248,27 @@ class ModelInferenceContractTests(unittest.TestCase):
                 ModelInferenceResponse.from_payload(payload)
 
             self.assertNotIn("secret-token-123", str(raised.exception))
+
+    def test_response_rejects_lone_surrogates(self) -> None:
+        invalid_payloads = (
+            text_response_payload("invalid\ud800text"),
+            {
+                **text_response_payload(),
+                "provider_trace": {
+                    "provider_id": "invalid\udfffprovider",
+                    "provider_plugin_id": "ai.branespace.fixture.provider",
+                    "request_schema": MODEL_INFER_REQUEST_SCHEMA_ID,
+                    "response_schema": MODEL_INFER_RESPONSE_SCHEMA_ID,
+                },
+            },
+        )
+
+        for payload in invalid_payloads:
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(ModelInferenceContractValidationError),
+            ):
+                ModelInferenceResponse.from_payload(payload)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from branespace.kernel.domain.plugins import (
     PLUGIN_DISABLED_EVENT_TYPE,
     PLUGIN_ENABLED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
     PLUGIN_INSTALLED_EVENT_TYPE,
+    PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginLifecycleValidationError,
@@ -17,6 +20,13 @@ from branespace.kernel.services.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,
 )
+
+
+@dataclass(frozen=True)
+class PluginInstallOutcome:
+    record: PluginLifecycleRecord
+    already_installed: bool
+    release_replaced: bool
 
 
 class PluginLifecycleService:
@@ -38,20 +48,61 @@ class PluginLifecycleService:
         source_catalog: SourcePluginDiscovery,
         actor_id: str | None,
     ) -> PluginLifecycleRecord:
+        return self.install_from_source_catalog_with_outcome(
+            plugin_id=plugin_id,
+            source_catalog=source_catalog,
+            actor_id=actor_id,
+        ).record
+
+    def install_from_source_catalog_with_outcome(
+        self,
+        *,
+        plugin_id: str,
+        source_catalog: SourcePluginDiscovery,
+        actor_id: str | None,
+    ) -> PluginInstallOutcome:
         normalized_plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
-        record = source_record_for_plugin(source_catalog, normalized_plugin_id)
+        source_record = source_record_for_plugin(source_catalog, normalized_plugin_id)
 
         with self._transactions.transaction():
             existing = self._lifecycle.get(normalized_plugin_id)
             if existing is not None:
-                return existing
+                if release_identity_matches(existing, source_record):
+                    return PluginInstallOutcome(
+                        record=existing,
+                        already_installed=True,
+                        release_replaced=False,
+                    )
+
+                replaced = self._lifecycle.replace_release(
+                    plugin_id=source_record.manifest.id,
+                    name=source_record.manifest.name,
+                    version=source_record.manifest.version,
+                    source_root=source_record.source_root,
+                    manifest_path=source_record.manifest_path,
+                )
+                self._events.append(
+                    event_type=PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
+                    actor_id=actor_id,
+                    source=PLUGIN_EVENT_SOURCE,
+                    payload={
+                        "plugin_id": replaced.plugin_id,
+                        "before": release_event_snapshot(existing),
+                        "after": release_event_snapshot(replaced),
+                    },
+                )
+                return PluginInstallOutcome(
+                    record=replaced,
+                    already_installed=False,
+                    release_replaced=True,
+                )
 
             installed = self._lifecycle.install(
-                plugin_id=record.manifest.id,
-                name=record.manifest.name,
-                version=record.manifest.version,
-                source_root=record.source_root,
-                manifest_path=record.manifest_path,
+                plugin_id=source_record.manifest.id,
+                name=source_record.manifest.name,
+                version=source_record.manifest.version,
+                source_root=source_record.source_root,
+                manifest_path=source_record.manifest_path,
             )
             self._events.append(
                 event_type=PLUGIN_INSTALLED_EVENT_TYPE,
@@ -66,7 +117,11 @@ class PluginLifecycleService:
                     "manifest_path": installed.manifest_path,
                 },
             )
-            return installed
+            return PluginInstallOutcome(
+                record=installed,
+                already_installed=False,
+                release_replaced=False,
+            )
 
     def enable_plugin(self, *, plugin_id: str, actor_id: str | None) -> PluginLifecycleRecord:
         return self._transition_to_enabled_or_disabled(
@@ -142,3 +197,28 @@ def source_record_for_plugin(
     if len(matches) > 1:
         raise PluginLifecycleValidationError(f"source plugin is ambiguous: {plugin_id}.")
     return matches[0]
+
+
+def release_identity_matches(
+    lifecycle_record: PluginLifecycleRecord,
+    source_record: SourcePluginRecord,
+) -> bool:
+    manifest = source_record.manifest
+    return (
+        lifecycle_record.plugin_id == manifest.id
+        and lifecycle_record.name == manifest.name
+        and lifecycle_record.version == manifest.version
+        and lifecycle_record.source_root == source_record.source_root
+        and lifecycle_record.manifest_path == source_record.manifest_path
+    )
+
+
+def release_event_snapshot(record: PluginLifecycleRecord) -> dict[str, str]:
+    return {
+        "plugin_id": record.plugin_id,
+        "name": record.name,
+        "version": record.version,
+        "source_root": record.source_root,
+        "manifest_path": record.manifest_path,
+        "state": record.state.value,
+    }

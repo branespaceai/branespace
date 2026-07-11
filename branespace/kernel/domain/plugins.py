@@ -8,6 +8,18 @@ from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any
 
+from branespace.kernel.domain.capability_contracts import (
+    MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES,
+    MAX_CAPABILITY_CONTRACT_REFERENCES,
+    CapabilityContractDeclarationValidationError,
+    CapabilityContractPackage,
+    CapabilityContractReference,
+    RequiredCapabilityContractRequirement,
+    capability_contract_reference_count,
+    parse_capability_contract_packages,
+    parse_capability_contract_references,
+    parse_required_capability_contract_requirements,
+)
 from branespace.kernel.domain.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -35,8 +47,11 @@ REQUIRED_MANIFEST_FIELDS = frozenset(
 )
 OPTIONAL_MANIFEST_FIELDS = frozenset({"metadata_facet_schemas", "connection_types"})
 MANIFEST_FIELDS = REQUIRED_MANIFEST_FIELDS | OPTIONAL_MANIFEST_FIELDS
-CAPABILITY_FIELDS = frozenset({"provides", "requires"})
-PROVIDED_CAPABILITY_FIELDS = frozenset({"name", "risk_class"})
+CAPABILITY_FIELDS = frozenset({"contracts", "provides", "requires", "contract_requirements"})
+PROVIDED_CAPABILITY_REQUIRED_FIELDS = frozenset({"name", "risk_class"})
+PROVIDED_CAPABILITY_FIELDS = PROVIDED_CAPABILITY_REQUIRED_FIELDS | frozenset(
+    {"contract_references"}
+)
 METADATA_FACET_SCHEMA_FIELDS = frozenset({"name", "schema_id", "subject_type", "schema"})
 CONNECTION_TYPE_FIELDS = frozenset(
     {
@@ -55,6 +70,7 @@ IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 PLUGIN_EVENT_SOURCE = "kernel.plugins"
 PLUGIN_INSTALLED_EVENT_TYPE = "kernel.plugin.installed"
+PLUGIN_RELEASE_REPLACED_EVENT_TYPE = "kernel.plugin.release.replaced"
 PLUGIN_ENABLED_EVENT_TYPE = "kernel.plugin.enabled"
 PLUGIN_DISABLED_EVENT_TYPE = "kernel.plugin.disabled"
 PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE = "kernel.plugin.activation.succeeded"
@@ -137,8 +153,10 @@ class PluginLifecycleRecord:
 
 @dataclass(frozen=True)
 class PluginCapabilities:
+    contracts: tuple[CapabilityContractPackage, ...]
     provides: tuple[ProvidedCapability, ...]
     requires: tuple[str, ...]
+    contract_requirements: tuple[RequiredCapabilityContractRequirement, ...]
 
     @classmethod
     def from_value(cls, value: Any) -> PluginCapabilities:
@@ -152,12 +170,38 @@ class PluginCapabilities:
                 f"capabilities contains unknown fields: {format_field_names(unknown_fields)}."
             )
 
+        requires = validate_identifier_sequence(
+            field_name="capabilities.requires",
+            value=value.get("requires", ()),
+        )
+        try:
+            contracts = parse_capability_contract_packages(value.get("contracts", ()))
+            provides = validate_provided_capabilities(
+                value.get("provides", ()),
+                maximum_contract_references=MAX_CAPABILITY_CONTRACT_REFERENCES,
+            )
+            provided_reference_count = sum(
+                len(provided.contract_references) for provided in provides
+            )
+            contract_requirements = parse_required_capability_contract_requirements(
+                value.get("contract_requirements", ()),
+                required_capability_names=requires,
+                maximum_total_references=(
+                    MAX_CAPABILITY_CONTRACT_REFERENCES - provided_reference_count
+                ),
+            )
+            capability_contract_reference_count(
+                provided_references=tuple(provided.contract_references for provided in provides),
+                requirements=contract_requirements,
+            )
+        except CapabilityContractDeclarationValidationError as exc:
+            raise PluginManifestValidationError(str(exc)) from exc
+
         return cls(
-            provides=validate_provided_capabilities(value.get("provides", ())),
-            requires=validate_identifier_sequence(
-                field_name="capabilities.requires",
-                value=value.get("requires", ()),
-            ),
+            contracts=contracts,
+            provides=provides,
+            requires=requires,
+            contract_requirements=contract_requirements,
         )
 
 
@@ -165,6 +209,7 @@ class PluginCapabilities:
 class ProvidedCapability:
     name: str
     risk_class: RiskClass
+    contract_references: tuple[CapabilityContractReference, ...]
 
     @classmethod
     def from_value(cls, value: Any) -> ProvidedCapability:
@@ -172,7 +217,7 @@ class ProvidedCapability:
             raise PluginManifestValidationError("capabilities.provides items must be objects.")
 
         keys = set(value.keys())
-        missing_fields = PROVIDED_CAPABILITY_FIELDS - keys
+        missing_fields = PROVIDED_CAPABILITY_REQUIRED_FIELDS - keys
         if missing_fields:
             raise PluginManifestValidationError(
                 "capabilities.provides item is missing fields: "
@@ -186,9 +231,18 @@ class ProvidedCapability:
                 f"{format_field_names(unknown_fields)}."
             )
 
+        try:
+            contract_references = parse_capability_contract_references(
+                value.get("contract_references", ()),
+                field_name="capabilities.provides.contract_references",
+            )
+        except CapabilityContractDeclarationValidationError as exc:
+            raise PluginManifestValidationError(str(exc)) from exc
+
         return cls(
             name=validate_identifier("capabilities.provides.name", value["name"]),
             risk_class=validate_capability_risk_class(value["risk_class"]),
+            contract_references=contract_references,
         )
 
 
@@ -366,6 +420,14 @@ class PluginManifest:
         plugin_name = validate_non_empty_string("name", value["name"])
         plugin_version = validate_version(value["version"])
         plugin_type = validate_identifier("type", value["type"])
+        capabilities = PluginCapabilities.from_value(value["capabilities"])
+        if (
+            capabilities.contracts
+            and len(plugin_id.encode("utf-8")) > MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES
+        ):
+            raise PluginManifestValidationError(
+                "id exceeds the capability contract steward identifier byte limit."
+            )
 
         return cls(
             id=plugin_id,
@@ -376,7 +438,7 @@ class PluginManifest:
                 value["entrypoints"],
                 allow_empty=allow_empty_entrypoints_for_phase(value, phase=phase),
             ),
-            capabilities=PluginCapabilities.from_value(value["capabilities"]),
+            capabilities=capabilities,
             brane_types=validate_identifier_sequence("brane_types", value["brane_types"]),
             relation_types=validate_identifier_sequence(
                 "relation_types",
@@ -428,8 +490,10 @@ def is_connection_type_only_manifest(value: Mapping[str, Any]) -> bool:
 
     return (
         bool(value.get("connection_types"))
+        and not capabilities.get("contracts", ())
         and not capabilities.get("provides", ())
         and not capabilities.get("requires", ())
+        and not capabilities.get("contract_requirements", ())
         and not value.get("brane_types")
         and not value.get("relation_types")
         and not value.get("event_types")
@@ -449,6 +513,7 @@ def is_capability_requirement_only_manifest(value: Mapping[str, Any]) -> bool:
     return (
         not capabilities.get("provides", ())
         and bool(capabilities.get("requires", ()))
+        and not capabilities.get("contracts", ())
         and not value.get("brane_types")
         and not value.get("relation_types")
         and not value.get("event_types")
@@ -489,10 +554,27 @@ def validate_identifier_sequence(field_name: str, value: Any) -> tuple[str, ...]
     return identifiers
 
 
-def validate_provided_capabilities(value: Any) -> tuple[ProvidedCapability, ...]:
+def validate_provided_capabilities(
+    value: Any,
+    *,
+    maximum_contract_references: int | None = None,
+) -> tuple[ProvidedCapability, ...]:
     if isinstance(value, str) or not isinstance(value, Sequence):
         raise PluginManifestValidationError("capabilities.provides must be a list.")
-    capabilities = tuple(ProvidedCapability.from_value(item) for item in value)
+    parsed_capabilities: list[ProvidedCapability] = []
+    reference_count = 0
+    for item in value:
+        capability = ProvidedCapability.from_value(item)
+        reference_count += len(capability.contract_references)
+        if (
+            maximum_contract_references is not None
+            and reference_count > maximum_contract_references
+        ):
+            raise PluginManifestValidationError(
+                "capabilities compatibility references exceed the per-manifest limit."
+            )
+        parsed_capabilities.append(capability)
+    capabilities = tuple(parsed_capabilities)
     duplicates = duplicate_values([capability.name for capability in capabilities])
     if duplicates:
         raise PluginManifestValidationError(

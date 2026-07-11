@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -16,6 +18,9 @@ from branespace.kernel.domain.plugins import (
 )
 from branespace.kernel.services.plugins.manifest_loader import validate_plugin_manifest
 
+MAX_PLUGIN_MANIFEST_BYTES = 262_144
+MAX_PLUGIN_MANIFEST_NUMERIC_TOKEN_BYTES = 128
+
 
 def load_plugin_manifest(
     path: str | Path,
@@ -24,11 +29,21 @@ def load_plugin_manifest(
 ) -> PluginManifest:
     manifest_path = Path(path)
     try:
+        raw_manifest = _read_bounded_regular_manifest(manifest_path)
+        if len(raw_manifest) > MAX_PLUGIN_MANIFEST_BYTES:
+            raise PluginManifestValidationError(
+                f"plugin manifest must not exceed {MAX_PLUGIN_MANIFEST_BYTES} bytes."
+            )
         value = json.loads(
-            manifest_path.read_text(encoding="utf-8"),
+            raw_manifest.decode("utf-8"),
             object_pairs_hook=json_object_without_duplicate_keys,
+            parse_int=_parse_bounded_json_integer,
+            parse_float=_parse_bounded_json_float,
+            parse_constant=_reject_json_constant,
         )
-    except (ValueError, RecursionError) as exc:
+    except PluginManifestValidationError:
+        raise
+    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
         raise PluginManifestValidationError("plugin manifest must be valid JSON.") from exc
 
     try:
@@ -40,3 +55,58 @@ def load_plugin_manifest(
         raise PluginManifestValidationError("plugin manifest must be a JSON object.")
 
     return validate_plugin_manifest(value, phase=phase)
+
+
+def _read_bounded_regular_manifest(manifest_path: Path) -> bytes:
+    before = os.stat(manifest_path, follow_symlinks=False)
+    if not stat.S_ISREG(before.st_mode):
+        raise PluginManifestValidationError("plugin manifest must be a regular file.")
+
+    flags = os.O_RDONLY
+    for optional_flag in ("O_CLOEXEC", "O_NONBLOCK", "O_NOFOLLOW"):
+        flags |= getattr(os, optional_flag, 0)
+    descriptor = os.open(manifest_path, flags)
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISREG(opened.st_mode) or _manifest_file_fingerprint(
+            opened
+        ) != _manifest_file_fingerprint(before):
+            raise PluginManifestValidationError("plugin manifest must be a stable regular file.")
+        with os.fdopen(descriptor, "rb", closefd=False) as manifest_file:
+            raw_manifest = manifest_file.read(MAX_PLUGIN_MANIFEST_BYTES + 1)
+        after = os.fstat(descriptor)
+        if _manifest_file_fingerprint(after) != _manifest_file_fingerprint(opened):
+            raise PluginManifestValidationError("plugin manifest must be a stable regular file.")
+        return raw_manifest
+    finally:
+        os.close(descriptor)
+
+
+def _manifest_file_fingerprint(value: os.stat_result) -> tuple[int, int, int, int, int, int]:
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_mode,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+def _parse_bounded_json_integer(token: str) -> int:
+    _require_bounded_numeric_token(token)
+    return int(token)
+
+
+def _parse_bounded_json_float(token: str) -> float:
+    _require_bounded_numeric_token(token)
+    return float(token)
+
+
+def _require_bounded_numeric_token(token: str) -> None:
+    if len(token) > MAX_PLUGIN_MANIFEST_NUMERIC_TOKEN_BYTES:
+        raise ValueError("JSON numeric token exceeds the plugin manifest limit.")
+
+
+def _reject_json_constant(token: str) -> None:
+    raise ValueError(f"JSON constant is not supported: {token}.")

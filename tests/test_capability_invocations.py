@@ -14,6 +14,7 @@ from branespace.app.services.capability_invocations import (
     prepare_capability_provider_invocation,
 )
 from branespace.app.services.permissions.commands import grant_permission, revoke_permission
+from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -408,6 +409,52 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertEqual(invoked.invocation_state, "succeeded")
             self.assertIsNotNone(invoked.response_envelope)
             self.assertEqual(invoked.response_envelope.data["nested_items"], [1])
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+
+    def test_prepared_invocation_uses_one_supplied_runtime_generation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            write_capturing_provider_fixture(plugin_source_root)
+            write_capturing_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                CAPTURING_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                CAPTURING_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            runtime_generation = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            call_log_path = root / "provider-calls.log"
+            prepared = prepare_capability_provider_invocation(
+                home=app_home,
+                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
+                capability_name=CAPTURING_CAPABILITY_NAME,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload={
+                    "call_log_path": str(call_log_path),
+                    "nested": {"items": [1]},
+                },
+                plugin_source_roots=(plugin_source_root,),
+                runtime_loading_result=runtime_generation,
+            )
+
+            with patch(
+                "branespace.app.services.capability_invocations.queries."
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("prepared invocation reloaded the runtime"),
+            ):
+                invoked = invoke_prepared_capability_provider(prepared)
+
+            self.assertIs(prepared.runtime_loading_result, runtime_generation)
+            self.assertEqual(invoked.invocation_state, "succeeded")
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
     def test_prepared_invocation_revalidates_permission_before_provider_call(self) -> None:

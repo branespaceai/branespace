@@ -11,13 +11,28 @@ from branespace.kernel.domain.branes import (
 )
 from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.events import require_non_empty as require_event_value
-from branespace.kernel.domain.json_values import JsonValueValidationError, to_json_compatible
+from branespace.kernel.domain.json_values import (
+    JsonValueValidationError,
+    freeze_json_like,
+    to_json_compatible,
+)
 from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
 from branespace.kernel.domain.settings import Setting, SettingsValidationError
 from branespace.kernel.domain.settings import require_non_empty as require_setting_value
 
 
 class DomainValidationTests(unittest.TestCase):
+    def test_json_conversion_and_freezing_snapshot_float_subclasses(self) -> None:
+        hostile = HostileFloat(1.25)
+
+        compatible = to_json_compatible(hostile)
+        frozen = freeze_json_like({"value": hostile})
+
+        self.assertIs(type(compatible), float)
+        self.assertEqual(compatible, 1.25)
+        self.assertIs(type(frozen["value"]), float)
+        self.assertEqual(frozen["value"], 1.25)
+
     def test_json_conversion_rejects_cycles_with_domain_error(self) -> None:
         payload: dict[str, object] = {}
         payload["self"] = payload
@@ -203,6 +218,11 @@ class DomainValidationTests(unittest.TestCase):
                 created_at="2026-06-11T00:00:00.000Z",
                 updated_at="2026-06-11T00:00:00.000Z",
             )
+
+
+class HostileFloat(float):
+    def __float__(self) -> float:
+        return 0.0
 
 
 if __name__ == "__main__":

@@ -1,16 +1,11 @@
 {
   "id": "ai.branespace.core.agent_runtime",
   "name": "Core Agent Runtime",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
-    "provides": [
-      {
-        "name": "agent.run",
-        "risk_class": "high"
-      }
-    ],
+    "provides": [],
     "requires": []
   },
   "brane_types": [],

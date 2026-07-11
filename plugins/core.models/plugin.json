@@ -1,16 +1,176 @@
 {
   "id": "ai.branespace.core.models",
   "name": "Core Models",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
-    "provides": [
+    "contracts": [
       {
-        "name": "model.infer",
-        "risk_class": "high"
+        "contract_id": "model.infer.v1",
+        "capability_name": "model.infer",
+        "semantic_profile": {
+          "profile_id": "model.infer.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# model.infer.semantics.v1\n\n- Effect: one model-like inference transformation from one accepted request to one accepted response.\n- Provider side effect: the selected provider may perform external or local model inference only under separately admitted host authority, connection, secret, and egress policy.\n- Validation: the host validates the closed request before provider execution and the closed response before accepting success.\n- Routing: provider identity and binding are host-owned context and are not caller-authored request fields.\n- Provenance: when present, provider_trace reports the provider and schema identities for the accepted response; it is not caller authority.\n- Failure: denial, provider failure, or invalid output does not produce a successful model.infer response.\n- Lifecycle: this capability does not create or control agent Jobs, Runs, Moves, retries, tools, memory, continuation, or termination.\n- Composition: delegated model inference requires a separate explicit host binding and does not authorize provider-selected recursion."
+        },
+        "request_schema": {
+          "schema_id": "model.infer.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "generation": {
+                "type": "object",
+                "properties": {
+                  "max_output_tokens": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "model.infer.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "stop_reason": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "max_output_tokens",
+                  "provider_stopped"
+                ]
+              },
+              "usage": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "provider_trace": {
+                "type": "object",
+                "properties": {
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  },
+                  "request_schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  },
+                  "response_schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "provider_id",
+                  "provider_plugin_id",
+                  "request_schema",
+                  "response_schema"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
       }
     ],
+    "provides": [],
     "requires": []
   },
   "brane_types": [],

@@ -66,14 +66,17 @@ def _to_json_compatible(
     depth: int,
     active_container_ids: set[int],
 ) -> Any:
-    if value is None or isinstance(value, str | bool):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, str):
+        return value if type(value) is str else str.__str__(value)
     if isinstance(value, int) and not isinstance(value, bool):
-        return value
+        return value if type(value) is int else int.__int__(value)
     if isinstance(value, float):
-        if not math.isfinite(value):
+        snapshot = value if type(value) is float else float.__float__(value)
+        if not math.isfinite(snapshot):
             raise JsonValueValidationError("JSON numbers must be finite.")
-        return value
+        return snapshot
     if isinstance(value, Mapping):
         validate_json_container(value, depth=depth, active_container_ids=active_container_ids)
         compatible: dict[str, Any] = {}
@@ -86,6 +89,9 @@ def _to_json_compatible(
                 for key, nested_value in items:
                     if not isinstance(key, str):
                         raise JsonValueValidationError("JSON object keys must be strings.")
+                    key = key if type(key) is str else str.__str__(key)
+                    if key in compatible:
+                        raise JsonValueValidationError("JSON object keys must be unique.")
                     compatible[key] = _to_json_compatible(
                         nested_value,
                         depth=depth + 1,
@@ -108,7 +114,7 @@ def _to_json_compatible(
                         depth=depth + 1,
                         active_container_ids=active_container_ids,
                     )
-                    for item in value
+                    for item in _iter_json_array(value)
                 ]
             except JsonValueValidationError:
                 raise
@@ -129,19 +135,28 @@ def _freeze_json_like(
     depth: int,
     active_container_ids: set[int],
 ) -> Any:
+    if isinstance(value, str):
+        return value if type(value) is str else str.__str__(value)
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value if type(value) is int else int.__int__(value)
+    if isinstance(value, float):
+        return value if type(value) is float else float.__float__(value)
     if isinstance(value, Mapping):
         validate_json_container(value, depth=depth, active_container_ids=active_container_ids)
         try:
-            return MappingProxyType(
-                {
-                    key: _freeze_json_like(
-                        nested_value,
-                        depth=depth + 1,
-                        active_container_ids=active_container_ids,
-                    )
-                    for key, nested_value in value.items()
-                }
-            )
+            frozen: dict[str, Any] = {}
+            for key, nested_value in value.items():
+                if not isinstance(key, str):
+                    raise JsonValueValidationError("JSON object keys must be strings.")
+                key = key if type(key) is str else str.__str__(key)
+                if key in frozen:
+                    raise JsonValueValidationError("JSON object keys must be unique.")
+                frozen[key] = _freeze_json_like(
+                    nested_value,
+                    depth=depth + 1,
+                    active_container_ids=active_container_ids,
+                )
+            return MappingProxyType(frozen)
         finally:
             active_container_ids.remove(id(value))
     if isinstance(value, list | FrozenJsonArray):
@@ -153,11 +168,17 @@ def _freeze_json_like(
                     depth=depth + 1,
                     active_container_ids=active_container_ids,
                 )
-                for item in value
+                for item in _iter_json_array(value)
             )
         finally:
             active_container_ids.remove(id(value))
     return value
+
+
+def _iter_json_array(value: list[Any] | FrozenJsonArray) -> Iterator[Any]:
+    if isinstance(value, list):
+        return list.__iter__(value)
+    return FrozenJsonArray.__iter__(value)
 
 
 def validate_json_container(
