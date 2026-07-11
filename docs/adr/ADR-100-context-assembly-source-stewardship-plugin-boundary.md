@@ -6,10 +6,11 @@ Date: 2026-07-06
 
 Accepted
 
-Implementation status: documentation-only boundary for the next source-catalog
-slice. This ADR accepts adding a source-only first-party stewardship manifest
-for context assembly role contracts, plus inertness guards. It does not add the
-manifest in this ADR and does not accept any runtime context assembly behavior.
+Implementation status: implemented as the source-only first-party
+`ai.branespace.core.context_assembly` stewardship manifest plus inertness and
+architecture guards. No runtime context assembly provider, resolver, binding
+profile, prompt injection, or model invocation behavior is accepted by this
+ADR.
 
 ## Context
 

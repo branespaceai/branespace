@@ -9,6 +9,9 @@ Accepted
 Extended by ADR-116: future agent-runtime profiles compose agent, model,
 memory, tool, computer-resource, and child/peer-agent participants only through
 versioned kernel-mediated contracts and finite typed operation-bound roles.
+The finite role set bounds one operation's authority surface; it does not fix
+the number or algorithmic order of Moves. Agentic-engine plugins own dynamic
+continuation and termination within host policy and budget.
 Concrete strategies and providers remain plugins. Engine-local protocols,
 abstract classes, registries, and input seams are implementation ports, not
 kernel contracts, authority, or binding. No direct plugin import, hidden
@@ -243,6 +246,12 @@ It may:
 - publish projections that render agentic state as conversation-like,
   task-like, timeline-like, or spatial state;
 - participate in shell surfaces through projection contracts.
+
+Its loop or harness may choose a dynamic number and order of admitted actions
+from runtime observations. That strategy remains plugin behavior. The host may
+enforce finite budgets, sequential or concurrent lifecycle rules, cancellation,
+and exact role authority without prescribing the engine's decomposition or
+successful Move count.
 
 It must not:
 

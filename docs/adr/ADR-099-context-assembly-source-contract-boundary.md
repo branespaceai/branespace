@@ -6,10 +6,11 @@ Date: 2026-07-06
 
 Accepted
 
-Implementation status: documentation-only boundary. No plugin manifest,
-manifest field, runtime provider, resolver, profile brane, `ContextPacket`,
-`ContextTrace`, route, migration, or model invocation behavior is accepted by
-this ADR.
+Implementation status: this ADR accepted the source capability names;
+ADR-100's follow-up source-catalog slice now declares them in the inert
+`ai.branespace.core.context_assembly` manifest with guards. No runtime provider,
+resolver, profile brane, `ContextPacket`, `ContextTrace`, route, migration, or
+model invocation behavior is accepted by this ADR.
 
 ## Context
 

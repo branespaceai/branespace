@@ -17,6 +17,12 @@ and child/peer agents. Activation remains availability; host policy resolves
 exact provider/plugin/capability bindings before execution, and private
 engine-local interfaces are not binding inputs.
 
+"Finite" applies to the role and authority set materialized for one
+operation-specific binding. It does not require a fixed Move count, fixed action
+sequence, or kernel-owned agent loop. A future profile must decide whether and
+how a role may be reused; within that accepted protocol, the agentic-engine
+plugin owns continuation and termination.
+
 Implementation status: documentation-only boundary. No resolver, manifest
 claim schema, profile branes, routes, migrations, runtime loading changes, or
 selection machinery is accepted by this ADR.
@@ -251,6 +257,15 @@ in what roles, with what authority, in what order, and with what ambiguity?
 This ADR accepts the concept but not the implementation. A future ADR must
 define concrete storage, APIs, profiles, schemas, resolver behavior, and
 inspection surfaces before any `BindingPlan` becomes runtime machinery.
+
+For a future agent Run, the plan may materialize a finite set of exact typed
+role handles while leaving the number and order of role uses open to the bound
+engine's runtime strategy when the accepted profile permits that behavior.
+Role-set finiteness prevents ambient provider discovery and authority growth;
+it is not an execution graph. This clarification accepts no live-swap or
+binding-revision mechanism. Engine-selected route overrides remain forbidden;
+a future decision must define whether and how the host may change an active
+binding.
 
 ## Ambiguity Rules
 

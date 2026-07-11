@@ -8,17 +8,35 @@ Accepted
 
 Accepted on 2026-07-10.
 
+Clarified on 2026-07-11: exact Move cardinality is specific to the accepted
+conformance proof. Future general agent profiles must leave continuation and
+termination to the agentic-engine plugin within host-owned typed roles, policy,
+budgets, lifecycle, and provenance.
+
+This clarification accepts only that permanent ownership boundary. It accepts
+no new execution profile, schema, repeated-role semantic, budget contract,
+recoverable-Move grammar, controller, checkpoint, continuation, rebinding, or
+runtime implementation.
+
 This ADR extends ADR-023, ADR-063, ADR-064, ADR-080, ADR-097, and ADR-115;
 amends ADR-030, ADR-033, ADR-034, ADR-035, ADR-038, ADR-041, and ADR-044; and
 admits one bounded Causal Weave proof slice while the broader project remains
 in Milestone 1.
 
-Implementation status: contract accepted, not implemented. No production
-deployment may enable an `agent.run` provider under this contract until both
-the Core acceptance gate and exact-revision external acceptance gate pass.
-After the Core gate, an isolated acceptance harness may load a release
-candidate solely to run the external gate; that does not confer production
-eligibility.
+Implementation status: the Core contract and runtime are implemented at commit
+`39d699f26d8d2f3a2c98409398042a155b04072b`; the complete Core suite and the
+ADR-116 focused matrices pass. The exact-revision external production gate
+closed on 2026-07-11 at agentic-engine commit
+`a6c2c596e9857c272990d7e3569cc16b86909e1f` on `main`, with a fully clean
+external worktree and exact clean Core pin
+`39d699f26d8d2f3a2c98409398042a155b04072b`. Independent reproduction against
+`/private/tmp/branespace-core-adr116-39d699` passed all 62 external tests.
+The staged production surface was exactly `plugin.json`,
+`agentic_engine_runtime/__init__.py`, and
+`agentic_engine_runtime/runtime.py`; legacy development adapters were not
+staged. Production eligibility is limited to this immutable external revision
+and the unchanged `agent.run.single_move.model_only.v1` contract. It grants no
+authority for a later dynamic profile.
 
 ## Context
 
@@ -834,6 +852,14 @@ resources, workers, continuation, recovery, and other bounded role families.
 They must do so through new versioned contracts and accepted decisions; they
 must not widen or reinterpret this v1 profile.
 
+The exact one-Move cardinality is proof-specific. It must not become a numbered
+profile ladder or a general kernel model of agent reasoning. A future general
+profile may let the agentic-engine plugin choose dynamically whether and which
+logical action to propose next from runtime observations. Core assigns every
+durable Move identity and sequence. It may count admitted Moves, enforce a
+host-authored safety budget, and validate every lifecycle transition without
+choosing the engine's decomposition, expected count, or termination point.
+
 The permanent ownership boundary is:
 
 - Core owns stable contract identities and schemas, finite role binding,
@@ -858,13 +884,24 @@ bridge such a port only from host-resolved operation bindings. Core must not
 import the external engine prototype or promote its private interfaces into the
 kernel by convenience.
 
-Every future agent profile must declare a finite set of typed roles, each with
-explicit multiplicity, selected provider/plugin/capability identity, effective
-risk, exact authority, operation lifetime, revocation behavior, and durable
-causal provenance. Provider-specific request/configuration fields, hidden
-defaults, direct plugin imports, active-registry discovery, unbounded provider
-registries, generic capability invokers, and service locators remain forbidden
-ways to compose those roles.
+Every future agent operation must materialize a finite set of typed roles under
+its accepted profile and binding protocol. Each role needs explicit
+multiplicity, selected provider/plugin/capability identity, effective risk,
+exact authority, operation lifetime, revocation behavior, and durable causal
+provenance. Provider-specific request/configuration fields, hidden defaults,
+direct plugin imports, active-registry discovery, unbounded provider registries,
+generic capability invokers, and service locators remain forbidden ways to
+compose those roles.
+
+Finite role binding means that one operation-specific binding has a closed,
+inspectable authority surface. It does not mean a finite predeclared execution
+graph or an exact successful Move count. Finiteness alone does not decide
+whether or how often a role may be invoked; a future profile must define that
+semantic. The engine cannot add roles, providers, routes, authority, or budget.
+Execution-profile identity should describe host-visible lifecycle, concurrency,
+continuation, recovery, content, and authority semantics; role composition
+belongs in the operation binding, and harness strategy belongs in the engine
+plugin.
 
 Multi-agent parent/child or peer relationships are durable causal relationships
 between admitted agent operations. They are not implementation dependencies or
@@ -997,6 +1034,12 @@ This ADR's acceptance commit applies these exact decision-link changes:
 - `BRANESPACE_PROJECT_BLUEPRINT.md`: record the bounded Milestone 1 proof-slice
   exception without declaring Milestone 3 active.
 
+A 2026-07-11 accepted clarification additionally establishes that exact Move
+cardinality is specific to the v1 conformance proof, finite role binding is an
+authority boundary rather than an execution graph, and a future general
+agentic-engine plugin owns dynamic continuation and termination inside an
+accepted host protocol. It accepts no new profile or runtime semantic.
+
 The accepted-status text is:
 
 ### ADR-023
@@ -1085,6 +1128,9 @@ agent-run preflight.
 Extended by ADR-116: future agent-runtime profiles compose agent, model,
 memory, tool, computer-resource, and child/peer-agent participants only through
 versioned kernel-mediated contracts and finite typed operation-bound roles.
+The finite role set bounds one operation's authority surface; it does not fix
+the number or algorithmic order of Moves. Agentic-engine plugins own dynamic
+continuation and termination within host policy and budget.
 Concrete strategies and providers remain plugins. Engine-local protocols,
 abstract classes, registries, and input seams are implementation ports, not
 kernel contracts, authority, or binding. No direct plugin import, hidden
@@ -1129,6 +1175,12 @@ authority for finite typed roles such as memory, tools, computer resources,
 and child/peer agents. Activation remains availability; host policy resolves
 exact provider/plugin/capability bindings before execution, and private
 engine-local interfaces are not binding inputs.
+
+"Finite" applies to the role and authority set materialized for one
+operation-specific binding. It does not require a fixed Move count, fixed action
+sequence, or kernel-owned agent loop. A future profile must decide whether and
+how a role may be reused; within that accepted protocol, the agentic-engine
+plugin owns continuation and termination.
 ```
 
 ### ADR-115

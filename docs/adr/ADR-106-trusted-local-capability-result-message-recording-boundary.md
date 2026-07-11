@@ -6,12 +6,14 @@ Date: 2026-07-07
 
 Accepted
 
-Implementation status: documentation-only boundary. No implementation code, commands,
-routes, Web Shell behavior, model-requested tool-call parsing, provider tool
-APIs, raw capability response persistence, capability invocation behavior,
-context assembly behavior, agentic runtime behavior, jobs/runs/moves
-orchestration, streaming, multimodal content schemas, migrations, tables, or
-projections are accepted by this ADR.
+Implementation status: implemented as a trusted local app-service and CLI
+recording operation with focused provenance, CLI, and architecture tests. The
+operation records caller-supplied bounded text as a message representation of
+an existing capability trace; it does not recover or persist the raw provider
+response. No model-requested tool-call parsing, provider tool API, autonomous
+capability invocation, agentic runtime behavior, jobs/runs/moves orchestration,
+streaming, multimodal content schema, HTTP route, or Web Shell behavior is
+accepted by this ADR.
 
 ## Context
 

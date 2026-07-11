@@ -294,11 +294,12 @@ Positive consequences:
   historical proof, but active use requires ADR-115 mandatory provenance;
 - the agentic engine plugin has a concrete fixture target.
 
-Negative consequences:
+Historical negative consequences at acceptance:
 
 - ADR-115 now requires binding-digest intent and terminal provenance; ancestry
   chains and a denormalized projection remain deferred;
 - nested delegation is intentionally unavailable until explicit ancestry and
   cycle controls exist;
-- agentic engine activation remains delayed;
+- agentic engine activation was delayed pending the later gate now governed and
+  reported by ADR-115;
 - a generic tool/capability runtime remains future work.

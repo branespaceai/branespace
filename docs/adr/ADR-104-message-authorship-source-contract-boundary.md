@@ -6,11 +6,12 @@ Date: 2026-07-07
 
 Accepted
 
-Implementation status: documentation-only boundary for a future source-catalog
-slice. No source manifest changes, brane types, runtime authorship creation,
-author identity model, participant model, turn model, payload schema changes,
-migrations, commands, routes, Web Shell behavior, context assembly behavior,
-or provider-role mapping are accepted by this ADR.
+Implementation status: the `core.message.authored_by` source relation is
+implemented in the inert `ai.branespace.core.conversations` manifest with
+source-catalog and architecture guards. No runtime authorship creation, author
+identity model, participant model, turn model, payload schema change,
+migration, command, route, Web Shell behavior, context assembly behavior, or
+provider-role mapping is accepted by this ADR.
 
 ## Context
 

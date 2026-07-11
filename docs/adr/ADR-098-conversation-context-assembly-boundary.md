@@ -6,9 +6,11 @@ Date: 2026-07-06
 
 Accepted
 
-Implementation status: documentation-only boundary. No resolver, manifest
-claims, profile branes, context runtime, provider call changes, routes,
-migrations, or runtime plugin entrypoints are accepted by this ADR.
+Implementation status: this remains a semantic boundary. ADR-099 and ADR-100
+later added inert source capability names and their stewardship manifest; no
+resolver, binding profile, profile brane, context runtime, provider-call
+change, route, migration, or runtime plugin entrypoint is accepted by this
+ADR.
 
 ## Context
 

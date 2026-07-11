@@ -47,7 +47,13 @@ agentic orchestration do not belong inside `model.infer`.
 
 ADR-116 is authoritative for the first accepted bounded `agent.run` profile
 and for the permanent separation between kernel-owned typed role contracts and
-plugin-owned agent, memory, tool, and computer-resource implementations.
+plugin-owned agent, memory, tool, and computer-resource implementations. Its
+exact single-Move cardinality is a conformance proof, not the general runtime
+architecture: future engine plugins own dynamic continuation and termination
+inside host-bound roles, policy, budgets, lifecycle, and provenance.
+The exact-revision external production gate is closed at agentic-engine commit
+`a6c2c596e9857c272990d7e3569cc16b86909e1f`; that eligibility applies only to
+the unchanged single-Move profile.
 
 ## Consistency Audits
 
@@ -56,6 +62,10 @@ The 2026-07-10 full-corpus cross-check is recorded at
 validated contradictions, their disposition, and remaining deferred design
 work. Future audits should update that report or add a dated successor rather
 than creating an ADR merely to say that an audit occurred.
+
+The corrected non-normative direction from that proof toward a general dynamic
+agent runtime is recorded at
+`docs/superpowers/specs/2026-07-11-dynamic-agent-run-session-feasibility.md`.
 
 ## Maintenance
 

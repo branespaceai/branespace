@@ -6,12 +6,12 @@ Date: 2026-07-07
 
 Accepted
 
-Implementation status: documentation-only boundary. No source
-manifest changes, runtime capability result message creation, tool-call
-schemas, model provider tool APIs, capability response persistence,
-multimodal content schemas, migrations, tables, commands, routes, Web Shell
-behavior, context assembly behavior, agentic runtime behavior, or tool
-execution behavior are accepted by this ADR.
+Implementation status: the source relation contract is implemented in the
+source-only `ai.branespace.core.conversations` manifest with architecture
+guards. ADR-106 separately implemented the trusted local recording operation
+that consumes this vocabulary. No model-requested tool behavior, provider tool
+API, raw capability response persistence, multimodal content schema, agentic
+runtime behavior, or tool execution behavior is accepted by this ADR.
 
 ## Context
 

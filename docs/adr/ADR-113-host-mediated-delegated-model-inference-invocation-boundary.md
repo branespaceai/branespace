@@ -563,9 +563,10 @@ Positive consequences:
   convention;
 - the agentic engine plugin has a precise runtime stop/go contract.
 
-Negative consequences:
+Historical negative consequences at acceptance:
 
-- agentic engine activation remains delayed;
+- agentic engine activation was delayed pending the later gate now governed and
+  reported by ADR-115;
 - downstream authority requires exact grants for both the original caller and
   delegator plugin;
 - ADR-115 requires binding-digest provenance; richer ancestry chains remain

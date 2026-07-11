@@ -6,11 +6,11 @@ Date: 2026-07-07
 
 Accepted
 
-Implementation status: documentation-only boundary. No source manifest changes,
-brane types, relation types, event types, payload schemas, migrations, tables,
-commands, routes, Web Shell behavior, context assembly behavior, assistant
-identity, participant model, or runtime provider behavior are accepted by this
-ADR.
+Implementation status: this semantic boundary was later materialized only as
+ADR-104's source relation declaration. No runtime authorship creation, new
+brane/event type, payload schema, migration, table, command, route, Web Shell
+behavior, assistant identity, participant model, turn runtime, or provider
+behavior is accepted by this ADR.
 
 ## Context
 

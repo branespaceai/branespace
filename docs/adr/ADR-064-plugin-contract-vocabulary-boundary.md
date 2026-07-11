@@ -265,6 +265,12 @@ conversation response, memory retrieval, artifact creation, tool execution, or
 agent runs. It may append events, create branes, publish projections, and
 consume streams under accepted contracts.
 
+The engine's private planning algorithm, stochastic branch choices, and exact
+Move count are not shared contract vocabulary. Host-visible execution semantics
+such as binding, authority, budgets, sequential or concurrent lifecycle,
+checkpoint compatibility, and causal facts may be contracts. Concrete loop and
+termination strategy remain engine-plugin behavior.
+
 Its default memory architecture must follow the same rule. If memory retrieval,
 episodic memory, working context, vector indexing, reflection, or long-horizon
 planning become independent extension points, they should become contract

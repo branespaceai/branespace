@@ -6,7 +6,14 @@ Date: 2026-07-10
 
 Completed full-corpus semantic cross-check of ADR-001 through ADR-114. ADR-115
 is the accepted reconciliation decision for the critical composite-provider
-findings. This report is audit evidence, not a new architecture decision.
+findings. A post-implementation follow-up on 2026-07-10 also checked ADR-115,
+ADR-116, the committed Core implementation, and the external agentic-engine
+release candidate. A 2026-07-11 follow-up corrected the unaccepted exact-Move
+profile sequencing recommendation and reconciled the permanent dynamic-loop
+ownership boundary across ADR-063, ADR-064, ADR-097, and ADR-116. A second
+2026-07-11 follow-up independently reproduced and closed ADR-116's immutable
+external production gate. This report is audit evidence, not a new
+architecture decision.
 
 ## Method
 
@@ -178,14 +185,136 @@ The audit also reconciled:
 - the blueprint's stale Milestone 0 and runtime-future wording;
 - ADR-112 through ADR-114 amendment metadata.
 
+The post-ADR-116 follow-up also corrected stale implementation status in
+ADR-098 through ADR-100, ADR-103 through ADR-106, and ADR-116. Those corrections
+record implementation and gate evidence only; they do not widen any accepted
+contract.
+
+The `next implementation` and similar rollout sections in ADR-071 through
+ADR-081 are historical sequencing records. They are not current work-order
+authority; later accepted ADRs and the decision spine govern current behavior.
+ADR-112 through ADR-114 now label their pre-ADR-115 activation-delay
+consequences as historical rather than presenting them as the current gate.
+
+## Post-ADR-116 Implementation Follow-Up
+
+### Core implementation
+
+Core is clean at exact commit:
+
+```text
+39d699f26d8d2f3a2c98409398042a155b04072b
+```
+
+The bounded `agent.run.single_move.model_only.v1` implementation exists under
+the accepted package boundaries. Independent verification completed the full
+2,044-test Core suite plus the focused agent, causality, runtime, architecture,
+Ruff, formatting, and diff checks. The Core implementation gate is closed.
+
+### External production gate
+
+The initial external source at
+`/Users/ivansivak/dev/projects/branespace_plugins/agentic_engine` passed 55
+tests but did not close ADR-116's normative external production gate. The
+post-implementation audit found:
+
+1. The source tree and its parents had no Git metadata, so no external commit,
+   branch, or clean-worktree state existed to pin.
+2. The external feasibility document and its documentation assertion contained
+   `39d699f26d8f3a2c98409398042a155b04072b`, which is not the committed Core
+   SHA. The runtime acceptance test and README used the correct SHA, so the
+   documentation test accepted contradictory pins instead of rejecting them.
+3. The test named as a clean-Core check used
+   `git status --short --untracked-files=no`, which intentionally ignores
+   untracked files and therefore did not prove a fully clean checkout.
+4. The external integration suite did not cover the complete matrix required
+   by the companion specification: agent revocation, zero/two callback
+   attempts, agent-provider failure and invalid result, relation failure,
+   agent-context retention, missing/duplicate/malformed child facts,
+   same-plugin/composite-model rejection, and the complete ambient-path and
+   content-logging audit were absent or only covered by Core-local tests.
+5. The staged production package copied legacy adapter modules that carried
+   operation-selected downstream/model identity, workspace, step-count,
+   memory, tool-capability, and computer-resource fields. Those modules were
+   not used by the thin `agent.run` handler, but they remained executable
+   production source and conflicted with the external resume gate's
+   release-surface rule.
+
+All findings were resolved at immutable external commit
+`a6c2c596e9857c272990d7e3569cc16b86909e1f` on `main`:
+
+- the external worktree is fully clean, including untracked files;
+- `acceptance/adr116-core-baseline.json` is the sole canonical Core pin;
+- `scripts/verify.py` rejects commit drift and tracked or untracked Core
+  changes;
+- the staged production package contains exactly `plugin.json`,
+  `agentic_engine_runtime/__init__.py`, and
+  `agentic_engine_runtime/runtime.py`; and
+- the complete external gate matrix contains 62 tests.
+
+Core independently reproduced the gate with
+`PYTHONDONTWRITEBYTECODE=1` against the exact clean checkout at
+`/private/tmp/branespace-core-adr116-39d699`. All 62 tests passed, and both
+the external and temporary Core worktrees remained fully clean afterward.
+
+Disposition: the ADR-116 external production gate is closed. Eligibility is
+limited to the immutable external revision and the unchanged single-Move
+profile. This result neither accepts nor authorizes a dynamic agent profile.
+
+### Future agent-run sequencing correction
+
+The generic runtime tables and services already support multiple sequential
+Moves without a migration. The ADR-116 agent implementation does not: its
+schemas, callback controller, lifecycle initialization, failure closure,
+strict readers, response, and inspection DTOs are all deliberately closed
+around one sequence-1 model Move.
+
+Post-audit review rejected an exact two-model-Move profile as the next general
+architecture. The single-Move contract is a valid conformance proof, but a
+one/two/three-Move profile ladder would encode stochastic engine control flow
+into kernel-visible contracts. Renaming an exact sequence would not correct the
+boundary.
+
+The next general profile should be dynamically sized. The agentic-engine plugin
+chooses the next admitted role and termination from runtime observations. Core
+owns host-created Moves, one-active-Move rules for an initial sequential
+profile, budgets, exact role authority, revocation, per-Move provenance,
+aggregate lifecycle, commit uncertainty, and strict inspection. A finite role
+set bounds the operation's authority surface; it does not predetermine the
+Move count or action graph.
+
+Execution-profile identities should describe host-visible protocol semantics
+such as sequential versus concurrent work, synchronous versus resumable
+execution, binding/authority version, cancellation/recovery, content policy,
+and aggregate terminal behavior. Role composition belongs in an operation
+binding. Loop, decomposition, recovery strategy within admitted outcomes, and
+termination belong to the engine plugin.
+
+Under the accepted general Move definition, model -> capability/tool -> model
+still requires three separately proven Moves if that sequence occurs. The
+kernel records the observed sequence; the profile does not require it in
+advance or conceal the capability effect inside a model Move.
+
+Before any tool-bearing profile, separate accepted work must define
+host-validatable capability request/result schemas, finite operation-bound role
+plans, exact composed authority, host-authored budgets, strict pre-call intent
+and terminal facts, Move/capability provenance, result visibility and
+ownership, recoverable-versus-fatal outcome taxonomy, and no-implicit-retry
+crash semantics. A provider-native tool-call adapter is downstream of those
+canonical contracts, not their source.
+
 ## Deferred Decisions
 
 The following remain intentionally unimplemented and must not be inferred from
 this audit:
 
 - agent-run profiles beyond `agent.run.single_move.model_only.v1`;
+- a dynamically sized sequential agent-run protocol and its lifecycle;
 - provider-facing Job/Run/Move mutation authority;
-- tools or generic bound capability invocation;
+- typed capability request/result descriptors, finite operation role plans,
+  host-authored budgets, binding revision, contract packaging/conformance, and
+  per-operation connection selection;
+- tool execution or any generic bound capability invocation;
 - multi-agent, memory, and computer-resource agent roles beyond ADR-116's
   future-modularity boundary;
 - semantic occurrence-time ordering for imported/backfilled messages;

@@ -427,9 +427,10 @@ Positive consequences:
 - the agentic engine plugin gets a clear stop/go boundary;
 - ADR-097's BindingPlan concept is narrowed by a concrete high-risk use case.
 
-Negative consequences:
+Historical negative consequences at acceptance:
 
-- agentic engine `model.infer` registration is intentionally delayed;
+- agentic engine `model.infer` registration was intentionally delayed pending
+  the later gate now governed and reported by ADR-115;
 - a real binding resolver remains future work;
 - ADR-115 now supplies the dual-subject delegated authority semantics;
 - provider handler context must eventually grow in a carefully bounded way.
