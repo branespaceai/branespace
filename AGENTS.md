@@ -151,6 +151,9 @@ Do not introduce React, Angular, Redux, Celery, Redis, RabbitMQ, Temporal, or ex
 - Do not treat files under `docs/superpowers/specs/` or
   `docs/superpowers/plans/` as authority unless an Accepted ADR incorporates one
   exact file as its normative companion.
+- Resolve removed ADR identities through `docs/adr/LEGACY-MAP.md` and its exact
+  baseline tag. Never reuse a reserved number, cite a removed ADR as current
+  authority, or mass-rewrite historical specs merely to replace an old path.
 
 ## Package Boundaries
 

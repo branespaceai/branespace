@@ -70,6 +70,14 @@ Do not delete prior specs or plans merely because implementation finished or a
 later design changed direction. Mark the newer precedence clearly and keep
 historical material out of the current decision spine.
 
+Supporting documents may retain references to ADR identities and paths that
+were removed from the current pre-release corpus by the 2026-07-12 baseline
+consolidation. Resolve those identities through `docs/adr/LEGACY-MAP.md`; read
+their exact original files at annotated tag `adr-baseline-2026-07-12` (commit
+`86a44c6432199c0c9d1a909e9f02d132ace6ff60`). A historical reference does not
+restore the removed file to current authority and should not be mechanically
+rewritten when doing so would falsify the repository state the document records.
+
 Audits and feasibility notes should update an existing report or add a dated
 supporting report. They should not consume an ADR number unless the review
 produces a new durable decision that passes the ADR admission gate.

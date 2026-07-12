@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import subprocess
 import tomllib
 import unittest
 from datetime import date
@@ -8,9 +9,10 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ADR_DIRECTORY = PROJECT_ROOT / "docs" / "adr"
+ADR_LEGACY_MAP = ADR_DIRECTORY / "LEGACY-MAP.md"
 SUPPORTING_DIRECTORY = PROJECT_ROOT / "docs" / "superpowers"
 ADR_FILENAME_PATTERN = re.compile(r"ADR-(?P<number>\d{3})-.+\.md\Z")
-ADR_TITLE_PATTERN = re.compile(r"\A# ADR-(?P<number>\d{3}): .+$", re.MULTILINE)
+ADR_TITLE_PATTERN = re.compile(r"^# ADR-(?P<number>\d{3}): .+$", re.MULTILINE)
 ADR_REFERENCE_PATTERN = re.compile(r"\bADR-(?P<number>\d{3})\b")
 ADR_AMENDMENT_DECLARATION_PATTERN = re.compile(
     r"^Amends: (?P<targets>ADR-\d{3}(?:, ADR-\d{3})*)$",
@@ -26,7 +28,55 @@ COMPANION_STATUS_PATTERN = re.compile(
     r"normative companion to ADR-(?P<number>\d{3})$",
     re.MULTILINE,
 )
+COMPANION_CLAIM_PATTERN = re.compile(
+    r"normative companion to ADR-(?P<number>\d{3})",
+    re.IGNORECASE,
+)
 ADR_ALLOWED_STATUSES = frozenset(("Proposed", "Accepted", "Superseded", "Rejected"))
+CURRENT_ADR_NUMBERS = frozenset(
+    (
+        "001",
+        "002",
+        "003",
+        "004",
+        "005",
+        "006",
+        "007",
+        "008",
+        "010",
+        "012",
+        "013",
+        "016",
+        "023",
+        "028",
+        "034",
+        "040",
+        "042",
+        "064",
+        "065",
+        "071",
+        "074",
+        "079",
+        "081",
+        "088",
+        "095",
+        "097",
+        "103",
+        "105",
+        "115",
+        "116",
+        "117",
+        "118",
+    )
+)
+ADR_BASELINE_TAG = "adr-baseline-2026-07-12"
+ADR_BASELINE_COMMIT = "86a44c6432199c0c9d1a909e9f02d132ace6ff60"
+LEGACY_ROW_PATTERN = re.compile(
+    r"^\| ADR-(?P<number>\d{3}) \| (?P<title>[^|]+) \| "
+    r"(?P<disposition>Absorbed|Evidence|Rejected) \| "
+    r"(?P<anchors>ADR-\d{3}(?: and ADR-\d{3})?|None) \|$",
+    re.MULTILINE,
+)
 
 
 class ProjectMetadataTests(unittest.TestCase):
@@ -149,6 +199,51 @@ class ProjectMetadataTests(unittest.TestCase):
             self.assertIsNotNone(title_match, path)
             self.assertEqual(title_match.group("number"), number, path)
 
+    def test_current_and_legacy_adr_identities_are_complete_and_reserved(self) -> None:
+        current_numbers = {number for number, _, _ in adr_records()}
+        legacy = legacy_records()
+        legacy_numbers = [number for number, _, _, _ in legacy]
+        expected_baseline_numbers = {f"{number:03}" for number in range(1, 120)}
+        legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
+
+        self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
+        self.assertEqual(len(legacy_numbers), 87)
+        self.assertEqual(len(legacy_numbers), len(set(legacy_numbers)))
+        self.assertEqual(current_numbers & set(legacy_numbers), set())
+        self.assertEqual(current_numbers | set(legacy_numbers), expected_baseline_numbers)
+        self.assertIn(ADR_BASELINE_TAG, legacy_map)
+        self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
+        self.assertIn("The next eligible\nnumber is `120`", legacy_map)
+
+        for number, title, disposition, anchors in legacy:
+            self.assertTrue(title.strip(), number)
+            anchor_numbers = set(ADR_REFERENCE_PATTERN.findall(anchors))
+            if disposition == "Rejected":
+                self.assertEqual(anchors, "None", number)
+            else:
+                self.assertGreater(len(anchor_numbers), 0, number)
+                self.assertEqual(anchor_numbers - current_numbers, set(), number)
+
+    def test_legacy_baseline_tag_is_annotated_and_matches_map(self) -> None:
+        self.assertTrue((PROJECT_ROOT / ".git").exists())
+        self.assertEqual(git_output("cat-file", "-t", ADR_BASELINE_TAG).strip(), "tag")
+        self.assertEqual(
+            git_output("rev-parse", f"{ADR_BASELINE_TAG}^{{}}").strip(),
+            ADR_BASELINE_COMMIT,
+        )
+
+        title_output = git_output("grep", "-h", "^# ADR-", ADR_BASELINE_TAG, "--", "docs/adr")
+        title_matches = list(ADR_TITLE_PATTERN.finditer(title_output))
+        baseline_titles = {
+            match.group("number"): match.group().split(": ", 1)[1] for match in title_matches
+        }
+        expected_numbers = {f"{number:03}" for number in range(1, 120)}
+
+        self.assertEqual(len(title_matches), 119)
+        self.assertEqual(set(baseline_titles), expected_numbers)
+        for number, title, _, _ in legacy_records():
+            self.assertEqual(title, baseline_titles[number], number)
+
     def test_adrs_have_valid_dates_core_sections_and_statuses(self) -> None:
         for _, path, contents in adr_records():
             date_lines = re.findall(r"^Date: (\d{4}-\d{2}-\d{2})$", contents, re.MULTILINE)
@@ -191,15 +286,13 @@ class ProjectMetadataTests(unittest.TestCase):
             {},
         )
 
-    def test_current_decision_spine_excludes_historical_evidence(self) -> None:
+    def test_current_decision_spine_is_the_complete_current_corpus(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         spine = markdown_section(register, "Current Decision Spine")
-        historical = markdown_section(register, "Historical Rollout And Evidence Index")
         spine_numbers = set(ADR_REFERENCE_PATTERN.findall(spine))
-        historical_numbers = set(ADR_REFERENCE_PATTERN.findall(historical))
+        current_numbers = {number for number, _, _ in adr_records()}
 
-        self.assertGreater(len(historical_numbers), 0)
-        self.assertEqual(spine_numbers & historical_numbers, set())
+        self.assertEqual(spine_numbers, current_numbers)
 
     def test_proposed_decision_register_matches_proposed_adrs(self) -> None:
         records = adr_records()
@@ -277,10 +370,14 @@ class ProjectMetadataTests(unittest.TestCase):
         for path in sorted(SUPPORTING_DIRECTORY.rglob("*.md")):
             contents = path.read_text(encoding="utf-8")
             matches = list(COMPANION_STATUS_PATTERN.finditer(contents))
+            claim_matches = list(COMPANION_CLAIM_PATTERN.finditer(contents))
             if not matches:
+                self.assertEqual(claim_matches, [], path)
                 continue
 
             self.assertEqual(len(matches), 1, path)
+            self.assertEqual(len(claim_matches), 1, path)
+            self.assertEqual(claim_matches[0].group("number"), matches[0].group("number"), path)
             relative_path = path.relative_to(PROJECT_ROOT).as_posix()
             self.assertNotIn(relative_path, companions, path)
             match = matches[0]
@@ -340,6 +437,30 @@ def adr_records() -> tuple[tuple[str, Path, str], ...]:
             )
         )
     return tuple(records)
+
+
+def legacy_records() -> tuple[tuple[str, str, str, str], ...]:
+    contents = ADR_LEGACY_MAP.read_text(encoding="utf-8")
+    return tuple(
+        (
+            match.group("number"),
+            match.group("title").strip(),
+            match.group("disposition"),
+            match.group("anchors"),
+        )
+        for match in LEGACY_ROW_PATTERN.finditer(contents)
+    )
+
+
+def git_output(*arguments: str) -> str:
+    completed = subprocess.run(
+        ("git", *arguments),
+        cwd=PROJECT_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return completed.stdout
 
 
 def adr_status(contents: str) -> str:

@@ -6,175 +6,105 @@ Date: 2026-06-18
 
 Accepted
 
-Amends: ADR-012
-
-Changed rule: activation runs validated plugin-owned migrations before
-recording active state, while activation remains separate from runtime loading.
-
 ## Context
 
-ADR-012 separated plugin activation from runtime loading and kept the first
-activation slice deliberately inert: activation recorded contract admission but
-did not read or execute plugin migration SQL.
-
-That boundary protected the kernel database, but it left an important user
-experience problem unresolved. Users should not need to understand when to run a
-separate migration command before activating a plugin. Once plugins exist,
-`plugins activate <plugin_id>` should be the obvious and sufficient operation.
-
-At the same time, migration execution must not weaken the kernel boundary.
-Plugin SQL is untrusted relative to the branespace kernel database. A defective
-or malicious plugin migration must not be able to drop kernel tables, mutate
-kernel ledgers, grant permissions, register providers, write settings, or create
-shared application tables.
-
-Plugin-owned storage is also not universal. Many plugins will be contract-only,
-provider-only, UI-only, or reactive over branespace events and objects. Creating
-empty databases for every plugin would add entropy and imply authority that many
-plugins do not need.
+Activation should be the single user operation that makes an admitted plugin
+release ready for runtime loading, including any private schema prerequisites.
+Plugin SQL is nevertheless untrusted relative to the kernel database and must
+not gain shared-storage authority.
 
 ## Decision
 
-The user-facing activation command may orchestrate a plugin-owned migration
-phase before recording activation success. Migration remains a distinct internal
-phase with its own safety rules, idempotency, ledger, and phase events.
-
-The activation command should behave as:
+The user-facing activation command may orchestrate a plugin-owned migration phase.
+Activation orchestrates a distinct plugin-owned migration phase before it
+records activation success:
 
 ```text
-validate lifecycle, source identity, manifest digest, and activation preflight
--> if plugin-owned storage is required, ensure plugin-owned storage exists
--> apply pending plugin-owned migrations safely and idempotently
--> record or repair migration phase outcome events
--> record activation success for the current manifest identity
+validate lifecycle, source identity, manifest, artifact, and preflight
+-> create private storage only when the plugin requires it
+-> apply or reconcile declared plugin-owned migrations
+-> record migration phase outcome
+-> record activation success for the exact manifest identity
 ```
 
-Activation still does not import plugin runtime code, create active providers,
-grant permissions, route capabilities, enforce settings schemas, run projection
-workers, open streams, or mark `runtime_loaded`.
+Migration failure is a migration-phase failure, and activation success is not
+recorded until all declared migrations are current. Activation remains contract
+admission: it does not import runtime code, register providers, choose routes,
+grant permissions, or start operational work.
 
-Plugin-owned SQLite storage is optional. A plugin database is created only when
-a plugin declares migrations or a later explicit storage requirement. A plugin
-with no migrations and no declared storage requirement must not receive an empty
-plugin database during activation.
+## Storage Boundary
 
-Plugin migration SQL must never execute against the branespace kernel database.
-It may execute only against the plugin's own SQLite database, located under the
-local branespace home using a data-layer-owned path convention. The exact path
-is an implementation detail, but it must be under the local node home, scoped to
-one canonical plugin id, and not importable as a Python package.
+Plugin-owned SQLite storage is optional. It is created only when a plugin
+declares migrations or another accepted contract explicitly requires private
+storage. Its path is data-layer-owned, under the local branespace home, and
+scoped to one canonical plugin ID.
 
-The plugin-owned database has a branespace-managed migration ledger table,
-reserved for the local node. The ledger is canonical for the plugin database's
-schema state. It records at least:
+Migration SQL runs only on a dedicated connection to that plugin database. It
+must never execute against the branespace kernel database and cannot access
+another plugin's database.
 
-- migration path or id;
-- migration name when available;
-- checksum of the executed SQL;
-- applied timestamp;
-- manifest plugin id and plugin version or manifest digest when needed for
-  diagnostics.
+Each plugin database contains a branespace-managed migration ledger. The
+ledger is canonical for that private database's schema and records the declared
+migration identity/path, name where present, SQL checksum, application time,
+and enough release/manifest identity for diagnosis. Plugin SQL may not alter
+the ledger.
 
-The kernel event ledger mirrors migration phase outcomes for observability and
-activation coordination. Events should include names such as:
+## Migration Semantics
 
-- `kernel.plugin.migration.succeeded`
-- `kernel.plugin.migration.failed`
+Declared migration paths are normalized and confined before content is read.
+For each migration:
 
-These events are not the plugin database schema ledger. They are durable local
-node facts about the migration phase outcome.
+- an unapplied migration executes with its ledger write in one explicit
+  transaction;
+- an applied migration with the same identity and checksum is skipped;
+- an applied identity whose checksum changed fails closed; and
+- SQL or ledger failure rolls back that migration.
 
-Migration execution is idempotent:
+The SQLite boundary rejects migration-managed transactions, `ATTACH` and
+`DETACH`, extension loading, access outside the private database, dangerous or
+environment-changing pragmas, and DDL/DML against the managed ledger. SQLite
+authorizer enforcement is the default mechanism. If an operation cannot be
+made safe, supported migration SQL is narrowed rather than database authority
+being broadened.
 
-- If a declared migration is already present in the plugin DB ledger with the
-  same checksum, it is skipped.
-- If an applied migration has the same path or id but a different checksum, the
-  migration phase fails.
-- If a migration fails, its database transaction rolls back and activation
-  failure is recorded for the activation attempt when the kernel event ledger is
-  reachable.
-- If plugin DB migration succeeds but recording the kernel migration event or
-  activation success event fails, a later activation retry must reconcile the
-  plugin DB ledger and record the missing kernel phase outcome before recording
-  activation success.
+Migration outcomes append metadata-only local-node facts:
 
-No distributed transaction is required across the kernel database and the
-plugin-owned database. The plugin DB ledger and idempotent retry behavior are
-the recovery mechanism.
+- `kernel.plugin.migration.succeeded`; and
+- `kernel.plugin.migration.failed`.
 
-Plugin migration execution must be sandboxed at the SQLite boundary:
+Those events coordinate and explain activation; they are not the plugin
+database schema ledger.
 
-- use a dedicated connection to the plugin-owned database;
-- run each migration under an explicit transaction;
-- reject migration SQL that manages transactions directly;
-- reject `ATTACH` and `DETACH`;
-- reject extension loading;
-- reject dangerous or environment-changing pragmas;
-- protect the branespace-managed migration ledger table from plugin DDL/DML;
-- prevent access to the branespace kernel database;
-- normalize and validate migration paths before reading contents.
+## Recovery
 
-SQLite authorizer-based enforcement is the preferred first safety mechanism
-before executing plugin SQL. If implementation discovers a needed SQLite
-operation cannot be made safe, the implementation must narrow supported plugin
-migration SQL rather than broaden database authority.
+The kernel database and plugin database do not use a distributed transaction.
+The private migration ledger plus idempotent activation retry form the recovery
+model.
+
+If private migration commits but the kernel migration or activation event does
+not, retry reads the private ledger, records the missing kernel phase outcome,
+and only then records activation success. A failed migration rolls back its
+private transaction and records bounded failure diagnostics when the kernel
+event ledger is reachable.
 
 Source discovery and activation preflight remain inert. They may validate
-manifest shape and migration file presence, but they must not read migration
-contents, create plugin databases, parse SQL, apply SQL, or record migration
-state.
+manifest shape and declared-file presence, but do not read migration SQL,
+create plugin databases, apply SQL, or record migration state.
 
-Shared application data must not be modeled through common plugin DDL. Chat
-history, uploaded files, model runs, memories, artifacts, and other shared facts
-belong in kernel-mediated events, branes, relations, objects, and projections.
-Plugins may keep plugin-owned private tables or caches, but they must not share
-truth by mutating another plugin's database or by creating common shared tables
-in the kernel database.
+Plugin-owned tables are private implementation storage or caches. Shared chat,
+artifacts, memories, files, runs, and other semantic truth use kernel-mediated
+events, branes, relations, objects, and projections. Plugins must not share
+truth through common DDL, another plugin's database, or a second generic
+entity-attribute-value substrate.
 
-Do not introduce a second shared dynamic database meta-model for inter-plugin
-data. branespace already has the shared semantic model: durable events, branes,
-relations, objects, and projections. Plugin-owned tables are private
-implementation storage, not a parallel substrate for shared truth.
+Shared application data must not be modeled through common plugin DDL.
 
 ## Consequences
 
-Users get one operational command for plugin readiness: activation. They do not
-need to know whether a plugin requires migrations.
+Users activate a plugin with one operation while migration authority remains
+confined to optional private storage. The design avoids empty databases for
+contract-only plugins and protects the kernel database from plugin SQL.
 
-Activation remains a contract admission boundary, not runtime loading. The
-implementation may orchestrate migration as a prerequisite, but migration
-failure remains a migration phase failure and activation success is recorded
-only after migration prerequisites are current.
-
-The kernel database remains protected from plugin SQL. A malicious migration
-can at most affect the plugin-owned database it is authorized to manage, and it
-must not alter the branespace-managed migration ledger table.
-
-Plugin-owned storage does not become default infrastructure for every plugin.
-This keeps simple plugins cheap to activate and avoids accumulating empty local
-databases.
-
-Cross-database atomicity is intentionally avoided. Idempotent plugin DB ledgers,
-kernel phase events, and retry reconciliation provide the recovery model.
-
-Future runtime loading and provider registration must depend on activated
-contracts and any required migration phase being current. They must not bypass
-the plugin-owned storage boundary or execute plugin SQL against the kernel
-database.
-
-## Out Of Scope
-
-This ADR does not implement:
-
-- plugin runtime imports;
-- runtime-loaded state;
-- active provider registration;
-- capability routing;
-- permission prompts or grants;
-- settings schema enforcement;
-- projection runners or stream handlers;
-- shared chat or file schemas;
-- a generic entity-attribute-value or meta-table system for shared plugin data;
-- a physical plugin phase-status projection table;
-- a generic event middleware system;
-- frontend or shell work.
+The tradeoff is reconciliation across two local ledgers instead of atomic
+cross-database commit. Checksums, private transactions, and idempotent retry
+make that failure mode explicit and inspectable.

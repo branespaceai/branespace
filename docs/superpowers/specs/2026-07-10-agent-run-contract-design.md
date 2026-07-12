@@ -4,10 +4,12 @@ Date: 2026-07-10
 
 ## Status
 
-Accepted. Normative companion to ADR-116.
+Historical design evidence; non-authoritative.
 
-This exact revision was accepted in the same documentation commit as ADR-116.
-ADR-116 prevails if wording conflicts.
+This design was recorded with ADR-116 but is not incorporated as a normative
+companion. ADR-116 is the architecture authority and prevails if wording
+conflicts. Exact pre-consolidation text remains available at annotated tag
+`adr-baseline-2026-07-12`.
 
 Amended by ADR-117 on 2026-07-11: the inert `core.agent_runtime` manifest no
 longer claims `provides: agent.run`. It continues to declare the accepted event

@@ -449,7 +449,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
         )
         self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
 
-    def test_repository_core_context_assembly_stewards_names_without_provider_claims(
+    def test_repository_core_context_assembly_stays_inert_and_provider_free(
         self,
     ) -> None:
         discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
@@ -485,16 +485,26 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 )
                 self.assertEqual(active_registry.providers_for(capability_name), ())
 
-        governing_text = "\n".join(
-            (PROJECT_ROOT / "docs" / "adr" / filename).read_text(encoding="utf-8")
-            for filename in (
-                "ADR-099-context-assembly-source-contract-boundary.md",
-                "ADR-100-context-assembly-source-stewardship-plugin-boundary.md",
-            )
+        governing_text = (
+            PROJECT_ROOT / "docs" / "adr" / "ADR-095-conversation-stage-ownership-boundary.md"
+        ).read_text(encoding="utf-8")
+        normalized_governing_text = " ".join(governing_text.split())
+        required_contract_terms = (
+            "## Status Accepted",
+            "plugin-owned, explicit, policy-gated, and operation-bound",
+            "deterministic binding",
+            "ai.branespace.core.context_assembly",
+            "entrypoints = {}",
+            "capabilities.provides = []",
+            "capabilities.requires = []",
+            "No static context-role names are authoritative",
         )
+        for term in required_contract_terms:
+            with self.subTest(governing_term=term):
+                self.assertIn(term, normalized_governing_text)
         for capability_name in CORE_CONTEXT_ASSEMBLY_CAPABILITIES:
             with self.subTest(governing_capability_name=capability_name):
-                self.assertIn(f"`{capability_name}`", governing_text)
+                self.assertNotIn(capability_name, governing_text)
 
     def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,

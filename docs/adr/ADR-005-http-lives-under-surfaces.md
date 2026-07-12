@@ -6,125 +6,83 @@ Date: 2026-06-10
 
 Accepted
 
-Operational clarification, 2026-07-10: protected mutations authenticate from
-bounded headers before parsing request bodies; read-only queries consume an
-already-mounted sanitized runtime snapshot and must not import or execute
-plugin code; the generic HTTP capability command does not admit `model.infer`
-under ADR-115.
-
 ## Context
 
-branespace will need a local HTTP server for status, local UI access, event
-queries, jobs, runs, objects, branes, capabilities, streams, and future live
-surfaces. Without a strict boundary, HTTP route code could become a second
-application core where feature behavior, persistence details, plugin loading,
-worker execution, and policy shortcuts accumulate.
-
-The project already distinguishes between the abstract kernel, SQLite
-persistence, bootstrap-only local startup code, and application entrypoints.
-HTTP needs an equally explicit place in that taxonomy.
+HTTP is one inbound way to operate and inspect a local branespace node. Without
+a strict package and authority boundary, route code would become a second
+application core containing persistence, plugin loading, workers, and feature
+policy.
 
 ## Decision
 
-Local HTTP code will live under `branespace/surfaces/http/`, with the server
-process entrypoint and concrete runtime composition under `branespace/app/server/`.
+HTTP protocol code lives under `branespace/surfaces/http/`. Process startup and
+concrete composition live under `branespace/app/server/`. HTTP is an inbound
+surface, not a kernel primitive and not an outbound infrastructure adapter.
 
-HTTP is an inbound surface into branespace. It is not part of the kernel, and it
-is not an outbound infrastructure adapter like SQLite, object storage, a secret
-vault, or a future model provider. A flat top-level `branespace/adapters/`
-package must not be used for HTTP.
+The package responsibilities are:
 
-The package taxonomy is:
+- `kernel`: transport-neutral domain types, ports, policies, state machines,
+  and use-case services;
+- `data_layer`: persistence implementations;
+- `bootstrap`: built-in local startup adapters required before plugins exist;
+- `surfaces`: inbound protocols;
+- `app`: transport-neutral app services plus process composition; and
+- plugins: feature and provider behavior mediated through kernel contracts.
 
-- `kernel`: abstract durable substrate, domain objects, ports, policies, state
-  machines, and use-case services.
-- `data_layer`: persistence/database implementations only.
-- `bootstrap`: built-in local startup implementations required before plugins
-  exist.
-- `surfaces`: inbound ways to access the local branespace node.
-- `app`: process entrypoints and composition roots.
-- `plugins`: future feature, provider, channel, runtime, storage, UI, and device
-  implementations.
+HTTP handlers are thin adapters. Every endpoint is a **Query**, **Command**, or
+**Stream**:
 
-HTTP routes must be thin mappings. For unprotected reads, the ordinary shape
-is:
-
-```text
-decode request
--> validate schema
--> authorize or policy-check when needed
--> call one composed service, query, command, or capability boundary
--> encode response
-```
+- a Query validates input, calls a read-only composed service, and returns a
+  bounded projection;
+- a Command authenticates and admits one policy-gated mutation before calling
+  one transport-neutral command service; and
+- a Stream observes changing state and uses durable cursors when the contract
+  requires resumability.
 
 For a protected mutation, bounded authority and idempotency headers are read
-and authenticated before the body is parsed:
+and authenticated before the request body is parsed. Request-controlled body
+data is never used to establish command origin or authority.
 
-```text
-read bounded authority headers
--> authenticate
--> decode request body
--> validate schema
--> call one admitted command boundary
--> encode response
-```
+Queries must not scan plugin roots, import plugin modules, execute entrypoints,
+load or start runtimes, invoke provider handlers, or mutate durable state.
+Runtime diagnostics are projected from an already-mounted, sanitized snapshot
+that contains no callable references.
 
-HTTP endpoints should be classified as one of:
-
-- **Query**: read-only inspection with no side effects.
-- **Command**: validated, policy-gated mutation that creates durable state,
-  events, jobs, runs, moves, objects, branes, relations, settings, or permission
-  decisions.
-- **Stream**: observation of changing state, backed by durable cursors where
-  possible.
-
-A Query must not import plugin modules, execute runtime entrypoints, mount or
-start plugin runtimes, or derive a fresh runtime by scanning source roots. If
-runtime diagnostics are needed, composition supplies an already-mounted,
-sanitized, non-callable snapshot.
-
-Long-running work must not run inside HTTP request handlers. It must be
-represented as durable jobs, runs, and moves. HTTP request handlers may create
-or inspect those primitives, but must not become workers.
+Long-running work does not run in a request handler. A handler may create or
+inspect durable jobs, runs, and moves; execution belongs to the corresponding
+runtime or worker boundary.
 
 ## Dependency Rules
 
-- `kernel` must not import HTTP, FastAPI, Starlette, Uvicorn, `surfaces`, `app`,
-  `bootstrap`, or `data_layer`.
-- `surfaces/http` may import transport-neutral kernel domain objects, ports,
-  service protocols, and small DTO/schema adapters.
-- `surfaces/http` must not import `branespace.data_layer`,
-  `branespace.bootstrap`, `branespace.app`, or concrete feature plugins.
-- `app/server` is the composition root that may import `surfaces/http`,
-  `bootstrap`, `data_layer`, and kernel services.
-- Uvicorn belongs only in `app/server` or an equivalent process runner.
-- FastAPI and Starlette belong only in `surfaces/http` and server composition
-  code.
+- `kernel` does not import HTTP frameworks, `surfaces`, `app`, `bootstrap`, or
+  `data_layer`.
+- `surfaces/http` may depend on transport-neutral kernel contracts, service
+  protocols, and HTTP DTO/schema adapters. It does not import `app`,
+  `bootstrap`, `data_layer`, or feature plugins.
+- `app/server` may compose the surface with app services, kernel services,
+  bootstrap, persistence, and mounted runtime state.
+- FastAPI and Starlette stay in the HTTP surface or server composition; Uvicorn
+  stays in the process runner.
 
 ## Security Rules
 
-The default local server must bind to loopback only. Mutating endpoints must not
-be casually exposed without authentication, origin/CSRF protection where
-browser-origin requests are possible, permission checks, and audit events where
-the action is meaningful or risky.
+The default server binds to loopback. Mutations require an explicitly accepted
+authority boundary, authentication, browser-origin and CSRF defenses where
+applicable, command admission, capability/permission checks, bounded
+idempotency where applicable, and durable audit facts when the operation
+requires them.
 
-Plugin-defined HTTP routes are not allowed during the early kernel phase.
-Future plugin-visible behavior must go through kernel-mediated capabilities,
+Plugins do not register private routes in the shared HTTP application. Plugin
+behavior is exposed through branespace-owned contracts for capabilities,
 events, branes, relations, projections, policies, and streams.
 
-The generic HTTP capability invocation command admitted by ADR-041 excludes
-`model.infer`. Model and agent invocation require dedicated surfaces whose
-authority, egress, durability, and provenance contracts are accepted
-explicitly; ADR-115 does not admit such an HTTP surface.
+The generic HTTP capability command does not admit `model.infer`. Model and
+agent invocation require dedicated surfaces whose egress, authority,
+durability, and provenance semantics are accepted explicitly.
 
 ## Consequences
 
-The first HTTP implementation should expose only the smallest useful status
-surface, such as `GET /api/v1/status`, over existing status services. It should
-not add frontend code, WebSocket, SSE, background tasks, plugin routes, model
-providers, agents, chat, embeddings, or feature plugin loading.
-
-This keeps HTTP as a surface over the local node instead of a place where
-product logic lives. CLI, HTTP, future desktop shells, WebSocket streams, local
-channels, and device ingress can share the same underlying services without
-making the kernel depend on any concrete transport.
+CLI, HTTP, shells, and future inbound channels can share the same application
+services without making the kernel transport-aware. The cost is deliberate
+composition and DTO mapping, but route growth and plugin execution remain
+bounded and auditable.

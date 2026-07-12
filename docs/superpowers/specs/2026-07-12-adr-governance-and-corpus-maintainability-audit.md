@@ -2,7 +2,7 @@
 
 Date: 2026-07-12
 
-Status: Completed governance audit and read-only baseline consolidation design
+Status: Completed governance audit and approved baseline consolidation
 
 Authority: This report is non-authoritative audit evidence. ADR governance is
 defined by `docs/adr/README.md`. This report creates no ADR, accepts no proposal,
@@ -139,7 +139,7 @@ amendments, or reciprocal supersession metadata.
 
 ## Governance Changes Applied
 
-This pass deliberately did not create ADR-120.
+This pass deliberately did not allocate number `120`.
 
 `docs/adr/README.md` now defines:
 
@@ -274,8 +274,7 @@ role and default provider-connection behavior.
 
 Date: 2026-07-12
 
-Status: completed classification and migration design; awaiting explicit
-approval before any authority or file-set change
+Status: approved and executed; retained as non-authoritative migration evidence
 
 This section is non-authoritative audit evidence. It changes no numbered ADR,
 status, precedence relation, runtime contract, or production eligibility.
@@ -486,6 +485,42 @@ consolidation worktree. If any unique durable rule has no honest anchor, if a
 rewrite requires runtime behavior changes, or if an external contract cannot be
 mapped without ambiguity, stop and return that item for explicit review rather
 than forcing the target count.
+
+## Execution Result
+
+The user approved this complete disposition map, and the baseline consolidation
+was executed on 2026-07-12.
+
+- Pre-consolidation state is commit
+  `86a44c6432199c0c9d1a909e9f02d132ace6ff60`, preserved by the annotated tag
+  `adr-baseline-2026-07-12`.
+- The current numbered corpus contains 32 Accepted anchors and 5,308 lines.
+- `docs/adr/LEGACY-MAP.md` contains 87 unique reservations: 62 absorbed
+  decisions, 24 evidence records, and one rejected proposal.
+- Current and legacy identities are disjoint and cover every number from 001
+  through 119. The next eligible number is `120`.
+- Every legacy title matches the tagged original. Current ADRs, executable
+  tests, production source, and active project documents refer only to retained
+  identities; historical specs and plans resolve old paths through the map and
+  tag.
+- No redirect stubs, symlinks, duplicate archive files, second numbered corpus,
+  or new normative companion authority was introduced.
+- Structural tests now verify current/legacy identity coverage, annotated-tag
+  type and peel target, baseline title parity, current spine completeness,
+  companion claims, and permanent number reservation.
+
+Independent post-rewrite reviews found under-specified redaction,
+authentication, bearer presentation, validation ordering, and manifest-family
+rules; the retained anchors were corrected before consolidation commit. The
+reviews also found two pre-existing runtime security defects in Ollama proxy
+handling and secret-field classification. Those defects are deliberately not
+hidden in this documentation rewrite and are assigned to a separate remediation
+and verification commit before the next external-plugin Core pin.
+
+The external agentic-engine acceptance gate must be rerun against the final
+post-remediation Core commit. The retained ADR-115 through ADR-118 identities
+and v1 runtime contract names are unchanged; an older exact Core pin is not
+production evidence for the new revision.
 
 ## Verification Requirements
 

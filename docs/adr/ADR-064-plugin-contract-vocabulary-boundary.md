@@ -6,337 +6,159 @@ Date: 2026-06-29
 
 Accepted
 
-Extended by ADR-116: `ai.branespace.core.agent_runtime` is the inert
-source-catalog steward for the accepted `agent.run.*.v1` identities,
-`kernel.agent.move.model_inference.intent_recorded`,
-`kernel.agent.run.failure_closed`, and
-`core.move.attempted_model_inference`. It is not an activation/runtime
-prerequisite. Stewardship is non-exclusive; ADR-116's contract-specific
-authority policy, not ownership, makes the Core agent-run host the sole v1
-durable-fact author.
-
-Amended by ADR-117: capability contracts may now be declared as exact
-versioned semantic/request/response packages with source-only compatibility
-references. This does not version the other named contract families and does
-not make source declarations active behavior, authority, or provider
-conformance. The inert `core.agent_runtime` manifest no longer claims
-`provides: agent.run`; its exact capability-package migration remains deferred.
-
 ## Context
 
-ADR-063 accepted the Inter-Plugin Composition Membrane:
+Plugins compose through the kernel-mediated membrane in ADR-004. Shared names
+therefore need one meaning across source discovery, activation, runtime,
+policy, persistence, and inspection.
 
-```text
-plugin -> kernel-mediated contract -> shared brane space -> plugin
-```
-
-The next risk is vocabulary drift. The project already uses "contract" in
-several closely related ways:
-
-- source manifests declare brane types, relation types, event types,
-  projections, streams, settings schemas, and capabilities;
-- activation derives activated plugin contracts from lifecycle state;
-- runtime loading can later produce active capability providers;
-- HTTP contracts describe inbound transport projections;
-- permission policy treats capability authority as separate from manifest
-  declarations.
-
-The code currently keeps source manifests intentionally strict:
-
-- unknown top-level manifest fields are rejected;
-- named contract lists use lowercase dotted identifiers;
-- source validation allows empty entrypoints;
-- activation validation still requires entrypoints;
-- source discovery reads `plugin.json` as data;
-- settings schemas are listed separately from generic named contracts;
-- no generic extension-contract field exists yet.
-
-ADR-063 also reserved space for ad-hoc contracts. That reservation is
-essential: branespace must support plugin authors who invent useful contracts
-the core team cannot predict. However, "ad-hoc" cannot mean "unguarded." If
-unknown contract families can bypass ownership, namespace, lifecycle, policy,
-and inspection, they become a direct-plugin-call system under another name.
-
-The project needs a small vocabulary boundary before adding more core plugin
-manifests. This ADR defines what a plugin contract declaration means, what the
-current contract families mean, and how future ad-hoc contracts may enter the
-system without expanding runtime behavior now.
-
-## Problem Statement
-
-Without a precise vocabulary, future work can accidentally treat a source
-declaration as:
-
-- active behavior;
-- authority;
-- a singleton feature owner;
-- a setting value or secret;
-- a transport route;
-- a provider routing preference;
-- a UI extension point;
-- a private plugin-to-plugin interface.
-
-That would collapse the membrane before real chat, agents, model providers,
-memory, artifacts, and the spatial shell exist.
-
-The vocabulary must also avoid the opposite failure: freezing the manifest so
-tightly that future plugin authors cannot introduce new semantic ideas. The
-kernel should be small, but the plugin contract language must leave a governed
-path for unknown future contracts.
-
-## Options Considered
-
-### Option A: Keep Current Fields And Rely On Local Judgment
-
-Use the current manifest fields without adding semantic rules.
-
-This is rejected. The fields are mechanically strict, but their meaning is not
-yet explicit enough. Future contributors could reasonably disagree about
-whether a projection is a UI route, whether a settings schema validates writes,
-whether a capability declaration grants authority, or whether duplicate
-contract names imply conflicts.
-
-### Option B: Add A Generic `extension_contracts` Manifest Field Now
-
-Introduce a new manifest section for arbitrary contract families immediately.
-
-This is rejected for this step. A generic extension-contract field is plausible
-later, but adding it now would require schema shape, policy implications,
-inspection surfaces, activation rules, conflict handling, and tests. That is
-too broad before the vocabulary is settled.
-
-### Option C: Define The Vocabulary Boundary First
-
-Define the semantics of current known contract families and reserve a future
-extension-contract path. Do not change manifest schema, runtime behavior,
-activation rules, HTTP routes, or plugin loading yet.
-
-This is the chosen option.
-
-### Option D: Build A Contract Registry Or Resolver Now
-
-Implement a generic contract registry with owners, versions, dependencies, and
-resolution rules.
-
-This is rejected. The project is not ready for a resolver. The current need is
-shared language, not machinery.
+Without a vocabulary boundary, a manifest declaration could be mistaken for
+active behavior, authority, a singleton feature owner, a transport route, a
+setting value, or a private plugin interface. Over-constraining the vocabulary
+would be equally harmful because third-party plugins must be able to introduce
+new semantic shapes without direct coupling.
 
 ## Decision
 
-Use Option C.
+A plugin contract declaration is inert, inspectable, plugin-authored source
+data that names a shared semantic shape.
 
-branespace adopts this vocabulary rule:
+By itself, a declaration does not:
 
-> A plugin contract declaration is inert, inspectable, plugin-authored data
-> that names a shared semantic shape. It does not create behavior, authority,
-> storage, routes, UI, jobs, settings, secrets, or runtime providers by itself.
+- activate or import a plugin;
+- register a runtime provider or handler;
+- create branes, relations, events, projections, streams, tables, or routes;
+- grant read, write, invocation, secret, connection, or device authority;
+- select a provider or binding;
+- create settings or secret values; or
+- make another plugin an implementation dependency.
 
-The current known manifest contract families are:
+Source discovery remains data-only under ADR-007. Activation identity and
+derived contract state are governed by ADR-012. Runtime providers and handlers
+exist only after the runtime boundary in ADR-016.
 
-1. **Capability contract**
-   - A named effect contract that a plugin may require or provide.
-   - A provided capability includes a risk class.
-   - A source capability declaration is not invokable.
-   - Runtime provider descriptors, routing, and permission policy are separate
-     authority paths.
+## General Contract Families
 
-2. **Brane type contract**
-   - A named persistent semantic object shape.
-   - Declaring a brane type does not create branes, tables, migrations,
-     projections, or UI.
+The shared manifest vocabulary has these general families:
 
-3. **Relation type contract**
-   - A named semantic edge shape between branes or objects.
-   - Declaring a relation type does not create relations or grant mutation
-     authority.
+1. **Capability**
+   - Names an effect contract a plugin may provide or require.
+   - A source provider declaration states risk, but is not invokable; risk
+     becomes effective only through a validated active provider descriptor.
+   - Active registration, binding, permission, and invocation are separate.
 
-4. **Event type contract**
-   - A named durable fact shape.
-   - Declaring an event type does not append events, subscribe workers, or make
-     reactions active.
+2. **Brane type**
+   - Names a persistent semantic object shape.
+   - Declaration creates neither a brane nor type-specific storage or UI.
 
-5. **Projection contract**
-   - A named derived view over canonical truth.
-   - A projection is not truth and is not an HTTP route or Web Shell surface by
-     default.
+3. **Relation type**
+   - Names a semantic edge among branes or other supported targets.
+   - Declaration creates no relation and grants no relation-write authority.
 
-6. **Stream contract**
-   - A named transient flow shape for future high-frequency data such as token,
-     audio, video, telemetry, or device streams.
-   - A stream is not durable truth and does not start a stream worker.
+4. **Event type**
+   - Names a durable fact shape.
+   - Declaration appends no event and starts no subscriber or worker.
 
-7. **Settings schema contract**
-   - A plugin-owned JSON object describing the shape of future plugin settings.
-   - It is not a settings value, not a validator command, not a secret schema,
-     and not authority to write settings.
+5. **Projection**
+   - Names a derived view over canonical truth.
+   - A projection is not truth, a route, or a UI surface by default.
 
-## Naming And Ownership
+6. **Stream**
+   - Names a transient flow shape for high-frequency data.
+   - A stream is not durable truth and does not start processing by itself.
 
-Contract names and plugin ids are different concepts.
+7. **Settings schema**
+   - Describes the plugin-owned shape of settings.
+   - It is not a settings value, a secret schema, write authority, or an
+     executable validator command.
 
-A plugin id names the contributor or owner:
+Exact capability contract packages add steward-authored semantic profile,
+request schema, response schema, and content-digest identities under ADR-117.
+Compatibility references remain source claims; they do not prove runtime
+conformance or lower provider risk.
 
-```text
-ai.branespace.core.settings
-```
+Specialized manifest vocabularies remain governed by their focused retained
+decisions:
 
-A contract name names a shared semantic shape:
+- connection types and operation-scoped connection authority by ADR-074;
+- provider metadata facets by ADR-071; and
+- activated runtime artifacts and provider contract sidecars by ADR-118.
 
-```text
-core.conversation
-model.infer
-memory.retrieve
-```
+Those fields follow this ADR's inert-source rule unless their governing ADR
+explicitly creates later activation or runtime behavior.
 
-The current manifest validation accepts lowercase dotted identifiers. ADR-064
-does not change that grammar.
+## Naming And Stewardship
 
-Contract ownership means stewardship, not monopoly. The owner plugin is
-responsible for initial schema meaning, compatibility notes, examples, and
-deprecation guidance. Other plugins may consume, provide, project, or append
-facts under the same contract when they satisfy the contract and policy.
+A plugin id names a contributor. A contract name names a shared shape. They
+are not interchangeable.
 
-Ownership does not grant:
+General named contracts use lowercase dotted identifiers. Plugin package
+version is not contract version. Versioned contract identities exist only
+where an accepted contract family, such as ADR-117 capability packages,
+defines them.
 
-- exclusive runtime control;
-- exclusive UI control;
-- exclusive provider status;
-- permission to reject other valid providers;
-- permission to import dependent plugins;
+Contract ownership means stewardship, not monopoly. A steward is responsible
+for meaning, schema, compatibility, examples, and deprecation guidance. It
+does not gain:
+
+- exclusive provider, runtime, UI, or storage control;
+- authority to reject another compatible plugin;
+- load-order precedence;
+- permission to import consumers or providers directly; or
 - permission to hide shared truth in private state.
 
-Duplicate contract declarations are not automatically activation failures.
-They are visible facts that future lifecycle, policy, or compatibility work may
-classify more precisely. Today, the catalog may show multiple plugins declaring
-the same contract name; that visibility must not become hidden precedence.
+Multiple plugins may declare, consume, or provide the same compatible
+contract. Duplicate declarations are visible source facts, not automatic
+activation conflicts or implicit precedence. Runtime compatibility, routing,
+binding, authority, and write ownership are decided by their own contracts.
+ADR-097 governs host-authored provider bindings and plans.
 
-## Ad-Hoc And Extension Contracts
+Stewardship of a named event or relation does not imply exclusive authorship.
+When a contract requires a sole or restricted author, that authority must be
+stated separately, as ADR-116 does for agent-run durable facts.
 
-ADR-064 keeps the door open for unknown future contracts, but does not add a
-new manifest field yet.
+## New And Ad-Hoc Contracts
 
-For now, a plugin may declare new semantic ideas through existing contract
-families when the fit is honest:
+A plugin may introduce a new semantic idea through an existing family when the
+fit is honest:
 
-- a new brane shape belongs in `brane_types`;
-- a new relation shape belongs in `relation_types`;
-- a new durable fact shape belongs in `event_types`;
-- a new derived view belongs in `projections`;
-- a new transient flow belongs in `streams`;
-- a new effect request belongs in `capabilities`;
-- a plugin setting shape belongs in `settings_schema`.
+- persistent object -> brane type;
+- semantic edge -> relation type;
+- durable fact -> event type;
+- derived view -> projection;
+- transient flow -> stream;
+- requested effect -> capability; and
+- plugin configuration shape -> settings schema.
 
-If a new idea does not honestly fit one of those families, it must not be
-smuggled through `settings_schema`, `type`, a fake capability, or private
-runtime metadata. The correct next step is a separate ADR for a controlled
-extension-contract field or a new first-class contract family.
+An idea that does not fit must not be smuggled through settings, a fake
+capability, generic metadata, or a private runtime convention. The repository
+does not provide a generic `extension_contracts` escape hatch. A new
+first-class family requires its own accepted decision and schema.
 
-A future ad-hoc extension-contract mechanism must be:
+Any future extension family must be namespaced, stewarded, source-inspectable,
+inert during discovery, lifecycle-aware, explicit about compatibility, and
+explicit about truth versus projection or stream. Effects and authority must
+remain policy-gated. An extension cannot create ambient authority, direct
+plugin calls, hidden shared state, or load-order priority.
 
-- namespaced;
-- owned by a plugin;
-- inspectable before activation;
-- inert during source discovery;
-- lifecycle-aware;
-- policy-aware when effects or authority are involved;
-- explicit about schema compatibility;
-- explicit about durable truth versus projections or streams.
+## Agent And Memory Implication
 
-It must not create direct plugin calls, ambient authority, hidden shared state,
-source-discovery behavior, or load-order priority.
+An agentic engine is a plugin participant, not a privileged kernel subsystem.
+Its planning algorithm, stochastic branching, decomposition strategy, loop,
+and ordinary move count are plugin behavior. Host-visible authority, binding,
+budgets, durable lifecycle, and causal facts become shared contracts only when
+an accepted profile requires them.
 
-## Versioning And Compatibility
-
-At ADR-064 acceptance, the repository did not implement contract versioning.
-ADR-117 later implements a deliberately narrow form for capability contract
-packages only.
-
-The plugin manifest `version` remains the plugin package version. It is not a
-contract version. Under ADR-117, a capability package instead carries exact
-versioned contract, semantic-profile, request-schema, and response-schema
-identities plus a content digest.
-
-For contract families not covered by ADR-117:
-
-- do not assume a manifest version identifies contract compatibility;
-- do not add opportunistic `v2` suffixes without a compatibility decision;
-- prefer narrow new contract names only when the old name cannot remain
-  compatible;
-- document compatibility expectations in ADRs and specs before runtime
-  behavior depends on them.
-
-## Agentic Engine And Memory Implication
-
-An agentic engine plugin is a participant in the contract vocabulary, not a
-special kernel subsystem and not a child of a chat plugin.
-
-It may later require or provide capabilities such as model inference,
-conversation response, memory retrieval, artifact creation, tool execution, or
-agent runs. It may append events, create branes, publish projections, and
-consume streams under accepted contracts.
-
-The engine's private planning algorithm, stochastic branch choices, and exact
-Move count are not shared contract vocabulary. Host-visible execution semantics
-such as binding, authority, budgets, sequential or concurrent lifecycle,
-checkpoint compatibility, and causal facts may be contracts. Concrete loop and
-termination strategy remain engine-plugin behavior.
-
-Its default memory architecture must follow the same rule. If memory retrieval,
-episodic memory, working context, vector indexing, reflection, or long-horizon
-planning become independent extension points, they should become contract
-vocabulary entries rather than private internals that can only be replaced by
-forking the engine.
-
-The external agentic engine prototype remains reference context only:
-
-```text
-/Users/ivansivak/dev/scratch_pads/multi_agentic_engine
-```
-
-ADR-064 does not import, vendor, probe, depend on, or design against that path.
-
-## Non-Goals
-
-At its acceptance revision, ADR-064 did not add:
-
-- manifest schema fields;
-- `extension_contracts`;
-- a contract resolver;
-- contract version metadata;
-- runtime behavior;
-- plugin runtime entrypoints;
-- activation rule changes;
-- provider routing expansion;
-- scoped defaults;
-- supersession records;
-- settings validators;
-- settings writes;
-- secrets;
-- migrations;
-- HTTP routes;
-- Web Shell UX;
-- chat behavior;
-- agent runtime behavior;
-- model providers;
-- memory;
-- artifact persistence;
-- streams implementation;
-- background workers;
-- sandboxing;
-- marketplace or cloud sync.
+Replaceable memory, compute, tool, model, and other roles must communicate
+through independently implementable contracts rather than private engine
+imports. ADR-116 defines the current bounded proof profile and preserves this
+future modularity; it does not turn one engine algorithm into kernel
+vocabulary.
 
 ## Consequences
 
-This ADR makes future plugin work slower but safer. Before adding `core.chat`,
-`core.artifacts`, model providers, agentic engines, or memory plugins, the team
-has a shared language for what a source declaration does and does not mean.
-
-The immediate implementation consequence should be small. A follow-up plan may
-add documentation or tests that encode the vocabulary boundary, but it should
-not expand the manifest schema unless the accepted design proves the current
-fields are insufficient for a concrete next slice.
-
-The main tradeoff is that truly novel contract families remain deferred until a
-separate ADR designs the extension-contract mechanism. That is intentional:
-unknown ideas are welcome, but they must enter through the membrane rather than
+Source manifests can describe a growing semantic world without making source
+text executable or authoritative. Stewardship remains compatible with many
+providers, consumers, and middleware combinations. New ideas remain welcome,
+but they must cross an inspectable contract boundary instead of entering
 through private coupling.

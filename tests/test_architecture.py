@@ -19,7 +19,7 @@ PERMISSION_GRANT_AUDIT_ROUTE = "/permission-grants/audit"
 PERMISSION_DECISION_ROUTE = "/permission-decisions/inspect"
 PERMISSION_PROMPTABILITY_ROUTE = "/permission-promptability/system-gate"
 MUTATING_HTTP_METHODS = ("post", "put", "patch", "delete")
-ADR_077_CONNECTION_MUTATION_ROUTE_METHODS = frozenset(
+ADR_074_CONNECTION_MUTATION_ROUTE_METHODS = frozenset(
     {
         ("/connections", "post"),
         ("/connections/{connection_id}", "put"),
@@ -28,7 +28,7 @@ ADR_077_CONNECTION_MUTATION_ROUTE_METHODS = frozenset(
         ("/connection-defaults/global", "put"),
     }
 )
-ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS = frozenset(
+ADR_074_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS = frozenset(
     {
         ("/secrets/store", "post"),
         ("/secrets/update", "post"),
@@ -36,13 +36,13 @@ ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS = frozenset(
         ("/connections/onboard", "post"),
     }
 )
-ADR_077_LOCAL_HTTP_MUTATION_ROUTE_METHODS = frozenset(
+ADR_074_LOCAL_HTTP_MUTATION_ROUTE_METHODS = frozenset(
     (f"/api/v1{route_path}", method)
     for route_path, method in (
-        ADR_077_CONNECTION_MUTATION_ROUTE_METHODS | ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
+        ADR_074_CONNECTION_MUTATION_ROUTE_METHODS | ADR_074_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
     )
 )
-ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
+ADR_010_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     {
         "bridge/permissionPromptabilityClient.ts",
         "contracts/permissionPromptability.ts",
@@ -52,7 +52,7 @@ ADR_056_PROMPTABILITY_WEB_SHELL_FILES = frozenset(
     }
 )
 WEB_SHELL_PERMISSION_RECOVERY_ROUTE = "/api/v1/permission-recovery/system-gate"
-ADR_059_WEB_SHELL_RECOVERY_FILES = frozenset(
+ADR_040_WEB_SHELL_RECOVERY_FILES = frozenset(
     {
         "bridge/permissionRecoveryClient.ts",
         "contracts/permissionRecovery.ts",
@@ -60,7 +60,7 @@ ADR_059_WEB_SHELL_RECOVERY_FILES = frozenset(
         "styles/layout.css",
     }
 )
-ADR_060_INTERACTION_TEST = "host/PermissionPromptabilityPanel.interaction.test.tsx"
+ADR_040_INTERACTION_TEST = "host/PermissionPromptabilityPanel.interaction.test.tsx"
 ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES = (
     "openai",
     "anthropic",
@@ -74,7 +74,7 @@ ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES = (
     "branespace.app.services.plugin_runtime",
     "branespace.app.runtime.plugin_loader",
 )
-ADR_077_PROVIDER_SDK_FORBIDDEN_PREFIXES = tuple(
+ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES = tuple(
     prefix
     for prefix in ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES
     if prefix
@@ -2102,7 +2102,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             ],
         )
 
-    def test_connection_route_mutation_guard_allows_adr_077_connection_routes(
+    def test_connection_route_mutation_guard_allows_adr_074_connection_routes(
         self,
     ) -> None:
         source = "\n".join(
@@ -2129,7 +2129,7 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
             connection_route_mutation_offenders(
                 write_temporary_source(source),
                 source,
-                allowed_routes=ADR_077_CONNECTION_MUTATION_ROUTE_METHODS,
+                allowed_routes=ADR_074_CONNECTION_MUTATION_ROUTE_METHODS,
             ),
             [],
         )
@@ -2202,8 +2202,8 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
                     path,
                     source,
                     allowed_routes=(
-                        ADR_077_CONNECTION_MUTATION_ROUTE_METHODS
-                        | ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
+                        ADR_074_CONNECTION_MUTATION_ROUTE_METHODS
+                        | ADR_074_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS
                     ),
                 )
             )
@@ -2315,7 +2315,7 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
                     path.read_text(encoding="utf-8"),
                     route_prefixes=http_secret_route_paths,
                     label="secret lifecycle",
-                    allowed_routes=ADR_077_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS,
+                    allowed_routes=ADR_074_SECRET_ONBOARDING_MUTATION_ROUTE_METHODS,
                 )
             )
 
@@ -2372,15 +2372,21 @@ class SecretLifecycleArchitectureTests(unittest.TestCase):
 
 
 class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
-    def test_adr_077_is_accepted_before_routes_exist(self) -> None:
+    def test_adr_074_governs_local_http_connection_onboarding(self) -> None:
         adr_path = (
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-077-trusted-local-http-connection-onboarding-boundary.md"
+            / "ADR-074-connection-settings-and-secret-vault-boundary.md"
         )
+        source = adr_path.read_text(encoding="utf-8")
+        normalized_source = re.sub(r"\s+", " ", source)
 
-        self.assertIn("## Status\n\nAccepted", adr_path.read_text(encoding="utf-8"))
+        self.assertIn("## Status\n\nAccepted", source)
+        self.assertIn("combined onboarding operation", normalized_source)
+        self.assertIn("Local HTTP setup mutation", normalized_source)
+        self.assertIn("Secret values must not be stored in SQLite", normalized_source)
+        self.assertIn("no HTTP secret-read operation", normalized_source)
 
     def test_no_provider_sdks_or_generic_secret_read_api_were_added(self) -> None:
         offenders = []
@@ -2390,7 +2396,7 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
             for reference in import_references_with_package_context(path, PACKAGE_ROOT):
                 if imports_forbidden_prefix(
                     reference.module_name,
-                    ADR_077_PROVIDER_SDK_FORBIDDEN_PREFIXES,
+                    ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
                 ):
                     offenders.append(
                         f"{display_path(path)} imports "
@@ -2426,7 +2432,7 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_adr_077_mutating_route_inventory_is_exact(self) -> None:
+    def test_adr_074_mutating_route_inventory_is_exact(self) -> None:
         actual_route_methods = frozenset(
             route_method
             for path in self._connection_and_secret_route_paths()
@@ -2435,7 +2441,7 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(
             actual_route_methods,
-            ADR_077_LOCAL_HTTP_MUTATION_ROUTE_METHODS,
+            ADR_074_LOCAL_HTTP_MUTATION_ROUTE_METHODS,
         )
 
     def test_http_routes_do_not_expose_generic_command_provider_or_secret_read_routes(
@@ -2509,15 +2515,23 @@ class LocalHttpConnectionOnboardingArchitectureTests(unittest.TestCase):
 
 
 class RuntimeConnectionSecretResolutionArchitectureTests(unittest.TestCase):
-    def test_adr_078_is_accepted_before_runtime_context_exists(self) -> None:
+    def test_adr_074_governs_operation_scoped_runtime_secret_resolution(self) -> None:
         adr_path = (
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-078-operation-scoped-runtime-connection-secret-resolution-boundary.md"
+            / "ADR-074-connection-settings-and-secret-vault-boundary.md"
         )
+        source = adr_path.read_text(encoding="utf-8")
+        normalized_source = re.sub(r"\s+", " ", source)
 
-        self.assertIn("## Status\n\nAccepted", adr_path.read_text(encoding="utf-8"))
+        self.assertIn("## Status\n\nAccepted", source)
+        self.assertIn("approved capability invocation", normalized_source)
+        self.assertIn("operation-scoped", normalized_source)
+        self.assertIn("ephemerally", normalized_source)
+        self.assertIn("does not receive a generic vault", normalized_source)
+        self.assertIn('require_secret("api_key")', normalized_source)
+        self.assertIn("invalidates the shared scope", normalized_source)
 
     def test_http_routes_do_not_expose_secret_read_routes(self) -> None:
         forbidden_route_paths = (
@@ -2642,7 +2656,7 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
                 for reference in import_references(path):
                     if imports_forbidden_prefix(
                         reference.module_name,
-                        ADR_077_PROVIDER_SDK_FORBIDDEN_PREFIXES,
+                        ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
                     ):
                         offenders.append(
                             f"{path.relative_to(PROJECT_ROOT)} imports "
@@ -5265,253 +5279,78 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_permission_prompt_recovery_boundary_has_accepted_adr(self) -> None:
-        adr_path = PROJECT_ROOT / "docs" / "adr" / "ADR-053-permission-prompt-recovery-boundary.md"
-
-        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
+    def test_adr_010_governs_permission_promptability_and_trusted_recovery(
+        self,
+    ) -> None:
+        adr_path = PROJECT_ROOT / "docs" / "adr" / "ADR-010-durable-permission-grant-registry.md"
         source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-053: Permission Prompt And Recovery Boundary",
-            "## Status\n\nAccepted",
-            "Promptability is not authority.",
+        normalized_source = re.sub(r"\s+", " ", source)
+        required_contract_terms = (
             "`not_promptable`",
-            "`promptable`",
-            "`presented`",
-            "`resolved`",
-            "`dismissed`",
-            "`expired`",
-            "Any HTTP grant or revoke mutation",
-            "remains forbidden without a separate ADR.",
-            "Web Shell grant/revoke/prompt/approve/recovery controls remain out of scope.",
-            "local HTTP denial before admission must remain non-mutating and non-tracing",
-            "trusted CLI denial may remain traceable according to ADR-035",
+            "Promptability is a conservative read-only classification",
+            "never grants authority",
+            "Selected provider identity is explanatory context",
+            "Recovery first recomputes current promptability",
+            "successful recovery delegates to the existing grant lifecycle",
+            "generic grant and revoke commands remain CLI-only",
+            "Recovery does not approve, retry, or replay the denied request",
+            "invocation trace",
+            "idempotency reservation",
+            "provider call",
+            "prompt event",
         )
 
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source)
+        self.assertIn("## Status\n\nAccepted", source)
+        for term in required_contract_terms:
+            with self.subTest(term=term):
+                self.assertIn(term, normalized_source)
 
-    def test_permission_promptability_read_projection_boundary_has_accepted_adr(
+    def test_adr_034_governs_invocation_trace_eligibility(self) -> None:
+        adr_path = (
+            PROJECT_ROOT / "docs" / "adr" / "ADR-034-first-local-capability-provider-invocation.md"
+        )
+        source = adr_path.read_text(encoding="utf-8")
+        normalized_source = re.sub(r"\s+", " ", source)
+
+        self.assertIn("## Status\n\nAccepted", source)
+        self.assertIn("`command_denied`", normalized_source)
+        self.assertIn("`payload_invalid`", normalized_source)
+        self.assertIn("are not trace-eligible", normalized_source)
+        self.assertIn("initialized writable event ledger already exists", normalized_source)
+        self.assertIn("Trace recording is reported separately", normalized_source)
+        self.assertIn("never reinvokes the provider", normalized_source)
+
+    def test_adr_040_governs_fixed_http_permission_recovery(
         self,
     ) -> None:
         adr_path = (
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-054-permission-promptability-read-projection-boundary.md"
+            / "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md"
         )
-
-        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
         source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-054: Permission Promptability Read Projection Boundary",
-            "## Status\n\nAccepted",
-            "Use Option B.",
-            "fixed permission-gated dogfood subject",
-            "trusted CLI inspection only",
-            "No local HTTP promptability endpoint",
-            "No Web Shell promptability display",
-            "Promptability is not authority.",
-            "`promptable`",
-            "`not_promptable`",
-            "`active`",
-            "`revoked`",
-            "`absent`",
-            "`unavailable`",
-            "`unknown`",
-            "must not append prompt events",
-            "must not reserve idempotency",
-            "must not create request envelopes",
-            "must not invoke provider handlers",
-        )
-
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source)
-
-    def test_permission_promptability_local_http_read_boundary_has_accepted_adr(
-        self,
-    ) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-055-permission-promptability-local-http-read-boundary.md"
-        )
-        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
-        source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-055: Permission Promptability Local HTTP Read Boundary",
-            "## Status\n\nAccepted",
-            "Use Option B.",
-            "GET /api/v1/permission-promptability/system-gate",
-            "existing local HTTP command authority verifier",
-            "Promptability remains diagnostic only.",
-            "does not authorize recovery",
-            "No Web Shell promptability display",
-            "generic promptability inspection",
-            "must not use or require idempotency keys",
-            "- invoke provider handlers;",
-            "- append prompt events;",
-        )
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source)
-
-    def test_permission_promptability_web_shell_read_boundary_has_accepted_adr(
-        self,
-    ) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-056-permission-promptability-web-shell-read-boundary.md"
-        )
-        self.assertTrue(adr_path.exists(), f"{adr_path} must exist")
-        source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-056: Permission Promptability Web Shell Read Boundary",
-            "## Status\n\nAccepted",
-            "Use Option B.",
-            "GET /api/v1/permission-promptability/system-gate",
-            "Authorization: Bearer <local shell command authority token>",
-            "Promptability is diagnostic, not authority.",
-            "does not classify promptability locally",
-            "no grant/revoke mutation",
-            "no recovery",
-            "no retry/replay",
-            "no idempotency",
-            "no source-root controls",
-            "no generic promptability",
-        )
         normalized_source = re.sub(r"\s+", " ", source)
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                if "\n" in snippet:
-                    self.assertIn(snippet, source)
-                else:
-                    self.assertIn(snippet, normalized_source)
+        required_contract_terms = (
+            "kernel.permission_recovery.recover_system_gate",
+            "ai.branespace.system.permission_gate_probe_caller",
+            "system.permission_gate_probe.observe",
+            "no caller-selected provider",
+            "local.http invocation preflight",
+            "immediately recomputed promptability result",
+            "existing durable permission-grant lifecycle",
+            "generic HTTP grant command",
+            "denied-request replay",
+            "capability trace",
+            "creates no command-idempotency row",
+            "accepts no idempotency key",
+            "trusted CLI operations under ADR-010",
+        )
 
-    def test_trusted_cli_permission_recovery_boundary_has_accepted_adr(self) -> None:
-        adr_path = (
-            PROJECT_ROOT / "docs" / "adr" / "ADR-057-trusted-cli-permission-recovery-boundary.md"
-        )
-        source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-057: Trusted CLI Permission Recovery Boundary",
-            "## Status\n\nAccepted",
-        )
-        required_prose_snippets = (
-            "Use Option B.",
-            "branespace permission-prompts recover-system-gate",
-            "Promptability is diagnostic, not authority.",
-            "inspect_system_permission_gate_promptability",
-            "grant_permission(",
-            "no HTTP recovery routes",
-            "no Web Shell recovery controls",
-            "no retry or replay",
-            "no idempotency reservation",
-            "no capability invocation traces",
-            "no generic recovery",
-        )
-        self.assertTrue(adr_path.is_file())
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source)
-        normalized_source = re.sub(r"\s+", " ", source)
-        for snippet in required_prose_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
-
-    def test_fixed_local_http_permission_recovery_boundary_has_accepted_adr(self) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-058-fixed-local-http-permission-recovery-command-boundary.md"
-        )
-        self.assertTrue(adr_path.is_file())
-        source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-058: Fixed Local HTTP Permission Recovery Command Boundary",
-            "## Status\n\nAccepted",
-            "Use Option B.",
-            "POST /api/v1/permission-recovery/system-gate",
-            "The generic permission grant command remains trusted CLI only.",
-            "no denied-request retry or replay",
-            "Web Shell exposes no recovery client",
-        )
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(snippet, source)
-        normalized_source = re.sub(r"\s+", " ", source)
-        required_prose_snippets = (
-            "ADR-058 adds no idempotency reservation and does not consume `Idempotency-Key`",
-            "The response must not include: - `app_home`; - `command_name`; - `command_origin`;",
-        )
-        for snippet in required_prose_snippets:
-            with self.subTest(snippet=snippet):
-                self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
-
-    def test_web_shell_fixed_permission_recovery_control_boundary_has_accepted_adr(
-        self,
-    ) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-059-web-shell-fixed-permission-recovery-control-boundary.md"
-        )
-        self.assertTrue(adr_path.is_file())
-        source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-059: Web Shell Fixed Permission Recovery Control Boundary",
-            "## Status\n\nAccepted",
-            "Use Option B.",
-            "POST /api/v1/permission-recovery/system-gate",
-            "hidden unless the current snapshot is promptable",
-            "no body",
-            "no query string",
-            "no `Idempotency-Key`",
-            "does not create final shell architecture",
-            "does not replay denied requests",
-        )
-        normalized_source = re.sub(r"\s+", " ", source)
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                if "\n" in snippet:
-                    self.assertIn(snippet, source)
-                else:
-                    self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
-
-    def test_temporary_web_shell_interaction_verification_boundary_has_accepted_adr(
-        self,
-    ) -> None:
-        adr_path = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-060-temporary-web-shell-interaction-verification-boundary.md"
-        )
-        self.assertTrue(adr_path.is_file())
-        source = adr_path.read_text(encoding="utf-8")
-        required_snippets = (
-            "# ADR-060: Temporary Web Shell Interaction Verification Boundary",
-            "## Status\n\nAccepted",
-            "Use Option C.",
-            "PermissionPromptabilityPanel.interaction.test.tsx",
-            "devDependencies.vitest",
-            "devDependencies.jsdom",
-            "The test harness is a verification boundary, not runtime architecture.",
-            "must not create a shell test framework that leaks into production code",
-        )
-        normalized_source = re.sub(r"\s+", " ", source)
-        for snippet in required_snippets:
-            with self.subTest(snippet=snippet):
-                if "\n" in snippet:
-                    self.assertIn(snippet, source)
-                else:
-                    self.assertIn(re.sub(r"\s+", " ", snippet), normalized_source)
+        self.assertIn("## Status\n\nAccepted", source)
+        for term in required_contract_terms:
+            with self.subTest(term=term):
+                self.assertIn(term, normalized_source)
 
     def test_http_routes_do_not_expose_permission_prompt_or_recovery_surface(
         self,
@@ -8319,7 +8158,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         source,
                         flags=re.IGNORECASE,
                     )
-            if relative_path in ADR_056_PROMPTABILITY_WEB_SHELL_FILES:
+            if relative_path in ADR_010_PROMPTABILITY_WEB_SHELL_FILES:
                 for diagnostic in allowed_promptability_diagnostics:
                     source = re.sub(
                         re.escape(diagnostic),
@@ -8327,7 +8166,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         source,
                         flags=re.IGNORECASE,
                     )
-            if relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES:
+            if relative_path in ADR_040_WEB_SHELL_RECOVERY_FILES:
                 for identifier in ("PermissionRecovery", "permissionRecovery"):
                     source = re.sub(
                         rf"(?<![A-Za-z0-9_]){re.escape(identifier)}(?![A-Za-z0-9_])",
@@ -8388,7 +8227,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for symbol in forbidden_exact_symbols
             if exact_prompt_symbol_is_present(source, symbol)
             if not (
-                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES
+                relative_path in ADR_040_WEB_SHELL_RECOVERY_FILES
                 and symbol in {"PermissionRecovery", "permissionRecovery"}
             )
             if not (
@@ -8415,8 +8254,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 sources,
                 symbol,
             )
-            if relative_path not in ADR_056_PROMPTABILITY_WEB_SHELL_FILES
-            if relative_path not in ADR_059_WEB_SHELL_RECOVERY_FILES
+            if relative_path not in ADR_010_PROMPTABILITY_WEB_SHELL_FILES
+            if relative_path not in ADR_040_WEB_SHELL_RECOVERY_FILES
         )
         text_offenders = tuple(
             f"{relative_path} references {symbol}"
@@ -8426,7 +8265,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 symbol,
             )
             if not (
-                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES
+                relative_path in ADR_040_WEB_SHELL_RECOVERY_FILES
                 and symbol == "permission recovery"
             )
         )
@@ -8451,7 +8290,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 }
             )
             if not (
-                relative_path in ADR_059_WEB_SHELL_RECOVERY_FILES and symbol == "PermissionRecovery"
+                relative_path in ADR_040_WEB_SHELL_RECOVERY_FILES and symbol == "PermissionRecovery"
             )
         )
 
@@ -8477,8 +8316,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path, source in sorted(sources.items())
             for symbol in ("promptability", "promptable")
             if symbol.casefold() in source.casefold()
-            if relative_path not in ADR_056_PROMPTABILITY_WEB_SHELL_FILES
-            if relative_path not in ADR_059_WEB_SHELL_RECOVERY_FILES
+            if relative_path not in ADR_010_PROMPTABILITY_WEB_SHELL_FILES
+            if relative_path not in ADR_040_WEB_SHELL_RECOVERY_FILES
         )
 
         self.assertEqual(
@@ -8584,7 +8423,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(route_files, ("bridge/permissionRecoveryClient.ts",))
 
-        allowed_files = ADR_059_WEB_SHELL_RECOVERY_FILES
+        allowed_files = ADR_040_WEB_SHELL_RECOVERY_FILES
         recovery_symbols = (
             "PermissionRecoveryResponse",
             "parsePermissionRecoveryResponse",
@@ -8682,8 +8521,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for relative_path in sources
             if shell_web_is_test_source(SHELL_WEB_SRC_ROOT / relative_path)
         }
-        self.assertEqual(test_source_paths, {ADR_060_INTERACTION_TEST})
-        test_source = shell_web_required_source(sources, ADR_060_INTERACTION_TEST)
+        self.assertEqual(test_source_paths, {ADR_040_INTERACTION_TEST})
+        test_source = shell_web_required_source(sources, ADR_040_INTERACTION_TEST)
 
         required_snippets = (
             'import { render } from "solid-js/web";',
@@ -11289,7 +11128,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(exact_symbol_references(service_path, forbidden_exact_symbols), ())
 
-    def test_adr_113_bound_model_context_api_stays_model_agnostic(self) -> None:
+    def test_adr_115_bound_model_context_api_stays_model_agnostic(self) -> None:
         service_path = (
             PACKAGE_ROOT / "app" / "services" / "runtime_connection_context" / "queries.py"
         )
@@ -11324,7 +11163,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             (),
         )
 
-    def test_adr_113_provider_invocation_context_api_surface_stays_narrow(
+    def test_adr_115_provider_invocation_context_api_surface_stays_narrow(
         self,
     ) -> None:
         service_path = (
@@ -11444,7 +11283,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertIsNone(init_method.args.vararg)
         self.assertIsNone(init_method.args.kwarg)
 
-    def test_adr_113_bound_model_result_surface_stays_sanitized(self) -> None:
+    def test_adr_115_bound_model_result_surface_stays_sanitized(self) -> None:
         dto_path = PACKAGE_ROOT / "app" / "services" / "model_inference" / "dtos.py"
         dto_tree = ast.parse(dto_path.read_text(encoding="utf-8"))
         result_class = next(
@@ -11491,7 +11330,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             }.intersection(result_fields)
         )
 
-    def test_adr_113_delegated_model_invocation_stays_in_model_app_service(
+    def test_adr_115_delegated_model_invocation_stays_in_model_app_service(
         self,
     ) -> None:
         allowed_package_paths = {
@@ -11522,43 +11361,27 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_adr_114_delegated_relation_status_matches_runtime_slice(self) -> None:
-        adr_113 = (
+    def test_adr_115_delegated_relation_is_durable_and_inspectable(self) -> None:
+        source = (
             PROJECT_ROOT
             / "docs"
             / "adr"
-            / "ADR-113-host-mediated-delegated-model-inference-invocation-boundary.md"
+            / "ADR-115-composite-model-provider-safety-and-agent-runtime-separation-boundary.md"
         ).read_text(encoding="utf-8")
-        adr_114 = (
-            PROJECT_ROOT
-            / "docs"
-            / "adr"
-            / "ADR-114-host-mediated-delegated-model-inference-runtime-slice.md"
-        ).read_text(encoding="utf-8")
-        combined = f"{adr_113}\n{adr_114}"
-        stale_future_fragments = (
-            "relation creation for delegated invocation causality;",
-            "This ADR does not yet add a durable parent/child link between them.",
-            "parent/child delegated invocation metadata still needs another careful ADR",
-            "parent/child trace metadata needs another careful implementation slice",
+        normalized_source = re.sub(r"\s+", " ", source)
+        required_contract_terms = (
+            "core.model_invocation.delegated_model_inference",
+            "exact parent terminal model event",
+            "child capability trace event",
+            "delegation-intent event",
+            "terminal relation failure prevents parent success",
+            "inspectable",
         )
 
-        self.assertEqual(
-            tuple(fragment for fragment in stale_future_fragments if fragment in combined),
-            (),
-        )
-        self.assertIn(
-            "core.model_invocation.delegated_model_inference",
-            adr_114,
-        )
-        self.assertIn(
-            "inspect_model_invocation_delegated_model_inference_links",
-            adr_114,
-        )
-        self.assertIn(
-            "inspect_delegated_model_inference_trace_parent_links",
-            adr_114,
-        )
+        self.assertIn("## Status\n\nAccepted", source)
+        for term in required_contract_terms:
+            with self.subTest(term=term):
+                self.assertIn(term, normalized_source)
 
     def test_adr_115_composite_binding_contract_does_not_depend_on_runtime_loader(
         self,

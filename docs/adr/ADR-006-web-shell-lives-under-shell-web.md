@@ -8,31 +8,29 @@ Accepted
 
 ## Context
 
-branespace will need a browser frontend, but the frontend must not become the
-application core. The existing architecture separates the durable local node
-from inbound protocol surfaces such as HTTP. The browser experience needs an
-equally explicit source location and vocabulary before Milestone 1 feature work
-adds chat, scene, model, artifact, or settings surfaces.
+The browser experience needs a clear source and authority boundary so it does
+not become the application core or a second store of durable truth.
 
 ## Decision
 
-Browser frontend source will live under top-level `shell/web/`.
+Browser frontend source lives under top-level `shell/web/`. It is outside the
+Python package. Production builds may be packaged as application assets, but
+the source boundary remains `shell/web/`.
 
-The Web Shell is the human-facing operating shell over the local branespace
-substrate. It renders projections and emits user intent. It is not the kernel,
-not the application core, and not durable truth.
+The Web Shell is a human-facing operating shell over the local node. It renders
+bounded projections and emits user intent through accepted surface contracts.
+It is not the kernel, an application-service layer, a plugin runtime, or a
+canonical data store.
 
-The backend HTTP protocol surface remains under `branespace/surfaces/http/`.
-Later production builds of the Web Shell may be packaged under
-`branespace/assets/shell/`, but this ADR does not add those assets.
+Backend HTTP remains under `branespace/surfaces/http/`. The shell must not know
+SQLite schemas, migration mechanics, Python service internals, raw runtime
+callables, or plugin implementation modules. Browser state may support
+interaction, but it must not silently duplicate or override durable backend
+truth.
 
 ## Consequences
 
-`shell/web/` is a future source boundary, not part of the Python package.
-
-The shell must not know SQLite schemas, migration internals, Python service
-internals, or plugin implementation modules.
-
-The first Web Shell implementation should be a blank status shell. It should
-not add chat UI, model calls, memory UI, Three.js, plugin frontend packages, or
-frontend state that duplicates durable backend truth.
+The shell can evolve independently while all authoritative behavior remains in
+transport-neutral services and kernel-mediated contracts. This requires
+explicit DTOs and projections, but prevents UI convenience from bypassing
+lifecycle, capability, permission, and durability rules.

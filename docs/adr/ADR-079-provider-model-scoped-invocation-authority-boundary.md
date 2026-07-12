@@ -6,431 +6,295 @@ Date: 2026-07-03
 
 Accepted
 
-Amended by ADR-115: `composite_model` / `delegated` is an exact provider/egress
-pair, and delegated inference requires exact downstream authority for both the
-original caller and the delegator.
-
-Extended by ADR-118: runtime artifact revisions and provider contract sidecars
-are inspectable identity facts, not model authority. ADR-118 does not alter
-grant matching, provider/model scope, or reauthorization semantics.
-
-Amended in place on 2026-07-12: every active runtime `model.infer` provider,
-including deterministic test providers and probes, must declare one exact
-provider authority descriptor, and every invocation requires the derived exact
-scoped grant. The former generic unscoped probe path is retired.
-
 ## Context
 
-ADR-071 accepted `model.infer` as a provider-agnostic, policy-gated model
-inference capability. ADR-072 accepted provider metadata facets so provider
-descriptors remain small. ADR-073 accepted a text-first `model.infer`
-request/response contract. ADR-074 through ADR-078 then added the connection,
-vault, onboarding, and operation-scoped runtime secret-resolution boundaries
-needed before a real provider can safely use configured credentials.
+A generic permission keyed only by caller, capability, and risk is too broad
+for model inference. One grant must not silently authorize every present or
+future provider, model, egress boundary, and connection type.
 
-The project can now:
-
-- validate a `model.infer` request and response shape;
-- route an approved generic capability invocation to a selected provider;
-- preserve secret-free capability invocation traces;
-- create configured local connection instances;
-- store required secrets outside ordinary settings;
-- let a selected provider resolve a usable provider-owned default connection
-  during an approved operation.
-
-The project still has no official OpenAI, Anthropic, Gemini, Ollama, or other
-provider SDK behavior. That absence remains correct. The next unsafe shortcut
-would be to add a real cloud model provider while relying on the current
-permission grant shape:
-
-```text
-caller_plugin_id + capability_name + risk_class
-```
-
-That shape was enough for probes and deterministic local proofs. It is too
-broad for real model inference.
-
-ADR-071 already established that real model permission scope must account for
-provider and model context. A user should not grant one vague high-risk
-`model.infer` permission and thereby authorize every future model provider,
-model id, data-egress class, and cost profile.
-
-## Problem Statement
-
-The dangerous shortcut is:
-
-```text
-caller plugin
--> generic high-risk model.infer grant
--> selected provider OpenAI
--> selected model gpt-X
--> external network request
-```
-
-The user-visible grant would say only:
-
-```text
-plugin may use model.infer at high risk
-```
-
-It would not say:
-
-- which provider is being used;
-- which provider plugin owns the runtime behavior;
-- which model id is being requested;
-- whether input leaves the local node;
-- which connection type is being used;
-- whether the invocation is local, LAN, cloud, or user-owned remote runtime.
-
-The system needs an authority fact narrow enough for the first official
-provider call, but not a broad policy engine. It also should not encode
-provider identity into capability names or expand the minimal active provider
-descriptor.
-
-## Options Considered
-
-### Option A: Exact Scoped Permission Grants
-
-Add a schema-bound scoped permission grant shape and implement only
-`model.infer.authority_scope.v1` first.
-
-This is the chosen option. It keeps the base permission model small while
-allowing capability-specific authority scopes where the capability contract
-requires them.
-
-### Option B: Expand Existing Permission Grants With Provider Fields
-
-Add nullable provider, model, and egress fields directly to the existing
-permission grant contract.
-
-This is rejected. It would make the base permission grant model carry
-model-specific fields and would age poorly when web search, channels,
-filesystems, devices, or physical-world capabilities need their own scopes.
-
-### Option C: Provider-Specific Capability Names
-
-Use separate capability names such as:
-
-```text
-model.infer.openai
-model.infer.anthropic
-model.infer.ollama
-```
-
-This is rejected. Provider identity is not capability identity. Callers should
-request `model.infer` by contract and let policy, routing, and explicit
-selection decide the provider.
-
-### Option D: Current High-Risk Grant Is Enough
-
-Let existing high-risk `model.infer` grants authorize all real model
-providers.
-
-This is rejected. It is too broad and would contradict the provider/model
-scoped permission requirement accepted by ADR-071.
-
-### Option E: Full Policy Expression Engine
-
-Add wildcard grants, model families, provider families, budget predicates,
-expiration, workspace scopes, and policy expressions now.
-
-This is rejected. The project needs exact durable authority facts before it
-needs a general policy language.
+A generic terminal capability trace is also insufficient. Model inference may
+send data outside the local node, incur cost, and leave an external side effect
+even if the process fails before recording a terminal result. The ledger needs
+a model-specific intent fact before provider execution and a model-specific
+terminal fact afterward, without becoming a prompt or output store.
 
 ## Decision
 
-Use Option A.
+Every active runtime `model.infer` provider declares exactly one canonical
+authority descriptor for its provider identity. Every invocation derives an
+exact `model.infer.authority_scope.v1` scope from that descriptor and the
+selected model, then requires the matching durable scoped permission grant.
+There is no unscoped runtime-provider exception.
 
-branespace adopts this boundary:
+After bounded generic syntax admission, the host resolves the route and admits
+exact provider/model authority before capability-specific typed request
+validation. A denied caller therefore receives the bounded authority result,
+not a model-contract validation oracle. After typed validation succeeds, the
+host appends a metadata-only model invocation started event before calling the
+provider. It appends one metadata-only terminal event after provider execution
+or response validation. Generic capability traces remain a separate event
+family.
 
-> Real `model.infer` provider calls require an exact, schema-bound scoped
-> authority grant. The first accepted scope schema is
-> `model.infer.authority_scope.v1`, covering the caller, capability, risk,
-> selected provider, selected provider plugin, exact selected model id,
-> conservative provider class, conservative data-egress class, and connection
-> type provenance. Existing unscoped grants do not silently authorize real
-> provider/model invocations.
+## Exact Authority
 
-This ADR does not add official provider SDK calls, model catalogs, model
-defaults, routing roles, durable model invocation events, streaming, Web Shell
-model picker behavior, or cross-plugin connection-use grants.
+### 1. Provider Authority Descriptors Are Mandatory
 
-## Boundary Rules
+Each loaded runtime provider for `model.infer`, including deterministic test,
+local, cloud, user-owned remote, and composite providers, must contribute one
+`ModelInferenceProviderAuthorityDescriptor` matching its active provider
+identity:
 
-### 1. Scoped Authority Is A Permission Fact
+~~~text
+provider_id
+provider_plugin_id
+provider_class
+data_egress_class
+connection_type_id
+~~~
 
-Provider/model authority must be represented as durable local permission
-state, not UI state, provider settings, connection settings, environment
-variables, or private runtime code.
+Missing, duplicate, mismatched, or unsupported descriptors invalidate the
+runtime contribution. Provider metadata facets and ADR-118 sidecars are
+inspectable identity or compatibility facts; neither is authority.
 
-The conceptual scoped grant key is:
+### 2. The Scope Is Closed And Exact
 
-```text
-caller_plugin_id
-capability_name
-risk_class
-authority_scope_schema_id
-authority_scope_digest
-```
+The accepted authority scope is:
 
-The first matching rule is exact equality over that key.
+~~~text
+schema id: model.infer.authority_scope.v1
 
-There are no wildcards, model families, provider families, role defaults,
-budget predicates, or policy expressions in this ADR.
-
-### 2. The First Scope Schema Is `model.infer.authority_scope.v1`
-
-The first accepted authority scope is a closed JSON object:
-
-```text
 schema_version: 1
 provider:
-  provider_id: string
-  provider_plugin_id: string
-  provider_class: string
+  provider_id
+  provider_plugin_id
+  provider_class
 model:
-  model_id: string
+  model_id
 data_egress:
-  class: string
+  class
 connection:
-  connection_type_id: string | null
-```
+  connection_type_id | null
+~~~
 
-The first accepted provider classes are:
+Unknown fields and unsupported enum values are invalid. The accepted provider
+classes are:
 
-```text
+~~~text
 deterministic_test
 cloud_api
 local_runtime
 user_owned_remote_runtime
 composite_model
-```
+~~~
 
-The first accepted data-egress classes are:
+The accepted data-egress classes are:
 
-```text
+~~~text
 none
 external_provider
 local_process
 local_network
 user_owned_remote
 delegated
-```
+~~~
 
-Unknown fields and unsupported enum values must be rejected.
+`cloud_api` requires `external_provider`.
+`composite_model` requires `delegated`, and `delegated` is invalid for
+every other provider class. Provider configuration, including a custom base
+URL, must not lower the conservative classification.
 
-### 3. Model Authority Is Exact For The First Official Slice
+### 3. Grant Matching Uses The Canonical Digest
 
-The first official provider slice must use an exact selected model id.
+The durable scoped grant key is:
 
-For now:
-
-```text
-selected_model_id == payload.model.requested_model_id
-```
-
-If the request omits `payload.model.requested_model_id`, official provider
-admission must fail before provider runtime invocation.
-
-This ADR does not add provider defaults, role-based model routing, model
-families, or model catalogs.
-
-### 4. Data Egress Must Be Conservative
-
-Cloud API providers must be classified as external data egress:
-
-```text
-provider_class: cloud_api
-data_egress.class: external_provider
-```
-
-The first official OpenAI, Anthropic, and Gemini provider slices should use
-that classification. Custom base URLs in connection settings must not lower
-the classification without a separate accepted boundary.
-
-Ollama and similar local runtimes require a later local-runtime provider
-boundary. They should not be modeled as cloud egress, but they also should not
-be smuggled into cloud provider logic.
-
-The composite classification is an exact pair:
-
-```text
-provider_class: composite_model
-data_egress.class: delegated
-```
-
-`composite_model` must not be paired with `local_process`, and `delegated` must
-not be paired with another provider class. The pair means that the primary
-provider's local process is not the final egress boundary; exact downstream
-authority determines the effective provider, model, egress, and connection
-scope.
-
-### 5. Delegated Inference Requires Dual-Subject Downstream Authority
-
-For a composite invocation, the original caller's primary scoped grant remains
-required, but it cannot authorize downstream egress by itself. Before the
-primary handler executes, the host must prove that the original caller holds
-an exact `model.infer.authority_scope.v1` grant for the bound downstream
-provider and selected model. The ordinary child invocation path must
-independently prove the same exact downstream authority for the delegator
-plugin.
-
-Both checks use the conservative downstream provider class, data-egress class,
-selected model, and connection type represented by the closed v1 scope. If
-either subject lacks the exact grant, delegation fails closed before the
-corresponding provider call. A local-primary grant must never launder external
-egress.
-
-### 6. Connection Instances Are Not Grants
-
-Connection setup remains separate local state. A scoped model authority grant
-may include `connection_type_id` for provenance and user comprehension, but it
-does not grant access to arbitrary secret refs and does not bind to a concrete
-connection instance in the first slice.
-
-ADR-078 still controls runtime secret access:
-
-```text
-approved invocation
--> operation-scoped provider context
--> provider-owned default connection
--> secret by requirement name
-```
-
-Cross-plugin use of another plugin's connection type still requires a later
-explicit grant or policy boundary.
-
-### 7. Unscoped Grants Do Not Authorize Runtime Model Inference
-
-Existing permission grants keyed by:
-
-```text
-caller_plugin_id + capability_name + risk_class
-```
-
-remain valid where the governing capability contract accepts unscoped
-authority. They do not authorize an active runtime `model.infer` provider.
-
-Every active runtime `model.infer` provider must declare exactly one canonical
-authority descriptor for its provider identity. Missing or ambiguous authority
-declarations invalidate that plugin's runtime contribution. Every
-`model.infer` invocation must derive and match the exact scoped model authority
-grant before invoking the selected handler. This rule applies equally to
-deterministic tests, local runtimes, cloud providers, and composite providers.
-
-The scoped grant is the permission grant. A separate generic high-risk grant is
-not required unless a later ADR explicitly introduces layered grants. There is
-no legacy probe exception.
-
-### 8. Active Provider Descriptors Stay Small
-
-Do not add provider class, model ids, connection types, model families, or
-secret details to `ActiveCapabilityProviderDescriptor`.
-
-The active descriptor remains routing identity:
-
-```text
-provider_id
-provider_plugin_id
-capability_name
+~~~text
+caller_plugin_id
+capability_name: model.infer
 risk_class
-```
+authority_scope_schema_id: model.infer.authority_scope.v1
+authority_scope_digest
+~~~
 
-Scoped authority is derived during admission for a specific operation.
+Matching is exact equality. There are no wildcards, model families, provider
+families, role aliases, budget predicates, or policy expressions in v1.
 
-### 9. Provider Metadata Is Descriptive, Not Standalone Authority
+The scoped grant is the permission grant. A second generic high-risk grant is
+not required. Conversely, an unscoped `model.infer` grant never authorizes an
+active runtime provider.
 
-Provider metadata facets may help inspection and display. They do not by
-themselves authorize a call.
+### 4. Model Identity Is Exact
 
-The authority grant matches the canonical closed authority scope digest. If a
-provider cannot be classified conservatively, official admission should fail
-until the provider contract is clearer.
+The invocation model id is the non-empty
+`payload.model.requested_model_id` from the validated v1 request. It must
+equal the selected model id used to derive authority. Omission or mismatch
+fails before provider execution.
 
-### 10. Promptability Remains Diagnostic
+Provider defaults, model defaults, model catalogs, and private model aliases do
+not participate in authority.
 
-Preflight and promptability may report a missing scoped grant and the
-non-secret subject facts needed to explain it.
+### 5. Connections Are Provenance, Not Permission
 
-Promptability does not create authority. ADR-079 does not add a generic
-prompt approval system.
+`connection_type_id` records the provider connection contract relevant to
+the invocation. It does not select a concrete connection, grant access to a
+secret ref, or prove that a usable default exists. Connection setup and
+operation-scoped secret resolution remain governed by ADR-074.
 
-### 11. Provider SDK Calls Remain Deferred
+An authority grant may therefore exist before connection onboarding. Runtime
+use still fails if the provider cannot resolve its own usable connection.
 
-ADR-079 is a permission and authority boundary. It does not admit network
-model inference.
+### 6. Composite Egress Requires Dual-Subject Authority
 
-The next implementation after this ADR should prove scoped model authority
-without calling official provider SDKs. Official provider SDK work should be a
-later ADR or implementation plan after the scoped authority substrate exists.
+For a `composite_model` / `delegated` invocation, the original caller needs
+the exact primary composite scope and the exact bound downstream
+provider/model/egress/connection scope before the primary handler executes.
+The delegator plugin independently needs that exact downstream scope before
+the child handler executes.
 
-## Conceptual Flow
+Either missing grant fails before the corresponding provider call. The child
+model id must match the host-bound exact selection. Local primary execution
+cannot launder downstream external egress. ADR-115 supplies the remaining
+single-hop cardinality and provenance rules.
 
-```text
-caller plugin
--> model.infer request with exact requested_model_id
--> command admission
--> typed request validation
--> capability route selection
--> base caller/capability/provider eligibility checks
--> derive model.infer.authority_scope.v1
--> exact scoped grant lookup
--> provider handler selected
--> provider invocation context created
--> provider resolves usable own default connection
--> provider reads declared secret requirement
--> provider returns model.infer.response.v1
--> response validated
--> secret-free trace recorded
-```
+### 7. Trusted Authority Mutation Derives Scope
+
+Trusted local model-authority grant and revoke operations require an explicit
+active caller plugin, provider id, and model id. The caller must declare
+`model.infer`; the selected provider must be active.
+
+Risk, provider plugin id, provider class, egress class, and connection type are
+derived from active runtime contracts. The operation accepts neither raw scope
+JSON nor a caller-supplied digest or classification. It persists only the
+ordinary scoped-permission lifecycle facts and does not execute a provider,
+resolve a secret, or mutate a connection.
+
+## Durable Invocation Facts
+
+### 8. Event Family
+
+Model invocation facts use source:
+
+~~~text
+kernel.model.invocation
+~~~
+
+The accepted event types are:
+
+~~~text
+kernel.model.invocation.started
+kernel.model.invocation.completed
+kernel.model.invocation.failed
+kernel.model.invocation.response_invalid
+~~~
+
+The model invocation id is the capability invocation id. No parallel model
+identifier is introduced.
+
+### 9. Started Records Durable Intent
+
+The closed started payload records:
+
+~~~text
+schema_version
+invocation_id
+command_name
+command_origin
+caller_plugin_id
+capability_name
+selected_provider_id
+selected_provider_plugin_id
+selected_model_id
+request_schema_id
+response_schema_id
+provider_class
+data_egress_class
+connection_type_id
+authority_scope_schema_id
+authority_scope_digest
+payload_persisted: false
+response_data_persisted: false
+~~~
+
+It is appended only after command admission, v1 request validation, provider
+routing, exact authority admission, and invocation-id allocation. It is
+appended before provider execution, including operation-scoped connection or
+secret use inside the handler.
+
+If the started event cannot be appended, the provider is not called and the
+operation returns a fixed sanitized record-failure result.
+
+### 10. One Terminal Fact Follows The Attempt
+
+Terminal payloads repeat provider, model, schema, connection, and authority
+identity and add:
+
+~~~text
+terminal_state
+terminal_reason
+provider_error_type
+provider_error_reason
+response_error
+usage_summary: {}
+provider_trace_summary: {}
+payload_persisted: false
+response_data_persisted: false
+~~~
+
+The terminal mapping is:
+
+~~~text
+validated model response       -> completed
+provider execution failure     -> failed
+generic or model response invalidity -> response_invalid
+~~~
+
+Terminal reasons and errors are bounded sanitized codes. The v1 summaries are
+empty closed objects; provider-specific usage, request ids, pricing, safety
+annotations, and diagnostics are not accepted durable metadata.
+
+### 11. Invocation Facts Never Persist Content Or Secrets
+
+Started, terminal, and generic trace events must not contain prompt text,
+input or output blocks, raw provider requests or responses, headers, provider
+SDK objects, secret refs, secret values, credential paths, file contents, or
+personal contact/payment data.
+
+The durable flags remain exactly:
+
+~~~text
+payload_persisted: false
+response_data_persisted: false
+~~~
+
+Conversation, message, memory, and artifact plugins own any separately
+authorized content persistence.
+
+### 12. Generic Trace Remains Separate
+
+`kernel.capability.invocation.traced` remains the generic capability audit
+and shares the invocation id. It does not replace model-started or
+model-terminal facts, and model events do not replace the generic trace.
+
+### 13. Failure And Strict-Child Semantics Are Honest
+
+A process crash after started and before terminal legitimately leaves an
+incomplete invocation. Ordinary standalone model inference does not invent a
+terminal state, retry the provider, or claim crash-safe exactly-once
+execution. If terminal append fails after a provider side effect, the returned
+provider result and generic trace remain best-effort; the missing terminal is
+residual local audit risk.
+
+Accepted composite and agent paths may require stronger closure. In
+particular, ADR-116 requires a bound agent child to have exactly one canonical
+started event, terminal event, and capability trace for the captured child id.
+Missing, duplicate, malformed, contradictory, or commit-uncertain child facts
+prevent agent success. This strict child rule does not silently change
+ordinary standalone semantics.
 
 ## Consequences
 
-Positive:
-
-- real model provider calls get a user-comprehensible authority boundary;
-- one high-risk grant cannot silently authorize every provider and model;
-- the active provider descriptor stays small;
-- provider identity does not leak into capability names;
-- the design remains compatible with future scoped permissions for other
-  capability families;
-- official provider SDK work has a safer landing surface.
-
-Costs:
-
-- official provider implementation waits one more slice;
-- permission persistence needs a scoped grant contract and projection;
-- promptability/preflight must learn one more denial reason;
-- model defaults and model catalogs remain deferred;
-- exact grants may feel repetitive until later role/default policy exists.
-
-## Non-Goals
-
-ADR-079 does not add:
-
-- Python implementation code;
-- migrations;
-- CLI commands;
-- HTTP routes;
-- Web Shell behavior;
-- official provider SDK dependencies;
-- OpenAI, Anthropic, Gemini, Ollama, or local runtime calls;
-- model catalogs;
-- model picker UI;
-- model family grants;
-- role-based routing;
-- provider/model defaults;
-- per-connection grants;
-- cross-plugin connection-use grants;
-- durable model invocation events;
-- usage or cost ledgers;
-- streaming, cancellation, retries, or background workers;
-- chat, conversation, memory, artifact, or agentic engine behavior.
-
-## Companion Spec
-
-Companion design:
-
-```text
-docs/superpowers/specs/2026-07-03-provider-model-scoped-invocation-authority-boundary-design.md
-```
+Authority is understandable and narrow: one caller, one provider, one exact
+model, one conservative egress classification, and one connection-type
+provenance scope. External model intent is durable before the side effect, but
+prompts and outputs remain outside the audit facts. Wildcard authority,
+budgets, default routing, retries, streaming, cancellation, recovery, and
+normalized usage require separate decisions.

@@ -1,4 +1,4 @@
-# ADR-034: First Local Capability Provider Invocation
+# ADR-034: Capability Invocation Envelope, Execution, And Trace
 
 Date: 2026-06-23
 
@@ -6,234 +6,110 @@ Date: 2026-06-23
 
 Accepted
 
-Amended by ADR-116: `agent.run` cannot execute through generic direct or
-prepared provider invocation. Every unbound generic invocation entry point
-rejects before home resolution, runtime loading, handler lookup, generic
-provider-context construction, or provider execution.
-
 ## Context
 
-ADR-028 made provider routing explicit. ADR-029 joined route selection with
-selected-provider permission admission. ADR-030 added command-aware invocation
-preflight. ADR-031 added process-local provider handler registration. ADR-032
-made invocation preflight handler-aware. ADR-033 added a host-owned request and
-success response envelope boundary without invoking providers.
+ADR-028 establishes command-aware routing, selected-provider admission, and
+handler readiness. Actual invocation still needs one host-owned data boundary,
+one validated handler lookup, bounded result semantics, and a durable fact that
+does not turn synchronous provider execution into a second job runtime.
 
-The system can now answer:
-
-```text
-Which active provider would this capability request route to?
-Would this caller be admitted to request that selected provider?
-Would this trusted composition path be allowed to attempt invocation?
-Does the selected provider have a validated process-local handler?
-What host-owned request envelope would be passed to that handler?
-```
-
-The next pressure is the first actual provider call. The first invocation
-boundary must prove that the normal plugin and capability chain can execute a
-provider, but it must not silently become the general execution runtime. The
-first slice should stay local, synchronous, CLI-originated, process-local, and
-diagnostic.
-
-The next boundary should therefore answer one narrow question:
-
-```text
-If ADR-033 envelope preparation is ready, can a trusted local CLI composition
-look up the selected validated process-local handler, call it with the request
-envelope, and wrap a valid JSON-object return value?
-```
-
-That question is still separate from:
-
-- provider-specific request schemas;
-- failed response envelopes as kernel contracts;
-- durable invocation records or events;
-- jobs, runs, moves, workers, leases, retries, or idempotency;
-- async execution, cancellation, timeouts, or concurrency policy;
-- HTTP mutation APIs;
-- plugin runtime command APIs;
-- settings validation or writes;
-- real external model/tool/device providers;
-- marketplace trust, signing, sandboxing, and provenance.
-
-## Definitions
-
-A **local capability provider invocation** is a trusted process-local call from
-branespace app-service composition to a validated provider handler staged by an
-activated plugin runtime.
-
-A **provider invocation request** is the ADR-033
-`CapabilityInvocationRequestEnvelope`.
-
-A **provider invocation success response** is the ADR-033
-`CapabilityInvocationResponseEnvelope`, created by branespace after validating
-that a provider returned a JSON object.
-
-A **provider invocation diagnostic result** is the transport-neutral app-service
-result that reports success or the reason invocation did not complete. It is
-not a durable event, database row, job, run, move, or kernel execution record.
-
-The first invocation id remains the ADR-033 process-local correlation id. It is
-not durable and must not be treated as an idempotency key, retry token, lease,
-or audit record.
-
-## Options Considered
-
-### Option A: Define Failure Mapping Before Calling Providers
-
-Add a standalone failure taxonomy or failed response envelope before any
-provider handler is invoked.
-
-This is clean in isolation, but it risks designing failure contracts without
-the concrete pressure of handler lookup, call shape, and return validation. It
-would still leave the plugin/capability chain unproved end to end.
-
-### Option B: Add First Local CLI-Only Synchronous Invocation
-
-Add a transport-neutral app-service invocation boundary and expose it through a
-trusted local CLI command. The service prepares the ADR-033 request envelope,
-looks up the selected process-local handler, calls it synchronously with the
-request envelope, validates the returned JSON object, and wraps it in the
-ADR-033 success response envelope.
-
-This is the smallest real execution slice. It proves the plugin-provided
-capability chain without adding durable execution, HTTP mutation, async policy,
-provider-specific schemas, or real external integrations.
-
-### Option C: Add Durable Invocation Jobs First
-
-Represent provider invocation as durable jobs, runs, and moves before the first
-handler call.
-
-Durability is important, but premature here. Durable execution should not
-encode unclear handler call semantics, return validation, and failure mapping.
-The process-local call boundary should come first.
-
-### Option D: Add HTTP Invocation
-
-Expose provider invocation through HTTP now.
-
-This violates the current read-only HTTP constraint and would force command
-policy, caller identity, payload transport, mutation safety, and future
-security questions into the first invocation slice.
+Raw caller dictionaries, ambient provider state, callable references in DTOs,
+or provider-authored authority metadata would make the capability membrane
+uninspectable and unsafe.
 
 ## Decision
 
-Use Option B.
-
-Add the first local capability provider invocation boundary. The boundary is
-trusted, CLI-originated, synchronous, and process-local. It is intentionally not
-the durable execution runtime.
-
-The invocation order is fail-closed:
+The generic capability invocation path is a synchronous, process-local
+application-service composition:
 
 ```text
-command denied
--> command_denied
-
-command allowed + caller payload invalid
--> payload_invalid
-
-command allowed + payload valid + envelope preflight unavailable
--> unavailable
-
-command allowed + payload valid + envelope preflight not_routed
--> not_routed
-
-command allowed + payload valid + envelope preflight admission_denied
--> admission_denied
-
-command allowed + payload valid + envelope preflight handler_missing
--> handler_missing
-
-command allowed + payload valid + envelope ready + selected handler missing
--> handler_missing
-
-command allowed + payload valid + envelope ready + handler raises
--> provider_failed
-
-command allowed + payload valid + envelope ready + handler returns invalid data
--> response_invalid
-
-command allowed + payload valid + envelope ready + handler returns JSON object
--> succeeded with response envelope
+command admission
+-> JSON-object payload validation
+-> routing, permission, and handler-aware preflight
+-> host-owned request envelope
+-> execution-time revalidation and exact registered-handler lookup
+-> provider call
+-> host-owned result and response envelope
+-> eligible metadata-only durable trace
 ```
 
-The duplicate `handler_missing` check is intentional. ADR-032/033 readiness is
-a diagnostic snapshot. The invocation service must still verify that the
-selected handler reference exists in the same process-local runtime snapshot it
-uses for the call.
+Capability-specific contracts may add stricter request, authority, binding,
+context, response, and durability rules. They cannot weaken this generic
+membrane.
 
-## Handler Call Shape
+The pre-routing JSON-object check above is only the bounded generic envelope
+shape needed to copy and freeze finite data safely. Capability-specific typed
+or semantic validation occurs at the position required by its accepted
+authority contract, after any authority gate that must precede content
+interpretation and always before provider effects. For `model.infer`, exact
+provider/model authority precedes typed request validation; command denial
+still precedes all payload validation.
 
-The first provider handler call shape is exactly one positional argument:
+## Request Envelope
 
-```python
-handler(request_envelope)
-```
+The immutable `CapabilityInvocationRequestEnvelope` contains:
 
-where `request_envelope` is the ADR-033
-`CapabilityInvocationRequestEnvelope`.
+- a host-generated invocation id;
+- trusted command name and origin;
+- caller plugin id and requested capability name;
+- optional requested provider id;
+- selected provider id, provider plugin id, capability name, and risk class;
+  and
+- a copied and frozen caller payload.
 
-The handler must return a JSON object. Branespace wraps the returned object in:
+The caller payload must be a JSON object with string keys and finite,
+JSON-compatible values. Arbitrary Python objects, bytes, tuples, sets,
+callables, non-finite numbers, and non-object top-level values are rejected.
 
-```python
-CapabilityInvocationResponseEnvelope(
-    invocation_id=request_envelope.invocation_id,
-    provider_id=request_envelope.selected_provider_id,
-    provider_plugin_id=request_envelope.selected_provider_plugin_id,
-    capability_name=request_envelope.selected_capability_name,
-    data=provider_return_value,
-)
-```
+The caller cannot supply or override command origin, invocation id, selected
+provider metadata, risk, permission state, or handler identity. The invocation
+id is correlation metadata, not authority, an idempotency key, a retry token,
+or a lease.
 
-Host-supplied response metadata is copied from the request envelope. Providers
-must not be allowed to forge the invocation id, provider id, provider plugin id,
-or capability name by returning similarly named keys in `data`.
+Command denial occurs before payload validation and local-state access.
+Payload rejection occurs before runtime loading. An envelope is created only
+when handler-aware preflight is `ready`.
 
-ADR-034 does not support alternative signatures, keyword injection, streaming,
-async handlers, generators, partial output, or provider-specific typed request
-objects.
+## Registered Handler Execution
 
-## Handler Lookup
+Only a handler validated and staged by the selected active provider's runtime
+under ADR-016 may execute. Lookup must match all of:
 
-Handler lookup belongs in `branespace.app.services`, composing existing
-process-local plugin runtime loading results. It must not move callable
-references into the kernel.
+- selected provider id;
+- selected provider plugin id; and
+- selected capability name.
 
-The invocation service may load the runtime snapshot once and derive both:
+Callables remain inside application runtime composition. They must not appear
+in kernel contracts, public DTOs, HTTP projections, CLI output, events,
+database rows, or logs.
 
-- active providers and handler references;
-- the same admission/preflight diagnostics already used by ADR-032/033.
+Immediately before execution, the service revalidates current command,
+routing, permission, provider metadata, and handler availability. Drift or
+unavailability produces a non-executing result. Prepared invocation state is
+not a transferable execution right.
 
-If implementation cannot avoid duplicate runtime loading without broad
-refactoring, it should prefer a small internal app-service helper over exposing
-handler callables through public DTOs. No DTO, CLI output, HTTP contract, event,
-database row, or log should include a handler object, function name, module
-name, or repr.
+A handler receives the request envelope. A handler that declared the supported
+context-aware signature also receives a host-owned, operation-scoped provider
+context. That context exposes only capabilities accepted by its governing
+ADRs, and it is revoked when the handler returns or raises. Provider-specific
+runtime adapters remain plugin-owned under ADR-081.
 
-Handler lookup must match the selected provider id from the request envelope.
-Only a validated handler reference staged by the selected provider's own
-activated plugin runtime may be invoked.
+The generic call is synchronous. Streaming, generators, background execution,
+retry, cancellation, timeout, and concurrency policy are not implied.
 
-## Result States
+## Response And Failure Semantics
 
-The transport-neutral invocation result should report:
+On success, the provider returns a JSON object. The host copies and freezes it
+inside `CapabilityInvocationResponseEnvelope` with invocation id, provider
+id, provider plugin id, and capability name copied from the request envelope.
+Provider data cannot forge those fields.
 
-- app home;
-- command name, origin, allowed flag, and reason;
-- caller plugin id;
-- requested capability name;
-- requested provider id;
-- invocation state;
-- invocation reason;
-- preparation diagnostics;
-- request envelope when prepared;
-- response envelope on success;
-- provider error summary for provider failure;
-- response validation error for invalid provider return values.
+If the operation-scoped context revealed a secret, provider output containing
+that revealed value is rejected rather than returned. ADR-074 governs secret
+and connection authority; successful secret resolution never authorizes
+secret exfiltration.
 
-The first invocation states are:
+The generic invocation states are:
 
 - `command_denied`;
 - `payload_invalid`;
@@ -242,133 +118,82 @@ The first invocation states are:
 - `admission_denied`;
 - `handler_missing`;
 - `provider_failed`;
-- `response_invalid`;
+- `response_invalid`; and
 - `succeeded`.
 
-For non-success states, `response_envelope` must be absent.
+No non-success state carries a response envelope. Provider exceptions map to a
+fixed, sanitized provider-failure category and reason. Exception messages,
+tracebacks, locals, source paths, callable metadata, and secret values are not
+returned or persisted. Invalid or secret-bearing provider output maps to
+`response_invalid`.
 
-Provider failure diagnostics should be intentionally narrow. They may include
-the provider exception type name and a generic failure reason. They must not
-include provider exception messages, tracebacks, locals, handler reprs, source
-paths, or secrets. Exception-message sanitization can be designed later if a
-real diagnostic need appears.
+## Durable Invocation Trace
 
-## CLI Shape
-
-Add a local CLI command:
-
-```bash
-branespace capability-invocations invoke \
-  --caller-plugin-id ai.branespace.system.caller_probe \
-  --capability-name system.provider_probe.observe \
-  --payload-json '{}' \
-  --plugin-source-root plugins
-```
-
-Optional provider disambiguation remains:
-
-```bash
-branespace capability-invocations invoke \
-  --caller-plugin-id ai.branespace.system.caller_probe \
-  --capability-name system.provider_probe.observe \
-  --provider-id ai.branespace.system.provider_probe.default \
-  --payload-json '{}' \
-  --plugin-source-root plugins
-```
-
-The CLI command origin is fixed by composition as `local.cli`. The command must
-not accept:
+Every trace-eligible final generic invocation attempts to append exactly one:
 
 ```text
---command-origin
+event_type: kernel.capability.invocation.traced
+source: kernel.capabilities.invocation
+actor_id: caller plugin id
 ```
 
-The CLI may print deterministic, script-inspectable diagnostics plus successful
-response data. It must not print handler callables, function names, module
-names, tracebacks, or plugin runtime object reprs.
+Schema version 1 records only host-owned metadata:
 
-Payload input should be a JSON object string supplied with `--payload-json`.
-Invalid JSON or non-object JSON should fail before runtime loading.
+- invocation, command, origin, caller, capability, and requested provider ids;
+- selected provider, plugin, capability, and risk metadata when known;
+- final state and bounded reason or error categories; and
+- `payload_persisted=false` and `response_data_persisted=false`.
 
-## Boundaries
+The trace never contains request payload, provider response data, authority
+tokens, raw secrets, exception messages, tracebacks, handler names, module
+names, locals, or source paths.
 
-This ADR does not add:
+`command_denied` and `payload_invalid` are not trace-eligible because their
+short-circuit rules preclude local-state access. A missing or unusable event
+ledger is not created or repaired just to trace. Other final states may be
+traced when an initialized writable event ledger already exists.
 
-- HTTP invocation or mutation;
-- durable invocation records or events;
-- generic event appending;
-- jobs, runs, moves, workers, leases, retries, or idempotency;
-- async execution, cancellation, timeout, or concurrency policy;
-- provider-specific schemas;
-- streaming output or partial output;
-- plugin runtime command APIs;
-- permission grant mutation;
-- plugin lifecycle mutation;
-- provider routing defaults;
-- settings writes or validators;
-- migrations;
-- frontend or shell UI;
-- real model/tool/device provider integrations;
-- marketplace, signing, sandboxing, or provenance enforcement.
+Trace recording is reported separately as `recorded`, `skipped`, or
+`failed`. A trace failure preserves the underlying invocation outcome and
+never reinvokes the provider. The trace is durable audit truth, not an
+invocation table, response store, queue, lease, or retry record.
 
-The provider handler is trusted first-party/runtime code already imported by
-activated plugin runtime loading. ADR-034 does not make untrusted plugin code
-safe, sandboxed, or remotely installable.
+Read-only trace inspection is bounded and metadata-only. A malformed event or
+storage row is returned only as a fixed structural diagnostic; inspection must
+never expose raw event JSON, partially parsed payload fields, request or
+response content, exception text, tracebacks, paths, or secrets. HTTP or shell
+projections cannot weaken this redaction boundary and do not repair malformed
+facts.
 
-HTTP remains read-only. Read-only HTTP inspection must not invoke providers.
+## Capability-Specific Exclusions
 
-## Testing Requirements
+`agent.run` is rejected by every generic preflight, envelope, direct,
+prepared, and traced invocation entry point before generic runtime or provider
+execution. ADR-116 owns its dedicated binding, restricted context, lifecycle,
+provenance, and atomic terminal trace semantics.
 
-The implementation should prove:
+`model.infer` uses the accepted typed model contract and exact authority
+rules governed by ADR-071, ADR-079, ADR-115, and ADR-117. Its use of the shared
+invocation substrate does not make the untyped JSON-object contract its
+semantic authority.
 
-1. A ready system caller/provider probe request invokes the provider handler and
-   returns a success response envelope.
-2. The provider handler receives the ADR-033 request envelope with host-owned
-   metadata and immutable payload.
-3. Caller payload keys cannot override response metadata.
-4. Command denial returns `command_denied` before payload validation, home
-   resolution, runtime loading, grants, routing, permission, or handler
-   diagnostics.
-5. Invalid JSON CLI payloads fail before runtime loading.
-6. Non-object JSON payloads fail before runtime loading.
-7. `unavailable`, `not_routed`, `admission_denied`, and `handler_missing`
-   preparation states do not invoke handlers.
-8. A missing selected handler at call time returns `handler_missing`.
-9. Provider exceptions return `provider_failed` without leaking exception
-   messages, tracebacks, locals, handler reprs, or secrets.
-10. Provider non-object or non-JSON return values return `response_invalid`.
-11. Successful response data is copied or frozen so later provider-owned
-    mutation cannot mutate the response envelope.
-12. Invocation does not append events, create durable records, mutate grants,
-    mutate plugin lifecycle, deliver app lifecycle signals, or record runtime
-    observations.
-13. The CLI does not accept `--command-origin`.
-14. HTTP remains read-only and has no invocation route.
-15. Architecture tests prevent invocation code from importing HTTP surfaces,
-    SQL mutation paths, event appenders, grant mutation commands, plugin
-    lifecycle mutation commands, jobs/runs/moves mutation services, or
-    top-level `plugins/`.
-16. Architecture tests prevent provider handler callables or callable metadata
-    from leaking into DTOs, HTTP contracts, event payloads, database rows, or
-    CLI output helpers.
+## Package Boundary
+
+The kernel owns immutable envelope and trace-payload validation. Runtime
+handler references, provider contexts, execution, trace composition, and
+concrete persistence remain outside the kernel. Inbound surfaces call
+transport-neutral application services and do not import provider handlers,
+runtime loaders, event stores, permission stores, or data-layer adapters.
+
+Generic invocation does not create jobs, runs, or moves and is not a durable
+agent runtime. Any operation that requires durable lifecycle, multi-step
+execution, or capability-specific atomic provenance must define that behavior
+separately.
 
 ## Consequences
 
-branespace gains the first end-to-end local capability invocation path:
-
-```text
-trusted local CLI command
--> command admission
--> caller payload JSON-object validation
--> selected provider routing and permission admission
--> selected process-local handler readiness
--> host-owned request envelope
--> synchronous provider handler call
--> host-owned success response envelope or bounded diagnostic failure
-```
-
-The next ADRs can decide, separately, whether to add provider-specific schemas,
-durable invocation records, job/run/move execution, async policy, HTTP
-mutation, or real provider integrations. The kernel remains abstract: it owns
-the invocation contracts, while concrete execution composition stays in app
-services and provider behavior stays in plugins.
+Provider execution crosses one inspectable host envelope, calls only the
+selected registered handler, returns only validated host-wrapped data, and
+leaves one bounded durable completion fact when tracing is possible. Execution
+failure and trace failure remain distinct, and neither recovery nor audit can
+duplicate provider side effects.

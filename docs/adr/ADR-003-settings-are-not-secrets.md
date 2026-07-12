@@ -6,46 +6,38 @@ Date: 2026-06-05
 
 Accepted
 
-Clarified on 2026-07-10: secret-like field detection is normalized and
-suffix-aware; provider prefixes, case changes, and punctuation changes must
-not bypass the durable secret boundary.
-
 ## Context
 
-branespace needs a scoped settings registry for kernel and plugin configuration.
-Some future settings will need to point at credentials, model provider keys, or
-tokens, but raw secret values must not be stored as ordinary settings.
+Kernel and plugin configuration needs scoped, durable JSON values. Credentials
+and tokens require a different authority and storage boundary because ordinary
+settings, events, and diagnostics are not secret stores.
 
 ## Decision
 
-The settings registry stores canonical JSON values scoped by `scope_type`,
-`scope_id`, and `key`. The tuple is unique and repeated writes update the same
-row. Each successful setting write appends a `kernel.setting.set` event.
+Settings are canonical JSON values keyed uniquely by `scope_type`, `scope_id`,
+and `key`. Repeated writes update that tuple, and every successful write appends
+`kernel.setting.set`.
 
-Secret-like setting keys such as `api_key`, `password`, `token`, `secret`, or
-`credential` are rejected unless the value is a secret reference object:
+Raw secrets are forbidden in settings. A secret-like field may contain only a
+validated reference contract such as:
 
 ```json
 {"secret_ref": "local:example"}
 ```
 
-This reserves the secret boundary before a real vault exists.
+Secret classification is recursive, normalized, and suffix-aware. Case,
+punctuation, separators, nesting, arrays, or provider/product prefixes must not
+turn fields such as API keys, passwords, authorization values, private keys,
+tokens, credentials, cookies, or secrets into ordinary data. `secret_ref`
+identifies a reference; it never authorizes embedding the referenced value.
 
-Key classification is normalized and suffix-aware. Case, punctuation,
-separator choice, and a provider or product prefix must not turn a secret field
-into an ordinary field. For example, `openai_api_key`, `private-key`,
-`Authorization`, and `session_cookie` remain secret-like. Explicit reference
-metadata such as `secret_ref` identifies a reference contract; it does not
-authorize embedding the referenced secret value.
-
-The same rule is applied recursively through JSON-like objects and arrays so
-nested raw secrets are not accidentally persisted into settings, the event
-ledger, or durable runtime payloads.
+Secret material is stored and resolved only through a dedicated vault or
+connection-secret boundary. Settings, setting events, and durable runtime
+payloads may retain bounded reference identifiers, not secret values.
 
 ## Consequences
 
-Settings can be introduced before plugin and model-provider configuration
-without normalizing raw credential storage. The current blank-kernel
-implementation validates `secret_ref` values and provides an empty vault stub;
-a later vault implementation can make those references resolvable without
-migrating raw secrets out of the settings table.
+Configuration can refer to credentials without normalizing credential storage
+inside the settings registry. Conservative classification can reject some
+otherwise ordinary field names, but that cost is preferable to silently
+persisting credentials in broadly inspectable local state.

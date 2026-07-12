@@ -6,97 +6,64 @@ Date: 2026-06-13
 
 Accepted
 
-Amended by ADR-117: installing the same plugin id from a changed source
-release identity replaces the durable release metadata atomically, resets the
-durable state to `installed`, and appends
-`kernel.plugin.release.replaced`. Exact release reinstalls remain idempotent.
-
-Extended by ADR-118: non-empty manifest-declared runtime artifacts are staged
-and host-reverified before activation success. A successful release identity
-cannot adopt a different runtime artifact revision through repeated activation;
-explicit release replacement is required.
-
 ## Context
 
-Milestone 1 needs plugin lifecycle state before first-party feature plugins can
-be dogfooded safely. Source discovery is intentionally inert, and source
-manifests must not imply installation, enablement, activation, runtime loading,
-or active capability provider registration.
-
-Status checks also need to distinguish source catalog availability from durable
-local-node plugin state. Counting directories would blur that boundary and make
-plugin lifecycle state implicit.
+Source discovery is inert, while installation and user participation intent
+must survive process restarts. Those durable facts must remain distinct from
+activation outcomes and process-local runtime availability.
 
 ## Decision
 
-The local node stores durable plugin lifecycle state in a SQLite-backed plugin
-lifecycle registry. This registry records only durable local-node states:
-`installed`, `enabled`, and `disabled`.
+The SQLite plugin lifecycle registry stores only the durable administrative
+states `installed`, `enabled`, and `disabled`.
 
-The complete lifecycle taxonomy remains:
+The wider vocabulary is intentionally split:
 
-- `source_discovered`
-- `installed`
-- `enabled`
-- `activated`
-- `runtime_loaded`
-- `disabled`
-- `failed`
+- `source_discovered` is an inert catalog result;
+- `installed`, `enabled`, and `disabled` are durable registry states;
+- `activated` is a durable phase outcome for an exact release/manifest
+  identity; and
+- `runtime_loaded` is process-local availability.
 
-`source_discovered` belongs to explicit source catalog discovery, not the
-durable registry. `activated`, `runtime_loaded`, and `failed` are reserved for
-future activation/runtime validation and process state; they are not implemented
-by this decision.
+`failed` always qualifies a phase; it is not a catch-all lifecycle state.
 
-Lifecycle transitions append durable events:
+Lifecycle transitions append:
 
-- `kernel.plugin.installed`
-- `kernel.plugin.release.replaced`
-- `kernel.plugin.enabled`
-- `kernel.plugin.disabled`
+- `kernel.plugin.installed`;
+- `kernel.plugin.release.replaced`;
+- `kernel.plugin.enabled`; and
+- `kernel.plugin.disabled`.
 
-A source release identity is the exact tuple of plugin id, name, version,
-source root, and manifest path. Installing an already-known plugin id has two
-closed outcomes:
+A source release identity is the exact tuple of plugin ID, name, version,
+source root, and manifest path. Reinstalling the exact identity is idempotent.
+Installing the same plugin ID with any changed identity atomically replaces the
+release metadata, preserves `installed_at`, advances `updated_at`, resets the
+state to `installed`, and appends `kernel.plugin.release.replaced` with bounded
+before/after identity and state facts.
 
-- an exact identity match returns the existing lifecycle record without a
-  mutation or event; or
-- any identity change atomically replaces the name, version, source root, and
-  manifest path, preserves `installed_at`, advances `updated_at`, resets state
-  to `installed`, and appends `kernel.plugin.release.replaced` with explicit
-  before/after identity and state snapshots.
+Replacement does not preserve enablement or current activation implicitly. Old
+activation and authority facts remain history but do not match the replacement
+identity. Upgrade and downgrade are treated alike at this primitive; the local
+operator selected a different explicit source release.
 
-Release replacement never preserves enablement implicitly. The user must
-explicitly enable and activate the replacement release. Existing activation
-facts and exact manifest-bound authority remain in the ledger but do not match
-the replacement identity.
+Installing or enabling a plugin does not run migrations, activate contracts,
+import runtime code, register providers, select routes, or grant permissions.
 
-Installing a plugin from a source catalog does not activate it, import runtime
-code, run migrations, register active capability providers, or grant
-permissions. Enabling a plugin records intent/state only; it still does not make
-declared capabilities invokable.
+Activation preflight may validate declared migration file presence, but source
+discovery and preflight do not read migration contents, create plugin storage,
+apply SQL, or record migration state.
+
+For releases that declare executable runtime artifacts, activation stages and
+host-verifies the artifact revision before success. Repeated activation of the
+same successful release identity cannot adopt different executable bytes;
+changing the runtime artifact requires explicit release replacement.
 
 ## Consequences
 
-Status and doctor checks read installed/enabled counts from the durable
-lifecycle registry. They do not infer those counts from repository source
-directories.
+Status and doctor derive installed/enabled counts from the durable registry,
+never directory counts. The kernel owns lifecycle values and transition rules;
+application composition owns source resolution and the data layer owns SQLite.
 
-The kernel owns lifecycle domain objects and service rules. Filesystem scanning
-and SQLite persistence remain outside the kernel.
-
-Capability catalogs and the `ActiveCapabilityRegistry` remain separate.
-Manifest-declared capabilities may be visible in source/catalog views, but only
-explicit active provider registration can make a capability invokable.
-
-Future plugin activation work must add separate activation/runtime validation
-instead of weakening source manifest validation or treating enablement as
-runtime loading. Activation preflight may verify declared plugin migration file
-presence beside the plugin manifest, but it must not read migration contents,
-parse, apply, or record those migrations before a deliberate
-activation/migration execution subsystem exists.
-
-Release replacement is intentionally neutral about upgrade versus downgrade;
-the local user selects an explicit configured source. Future marketplace or
-trust policy may constrain allowed version transitions without changing this
-durable lifecycle primitive.
+The explicit phase split costs more steps than treating installation as
+readiness, but prevents stale durable rows from claiming that code is active in
+the current process.

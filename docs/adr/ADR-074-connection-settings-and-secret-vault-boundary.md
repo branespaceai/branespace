@@ -8,614 +8,289 @@ Accepted
 
 ## Context
 
-ADR-071 accepted `model.infer` as a provider-agnostic capability boundary.
-ADR-072 accepted provider metadata facets so active provider descriptors do
-not absorb capability-specific metadata. ADR-073 accepted a typed,
-text-first `model.infer` invocation contract and then proved it with a
-deterministic local provider path.
+Model providers, search providers, channels, developer services, devices, and
+future integrations all need local configuration. Some configuration is
+ordinary non-secret data; some is credential material. Treating either as a
+private provider setting would hide lifecycle, provenance, sharing, defaults,
+disabled state, schema drift, and runtime access policy.
 
-The project still has no official provider SDK calls, no provider
-credentials, no provider/model scoped grants, no provider connection
-instances, no model picker, no provider defaults, no chat behavior, and no
-agentic engine behavior.
-
-That absence is intentional. Real provider implementations need a credential
-and connection boundary first. OpenAI, Anthropic, Gemini, Ollama, Brave
-Search, Slack, GitHub, enterprise APIs, and future third-party integrations
-all need local user-managed configuration. Some are cloud API accounts with
-API keys. Some are local runtimes such as Ollama. Some are workspace
-integrations such as Slack. Some future enterprise users will need existing
-vaults. Many non-enterprise local users will expect a simple API-key setup
-flow and may use environment variables or a local dotenv file.
-
-The current substrate has only the early reserved secret boundary:
-
-- `SecretRef` uses compact string form `<namespace>:<name>`;
-- settings and event payload validation reject raw secret-shaped values;
-- the current `SecretVault` port only checks `has_secret`;
-- no secret read, write, update, delete, or vault backend lifecycle exists;
-- plugin settings schemas are source-only contract data and do not validate
-  arbitrary runtime writes yet.
-
-Provider setup must not become raw plugin settings. A settings row such as:
-
-```text
-provider.openai.api_key = "sk-..."
-```
-
-would violate ADR-003. A generic settings blob such as:
-
-```text
-provider.openai.connection = {...}
-```
-
-would also blur lifecycle, provenance, defaults, shared credentials, deletion,
-disabled state, and runtime authority.
-
-The project needs a general local connection and vault boundary before adding
-official provider plugins.
-
-## Problem Statement
-
-The dangerous shortcut is:
-
-```text
-model provider plugin -> private settings -> raw API key -> provider SDK
-```
-
-That shape would hide credentials, provider account selection, sharing,
-defaults, deletion, auditability, and cross-plugin access inside concrete
-provider code.
-
-A second dangerous shortcut is:
-
-```text
-connection type -> allowed consumer plugin list -> secret read authority
-```
-
-No connection type declaration can foresee every future plugin that might
-legitimately need access to a service. For example, an OpenAI billing
-dashboard plugin may need OpenAI account access but not `model.infer`.
-Access must be policy-mediated, not hard-coded into the connection type.
-
-The required shape is:
-
-```text
-provider or integration plugin
--> source-only connection type declaration
--> host-managed local connection instance
--> host-mediated vault backend
--> approved capability invocation or trusted local command
--> lazy secret resolution for a selected connection
-```
-
-The project must define:
-
-- what a connection type is;
-- what a connection instance is;
-- how settings and secret refs are split;
-- how local vault namespaces work;
-- how connection lifecycle is durably recorded;
-- how defaults are represented;
-- how disabled and deleted connections behave;
-- how runtime plugins may receive secret material;
-- how first implementation phases should be ordered.
-
-## Options Considered
-
-### Option A: Connection Contract Substrate
-
-Define source-only connection type declarations, host-managed connection
-instances, durable connection lifecycle events, vault namespace abstraction,
-metadata-only secret lifecycle events, and host-mediated lazy runtime secret
-access.
-
-This is the chosen option. It fits the microkernel/plugin architecture and
-generalizes beyond model providers.
-
-### Option B: Settings With Secret Refs
-
-Store connection-like objects as ordinary plugin settings whose secret fields
-hold `SecretRef` values.
-
-This is rejected. It preserves the raw-secret guard but loses connection
-lifecycle semantics. Shared connections, multiple accounts for one provider,
-defaults, disabled state, deletion behavior, connection type validation,
-schema drift detection, and onboarding would all become ad hoc settings
-behavior.
-
-### Option C: Provider Config First
-
-Implement OpenAI, Anthropic, Gemini, Ollama, and similar provider
-configuration directly around `model.infer`.
-
-This is rejected. It would create visible progress but bake provider-specific
-assumptions into the wrong layer. It would not generalize to Slack, Brave
-Search, GitHub, enterprise vaults, local runtimes, or third-party plugins.
-
-### Option D: Full Enterprise Vault System Now
-
-Design and implement OS credential storage, environment variables, dotenv,
-HashiCorp Vault, cloud secret managers, enterprise policy, rotation, leasing,
-read audit, and user identity together.
-
-This is rejected. Vault abstraction is necessary, but enterprise vault breadth
-is too large for the current architecture slice.
+A secret reference is also not authority. Giving a plugin a generic vault
+handle or an arbitrary reference reader would bypass the selected connection,
+the active provider identity, and the approved operation.
 
 ## Decision
 
-Use Option A.
+Connections are host-managed local configuration objects whose types are
+declared by plugins as inert source contracts. Connection instances contain
+validated non-secret settings and direct `SecretRef` addresses. Secret values
+live only behind host-configured vault adapters.
 
-branespace adopts this boundary:
+Connection and secret mutation is performed by trusted local app-service
+operations, including one combined onboarding operation. Runtime code may
+resolve a selected provider-owned connection and its declared secrets only
+through a revocable operation-scoped host context created for an approved
+capability invocation.
 
-> Connections are host-managed local configuration objects whose shape is
-> declared by plugins as inert source contracts. Secrets are stored behind
-> host-mediated vault backends and referenced by compact `SecretRef` values.
-> Runtime plugins receive secret material only lazily, ephemerally, and in the
-> context of an approved operation using a selected usable connection.
+The durable shape is:
 
-This ADR does not add implementation code. It defines the accepted design
-direction for connection types, connection instances, local vault namespaces,
-secret lifecycle events, runtime secret access, and phased implementation.
+~~~text
+plugin-declared connection type
+-> host-managed connection instance
+-> host-configured vault reference
+-> approved capability invocation
+-> operation-scoped connection resolution
+-> requirement-name secret resolution
+~~~
 
 ## Definitions
 
-A **connection type** is source-only plugin-declared contract data describing
-the settings and secret requirements for a class of integration endpoint.
+A **connection type** is inert plugin-authored contract data. It has a
+plugin-qualified id, a closed non-secret settings schema, named secret
+requirements, a stable digest, and optional descriptive onboarding metadata.
+Advertised roles and onboarding hints are not authority.
 
-A **connection instance** is host-managed local user state that binds a
-connection type to a display name, validated non-secret settings, and direct
-secret refs.
+A **connection instance** is host-managed local state containing:
 
-A **connection default** is an event-derived pointer from a scope to a
-connection instance. The first accepted scope is a global default per
-connection type.
+~~~text
+connection_id
+display_name
+connection_type_id
+declaring_plugin_id
+connection_type_digest
+settings
+secret_refs
+lifecycle state
+~~~
+
+A **connection default** is an event-derived pointer. The accepted scope is
+one global default per connection type.
 
 A **secret ref** is a compact address:
 
-```text
+~~~text
 namespace:name
-```
+~~~
 
-It is not authority.
+It is neither secret material nor permission to read secret material.
 
-A **vault namespace** is the first segment of a `SecretRef`. It selects a
-host-configured vault backend such as `os`, `env`, or `dotenv`.
+## Connection Contracts And Lifecycle
 
-## Boundary Rules
+### 1. Connection Types Are Inert Plugin Contracts
 
-### 1. Connection Types Are Source-Only Plugin Contracts
+Source discovery may validate and inspect connection type declarations, but it
+must not create instances, write settings or secrets, register runtime
+providers, grant authority, create defaults, or call an integration.
 
-Provider and integration plugins declare their own connection types.
+Connection type declarations are closed. Connection settings must satisfy the
+activated declaration, reject unknown fields, and reject raw secret-shaped
+fields or values even if a declaration attempts to describe them as ordinary
+settings. Secret requirement names are explicit and closed.
 
-Examples:
+### 2. Instances Are Dedicated State
 
-```text
-ai.branespace.provider.openai.connection.account
-ai.branespace.provider.anthropic.connection.account
-ai.branespace.provider.gemini.connection.account
-ai.branespace.provider.ollama.connection.runtime
-ai.branespace.search.brave.connection.account
-ai.branespace.channel.slack.connection.workspace
-```
+Connection instances are not generic settings rows. Multiple instances of one
+type and shared explicit refs are allowed. Creation requires exactly one
+activated declaration, all required secret refs, no unknown requirement names,
+and settings valid under the current closed schema. Incomplete draft
+connections are not accepted.
 
-Connection type declarations are inert during source discovery. They do not:
+Connection ids are host-generated and never reused. Create and update record
+the digest of the declaration used for validation. A missing declaration,
+ownership mismatch, validation failure, or digest drift makes a connection
+unusable; the host must not reinterpret it silently.
 
-- create connection instances;
-- write settings;
-- write secrets;
-- register active providers;
-- register handlers;
-- grant permissions;
-- create defaults;
-- expose HTTP routes;
-- create Web Shell UI;
-- call provider APIs.
+### 3. Lifecycle Is Event-First
 
-The first implementation should allow source-only activated plugins to
-declare connection types. A plugin does not need runtime entrypoints merely to
-declare inert connection contracts.
+Canonical connection events use source `kernel.connections`:
 
-### 2. Connection Types Are Closed Explicit Declarations
-
-A connection type declaration must reject unknown declaration fields.
-
-Conceptual declaration fields include:
-
-- canonical plugin-qualified id;
-- optional display aliases;
-- display name;
-- closed non-secret settings schema;
-- secret requirements keyed by requirement name;
-- descriptive secret requirement `kind`;
-- optional advertised roles;
-- onboarding hints such as `default_recommended: true`.
-
-The first slice should require closed settings schemas for connection
-instances. Unknown settings are rejected. Raw secret-shaped settings are still
-rejected even if a plugin mistakenly declares a field such as `api_key`.
-
-Secret requirement `kind` is descriptive metadata for UI, diagnostics, and
-audit. It is not authority and does not require inspecting secret value
-contents.
-
-Advertised roles are not allowed-consumer lists. They may describe likely
-uses, such as `model.infer` or `web.search`, but access remains governed by
-host policy, connection ownership, selected/default connection policy, and
-capability permission decisions.
-
-### 3. Connection Instances Are Dedicated Local State
-
-Connection instances must not be stored as generic settings rows.
-
-A connection instance has, conceptually:
-
-- host-generated `connection_id`;
-- user-editable display name;
-- `connection_type_id`;
-- `declaring_plugin_id`;
-- `connection_type_digest`;
-- validated non-secret `settings`;
-- direct `secret_refs`;
-- event-derived lifecycle state.
-
-The first lifecycle states are:
-
-```text
-active
-disabled
-deleted
-```
-
-Multiple connection instances of the same type are allowed. Shared connection
-instances are allowed. Users may also create separate instances for separate
-API keys, budgets, organizations, workspaces, or plugin cost separation.
-
-Missing required secret refs block connection creation. A draft/incomplete
-connection state is not accepted by this ADR.
-
-### 4. Connection Type Digests Preserve Provenance
-
-Each connection type declaration should have a stable normalized digest:
-
-```text
-sha256:<digest>
-```
-
-`kernel.connection.created` and `kernel.connection.updated` events must record
-the `connection_type_digest` used for validation. This mirrors the plugin
-activation manifest digest discipline.
-
-Runtime use is conservative:
-
-- the current activated declaration must still exist;
-- the connection projection must validate against the current declaration
-  before secrets resolve;
-- digest mismatch is inspectable schema drift, not permission to reinterpret
-  old settings silently.
-
-### 5. Connection Defaults Are Separate Events
-
-Default selection must not be a mutable field on a connection instance.
-
-The first supported default is:
-
-```text
-global default per connection type
-```
-
-Default state is derived from `kernel.connection.default_set`.
-
-If the pointed connection is disabled, deleted, missing, or invalid against
-the current activated declaration, default resolution returns unavailable. It
-must not silently choose another connection.
-
-### 6. Connection Lifecycle Is Event-First
-
-Accepted successful connection lifecycle events:
-
-```text
+~~~text
 kernel.connection.created
 kernel.connection.updated
 kernel.connection.disabled
 kernel.connection.deleted
 kernel.connection.default_set
-```
+~~~
 
-Connection create and update events include:
+Create and update carry a complete validated metadata snapshot. Updates are
+full replacements, not patches. Disable and delete are idempotent no-ops when
+the requested terminal condition already holds.
 
-- `connection_id`;
-- display name;
-- `connection_type_id`;
-- `declaring_plugin_id`;
-- `connection_type_digest`;
-- closed validated settings;
-- direct secret refs;
-- bounded `origin`.
+Current-state connection and default tables are projections maintained with
+the event append in one database transaction. They are not canonical truth.
 
-Connection ids are host-generated and never reused.
+### 4. States And Defaults Fail Closed
 
-Deletion is tombstone deletion. Deleted connections remain in the append-only
-ledger for provenance, but they are unavailable for runtime use, default
-selection, active lists, and secret resolution.
+The lifecycle states are:
 
-### 7. Secret Lifecycle Events Are Metadata-Only
+~~~text
+active
+disabled
+deleted
+~~~
 
-Accepted successful secret lifecycle events:
+Disabled connections remain inspectable and manageable but are unusable.
+Deleted connections are tombstones and cannot be revived or used.
 
-```text
+Default selection is a separate event-derived pointer, never a mutable
+connection field. If the pointed connection is missing, disabled, deleted,
+invalid, or affected by contract drift, resolution returns unavailable. It
+must not silently select another connection.
+
+### 5. Event Origin Is Bounded
+
+Connection and secret lifecycle events contain a small origin object:
+
+~~~text
+surface: cli | local_http | web_shell | runtime
+authority: trusted_local_command
+command_id?: bounded host identifier
+~~~
+
+Origin must not contain authority tokens, handoff codes, request bodies,
+secret values, stack traces, source roots, session data, or unbounded transport
+metadata.
+
+## Vault And Secret Lifecycle
+
+### 6. Secret Values Are Ephemeral
+
+Secret values must not be stored in SQLite, event payloads, settings,
+connection projections, traces, logs, exception messages, idempotency records,
+or command responses. Raw secret values must never appear in any of those
+durable or observable surfaces.
+
+The accepted vault namespaces are:
+
+~~~text
+os       writable and readable host credential storage
+env      read-only process environment
+dotenv   read-only single host-configured dotenv source
+~~~
+
+The `os` namespace has no plaintext fallback. Plugins cannot choose arbitrary
+dotenv paths. Concrete vault mechanisms are host adapters, not kernel or
+provider behavior.
+
+### 7. Secret Events Are Metadata-Only
+
+Successful secret lifecycle events use source `kernel.secrets`:
+
+~~~text
 kernel.secret.stored
 kernel.secret.updated
 kernel.secret.deleted
-```
+~~~
 
-These events may include:
+They may identify the ref, namespace, bounded origin, and optional connection
+id plus requirement-name binding. They never contain the secret value,
+decrypted data, environment or dotenv contents, credential paths, backend
+diagnostics, headers, failed request bodies, or stack traces. Failed secret
+operations and secret reads are not durable events.
 
-- `secret_ref`;
-- vault namespace;
-- owning connection id when generated for a connection;
-- requirement name when applicable;
-- owning plugin/provider context when applicable;
-- bounded `origin`.
+Connection binding in a secret event is provenance only. It is not ownership
+or runtime authority.
 
-They must not include:
+### 8. Generated And Shared Refs Differ
 
-- secret values;
-- decrypted data;
-- bearer tokens;
-- OAuth tokens;
-- raw environment values;
-- raw dotenv values;
-- raw HTTP headers;
-- sensitive credential paths;
-- failed attempts;
-- stack traces.
+When onboarding receives a secret value without an explicit ref, the host
+generates:
 
-First slice appends success events only. Secret read events are not appended in
-the first slice.
-
-### 8. Event Origin Is Bounded Payload Data
-
-Connection and secret lifecycle events must include a small bounded `origin`
-object in the event payload.
-
-Conceptual shape:
-
-```text
-origin:
-  surface: cli | local_http | web_shell | runtime
-  command_id: optional bounded id
-  authority: trusted_local_command
-```
-
-This uses the existing event payload model. ADR-074 does not require an event
-store schema change.
-
-The origin object must not contain bearer tokens, shell handoff codes, raw
-request bodies, secret values, stack traces, session data, or unbounded
-headers/user-agent data.
-
-### 9. Vault Namespaces Are Host-Configured
-
-The compact `SecretRef` form remains:
-
-```text
-namespace:name
-```
-
-The first namespaces are:
-
-```text
-os
-env
-dotenv
-```
-
-`os:` is the default portable namespace. The first writable backend should be
-OS-native credential storage. ADR-074 does not choose the concrete adapter
-mechanism. A later implementation plan may evaluate platform APIs, platform
-commands, a dependency such as `keyring`, or another mechanism.
-
-`env:` is a read-only process environment backend.
-
-`dotenv:` is a read-only fallback backed by a single host-configured dotenv
-file. Plugins must not choose arbitrary dotenv file paths.
-
-A connection instance may reference secrets across multiple namespaces.
-
-### 10. Host-Generated Refs Are The Default
-
-When a user supplies a secret value through a trusted local command, the host
-should generate a ref by default:
-
-```text
+~~~text
 os:<connection_id>.<requirement_name>
-```
+~~~
 
-Advanced users may provide explicit refs, including `env:` and `dotenv:`
-refs. Direct `secret_refs` are stored on the connection instance.
+Only a host-generated writable ref of that exact connection-owned shape may be
+deleted automatically with the connection. Explicit refs and shared refs are
+not deleted automatically. Read-only `env` and `dotenv` refs are never
+deleted by branespace.
 
-Host-generated refs owned exclusively by a connection may be deleted when the
-connection is deleted. Explicit/shared refs are not deleted automatically
-unless the user explicitly requests it. Read-only `env:` and `dotenv:` refs
-are never deleted by branespace.
+## Onboarding And Mutation
 
-Updating a secret value overwrites the existing ref in place in the first
-slice and appends `kernel.secret.updated`. Secret versioning is deferred.
+### 9. One Transport-Neutral Onboarding Operation
 
-### 11. Secret Access Is Lazy And Host-Mediated
+The combined app-service onboarding operation accepts a connection type,
+display name, closed non-secret settings, requirement-keyed secret values,
+optional explicit refs, and optional global-default selection. It validates
+the complete request before vault mutation, writes supplied values through
+writable backends, appends metadata-only secret facts, creates the connection,
+optionally sets its default, and returns non-secret connection metadata.
 
-Runtime plugins must not receive direct vault handles or an eager dictionary
-of all connection secrets.
+An explicit ref without a supplied value must already resolve. A value cannot
+be written through a read-only ref. Missing required material fails before
+connection creation.
 
-A provider plugin should access secret material lazily through host context,
-conceptually:
+Vault side effects cannot be atomically committed with SQLite. Newly created
+host-generated refs are cleaned up best-effort if a later vault write or
+database transaction fails. Cleanup failure is sanitized and never causes
+secret disclosure.
 
-```text
-context.get_secret("api_key")
-```
+Standalone trusted local store, update, and delete operations remain available
+for explicit refs and rotation. Vault enumeration is not accepted.
 
-The host maps the requirement name to the selected connection's `SecretRef`,
-checks that the connection is usable, checks the runtime context, reads the
-vault backend, and returns the secret value ephemerally.
+### 10. Local Surfaces Preserve The Same Authority
 
-The host must not persist decrypted values in events, traces, settings,
-projection rows, logs, or long-lived process caches.
+CLI input should use stdin or a hidden prompt rather than ordinary argv for
+secret values and must never echo them.
 
-### 12. Connection And Secret Mutation Requires Trusted Local Authority
+Local HTTP setup mutation is admitted only through explicit commands using the
+local command authority and bounded idempotency rules in ADR-040 and the shell
+handoff discipline in ADR-042. Authority rejection occurs before body parsing
+or deep local-node work. Secret input is confined to dedicated body fields and
+is never accepted from paths, queries, headers, cookies, settings, refs, or
+idempotency keys.
 
-Connection and secret mutation is trusted local command authority, not generic
-plugin authority.
+Secret-bearing idempotency digests contain only non-secret structure. They
+must not contain raw values, deterministic secret hashes, value lengths, or
+backend content. Responses and validation errors are bounded and redacted.
+There is no generic HTTP command bus and no HTTP secret-read operation.
 
-The first implementation should use app-service and CLI command paths.
+## Runtime Resolution
 
-Local HTTP mutation and Web Shell onboarding may follow only through the
-accepted local HTTP command authority and shell handoff model from ADR-040 and
-ADR-042. Unauthenticated generic HTTP mutation remains out of scope.
+### 11. Runtime Access Is Operation-Scoped
 
-The host may expose a combined onboarding command that accepts connection
-settings plus secret values. Internally it stores secrets, appends
-metadata-only secret lifecycle events, appends the connection lifecycle event,
-sanitizes failures, and performs best-effort cleanup after partial failure.
-Raw secret values must never appear in resulting durable events.
+The host creates `ProviderInvocationContext` only for an approved operation,
+after command admission, typed payload validation, provider routing,
+permission admission, and handler selection succeed. It does not exist during
+discovery, activation, import, registration, inspection, preflight, or
+onboarding.
 
-### 13. Runtime Access Reuses Capability And Permission Policy
+The context and every connection/secret callback derived from it are valid
+only for that invocation. The host invalidates the shared scope when provider
+execution ends. Retained contexts, retained connections, cross-thread use, and
+late secret reads fail with fixed sanitized errors.
 
-ADR-074 does not introduce a public `connection.secret.read` capability.
+### 12. Providers Resolve Their Own Default By Type
 
-The declaring provider plugin may use a user-selected or default connection of
-its own type during an approved capability invocation.
+The accepted runtime selector is the global default for a requested connection
+type. The requested type must be activated and declared by the selected
+provider plugin. The resolved instance must be active, digest-current,
+schema-valid, complete, and owned by that declaring plugin.
 
-Cross-plugin use of another plugin's connection instance requires an explicit
-grant or later accepted policy. No plugin may silently enumerate or use all
-active connections.
+A runtime plugin does not receive a generic vault. Runtime plugins must not
+receive direct vault handles and cannot request an arbitrary `SecretRef`.
+The provider resolves a secret lazily by asking the resolved connection for a
+declared requirement name, for example `require_secret("api_key")`. The host
+maps that name to the stored ref and returns a redacted `SecretValue` wrapper
+ephemerally. Raw reveal is an explicit provider-local act.
 
-### 14. Disabled Connections Are Hard Runtime Stops
+Cross-plugin use of another plugin's connection type requires a separately
+accepted explicit grant or policy. Connection declarations must not encode
+allowed-consumer lists.
 
-A disabled connection remains inspectable and manageable by trusted local
-authority.
+### 13. Runtime Facts Remain Secret-Free
 
-A disabled connection must not be usable for:
-
-- runtime secret resolution;
-- default connection selection;
-- capability-backed provider calls.
-
-If a disabled connection is still pointed to by default events, default
-resolution returns unavailable.
-
-## First-Party Connection Type Examples
-
-ADR-074 accepts source-only first-party connection type examples as the next
-direction, preferably in separate provider/integration plugin manifests:
-
-```text
-plugins/provider.openai/plugin.json
-plugins/provider.anthropic/plugin.json
-plugins/provider.gemini/plugin.json
-plugins/provider.ollama/plugin.json
-plugins/search.brave/plugin.json
-plugins/channel.slack/plugin.json
-```
-
-These manifests may declare connection types now. They must not declare active
-runtime provider behavior, runtime entrypoints, or active `model.infer`
-providers until provider handlers exist.
-
-`core.models` remains the source contract steward for model inference
-capability and model provider metadata facets. It should not own every
-provider connection type.
-
-## High-Level Implementation Phases
-
-These phases are guidance. A detailed implementation plan must still split
-work into focused, test-driven slices.
-
-### Phase 1: Source-Only Contract Boundary
-
-Add source manifest `connection_types`, validation vocabulary, connection type
-digesting, source catalog inclusion, activation digest inclusion, and
-inspection-ready contract data.
-
-No runtime provider behavior.
-
-### Phase 2: Durable Local Connection Lifecycle
-
-Add app-service and CLI command paths for connection create, update, disable,
-delete, and default-set. Add event-derived projections. Add metadata-only
-secret lifecycle events. Use in-memory or fake vault adapters where useful for
-tests.
-
-### Phase 3: First Vault Backends
-
-Add writable `os:` using OS-native credential storage. Add read-only `env:`
-and host-configured `dotenv:` fallback backends.
-
-### Phase 4: Trusted Local HTTP Mutation
-
-Expose local HTTP connection and secret mutation only through ADR-040 and
-ADR-042 authority and bounded idempotency discipline.
-
-### Phase 5: Web Shell Onboarding
-
-Add a local user-friendly connection and API key setup surface in the
-temporary Web Shell. It remains authority-gated and replaceable.
-
-### Phase 6: Real Provider Plugins
-
-OpenAI, Anthropic, Gemini, Ollama, Brave Search, Slack, and other plugins may
-consume connections during approved capability invocations. Provider SDK calls
-remain a separate implementation plan or ADR slice.
-
-## Non-Goals
-
-ADR-074 does not add:
-
-- Python implementation code;
-- migrations;
-- CLI commands;
-- HTTP routes;
-- Web Shell UI;
-- official provider SDK calls;
-- real provider runtime plugins;
-- provider metadata facet values;
-- provider/model scoped grants;
-- model picker behavior;
-- connection branes;
-- secret read audit events;
-- secret value versioning;
-- enterprise vault backends;
-- cloud sync;
-- marketplace;
-- chat, memory, agents, artifacts, or 3D shell behavior.
+Secret reads are not evented. Capability traces and model invocation facts do
+not contain secret values, refs used for reads, environment or dotenv data,
+credential paths, backend stderr, or provider request bodies. Runtime failures
+use coarse reasons such as connection unavailable, requirement missing,
+backend unavailable, or value not found.
 
 ## Consequences
 
-Provider and integration work can proceed without converting secrets into
-settings or concrete provider code into kernel behavior.
-
-The kernel will need new abstract connection and vault contracts, but concrete
-provider behavior remains in plugins and concrete vault backends remain host
-adapters.
-
-Activation and source catalog machinery will likely need to include
-`connection_types` in manifest validation and digesting. The implementation
-may also need to refine activation so source-only contract plugins can be
-activated without runtime entrypoints.
-
-Connection mutation introduces a new durable event family. It must preserve
-the same event-ledger discipline as plugin activation, permission grants,
-settings, branes, relations, and capability traces.
-
-The project still needs separate future decisions for provider/model scoped
-permission grants, provider metadata facet values, provider/model defaults,
-real provider SDK calls, durable model invocation events, streaming,
-conversation, memory, agents, artifacts, and Web Shell onboarding.
-
-## Companion Spec
-
-The accepted companion design is:
-
-```text
-docs/superpowers/specs/2026-07-02-connection-settings-secret-vault-boundary-design.md
-```
+Connection setup, credential storage, and runtime use remain distinct
+authority boundaries while sharing one durable lifecycle. Integrations can
+use host-managed local configuration without turning secrets into settings or
+giving plugins general vault access. More default scopes, per-invocation
+connection selection, cross-plugin connection grants, secret-read audit,
+rotation/versioning, OAuth, and enterprise vault backends require separate
+decisions.

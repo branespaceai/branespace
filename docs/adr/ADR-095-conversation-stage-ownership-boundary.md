@@ -1,4 +1,4 @@
-# ADR-095: Conversation Stage Ownership Boundary
+# ADR-095: Conversation Stage And Context Composition Ownership Boundary
 
 Date: 2026-07-06
 
@@ -6,377 +6,181 @@ Date: 2026-07-06
 
 Accepted
 
-Clarified on 2026-07-10: the existing host context preview/composer is frozen as
-a temporary trusted-local diagnostic bridge. It is not a product-authoritative
-conversation stage, and no product conversation path may depend on it until a
-deterministically bound plugin runtime owns context/stage policy.
-
 ## Context
 
-ADR-063 accepted the inter-plugin composition membrane:
+ADR-088 provides durable conversation, message, content, bounded-window, and
+local-main substrate. That substrate must not grow into a kernel-owned chat
+runtime. Choosing prior messages, memories, artifacts, tool results, run state,
+or environmental data for a model request is product behavior and a data
+disclosure decision. It may expose local user data to an external provider and
+cannot be ambient, unbounded, or hidden in a shell.
 
-```text
-plugin -> kernel-mediated contract -> shared brane space -> plugin
-```
-
-ADR-088 through ADR-094 then accepted the first durable conversation substrate:
-
-```text
-core.conversation
-core.message
-core.conversation.has_message
-core.message.has_content_object
-core.message.content.v1
-core.message.used_as_model_invocation_input
-core.message.generated_by_model_invocation
-core.conversations.local_main_conversation
-```
-
-The repository can now create and inspect conversation/message graph facts,
-append text messages, read bounded windows, run trusted local model turns, and
-designate one local main conversation with latest and older-before windows.
-
-Those slices intentionally stayed narrow. They are still substrate work. They
-do not define a chat application, an assistant identity, a UI route, a default
-provider, a memory system, a context composer, an inbox, or a final infinite
-conversation algorithm.
-
-The founder product direction now creates a sharper ownership question:
-
-```text
-Should the local main or infinite conversation be kernel business logic, or a
-plugin-owned application of the generic brane/relation/capability substrate?
-```
-
-The answer matters before context composition is designed. Context composition
-will eventually mix latest messages, summaries, memory projections, semantic
-retrieval, provider limits, user preferences, agentic planning state, and UI
-state. That is algorithmic product behavior. If it lands in the kernel or in
-permanent host app services, the microkernel will start becoming a chat
-runtime.
-
-## Problem Statement
-
-branespace needs a clear ownership boundary for the conversation stage before
-the next wave of development adds context assembly, interactive conversation
-UX, inbox behavior, or agentic participation.
-
-The dangerous shortcut is:
-
-```text
-kernel.conversations
--> main conversation selection
--> prompt context assembly
--> memory and compaction policy
--> model turn orchestration
--> shell behavior
-```
-
-That would make the kernel own a concrete product feature. It would also make
-future conversation, agentic, memory, and shell plugins subordinate to one
-hard-coded feature path.
-
-Another dangerous shortcut is:
-
-```text
-shell current conversation state
--> fetch transcript
--> decide context
--> call model provider
-```
-
-That would make the human-facing shell the owner of durable conversation
-semantics and model authority.
-
-The required shape is:
-
-```text
-kernel substrate
--> source conversation contracts
--> plugin-owned conversation stage behavior
--> shell renders projections and invokes admitted commands
-```
-
-## Options Considered
-
-### Option A: Kernel Owns Infinite Conversation Behavior
-
-Put main/infinite conversation selection, prompt-context assembly, memory
-retrieval, and long-conversation policy into kernel services.
-
-This is rejected. The kernel should define stable primitives and policies, not
-one concrete interaction-stage algorithm.
-
-### Option B: `core.conversations` Owns Runtime Conversation Behavior
-
-Turn `ai.branespace.core.conversations` into the privileged runtime owner of
-conversation creation, main conversation behavior, context composition, inbox
-delivery, and UI mounting.
-
-This is rejected as the general rule. `ai.branespace.core.conversations` is a
-good steward for shared source-contract vocabulary, but contract stewardship is
-not monopoly over runtime behavior. Other plugins must be able to create,
-relate, project, render, and operate on conversation branes through accepted
-contracts and policy.
-
-### Option C: First-Party Conversation Stage Plugin Owns Product Algorithms
-
-Keep the kernel generic. Keep `ai.branespace.core.conversations` as source
-contract stewardship for base conversation vocabulary. Put concrete
-conversation-stage product behavior into a first-party plugin that dogfoods the
-same plugin/capability/projection boundaries as third-party plugins.
-
-This is the chosen option.
-
-### Option D: Web Shell Owns Conversation Stage Behavior
-
-Let the Web Shell choose the main conversation, maintain the active transcript,
-compose prompt context, and drive model calls directly.
-
-This is rejected. The shell is a surface. It may render and invoke admitted
-operations, but it must not own durable truth, policy, provider routing, or
-context-composition authority.
-
-### Option E: Permanent Host App-Service Feature
-
-Continue growing `branespace.app.services.conversations` until it becomes the
-default conversation runtime.
-
-This is rejected as the long-term owner. App services may remain narrow
-transport-neutral host bridges while the plugin runtime command/projection
-surface matures. They must not become the place where conversation-stage
-algorithms accumulate.
+The repository also contains narrow trusted-local model-turn and context
+diagnostics. They prove the substrate, but they do not establish the owner or
+algorithm for a production conversation stage.
 
 ## Decision
 
-Use Option C.
-
-branespace adopts this ownership rule:
-
-> The conversation stage is plugin-owned product behavior over shared
-> brane-space contracts. The kernel owns generic primitives and policy. Source
-> conversation manifests own vocabulary stewardship. Shells render and invoke.
-> No layer other than a plugin-owned stage should accumulate infinite
-> conversation algorithms.
-
-This ADR does not create a plugin, choose a final plugin id, add a manifest,
-add runtime loading, or move existing code. It defines the boundary that future
-context composition and conversation-stage work must follow.
-
-## Ownership Split
-
-### Kernel
-
-The kernel owns only generic primitives and policy:
-
-- events;
-- branes;
-- relations;
-- capabilities;
-- permission policy;
-- object references;
-- jobs/runs/moves when needed;
-- generic state machines and validation that are not feature-specific.
-
-The kernel must not own:
-
-- "main conversation" algorithms;
-- prompt context assembly;
-- transcript semantics;
-- assistant identity;
-- message roles;
-- memory retrieval;
-- summarization or compaction;
-- conversation UI state;
-- inbox rules;
-- provider/model defaults;
-- conversation-specific tables or projections.
-
-### Data Layer
-
-The data layer owns SQLite persistence, migrations, and generic projections
-such as relation adjacency.
-
-It must not grow:
-
-- `conversation_messages`;
-- `main_conversation_messages`;
-- transcript tables;
-- context cache tables;
-- inbox tables;
-- plugin-private conversation truth tables masquerading as shared truth.
-
-Feature-specific projections may be accepted later, but they must remain
-derived, owned, inspectable, and explicitly non-canonical.
-
-### Source Conversation Contracts
-
-`ai.branespace.core.conversations` owns source vocabulary stewardship for base
-conversation contracts:
-
-- brane type names;
-- relation type names;
-- compatibility notes;
-- examples and test fixtures;
-- deprecation responsibility.
-
-It does not own:
-
-- exclusive runtime behavior;
-- exclusive UI;
-- exclusive model-turn orchestration;
-- exclusive context composition;
-- exclusive ability to create or relate conversation branes.
-
-### Conversation Stage Plugin
-
-A future conversation stage plugin owns concrete interaction-stage behavior,
-for example:
-
-- default local-main opening behavior;
-- latest and older-before UI policy;
-- context composition strategy;
-- model-turn orchestration beyond the first trusted local slice;
-- memory and summary use when those contracts exist;
-- inbox semantics when accepted;
-- shell projection contracts;
-- user-facing conversation preferences;
-- plugin-provided conversation controls.
-
-The plugin may be first-party by default, but it must not become a privileged
-exception to the membrane. It must use kernel-mediated contracts, capability
-requests, durable graph facts, projections, settings, and policy gates.
-
-The exact plugin id is deferred until a later ADR accepts the first runtime
-conversation-stage plugin. Candidate names must be plugin-qualified and must
-not require importing from the top-level `plugins/` source catalog.
-
-### App Services And CLI
-
-Existing trusted local conversation app-service and CLI commands remain valid
-as narrow host-mediated substrate exercises:
-
-- create;
-- append;
-- inspect;
-- window;
-- model-turn;
-- provenance;
-- local-main ensure/inspect/window.
-
-The later host context preview and context-bound model-turn composer are also
-only temporary trusted-local diagnostics. They may be maintained for bounded
-inspection and substrate proof, but must not gain HTTP, Web Shell, default
-conversation, or product-authoritative routing. A product conversation path
-requires an accepted runtime context/stage provider contract and deterministic
-plugin binding first.
-
-They are not the long-term owner of conversation-stage algorithms. Future ADRs
-that add prompt context composition, inbox delivery, agentic posting, UI
-mounting, or conversation defaults should either:
-
-1. place behavior behind a plugin-owned runtime/capability/projection
-   boundary; or
-2. explicitly justify why a temporary trusted local host bridge is still the
-   smallest correct slice.
-
-### Shells
-
-The Web Shell and future spatial shells render projections, display branes,
-collect user intent, and invoke admitted operations.
-
-They must not own:
-
-- durable conversation selection truth;
-- provider/model authority;
-- prompt context composition policy;
-- message graph mutation without accepted command authority;
-- memory, summary, or retrieval truth.
-
-## Effect On ADR-094
-
-ADR-094 remains valid.
-
-The local-main designation relation is a shared graph fact:
+Concrete conversation-stage behavior is plugin-owned product behavior over
+shared kernel contracts:
 
 ```text
-core.conversations.local_main_conversation
+kernel substrate
+-> source conversation vocabulary
+-> explicitly bound conversation-stage and context plugins
+-> admitted operation
+-> derived shell projection
 ```
 
-That relation identifies a normal `core.conversation` brane as the local node's
-standing conversation. It does not make infinite conversation behavior kernel
-logic. The accepted latest and older-before windows are bounded read substrate,
-not prompt assembly, inbox behavior, or final UI policy.
+Context composition is **plugin-owned, explicit, policy-gated, and
+operation-bound**. It must use deterministic binding under ADR-097, remain
+bounded and inspectable, and record exact model-input lineage under ADR-105.
+No enabled plugin may inject prompt content, mutate another plugin's runtime,
+or become a context participant by installation, discovery, enablement, load
+order, or source declaration alone.
 
-The existing ADR-094 implementation should be treated as a narrow trusted
-local bridge that proves the graph and performance boundary. It should not be
-expanded into full conversation-stage behavior without a new ADR.
+## Ownership
 
-## Future Context Composition Rule
+The kernel owns only reusable primitives and policy mechanisms: events,
+branes, relations, capabilities, permissions, object references, generic state
+machines, and jobs/runs/moves where their generic lifecycle is required. It
+does not own transcript semantics, prompt assembly, memory retrieval,
+summarization, compaction, assistant identity, provider defaults, inbox rules,
+or conversation UI state.
 
-The next context-composition ADR should target plugin-owned behavior.
+The data layer persists canonical substrate and generic projections such as
+relation adjacency. It must not introduce transcript, main-conversation,
+context-cache, or inbox tables as hidden semantic truth. Feature projections
+remain derived, rebuildable, and explicitly owned.
 
-It may define a narrow host bridge only if the bridge is explicitly temporary
-and uses the same contracts a future plugin would use. It must not introduce a
-kernel-owned context composer.
+`ai.branespace.core.conversations` stewards base conversation vocabulary. It
+does not have exclusive authority to create, operate, project, or render
+conversation branes.
 
-ADR-096 and ADR-102 subsequently used that temporary-host-bridge allowance.
-The 2026-07-10 amendment freezes those bridges as diagnostics; their existence
-does not satisfy the plugin ownership or deterministic binding requirement.
+A bound conversation-stage plugin may own concrete algorithms such as opening
+the local main conversation, selecting visible windows, composing model
+context, using separately bound memory providers, applying summaries or
+compaction, coordinating model turns, and publishing shell projections. A
+first-party implementation receives no privileged bypass; it uses the same
+capability, policy, binding, event, brane, relation, and projection boundaries
+as third-party plugins.
 
-Context composition should be considered a policy-bearing operation because it
-may decide which user data is revealed to a model provider. It therefore needs
-clear authority, provenance, bounded reads, content reveal rules, and provider
-locality/egress awareness.
+Application services may compose accepted operations and concrete adapters,
+but they do not own product policy. Shells collect intent, render projections,
+and invoke admitted operations; they do not own durable selection, model
+authority, or context policy.
 
-## Design Constraints For Future Work
+## Context Composition Invariants
 
-Future conversation-stage work must preserve these constraints:
+Every product context operation must satisfy all of these rules:
 
-1. Conversation truth remains brane/relation/event truth.
-2. Projections and UI views are derived and replaceable.
-3. Multiple plugins may validly contribute to conversation behavior.
-4. Provider selection remains capability/policy mediated.
-5. Context assembly remains bounded and auditable.
-6. Content reveal remains explicit and policy-aware.
-7. Source plugin discovery remains inert.
-8. Runtime plugin loading remains confined to the accepted app-service path.
-9. The Web Shell remains replaceable.
-10. The kernel does not import app, surfaces, data layer, bootstrap, shell, or
-    plugins.
+1. **Explicit scope.** The operation identifies its conversation, run,
+   workspace, or other brane scope. It does not infer context from the open UI.
+2. **Operation binding.** The operation resolves exact eligible participants,
+   ordering, and authority before content is revealed or transformed.
+3. **Policy before disclosure.** Content reveal, provider locality, external
+   egress, privacy mode, and capability authority are evaluated before data
+   becomes model input.
+4. **Physical bounds.** Database rows, object bytes, messages, and text or
+   model budgets are bounded before decoding or assembly. Fetch-all-then-trim
+   is rejected.
+5. **No ambient injection.** Plugins contribute only through accepted
+   contracts selected by the operation binding.
+6. **Exact lineage.** Every durable message whose content enters a model
+   request is linked to that invocation as required by ADR-105. Hidden prior
+   messages are forbidden.
+7. **Metadata-first inspection.** Content is not returned to diagnostics or
+   surfaces without explicit reveal authority, and errors never echo private
+   content.
+8. **Derived output.** A composed packet, prompt, role mapping, summary, or
+   trace is not canonical conversation truth unless a separate accepted
+   contract says otherwise.
 
-## Non-Goals
+This ADR accepts no universal context algorithm, fixed provider taxonomy,
+prompt template, provider-role mapping, memory strategy, or context packet
+schema. Context implementations may expose different protocols when real
+consumer pressure justifies them, but their contracts must preserve the
+invariants above.
 
-ADR-095 does not add or accept:
+## Provider-Free Stewardship
 
-- implementation code;
-- plugin manifests;
-- a final conversation-stage plugin id;
-- runtime entrypoints;
-- activation changes;
-- capability names for conversation-stage commands;
-- projection contracts;
-- context composition;
-- prompt templates;
-- memory retrieval;
-- summaries or compaction;
-- semantic search;
-- message deletion or conversation deletion;
-- inbox semantics;
-- autonomous agent posting;
-- Web Shell behavior;
-- HTTP routes;
-- provider/model defaults;
-- migrations;
-- background workers;
-- direct imports from top-level `plugins/`.
+The source-only stewardship manifest:
+
+```text
+ai.branespace.core.context_assembly
+```
+
+remains inert and provider-free:
+
+```text
+entrypoints = {}
+capabilities.provides = []
+capabilities.requires = []
+```
+
+It is not a context composer, contributor, default profile, resolver, or
+runtime participant. No static context-role names are authoritative merely
+because they appeared in historical design exploration. Such names are
+non-normative vocabulary until a concrete implemented provider contract is
+admitted. The kernel and source manifest reserve no eight-role taxonomy.
+
+## Trusted-Local Diagnostic Bridges
+
+The existing host operations are frozen diagnostic bridges:
+
+- a submitted-text-only conversation model turn;
+- a bounded read-only context preview;
+- a separate explicit context-bound conversation model turn.
+
+They may remain for substrate inspection and testing, but no production
+conversation path may treat them as authoritative context/stage behavior. They
+must not gain hidden defaults or become the implicit backend for a product
+surface before an exact runtime context or stage provider is accepted and
+deterministically bound.
+
+Both model-turn bridges target an existing conversation and require explicit
+caller, provider, and model selection. They complete local graph and model
+admission before appending submitted content, record the submitted message
+before provider execution, and invoke the provider only through the accepted
+`model.infer` capability path. The submitted message remains if the external
+call later fails. A model-output message is created only for a validated
+successful response after required tracing and provenance; results are
+metadata-first unless explicit trusted-local output reveal is requested.
+
+The bounded preview selects from an existing conversation using a capped
+latest relation-adjacency read. It decodes only bounded candidates, accepts
+only an unambiguous message with exactly one valid
+`core.message.content.v1` object, applies a whole-message character budget
+from newer to older local ingestion, and reports selected messages from older
+to newer ingestion order. Multiple content objects are omitted as ambiguous
+because ADR-088 defines no cross-object order or role. Oversized, missing,
+unsupported, or malformed content is omitted without disclosure. Output is
+metadata-first; selected text is visible only under an explicit trusted-local
+reveal flag.
+
+The context-bound turn is a separate explicit operation. It:
+
+1. requires an existing conversation plus explicit caller, provider, model,
+   message limit, and text budget;
+2. selects non-empty prior context before appending the submitted message;
+3. fails without mutation rather than silently falling back when no prior
+   context fits;
+4. sends selected prior text blocks followed by the submitted text through the
+   existing `model.infer` contract;
+5. keeps the submitted message if provider execution later fails; and
+6. appends model output only after valid completion, required tracing, and the
+   exact provenance required by ADR-105.
+
+The submitted-text-only operation remains unchanged and contains no prior
+conversation context. Neither bridge accepts memory, search, compaction,
+tools, agentic continuation, provider-specific chat payloads, or implicit
+provider/model choice.
 
 ## Consequences
 
-The project gains a boundary that prevents the local main conversation from
-turning into kernel or host-app feature logic.
-
-The next ADR should define bounded conversation context composition as
-plugin-owned or plugin-shaped behavior. If the first implementation still uses
-a trusted local app-service bridge, it must remain small, explicit, and
-architecturally disposable.
+Conversation and context algorithms remain replaceable plugins instead of
+becoming kernel or shell policy. The price is an intentional production stop
+line: source vocabulary and trusted-local diagnostics are not sufficient for
+a product conversation stage. Production execution requires a real provider
+contract, deterministic operation binding, policy admission, and durable
+lineage.

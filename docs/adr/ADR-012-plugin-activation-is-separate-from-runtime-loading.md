@@ -6,135 +6,100 @@ Date: 2026-06-18
 
 Accepted
 
-Amended by ADR-013 for plugin-owned migration orchestration.
-
 ## Context
 
-branespace now has inert plugin source discovery, durable installed/enabled/
-disabled lifecycle state, activation preflight diagnostics, durable permission
-grants, declared capability and contract catalogs, and declared settings schema
-catalogs.
-
-The next boundary is plugin activation. Activation must not become a shortcut
-for importing plugin code, running plugin SQL, registering active capability
-providers, granting permissions, or choosing runtime providers.
-
-The existing `plugin_lifecycle` registry records durable administrative intent:
-`installed`, `enabled`, and `disabled`. That table should not become a mixed
-bag of phase outcomes, failure details, runtime state, or JSON caches. Likewise,
-the project should not introduce a generic event middleware abstraction merely
-to maintain plugin status projections. That would broaden the kernel before the
-activation boundary itself is stable.
+Source discovery, administrative lifecycle, contract admission, and executable
+runtime availability answer different questions. Collapsing them would make
+manifest text callable, preserve stale runtime claims, and hide phase failures
+inside one plugin status.
 
 ## Decision
 
-Plugin activation is a durable local-node phase outcome. It is separate from
-plugin lifecycle intent and separate from runtime loading.
+The plugin phases have distinct authority:
 
-The terms mean:
+- `enabled` is durable local intent that an installed release may participate;
+- `activated` is durable admission of the contracts and prerequisites for one
+  exact release/manifest identity;
+- `runtime_loaded` is the process-local fact that admitted executable code and
+  its contributions were loaded and validated; and
+- `failed` always describes a specific phase, never a standalone lifecycle
+  state.
 
-- `enabled`: the installed plugin is selected for participation in the local
-  node, subject to activation and later runtime phases.
-- `activated`: the enabled plugin's manifest contracts have passed activation
-  validation for a specific plugin id, version, source manifest path, and
-  manifest digest. Activation admits contracts; it does not load runtime code.
-- `runtime_loaded`: plugin runtime code has been loaded into a process. This is
-  a later runtime phase, not a synonym for activation.
-- `failed`: not a standalone lifecycle state. Failures belong to a specific
-  phase, such as activation, plugin migration, runtime loading, or provider
-  registration.
+Activation is identified by the current plugin ID, release version, manifest
+path, and manifest contract digest, plus the verified runtime artifact revision
+when the release has executable content. It may orchestrate the separate
+plugin-owned migration phase defined by ADR-013, but it does not import runtime
+code, register callable providers, select routes, invoke handlers, grant
+permissions, start projections, or open streams.
 
-The event ledger is the canonical history for plugin phase outcomes. Activation
-success and failure must be represented by durable events, such as:
+Activation outcomes append:
 
-- `kernel.plugin.activation.succeeded`
-- `kernel.plugin.activation.failed`
+- `kernel.plugin.activation.succeeded`; and
+- `kernel.plugin.activation.failed`.
 
-The current phase status is a derived read model. The first activation slice
-should compute this status on demand by folding the relevant durable events.
-It must not add a physical `plugin_phase_status` table, a
-`plugin_lifecycle.projection_phase` JSON field, a SQLite view over phase
-events, or a generic event middleware subsystem.
+The event ledger is canonical phase history. Current activation and the
+activated-contract catalog are derived on demand from:
 
-A physical phase-status projection table may be introduced later if real query
-volume, startup cost, or runtime coordination requires it. If introduced, it
-must be explicitly rebuildable from events and treated as a projection, not
-canonical truth.
+- the current `enabled` lifecycle record;
+- one non-conflicting source candidate for the same plugin ID, version, and
+  manifest path;
+- the latest activation outcome; and
+- an exact match between that outcome and the current manifest identity.
 
-Activation may admit non-executable plugin contracts without importing runtime
-code. This includes contracts such as brane types, relation types, event types,
-projections, streams, capability declarations, and settings schemas. Admission
-does not by itself make a provider invokable, create a running projection,
-open a stream, write settings, or grant authority.
+An older success becomes non-current when the plugin is disabled, the source
+candidate disappears or conflicts, the path/version/digest changes, the
+runtime artifact identity no longer matches, or the latest activation outcome
+is failure. No deactivation event is required merely to make the derived view
+stop admitting contracts.
 
-Settings schema enforcement is a later active-contract registry concern. When
-introduced, active settings validators must be sourced from activated plugin
-contracts, not from source-discovered manifests. The first activation slice must
-not silently turn declared settings schemas into setting write validators.
+Current activation is not stored in a physical phase-status or
+activated-contract table, SQLite view, lifecycle JSON cache, or generic event
+middleware. Any future materialized projection must be justified by measured
+need, explicitly rebuildable, and non-authoritative.
 
+Activation must not add a physical `plugin_phase_status` table. Plugin SQL must
+not execute against the branespace kernel database, and
 `ActiveCapabilityRegistry` must not be populated during source discovery,
-installation, enablement, preflight, or activation. Active capability providers
-may be registered only after a later runtime loading and provider registration
-boundary produces active provider descriptors.
+installation, enablement, preflight, or activation.
 
-Plugin migrations are separate from activation's contract-admission decision.
-The first activation slice may check plugin-declared migration files for
-presence during preflight, but it must not read, parse, apply, or record those
-migrations as applied. ADR-013 refines the later operational boundary: a
-user-facing activation command may orchestrate a separate plugin-owned
-migration phase before recording activation success. Arbitrary plugin SQL must
-not execute against the branespace kernel database. Plugin-owned migrations
-must target plugin-owned storage or another explicitly sandboxed plugin storage
-boundary.
+## Activated Contracts
 
-Shared application data must not be shared through plugin-owned common DDL.
-Shared truth belongs to kernel-mediated events, branes, relations, objects, and
-projections. Plugins may react to admitted contracts through later runtime and
-reaction systems, but they must not directly mutate another plugin's tables or
-create common shared tables in the kernel database.
+Activation may admit non-executable declarations including brane, relation,
+event, capability, settings, projection, stream, connection, and other
+versioned contract families. Source catalogs continue to show declarations
+independently; activated catalogs are a separate read model.
 
-## Out Of Scope For The First Activation Slice
+Admission alone does not:
 
-The first activation implementation must not include:
+- make a provided capability callable;
+- create a provider descriptor or handler;
+- choose among multiple providers;
+- grant caller authority;
+- turn a settings schema into a write validator;
+- run a projection or subscribe to a stream; or
+- import a plugin module.
 
-- plugin runtime imports;
-- runtime-loaded state;
-- active capability provider registration;
-- capability provider routing;
-- permission grant creation or permission prompts;
-- plugin SQL execution as part of contract admission;
-- plugin migration ledgers;
-- plugin-owned database creation;
-- settings schema enforcement;
-- projection runners;
-- stream handlers;
-- generic event middleware;
-- a physical plugin phase-status projection table;
-- a JSON phase cache on `plugin_lifecycle`;
-- mutating HTTP endpoints;
-- frontend, chat, model provider, memory, embedding, scene, channel, device, or
-  robotics behavior.
+Activated capability requirements identify a caller's maximum request intent,
+including for an entrypoint-free plugin. Provider behavior and all callable
+runtime contributions remain runtime-derived.
+
+Activated-contract reads do not reopen plugin-owned storage to re-prove
+migrations. Activation success is the durable statement that its exact
+identity's prerequisites were current. Source errors and conflicts remain
+diagnostics and never admit a partial contract set.
+
+Source discovery and preflight stay inert. They may validate manifest shape,
+identity, declared artifact metadata, and migration-file presence, but they do
+not execute plugin code or SQL, create plugin storage, or record activation.
+
+Shared data is never established through common plugin DDL. Cross-plugin truth
+uses events, branes, relations, objects, and projections; private plugin storage
+does not become a second shared substrate.
 
 ## Consequences
 
-`plugin_lifecycle` remains small and normalized around durable administrative
-state. It does not absorb activation, runtime, or failure details.
-
-Activation can become durable and inspectable without weakening the source
-catalog boundary or making declared capabilities invokable.
-
-Failure reporting remains precise because failures are attached to phases, not
-collapsed into one global plugin state.
-
-The system can defer a physical phase-status projection until there is evidence
-that on-demand event folding is too slow or too complex. This keeps the early
-schema smaller while preserving a clean path to a rebuildable projection later.
-
-Keeping plugin SQL out of the kernel database protects the core local node from
-malicious or defective plugin migrations. Shared plugin behavior must flow
-through branespace contracts and durable facts instead of common plugin-owned
-tables.
-
-Future runtime work must preserve this separation. It must not collapse
-activation, runtime loading, active provider registration, provider routing,
-permission grants, and shared data mutations into one mechanism.
+The lifecycle registry remains normalized around administrative intent while
+activation is durable and inspectable without claiming that executable code is
+available. Event folding and exact identity checks add composition work, but
+they prevent stale activation history or source presence from acquiring
+runtime authority.

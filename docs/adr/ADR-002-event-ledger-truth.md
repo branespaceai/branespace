@@ -8,27 +8,29 @@ Accepted
 
 ## Context
 
-branespace needs one canonical record of what happened before it can safely
-build projections such as branes, relations, settings, memories, runtime state,
-or UI layouts.
+branespace needs one canonical account of meaningful history from which branes,
+relations, runtime views, and other projections can be inspected or rebuilt.
 
 ## Decision
 
-The kernel stores events in an append-only SQLite `events` table. The event
-repository appends typed events with a generated stable ID, optional actor,
+The SQLite `events` ledger is append-only truth. The event repository appends a
+typed event with a generated stable identity, ordered sequence, optional actor,
 source, canonical JSON payload, and timestamp.
 
-SQLite triggers reject direct updates and deletes against the `events` table so
-append-only semantics are enforced at the database boundary, not only by
-repository convention.
+SQLite triggers reject direct update and delete operations against the ledger.
+Append-only behavior is therefore a database invariant, not only a repository
+convention.
 
-Mutable tables introduced later are projections of the event ledger or explicit
-kernel state with their own invariants. They are not the source of truth for
-meaningful history.
+Mutable tables are either rebuildable projections or explicit current-state
+registries with their own invariants. They may optimize reads or enforce a
+state machine, but they do not replace the event ledger as the history of what
+happened. Meaningful state transitions append their durable event facts through
+the owning service and transaction boundary.
 
 ## Consequences
 
-Early kernel features should append events before deriving branes, relations,
-runtime state, or other projections. The first implementation is intentionally
-small and does not yet include event replay APIs, snapshots, causality links, or
-streaming subscriptions.
+Durable history remains locally inspectable and projection implementations stay
+replaceable. This imposes discipline on mutations and may require explicit
+reconciliation when more than one local store participates; replay, snapshots,
+and streaming are separate capabilities rather than implicit properties of the
+ledger.

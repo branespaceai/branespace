@@ -2,12 +2,15 @@
 
 Date: 2026-07-11
 
-Status: Proposed normative companion to ADR-119
+Status: historical rejected design; non-authoritative
 
-Authority: This document inherits only ADR-119's status and scope. It grants no
-implementation or production authority while ADR-119 is Proposed.
+Authority: The proposal that incorporated this file was rejected during the
+2026-07-12 baseline consolidation. This document grants no implementation or
+production authority.
 
-Governing ADR: ADR-119, if Accepted. No other ADR incorporates this file.
+Governing ADR: none. Resolve the rejected proposal through
+`docs/adr/LEGACY-MAP.md`; its exact original text is preserved at annotated tag
+`adr-baseline-2026-07-12`.
 
 ## 1. Scope And Precedence
 

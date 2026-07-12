@@ -1,4 +1,4 @@
-# ADR-065: Artifact Materiality And Semantic Index Boundary
+# ADR-065: Artifact Identity, Materiality, Versions, And Content Relations
 
 Date: 2026-06-29
 
@@ -8,279 +8,175 @@ Accepted
 
 ## Context
 
-ADR-063 established that plugins compose through the brane-space membrane
-rather than feature ownership. ADR-064 defined the vocabulary boundary for
-plugin contract declarations. The next candidate core plugin boundary is
-`core.artifacts`.
+Artifacts are the material side of the brane space, not merely files attached
+to chat. They may represent documents, images, audio, video, message content,
+generated outputs, tool results, agent inputs and outputs, generated
+applications, or future multimodal and physical-world captures.
 
-Artifacts are more foundational than ordinary "attachments." In branespace, an
-artifact should mean materialized content in the semantic space: files,
-attachments, images, documents, generated outputs, message bodies when treated
-as durable content, model outputs, agentic engine job inputs and generated
-outputs, app outputs, multimodal captures, and future physical-world records.
-Artifacts are the material side of the brane graph.
-
-The blueprint already points in this direction:
-
-- a brane may have embeddings;
-- files and generated artifacts are branes;
-- large binary artifacts should not live in SQLite;
-- the object store is content-addressed byte storage;
-- embeddings and vector indexes are derived projections, never truth;
-- model/provider/runtime selection must remain separate and plugin-oriented.
-
-The current codebase has a local content-addressed object store abstraction. It
-does not have artifact contracts, artifact branes, artifact persistence, object
-metadata beyond object id and size, embedding generation, vector indexes,
-semantic search, model providers, chunkers, or artifact rendering.
-
-This ADR defines the semantic boundary before adding `core.artifacts` or any
-embedding behavior.
-
-## Problem Statement
-
-If artifacts are treated as "files attached to chat," the architecture will
-collapse into a chat-centered product. If artifacts are treated as raw object
-store entries, the architecture will lose semantics, provenance, relations,
-versions, and searchability. If embeddings are treated as artifact truth, the
-system will become model- and index-dependent in a way that is hard to replay,
-replace, or audit.
-
-The project needs a boundary that keeps these concepts separate:
+Semantic identity, version identity, exact bytes, contextual role, and derived
+search data must remain separate:
 
 ```text
-artifact truth     = durable branes/events/relations/content references
-object storage     = byte or payload substrate
-embedding records  = derived semantic projections over artifact content
-semantic search    = query over derived indexes
-embedding models   = model-agnostic capability providers
+artifact identity       = stable material semantic object
+artifact version        = durable content-state identity
+content object          = exact byte or payload substrate
+content reference       = semantic relation to that substrate
+contextual role         = relation or projection owned by another contract
+embedding/search record = derived projection over versioned content
 ```
 
-This boundary must keep room for all provider classes:
-
-- local open-source models running on the user's own hardware;
-- local model servers or runtimes;
-- user-owned remote devices;
-- cloud model providers;
-- future first-party or third-party provider plugins.
-
-No artifact contract may assume OpenAI, Ollama, a vector database, a cloud
-provider, local-only execution, or one embedding model family.
-
-## Options Considered
-
-### Option A: File Attachment Boundary
-
-Define artifacts as file attachments or object-store records.
-
-This is rejected. It is too narrow. Messages, generated outputs, images,
-documents, agentic job inputs and outputs, app outputs, physical-world
-captures, and other materialized content should all fit the artifact
-vocabulary. Object storage is necessary, but it is not semantic truth.
-
-### Option B: Artifact Plus Embedding Implementation
-
-Add artifact contracts and immediately design embedding generation, chunking,
-vector indexes, and semantic search.
-
-This is rejected for this step. Embeddings are central, but implementing or
-fully specifying them now would pull in provider routing, model capability
-contracts, chunking policy, vector storage, privacy, permissions, migrations,
-and query surfaces before the artifact boundary itself is stable.
-
-### Option C: Artifact Materiality Boundary With Semantic Index Reserved
-
-Define artifacts as materialized content-bearing branes and reserve embeddings
-as derived semantic index projections. Keep provider-agnostic embedding
-generation explicit, but do not add implementation or manifest declarations.
-
-This is the chosen option.
-
-### Option D: Embedding-First Semantic Space Boundary
-
-Start with the embeddings abstraction and defer artifact semantics.
-
-This is rejected. Embeddings need durable source identity, versioning,
-provenance, privacy scope, and content references. Those belong to artifact
-truth first.
+Collapsing these layers would make object storage semantic truth, hide graph
+edges in plugin metadata, silently overwrite provenance, or make artifacts the
+feature owner of conversations, memory, agents, tools, and applications.
 
 ## Decision
 
-Use Option C.
+An artifact is a persistent, materialized, content-bearing semantic object in
+the brane space. Artifact truth is expressed through durable branes, events,
+relations, provenance, and content references. Bytes, payloads, previews,
+embeddings, vector rows, summaries, and search results are substrate or
+derived views, not artifact identity.
 
-branespace adopts this artifact boundary:
+### Stable Artifact Identity
 
-> An artifact is a materialized content-bearing semantic object in the brane
-> space. Artifact truth is durable facts and relations. Bytes, payloads,
-> previews, embeddings, vector rows, summaries, and search results are
-> substrates or projections, not the artifact truth itself.
+`core.artifact` is the brane type for the stable material thing. It answers:
 
-This boundary has six rules.
+```text
+What material semantic object exists?
+```
 
-### 1. Artifacts Are Materialized Semantic Branes
+It does not identify current bytes, rendering, file kind, MIME type, extraction
+state, embedding status, provider, or contextual role.
 
-An artifact may represent:
+Artifact kinds are not prematurely split into kernel subtypes. A conversation
+message, memory, job, run, move, tool, agent, or generated app remains its own
+brane or plugin-owned concept. Its material content may be represented by or
+related to an artifact without transferring feature ownership to
+`core.artifacts`.
 
-- a file;
-- an image;
-- an audio or video asset;
-- a document;
-- an attachment;
-- a message body promoted or represented as durable material content;
-- a generated model output;
-- an agentic engine job input or generated output;
-- a generated app or app output;
-- a tool result;
-- a physical-world capture or sensor record;
-- a future multimodal object.
+### Durable Version Identity
 
-This list is illustrative, not closed. The important property is materialized
-content with identity, provenance, relations, lifecycle, and semantic
-addressability.
+`core.artifact.version` is a brane type for one durable content state of an
+artifact. Version branes provide stable targets for provenance, content
+references, representations, execution inputs and outputs, memory citations,
+embeddings, and search results.
 
-Agentic jobs, runs, and moves may consume artifacts as inputs and produce
-artifacts as outputs. The artifact is the material input or output; the job,
-run, or move remains the execution/control brane. Artifact contracts must keep
-that distinction clear.
+`core.artifact.has_version` means:
 
-### 2. Artifact Truth Is Not Object Storage
+```text
+this stable artifact owns this durable content-state version
+```
 
-The object store holds bytes or payloads by content address. It does not define
-the semantic meaning of the artifact.
+The relation is graph truth, not a private metadata field. It does not select a
+current version, establish order, supersession, derivation, trust, or
+renderability. One artifact may own many versions.
 
-An artifact may reference one or more objects, but the artifact's truth lives
-in branes, events, relations, content references, provenance, and version
-facts. The same object bytes may be referenced by multiple artifact branes or
-versions. A single artifact may also have multiple representations or derived
-objects over time.
+Currentness remains undefined because it may be scoped by user, workspace,
+conversation, run, application, memory, or shell projection. No hidden mutable
+current-version field, setting, or private pointer is authorized by this ADR.
 
-### 3. Artifact Versions Are Durable Facts
+### Exact Content Objects
 
-Artifacts should be designed with versioning in mind. A generated image,
-edited document, transformed attachment, or extracted text representation may
-produce new artifact versions rather than silently rewriting prior truth.
+An object target identifies exact bytes or payload through the object
+substrate's lowercase SHA-256 content address. Object existence is not
+artifact existence. The same object may be referenced by multiple artifacts,
+versions, or representations with different meaning and provenance.
 
-ADR-065 does not define the version schema. It reserves the rule that versions
-should be durable and inspectable when artifact behavior is later implemented.
+`core.artifact.has_content_object` means:
 
-### 4. Embeddings Are Derived Semantic Index Projections
+```text
+this artifact or version references this exact content object
+```
 
-Artifacts should be embedding-addressable by design, but embeddings are not
-artifact truth.
+The material participant is an artifact or version brane and the content
+participant is an `object` relation target. The relation does not mean that
+the object is current, renderable, extracted, embeddable, indexed, uploaded,
+available at every location, or independently trusted.
 
-A future embedding record should carry enough provenance to be replayed,
-invalidated, compared, or replaced:
+The canonical versioned shape is:
 
-- source artifact id or version id;
-- source content digest or object id;
-- chunk identity and chunking method;
-- embedding capability/provider identity;
-- model identity and dimensions;
-- model/runtime/provider class where relevant;
-- creation time;
-- privacy or scope metadata;
-- index identity when stored in a vector index.
+```text
+artifact --core.artifact.has_version----------> version
+version  --core.artifact.has_content_object---> object
+```
 
-The exact schema is out of scope for ADR-065. The rule is that embeddings and
-vector indexes are derived projections over durable artifact facts.
+A direct artifact-to-object reference is also semantically valid where no
+version-specific claim is intended; it never substitutes for version
+ownership when a version exists.
 
-### 5. Embedding Providers Are Model-Agnostic Capability Providers
+### Events And Contextual Roles
 
-Embedding generation must be provider-agnostic, like model inference.
+Artifact and relation creation use the generic durable brane and relation
+facts unless a future accepted contract proves a need for artifact-specific
+events. This ADR declares no artifact event types.
 
-Future embedding providers may be:
+Contextual roles remain separate contracts. Examples include conversation
+attachment, message body, memory source, job/run/move input or output, tool
+result, generated application output, and physical capture. Those roles must
+be represented by explicit relations, events, projections, or capabilities,
+not artifact subtype strings or private metadata conventions.
 
-- local open-source models running directly on the user's hardware;
-- local model runtimes or servers;
-- user-owned remote hardware;
-- cloud providers;
-- first-party plugins;
-- third-party plugins.
+### Semantic Indexes
 
-The artifact plugin must not hard-code provider selection, model identity, or
-embedding runtime. A future embedding capability, whether named `model.embed`,
-`embedding.generate`, or something else accepted later, must be routed through
-capability and policy boundaries.
+Embeddings, chunks, vector indexes, summaries, previews, and semantic-search
+results are derived projections. They must be replayable or replaceable from
+durable artifact, version, content, and provenance facts.
 
-Provider choice is a branespace policy/routing concern, not private artifact
-state.
+A future semantic index record must identify enough source and production
+context to explain its result, including the artifact/version and content or
+representation, chunking or extraction method, provider and model identity,
+index identity, and applicable privacy scope.
 
-### 6. Semantic Search Is A Query Over Derived Indexes
+Embedding generation is provider-agnostic capability work. The artifact
+contract does not choose a cloud provider, local runtime, model family,
+hardware location, or routing policy. Vector storage is not canonical truth.
 
-Semantic search should query indexes derived from artifact facts. It must not
-scrape private plugin state or treat vector rows as canonical truth.
+## Source Contract Steward
 
-Search results should eventually be explainable by provenance: which artifact
-or version matched, which representation or chunk was embedded, which provider
-and model produced the embedding, and which index answered the query.
+The inert source plugin is:
 
-ADR-065 does not implement semantic search.
+```text
+ai.branespace.core.artifacts
+```
 
-## Candidate Contract Vocabulary
+Its source manifest declares exactly:
 
-ADR-065 does not add manifest declarations yet. It reserves possible future
-contract names for later review:
+```text
+brane types:
+  core.artifact
+  core.artifact.version
 
-- brane type candidates such as `core.artifact`;
-- relation candidates such as artifact versioning, derivation, reference, or
-  representation relations, including relations that mark artifacts as inputs
-  to or outputs from jobs, runs, and moves;
-- event candidates for artifact creation, version creation, representation
-  extraction, and semantic indexing lifecycle;
-- projection candidates for artifact lists, artifact previews, and semantic
-  index status;
-- capability candidates for artifact creation, representation extraction,
-  embedding generation, and semantic search.
+relation types:
+  core.artifact.has_version
+  core.artifact.has_content_object
+```
 
-These names are illustrative. A later implementation ADR must choose exact
-lowercase dotted identifiers and prove they fit ADR-064.
+The plugin has no runtime entrypoints, provided or required capabilities,
+event types, projections, streams, migrations, or settings. These declarations
+are source vocabulary under ADR-064. They do not create artifact behavior,
+storage, commands, relations, object writes, uploads, rendering, embeddings,
+search, HTTP routes, or UI.
 
-## Non-Goals
+The `core.` names identify first-party semantic stewardship; they do not make
+artifacts a concrete kernel feature or grant the steward exclusive control.
 
-ADR-065 does not add:
+## Deferred Behavior
 
-- a `core.artifacts` manifest;
-- manifest schema fields;
-- artifact brane types;
-- artifact event or relation types;
-- artifact persistence;
-- artifact version schema;
-- object store changes;
-- MIME handling;
-- file uploads;
-- content extraction;
-- chunking;
-- embedding generation;
-- embedding records;
-- vector indexes;
-- semantic search;
-- embedding provider plugins;
-- model provider plugins;
-- provider routing expansion;
-- settings or secrets;
-- migrations;
-- HTTP routes;
-- Web Shell UX;
-- artifact rendering;
-- chat attachments;
-- memory;
-- agents;
-- generated app behavior;
-- background workers;
-- cloud sync.
+This ADR does not define artifact creation or version-creation commands,
+artifact-specific tables, MIME or filename metadata, upload/import, object
+location policy, extraction, chunking, previews, rendering, version ordering,
+supersession, derivation, deletion, embedding contracts, vector indexes,
+semantic search, memory behavior, conversation behavior, agent behavior,
+provider routing, settings, secrets, HTTP mutation, or shell UI.
+
+Those behaviors must build on the four accepted identities above and remain in
+plugins, projections, adapters, capabilities, and application services rather
+than expanding the abstract kernel.
 
 ## Consequences
 
-This ADR makes `core.artifacts` safer to design next. It prevents artifacts
-from becoming chat attachments, raw object-store entries, or embedding rows.
-
-The immediate next step should be a companion design spec. If accepted, a later
-plan may add the smallest source-only artifact manifest declaration and guard
-tests. That implementation should still avoid artifact persistence, embeddings,
-search, runtime entrypoints, HTTP, Web Shell behavior, migrations, and provider
-routing unless separate ADRs accept those boundaries.
-
-The main tradeoff is that semantic search remains deferred even though it is a
-central product capability. That deferral is intentional: semantic search will
-be stronger if it is built over clear artifact truth, provider-agnostic
-embedding capabilities, and replaceable derived indexes.
+Artifacts have one stable material identity, targetable version identities,
+and explicit graph relations to exact content substrate. Other plugins can
+consume or produce material content without private imports or surrendering
+their own semantics. Derived indexes remain replaceable, and no mutable
+currentness or feature silo is hidden in the artifact boundary.

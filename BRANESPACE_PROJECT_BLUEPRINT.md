@@ -736,13 +736,15 @@ Goal: first conversation, first brane, first model call, first artifact, first 3
 - stream reconnect;
 - run monitor UI.
 
-ADR-116 admits one bounded synchronous one-Job/one-Run/one-Move model-only
-`agent.run` proof while the project remains in Milestone 1 substrate dogfooding.
-This sequencing exception does not start or complete Milestone 3 and does not
-admit loops, tools, workers, leases, checkpoints, cancellation, recovery, or
-run-monitor UI. Future Causal Weave profiles may compose multi-agent, memory,
-tool, and computer-resource roles only through versioned typed bindings and
-plugin-provided implementations; concrete memory strategies and compute
+ADR-116's first accepted profile is a bounded synchronous
+one-Job/one-Run/one-Move model-only `agent.run` conformance proof while the
+project remains in Milestone 1 substrate dogfooding. Its cardinality is not the
+kernel's agent-runtime model. This sequencing exception does not start or
+complete Milestone 3 or admit tools, workers, leases, checkpoints,
+cancellation, recovery, or run-monitor UI. Agent-engine plugins own dynamic
+loops, decomposition, and move count. Future profiles may compose multi-agent,
+memory, tool, and computer-resource roles only through versioned typed bindings
+and plugin-provided implementations; concrete memory strategies and compute
 providers do not become kernel behavior.
 
 ### Milestone 4: Context Compiler + Memory
@@ -820,6 +822,12 @@ ADR governance is defined only by `docs/adr/README.md`; this blueprint is not a
 second decision register. Numbered ADRs are reserved for durable architecture
 choices. Design exploration, implementation plans, audits, acceptance matrices,
 smoke paths, and rollout evidence remain supporting records.
+
+Removed pre-release ADR identities are permanently reserved in
+`docs/adr/LEGACY-MAP.md`; exact historical text resolves through the baseline
+tag named there. Current architecture work cites retained anchors, while
+historical supporting records may preserve old references as evidence of the
+repository state they described.
 
 Initial planned ADR topics included:
 
