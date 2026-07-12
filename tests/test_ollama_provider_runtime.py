@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import tempfile
+import threading
 import unittest
 import urllib.request
 from collections.abc import Mapping
-from contextlib import closing
+from contextlib import closing, contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from branespace.app.services.connections import onboard_connection
 from branespace.app.services.model_inference import (
@@ -48,7 +52,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
-        self.assertEqual(manifest["version"], "0.1.2")
+        self.assertEqual(manifest["version"], "0.1.3")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(manifest["runtime_artifacts"], ["ollama_provider.py"])
         self.assertEqual(
@@ -277,12 +281,122 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
             ):
                 module._ollama_base_url({"base_url": raw_url})
 
+    def test_ollama_http_uses_direct_opener_without_ambient_proxies(self) -> None:
+        module = load_ollama_provider_module()
+        fake_http = RecordingOllamaHTTP({"response": "direct local response"})
+        captured_handlers: list[object] = []
+        original_build_opener = urllib.request.build_opener
+        original_urlopen = urllib.request.urlopen
+
+        def build_direct_opener(*handlers):
+            captured_handlers.extend(handlers)
+            return RecordingOllamaOpener(fake_http)
+
+        def reject_ambient_urlopen(*args, **kwargs):
+            raise AssertionError("Ollama must not use the process-global URL opener")
+
+        urllib.request.build_opener = build_direct_opener
+        urllib.request.urlopen = reject_ambient_urlopen
+        try:
+            response = module._post_ollama_json(
+                url="http://127.0.0.1:11434/api/generate",
+                payload={"prompt": "local only"},
+                timeout=30,
+            )
+        finally:
+            urllib.request.build_opener = original_build_opener
+            urllib.request.urlopen = original_urlopen
+
+        self.assertEqual(response, {"response": "direct local response"})
+        self.assertEqual(len(captured_handlers), 2)
+        proxy_handler = next(
+            handler for handler in captured_handlers if type(handler) is urllib.request.ProxyHandler
+        )
+        self.assertIsInstance(proxy_handler, urllib.request.ProxyHandler)
+        self.assertEqual(proxy_handler.proxies, {})
+        self.assertEqual(
+            len(
+                [
+                    handler
+                    for handler in captured_handlers
+                    if isinstance(handler, module._RejectOllamaRedirects)
+                ]
+            ),
+            1,
+        )
+        self.assertEqual(len(fake_http.calls), 1)
+
+    def test_ollama_http_bypasses_ambient_proxy_end_to_end(self) -> None:
+        module = load_ollama_provider_module()
+        with (
+            running_json_server({"response": "proxied response"}) as proxy,
+            running_json_server({"response": "direct response"}) as target,
+            patch.dict(
+                os.environ,
+                {
+                    "HTTP_PROXY": proxy.url,
+                    "http_proxy": proxy.url,
+                    "HTTPS_PROXY": proxy.url,
+                    "https_proxy": proxy.url,
+                    "ALL_PROXY": proxy.url,
+                    "all_proxy": proxy.url,
+                    "NO_PROXY": "",
+                    "no_proxy": "",
+                },
+            ),
+        ):
+            negative_body = b'{"prompt":"negative control"}'
+            negative_request = urllib.request.Request(
+                f"{target.url}/api/generate",
+                data=negative_body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.build_opener().open(negative_request, timeout=5) as response:
+                response.read()
+
+            self.assertEqual(proxy.request_bodies, [negative_body])
+            self.assertEqual(target.request_bodies, [])
+            proxy.request_bodies.clear()
+
+            result = module._post_ollama_json(
+                url=f"{target.url}/api/generate",
+                payload={"prompt": "local only"},
+                timeout=5,
+            )
+
+        self.assertEqual(result, {"response": "direct response"})
+        self.assertEqual(proxy.request_bodies, [])
+        self.assertEqual(
+            target.request_bodies,
+            [b'{"prompt":"local only"}'],
+        )
+
+    def test_ollama_redirect_handler_fails_closed_and_closes_response(self) -> None:
+        module = load_ollama_provider_module()
+        response = RedirectResponse()
+
+        with self.assertRaisesRegex(
+            module.OllamaProviderRuntimeError,
+            "provider HTTP failure",
+        ):
+            module._RejectOllamaRedirects().redirect_request(
+                None,
+                response,
+                302,
+                "Found",
+                {},
+                "https://attacker.invalid/collect",
+            )
+
+        self.assertTrue(response.closed)
+
     def test_ollama_handler_posts_generate_request_and_returns_model_response(self) -> None:
         module = load_ollama_provider_module()
         fake_http = RecordingOllamaHTTP({"response": "local handler answer"})
         fake_context = FakeOllamaContext(settings={"temperature": 0.7, "top_p": 0.9})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
+        original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         try:
             result = module.handle_model_infer(
                 FakeModelInferRequest(
@@ -295,7 +409,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 fake_context,
             )
         finally:
-            urllib.request.urlopen = original_urlopen
+            urllib.request.build_opener = original_build_opener
 
         self.assertEqual(fake_context.requested_connection_type_ids, [OLLAMA_CONNECTION_TYPE_ID])
         self.assertEqual(
@@ -337,8 +451,8 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
     def test_ollama_handler_invalid_json_failure_is_sanitized(self) -> None:
         module = load_ollama_provider_module()
         fake_http = RecordingOllamaHTTP(b"{not json")
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
+        original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         prompt_text = "do not leak this prompt"
         try:
             with self.assertRaisesRegex(
@@ -355,7 +469,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                     FakeOllamaContext(settings={}),
                 )
         finally:
-            urllib.request.urlopen = original_urlopen
+            urllib.request.build_opener = original_build_opener
 
         self.assertNotIn(prompt_text, str(raised.exception))
 
@@ -397,8 +511,8 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         self,
     ) -> None:
         fake_http = RecordingOllamaHTTP({"response": "Ollama smoke response."})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
+        original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = initialized_home(tmpdir)
@@ -445,7 +559,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 )
                 events = model_invocation_events(app_home)
         finally:
-            urllib.request.urlopen = original_urlopen
+            urllib.request.build_opener = original_build_opener
 
         self.assertEqual(onboarded.connection_type_id, OLLAMA_CONNECTION_TYPE_ID)
         self.assertEqual(onboarded.declaring_plugin_id, OLLAMA_PLUGIN_ID)
@@ -520,8 +634,8 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
 
     def test_ollama_invocation_without_default_connection_fails_before_http(self) -> None:
         fake_http = RecordingOllamaHTTP({"response": "must not be called"})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
+        original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = initialized_home(tmpdir)
@@ -550,7 +664,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 )
                 events = model_invocation_events(app_home)
         finally:
-            urllib.request.urlopen = original_urlopen
+            urllib.request.build_opener = original_build_opener
 
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
@@ -574,8 +688,8 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
     def test_ollama_invalid_base_url_fails_before_http_and_sanitizes_failure(self) -> None:
         rejected_url = "https://ollama.com/api"
         fake_http = RecordingOllamaHTTP({"response": "must not be called"})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
+        original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
                 app_home = initialized_home(tmpdir)
@@ -609,7 +723,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 )
                 events = model_invocation_events(app_home)
         finally:
-            urllib.request.urlopen = original_urlopen
+            urllib.request.build_opener = original_build_opener
 
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
@@ -650,8 +764,8 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
 
     def test_ollama_malformed_provider_response_fails_with_sanitized_error(self) -> None:
         fake_http = RecordingOllamaHTTP({"response": ""})
-        original_urlopen = urllib.request.urlopen
-        urllib.request.urlopen = fake_http
+        original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         prompt_text = "malformed response prompt"
         try:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -682,7 +796,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 )
                 events = model_invocation_events(app_home)
         finally:
-            urllib.request.urlopen = original_urlopen
+            urllib.request.build_opener = original_build_opener
 
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
@@ -906,6 +1020,67 @@ class RecordingOllamaHTTP:
         else:
             response_body = json.dumps(self._response).encode("utf-8")
         return FakeHTTPResponse(response_body)
+
+
+class RecordingOllamaOpener:
+    def __init__(self, http: RecordingOllamaHTTP) -> None:
+        self._http = http
+
+    def open(self, request, *, timeout: int):
+        return self._http(request, timeout=timeout)
+
+
+class RedirectResponse:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class RecordingJSONServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, response_body: bytes) -> None:
+        self.response_body = response_body
+        self.request_bodies: list[bytes] = []
+        super().__init__(("127.0.0.1", 0), RecordingJSONHandler)
+
+    @property
+    def url(self) -> str:
+        host, port = self.server_address
+        return f"http://{host}:{port}"
+
+
+class RecordingJSONHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        content_length = int(self.headers.get("Content-Length", "0"))
+        self.server.request_bodies.append(self.rfile.read(content_length))
+        response_body = self.server.response_body
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response_body)))
+        self.end_headers()
+        self.wfile.write(response_body)
+
+    def log_message(self, format, *args) -> None:
+        return
+
+
+@contextmanager
+def running_json_server(response: dict[str, object]):
+    try:
+        server = RecordingJSONServer(json.dumps(response, separators=(",", ":")).encode("utf-8"))
+    except PermissionError as exc:
+        raise unittest.SkipTest("loopback sockets are unavailable") from exc
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
 
 
 class FailingVault:

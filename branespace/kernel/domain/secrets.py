@@ -8,27 +8,45 @@ from typing import Any
 SECRET_KEYS = frozenset(
     {
         "api_key",
+        "api_keys",
         "apikey",
+        "apikeys",
         "password",
+        "passwords",
         "secret",
+        "secrets",
         "token",
+        "tokens",
         "access_token",
+        "access_tokens",
         "refresh_token",
+        "refresh_tokens",
         "id_token",
+        "id_tokens",
         "client_secret",
+        "client_secrets",
         "credential",
+        "credentials",
+        "cookie",
+        "cookies",
     }
 )
 SECRET_KEY_SUFFIXES = SECRET_KEYS | frozenset(
     {
         "authorization",
+        "authorizations",
         "bearer_token",
+        "bearer_tokens",
         "oauth_token",
+        "oauth_tokens",
         "private_key",
+        "private_keys",
         "session_cookie",
     }
 )
+SECRET_KEY_COMPACT_SUFFIXES = frozenset(suffix.replace("_", "") for suffix in SECRET_KEY_SUFFIXES)
 SECRET_REFERENCE_KEYS = frozenset({"secret_ref", "secret_refs"})
+SECRET_REFERENCE_COMPACT_KEYS = frozenset(key.replace("_", "") for key in SECRET_REFERENCE_KEYS)
 CAMEL_CASE_BOUNDARY_PATTERN = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 ACRONYM_BOUNDARY_PATTERN = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")
 NON_KEY_SEGMENT_PATTERN = re.compile(r"[^A-Za-z0-9]+")
@@ -210,6 +228,8 @@ def validate_segment(label: str, value: str) -> None:
 
 def validate_secret_value_for_key(key: str, value: Any) -> None:
     if is_secret_key(key):
+        if is_non_secret_metadata_value(key, value):
+            return
         require_secret_ref_value(value)
         return
     validate_no_raw_secret_values(value)
@@ -229,6 +249,8 @@ def validate_no_raw_secret_values(value: Any) -> None:
                 require_secret_ref_mapping(nested_value)
                 continue
             if is_secret_key(str(nested_key)):
+                if is_non_secret_metadata_value(str(nested_key), nested_value):
+                    continue
                 require_secret_ref_value(nested_value)
                 continue
             validate_no_raw_secret_values(nested_value)
@@ -273,12 +295,32 @@ def has_secret_ref_marker(value: Any) -> bool:
 
 def is_secret_key(key: str) -> bool:
     normalized_key = normalize_secret_key(key)
-    if normalized_key in SECRET_REFERENCE_KEYS:
-        return False
-    return any(
+    compact_key = normalized_key.replace("_", "")
+    if normalized_key in SECRET_REFERENCE_KEYS or compact_key in SECRET_REFERENCE_COMPACT_KEYS:
+        return key not in SECRET_REFERENCE_KEYS
+    if any(
         normalized_key == suffix or normalized_key.endswith(f"_{suffix}")
         for suffix in SECRET_KEY_SUFFIXES
+    ):
+        return True
+    return any(
+        compact_key == suffix or compact_key.endswith(suffix)
+        for suffix in SECRET_KEY_COMPACT_SUFFIXES
     )
+
+
+def is_non_secret_metadata_value(key: str, value: Any) -> bool:
+    normalized_key = normalize_secret_key(key)
+    if isinstance(value, bool):
+        return normalized_key.startswith(("allow_", "has_", "requires_", "supports_", "uses_"))
+    if isinstance(value, int) and value >= 0:
+        return (
+            normalized_key == "tokens"
+            or normalized_key.endswith("_tokens")
+            or normalized_key.startswith(("available_", "count_"))
+            or normalized_key.endswith("_count")
+        )
+    return False
 
 
 def normalize_secret_key(key: str) -> str:

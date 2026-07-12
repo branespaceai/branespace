@@ -206,6 +206,75 @@ class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(row_count, 0)
             self.assertEqual(events, ())
 
+    def test_generic_cookie_and_credential_settings_are_rejected_without_durable_writes(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+
+                for key in (
+                    "cookie",
+                    "cookies",
+                    "credentials",
+                    "providerBearerTokens",
+                    "providerOauthTokens",
+                    "signingPrivateKeys",
+                    "providerAuthorizations",
+                    "OpenAIAPIKey",
+                    "openai_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "SecretRef",
+                    "secret-ref",
+                ):
+                    with self.subTest(key=key), self.assertRaises(SettingsValidationError):
+                        repository.set(
+                            scope_type="plugin",
+                            scope_id="ai.branespace.example",
+                            key=key,
+                            value="session=private",
+                            actor_id="system",
+                        )
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, 0)
+            self.assertEqual(events, ())
+
+    def test_non_negative_token_metrics_remain_valid_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            connection = self.open_initialized_connection(tmpdir)
+            with closing(connection):
+                repository = self.open_settings_service(connection)
+                metrics = {
+                    "tokens": 42,
+                    "max_tokens": 512,
+                    "input_tokens": 12,
+                    "output_tokens": 8,
+                    "total_tokens": 20,
+                    "openai_tokens": 20,
+                }
+
+                for key, value in metrics.items():
+                    with self.subTest(key=key):
+                        setting = repository.set(
+                            scope_type="plugin",
+                            scope_id="ai.branespace.example",
+                            key=key,
+                            value=value,
+                            actor_id="system",
+                        )
+                        self.assertEqual(setting.value, value)
+
+                row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+                events = SQLiteEventStore(connection).list_events()
+
+            self.assertEqual(row_count, len(metrics))
+            self.assertEqual(len(events), len(metrics))
+
     def test_scalar_raw_secret_shaped_setting_is_rejected_without_writing_row_or_event(
         self,
     ) -> None:

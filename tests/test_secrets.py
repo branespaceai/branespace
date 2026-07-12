@@ -55,28 +55,53 @@ class SecretRefTests(unittest.TestCase):
     ) -> None:
         rejected_keys = (
             "api_key",
+            "api_keys",
             "apikey",
+            "apikeys",
             "password",
+            "passwords",
             "secret",
             "token",
             "access_token",
+            "access_tokens",
             "refresh_token",
+            "refresh_tokens",
             "id_token",
+            "id_tokens",
             "client_secret",
+            "client_secrets",
             "credential",
+            "credentials",
+            "cookie",
+            "cookies",
+            "secrets",
+            "tokens",
+            "max_tokens",
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "openai_tokens",
             "openai_api_key",
             "openaiApiKey",
             "OPENAI-API-KEY",
             "providerAuthorization",
+            "providerAuthorizations",
+            "providerBearerTokens",
+            "providerOauthTokens",
+            "signingPrivateKeys",
             "signing_private_key",
             "browserSessionCookie",
+            "OpenAIAPIKey",
+            "OPENAIAPIKEYS",
+            "PROVIDERPASSWORD",
+            "PROVIDERCREDENTIALS",
+            "BROWSERCOOKIES",
         )
         allowed_keys = (
             "secret_ref",
             "secret_refs",
             "token_budget",
             "tokens_used",
-            "max_tokens",
             "credentialed_profile",
             "secretary_contact",
         )
@@ -96,6 +121,10 @@ class SecretRefTests(unittest.TestCase):
             "authorization",
             "private_key",
             "sessionCookie",
+            "providerCredentials",
+            "browserCookies",
+            "SecretRef",
+            "secret-ref",
         ):
             with self.subTest(key=key), self.assertRaises(SecretValueValidationError):
                 validate_no_raw_secret_values(
@@ -119,8 +148,34 @@ class SecretRefTests(unittest.TestCase):
                     "token_budget": 4096,
                     "max_tokens": 512,
                 },
+                "metrics": {
+                    "tokens": 42,
+                    "max_tokens": 512,
+                    "input_tokens": 12,
+                    "output_tokens": 8,
+                    "total_tokens": 20,
+                    "openai_tokens": 20,
+                    "allow_cookies": False,
+                    "has_credentials": False,
+                    "available_secrets": 0,
+                },
             }
         )
+
+    def test_secret_named_metadata_exceptions_do_not_allow_string_material(self) -> None:
+        for key in (
+            "tokens",
+            "max_tokens",
+            "input_tokens",
+            "output_tokens",
+            "total_tokens",
+            "openai_tokens",
+            "allow_cookies",
+            "has_credentials",
+            "available_secrets",
+        ):
+            with self.subTest(key=key), self.assertRaises(SecretValueValidationError):
+                validate_no_raw_secret_values({key: "opaque-secret-material"})
 
 
 class SecretServiceTests(unittest.TestCase):

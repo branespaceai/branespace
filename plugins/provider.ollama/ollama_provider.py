@@ -37,6 +37,12 @@ class OllamaProviderRuntimeError(RuntimeError):
     """Raised for sanitized Ollama provider runtime failures."""
 
 
+class _RejectOllamaRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
+        file_pointer.close()
+        raise OllamaProviderRuntimeError("provider HTTP failure")
+
+
 def handle_model_infer(request, context):
     connection = context.require_default_connection(OLLAMA_CONNECTION_TYPE_ID)
     base_url = _ollama_base_url(connection.settings)
@@ -149,7 +155,11 @@ def _post_ollama_json(
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}),
+            _RejectOllamaRedirects(),
+        )
+        with opener.open(request, timeout=timeout) as response:
             raw_body = response.read()
     except TimeoutError as exc:
         raise OllamaProviderRuntimeError("provider timeout") from exc

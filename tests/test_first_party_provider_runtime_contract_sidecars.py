@@ -32,14 +32,16 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                 "provider.openai",
                 "ai.branespace.provider.openai",
                 "ai.branespace.provider.openai.default",
+                "0.1.2",
             ),
             (
                 "provider.ollama",
                 "ai.branespace.provider.ollama",
                 "ai.branespace.provider.ollama.local",
+                "0.1.3",
             ),
         )
-        for directory_name, plugin_id, provider_id in cases:
+        for directory_name, plugin_id, provider_id, current_version in cases:
             with self.subTest(plugin_id=plugin_id), tempfile.TemporaryDirectory() as tmpdir:
                 root = Path(tmpdir)
                 app_home = ensure_home(root / ".branespace")
@@ -68,7 +70,7 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                 copy_provider_release(
                     source_root=source_root,
                     directory_name=directory_name,
-                    version="0.1.2",
+                    version=current_version,
                     legacy=False,
                 )
 
