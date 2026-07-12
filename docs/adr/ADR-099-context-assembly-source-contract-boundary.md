@@ -6,11 +6,13 @@ Date: 2026-07-06
 
 Accepted
 
-Implementation status: this ADR accepted the source capability names;
-ADR-100's follow-up source-catalog slice now declares them in the inert
-`ai.branespace.core.context_assembly` manifest with guards. No runtime provider,
-resolver, profile brane, `ContextPacket`, `ContextTrace`, route, migration, or
-model invocation behavior is accepted by this ADR.
+Amended in place on 2026-07-12: the role names remain accepted capability
+contract vocabulary, but an inert manifest must not claim that it provides
+them. The `ai.branespace.core.context_assembly` stewardship manifest therefore
+keeps `capabilities.provides` empty until concrete runtime implementations
+exist. No runtime provider, resolver, profile brane, `ContextPacket`,
+`ContextTrace`, route, migration, or model invocation behavior is accepted by
+this ADR.
 
 ## Context
 
@@ -96,12 +98,12 @@ runtime metadata, or undocumented JSON fields.
 This is rejected. It would smuggle architecture through fields that do not
 honestly represent context role contracts.
 
-### Option C: Define Role Names As Source Capability Contracts
+### Option C: Define Role Names As Capability Contract Vocabulary
 
-Treat the ADR-098 context assembly role names as source capability contract
-names. A future source-only stewardship plugin may declare them in
-`capabilities.provides`, but such declarations remain inert until runtime
-loading and binding are separately accepted.
+Treat the ADR-098 context assembly role names as stable capability contract
+vocabulary in the governing ADR corpus. A manifest may claim one only when the
+plugin has a concrete implementation admitted through the runtime provider
+boundary.
 
 This is the chosen option.
 
@@ -116,7 +118,7 @@ source-only context assembly steward and later runtime roles.
 
 Use Option C.
 
-branespace accepts the ADR-098 context assembly roles as source capability
+branespace accepts the ADR-098 context assembly roles as stable capability
 contract names:
 
 ```text
@@ -132,7 +134,7 @@ context.auditor
 
 These names are contract vocabulary. They do not create behavior, authority,
 binding, profile defaults, runtime providers, prompt content, context packets,
-or traces.
+or traces. Their presence in an ADR is not a source-catalog provider claim.
 
 ## Role Contract Semantics
 
@@ -154,15 +156,16 @@ multiplicity or authority fields.
 
 ## Capability Contract Interpretation
 
-Context assembly role names may be represented as capability contracts because
-they describe effect-bearing participation in future context assembly.
+Context assembly role names are capability contracts because they describe
+effect-bearing participation in future context assembly.
 
 However:
 
-- a source capability declaration is not invokable;
-- a source capability declaration does not select a participant;
+- vocabulary alone is not a source capability declaration;
+- a manifest must not list an unimplemented role in `capabilities.provides`;
+- a valid source capability declaration does not select a participant;
 - activation does not register active providers;
-- runtime loading does not exist for source-only manifests;
+- runtime execution still requires an exact registered provider handler;
 - capability risk does not grant permission;
 - the future binding layer must still decide operation-specific participation.
 
@@ -187,26 +190,30 @@ The initial guidance is:
 - `context.composer`: high risk because it assembles final model-bound context;
 - `context.auditor`: medium or high risk depending on metadata/content access.
 
-A source-only stewardship manifest may choose conservative `high` declarations
-for all role contracts. A later ADR may split metadata-only and content-bearing
-variants if real implementation pressure justifies it.
+Concrete provider manifests should use conservative `high` declarations until
+a later ADR proves narrower metadata-only or advisory variants. A vocabulary
+steward with no implementation declares no risk class because it provides no
+capability.
 
 ## First-Party Stewardship
 
-A future first-party source-only stewardship plugin may declare these contracts
-under a plugin id such as:
+A first-party source-only stewardship anchor may use the plugin id:
 
 ```text
 ai.branespace.core.context_assembly
 ```
 
-That plugin would own vocabulary stewardship only:
+That plugin may anchor vocabulary stewardship only:
 
 - role contract names;
 - compatibility notes;
 - examples;
 - deprecation guidance;
 - test fixtures when needed.
+
+Its manifest must keep `capabilities.provides` empty while it has no concrete
+runtime behavior. The ADR corpus, not a false provider declaration, preserves
+the reserved names.
 
 It would not own:
 
@@ -288,10 +295,10 @@ ADR-099 does not add or accept:
 ## Consequences
 
 The project gains stable context assembly role contract names without
-accepting any runtime or manifest-schema expansion.
+accepting runtime behavior, a manifest-schema expansion, or false provider
+availability.
 
 The tradeoff is that multiplicity and authority remain documented rather than
-machine-readable. That is intentional. The next implementation-like step
-should be either a source-only stewardship manifest for these capability
-contracts or a separate ADR for structured plugin claims, but not both at
-once.
+machine-readable. That is intentional. A concrete role implementation must
+justify the first provider claim; structured plugin claims remain deferred
+until real implementation pressure requires them.

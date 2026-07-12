@@ -10,7 +10,6 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.plugins.capability_contract_catalog import (
@@ -450,7 +449,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
         )
         self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
 
-    def test_repository_core_context_assembly_declares_source_only_context_contracts(
+    def test_repository_core_context_assembly_stewards_names_without_provider_claims(
         self,
     ) -> None:
         discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
@@ -465,15 +464,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
         active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(
-            tuple(provided.name for provided in manifest.capabilities.provides),
-            CORE_CONTEXT_ASSEMBLY_CAPABILITIES,
-        )
-        self.assertTrue(
-            all(
-                provided.risk_class is RiskClass.HIGH for provided in manifest.capabilities.provides
-            )
-        )
+        self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.brane_types, ())
         self.assertEqual(manifest.relation_types, ())
@@ -486,18 +477,24 @@ class PluginSourceCatalogTests(unittest.TestCase):
             with self.subTest(capability_name=capability_name):
                 self.assertEqual(
                     capability_catalog.providers_for(capability_name),
-                    (CORE_CONTEXT_ASSEMBLY_PLUGIN_ID,),
+                    (),
                 )
-                declarations = capability_catalog.provided_declarations_for(
-                    capability_name,
-                )
-                self.assertEqual(len(declarations), 1)
                 self.assertEqual(
-                    declarations[0].plugin_id,
-                    CORE_CONTEXT_ASSEMBLY_PLUGIN_ID,
+                    capability_catalog.provided_declarations_for(capability_name),
+                    (),
                 )
-                self.assertIs(declarations[0].risk_class, RiskClass.HIGH)
                 self.assertEqual(active_registry.providers_for(capability_name), ())
+
+        governing_text = "\n".join(
+            (PROJECT_ROOT / "docs" / "adr" / filename).read_text(encoding="utf-8")
+            for filename in (
+                "ADR-099-context-assembly-source-contract-boundary.md",
+                "ADR-100-context-assembly-source-stewardship-plugin-boundary.md",
+            )
+        )
+        for capability_name in CORE_CONTEXT_ASSEMBLY_CAPABILITIES:
+            with self.subTest(governing_capability_name=capability_name):
+                self.assertIn(f"`{capability_name}`", governing_text)
 
     def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,

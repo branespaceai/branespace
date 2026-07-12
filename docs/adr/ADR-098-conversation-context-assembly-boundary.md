@@ -230,10 +230,11 @@ Context assembly follows ADR-097's authority language:
 
 - contributors are contributory;
 - auditors are observational;
-- scorers and rankers are advisory unless a future binding grants
-  authoritative ranking;
-- filters, packers, compactors, and composers become authoritative only within
-  an accepted binding;
+- scorers and rankers are advisory unless accepted policy assigns their bound
+  output an authoritative role;
+- a binding selects and records filters, packers, compactors, and composers;
+  accepted policy and capability authority, not the binding itself, determine
+  whether their effects are authoritative;
 - no role is allowed to bypass capability policy, content reveal rules, or
   provenance requirements.
 

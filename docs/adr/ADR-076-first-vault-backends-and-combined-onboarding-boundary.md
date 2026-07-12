@@ -401,7 +401,7 @@ Explicit or shared refs must not be deleted automatically.
 
 Read-only `env:` and `dotenv:` refs must never be deleted by branespace.
 
-### 12. Runtime Secret Resolution Remains Deferred
+### 12. Runtime Secret Resolution Is Deferred From This ADR
 
 ADR-076 must not add:
 
@@ -413,7 +413,9 @@ It must not add a public `connection.secret.read` capability.
 
 It must not let plugins enumerate active connections or vault refs.
 
-Runtime access needs a later ADR.
+Runtime access was left to a later ADR. ADR-078 subsequently accepted the
+operation-scoped runtime secret-resolution boundary without changing this
+ADR's onboarding and vault-ownership scope.
 
 ## Package Boundary Guidance
 

@@ -42,7 +42,7 @@ class StubMountedRuntime:
         self.loading_result = None
         self.started = False
 
-    def start(self) -> None:
+    async def start(self) -> None:
         self.started = True
 
 

@@ -6,6 +6,11 @@ Date: 2026-06-18
 
 Accepted
 
+Amends: ADR-012
+
+Changed rule: activation runs validated plugin-owned migrations before
+recording active state, while activation remains separate from runtime loading.
+
 ## Context
 
 ADR-012 separated plugin activation from runtime loading and kept the first

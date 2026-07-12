@@ -8,6 +8,8 @@ Accepted
 
 Accepted on 2026-07-10.
 
+Amends: ADR-030, ADR-033, ADR-034, ADR-035, ADR-038, ADR-041, ADR-044
+
 Clarified on 2026-07-11: exact Move cardinality is specific to the accepted
 conformance proof. Future general agent profiles must leave continuation and
 termination to the agentic-engine plugin within host-owned typed roles, policy,
@@ -31,8 +33,7 @@ no new execution profile, schema, repeated-role semantic, budget contract,
 recoverable-Move grammar, controller, checkpoint, continuation, rebinding, or
 runtime implementation.
 
-This ADR extends ADR-023, ADR-063, ADR-064, ADR-080, ADR-097, and ADR-115;
-amends ADR-030, ADR-033, ADR-034, ADR-035, ADR-038, ADR-041, and ADR-044; and
+This ADR extends ADR-023, ADR-063, ADR-064, ADR-080, ADR-097, and ADR-115 and
 admits one bounded Causal Weave proof slice while the broader project remains
 in Milestone 1.
 

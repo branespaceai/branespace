@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import sys
 import tempfile
 import unittest
@@ -32,6 +33,60 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         from branespace.app.services.plugin_runtime import commands
 
         self.assertIsInstance(commands._PLUGIN_RUNTIME_IMPORT_LOCK, type(threading.RLock()))
+
+    def test_handler_ready_registry_requires_exactly_one_handler_identity(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            PluginRuntimeLoadingResult,
+            ProviderHandlerReference,
+            handler_ready_active_capabilities,
+        )
+        from branespace.kernel.services.capabilities.registry import (
+            ActiveCapabilityProviderDescriptor,
+            ActiveCapabilityRegistry,
+            ActivePluginDescriptor,
+        )
+
+        def handle(request):
+            raise AssertionError("handler must not be invoked while inspecting identity")
+
+        provider = ActiveCapabilityProviderDescriptor(
+            provider_id="ai.branespace.fixture.model.default",
+            provider_plugin_id="ai.branespace.fixture.model",
+            capability_name="model.infer",
+            risk_class="high",
+        )
+        handler = ProviderHandlerReference(
+            provider_id=provider.provider_id,
+            provider_plugin_id=provider.provider_plugin_id,
+            capability_name=provider.capability_name,
+            handler=handle,
+        )
+        active = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(ActivePluginDescriptor(provider.provider_plugin_id),),
+            providers=(provider,),
+        )
+
+        unique = handler_ready_active_capabilities(
+            PluginRuntimeLoadingResult(
+                plugin_results=(),
+                active_capabilities=active,
+                provider_handlers=(handler,),
+            ),
+            capability_name="model.infer",
+        )
+        duplicated = handler_ready_active_capabilities(
+            PluginRuntimeLoadingResult(
+                plugin_results=(),
+                active_capabilities=active,
+                provider_handlers=(handler, handler),
+            ),
+            capability_name="model.infer",
+        )
+
+        self.assertEqual(unique.providers_for("model.infer"), (provider.provider_id,))
+        self.assertEqual(duplicated.providers_for("model.infer"), ())
+        self.assertTrue(unique.sealed)
+        self.assertTrue(duplicated.sealed)
 
     def test_registration_context_collects_provider_descriptors_for_one_plugin(self) -> None:
         from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
@@ -381,6 +436,27 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         self.assertEqual(len(context.model_inference_authorities), 1)
 
+    def test_registration_context_rejects_model_authority_for_non_model_provider(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.search")
+        context.provide_capability(
+            provider_id="ai.branespace.fixture.search.default",
+            capability_name="web.search",
+            risk_class="high",
+        )
+
+        with self.assertRaisesRegex(ValueError, "must provide model.infer"):
+            context.declare_model_inference_authority(
+                provider_id="ai.branespace.fixture.search.default",
+                provider_class="cloud_api",
+                data_egress_class="external_provider",
+            )
+
+        self.assertEqual(context.model_inference_authorities, ())
+
     def test_registration_context_collects_app_lifecycle_hook_descriptors(self) -> None:
         from branespace.app.services.plugin_runtime import (
             APP_LIFECYCLE_READY_SIGNAL,
@@ -406,7 +482,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             RuntimeRegistrationContext,
         )
 
-        def on_ready(context) -> None:
+        async def on_ready(context) -> None:
             self.assertEqual(context.signal_name, APP_LIFECYCLE_READY_SIGNAL)
 
         context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.startup")
@@ -438,6 +514,27 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 hook_id="startup",
                 signal_name=APP_LIFECYCLE_READY_SIGNAL,
                 handler="not-callable",
+            )
+
+        self.assertEqual(context.app_lifecycle_hook_descriptors, ())
+        self.assertEqual(context.app_lifecycle_hook_handlers, ())
+
+    def test_registration_context_rejects_sync_app_lifecycle_hook_handler(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            RuntimeRegistrationContext,
+        )
+
+        def on_ready(context) -> None:
+            raise AssertionError("sync lifecycle hooks must not be accepted")
+
+        context = RuntimeRegistrationContext(plugin_id="ai.branespace.fixture.startup")
+
+        with self.assertRaisesRegex(TypeError, "cooperative async function"):
+            context.register_app_lifecycle_hook(
+                hook_id="startup",
+                signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                handler=on_ready,
             )
 
         self.assertEqual(context.app_lifecycle_hook_descriptors, ())
@@ -690,7 +787,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         calls: list[tuple[str, str, str]] = []
 
-        def on_ready(context) -> None:
+        async def on_ready(context) -> None:
             calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
 
         loading_result = PluginRuntimeLoadingResult(
@@ -728,7 +825,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
         self.assertFalse(hasattr(inspection.app_lifecycle_hooks[0], "handler"))
 
-        delivery = mounted.start()
+        delivery = asyncio.run(mounted.start())
 
         self.assertEqual(delivery.delivered_count, 1)
         self.assertEqual(
@@ -766,7 +863,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         recorder = RecordingObservationRecorder()
 
-        def on_ready(context) -> None:
+        async def on_ready(context) -> None:
             self.assertEqual(
                 context.record_observation(kind="ready"),
                 "recorded",
@@ -796,7 +893,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             observation_recorder=recorder,
         )
 
-        delivery = mounted.start()
+        delivery = asyncio.run(mounted.start())
 
         self.assertEqual(delivery.delivered_count, 1)
         self.assertEqual(
@@ -824,7 +921,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         calls: list[str] = []
 
-        def on_ready(context) -> None:
+        async def on_ready(context) -> None:
             calls.append(context.hook_id)
 
         mounted = mount_plugin_runtime(
@@ -850,13 +947,62 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             source_roots=(),
         )
 
-        first_delivery = mounted.start()
-        second_delivery = mounted.start()
+        async def start_twice():
+            return await mounted.start(), await mounted.start()
+
+        first_delivery, second_delivery = asyncio.run(start_twice())
 
         self.assertIs(first_delivery, second_delivery)
         self.assertTrue(mounted.started)
         self.assertEqual(calls, ["startup"])
         self.assertIs(mounted.app_lifecycle_ready_delivery, first_delivery)
+
+    def test_mounted_plugin_runtime_concurrent_start_delivers_once(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            mount_plugin_runtime,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        calls: list[str] = []
+
+        async def on_ready(context) -> None:
+            await asyncio.sleep(0)
+            calls.append(context.hook_id)
+
+        mounted = mount_plugin_runtime(
+            loading_result=PluginRuntimeLoadingResult(
+                plugin_results=(),
+                active_capabilities=ActiveCapabilityRegistry(),
+                app_lifecycle_hooks=(
+                    AppLifecycleHookDescriptor(
+                        hook_id="startup",
+                        hook_plugin_id="ai.branespace.fixture.startup",
+                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    ),
+                ),
+                app_lifecycle_hook_handlers=(
+                    AppLifecycleHookHandlerReference(
+                        hook_id="startup",
+                        hook_plugin_id="ai.branespace.fixture.startup",
+                        signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                        handler=on_ready,
+                    ),
+                ),
+            ),
+            source_roots=(),
+        )
+
+        async def start_concurrently():
+            return await asyncio.gather(mounted.start(), mounted.start(), mounted.start())
+
+        deliveries = asyncio.run(start_concurrently())
+
+        self.assertTrue(all(delivery is deliveries[0] for delivery in deliveries))
+        self.assertEqual(calls, ["startup"])
 
     def test_deliver_app_lifecycle_ready_sorts_hooks_and_reports_skipped_descriptors(
         self,
@@ -873,10 +1019,10 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         calls: list[tuple[str, str, str]] = []
 
-        def second(context) -> None:
+        async def second(context) -> None:
             calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
 
-        def first(context) -> None:
+        async def first(context) -> None:
             calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
 
         result = PluginRuntimeLoadingResult(
@@ -915,7 +1061,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
         )
 
-        delivery = deliver_app_lifecycle_ready(result)
+        delivery = asyncio.run(deliver_app_lifecycle_ready(result))
 
         self.assertEqual(
             calls,
@@ -969,11 +1115,11 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
 
         calls: list[str] = []
 
-        def failing(context) -> None:
+        async def failing(context) -> None:
             calls.append(context.hook_id)
             raise RuntimeError("boom " + ("x" * 500))
 
-        def succeeding(context) -> None:
+        async def succeeding(context) -> None:
             calls.append(context.hook_id)
 
         result = PluginRuntimeLoadingResult(
@@ -1007,7 +1153,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
         )
 
-        delivery = deliver_app_lifecycle_ready(result)
+        delivery = asyncio.run(deliver_app_lifecycle_ready(result))
 
         self.assertEqual(calls, ["fails", "succeeds"])
         self.assertEqual(delivery.delivered_count, 1)
@@ -1020,6 +1166,142 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             delivery.hook_results[1].state,
             AppLifecycleHookDeliveryState.DELIVERED,
+        )
+
+    def test_deliver_app_lifecycle_ready_times_out_cooperative_handler_and_continues(
+        self,
+    ) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDeliveryState,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            deliver_app_lifecycle_ready,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        calls: list[str] = []
+
+        async def blocked(context) -> None:
+            calls.append(context.hook_id)
+            await asyncio.Event().wait()
+
+        async def succeeding(context) -> None:
+            calls.append(context.hook_id)
+
+        result = PluginRuntimeLoadingResult(
+            plugin_results=(),
+            active_capabilities=ActiveCapabilityRegistry(),
+            app_lifecycle_hooks=(
+                AppLifecycleHookDescriptor(
+                    hook_id="blocked",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+                AppLifecycleHookDescriptor(
+                    hook_id="succeeds",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+            ),
+            app_lifecycle_hook_handlers=(
+                AppLifecycleHookHandlerReference(
+                    hook_id="blocked",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=blocked,
+                ),
+                AppLifecycleHookHandlerReference(
+                    hook_id="succeeds",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=succeeding,
+                ),
+            ),
+        )
+
+        delivery = asyncio.run(
+            deliver_app_lifecycle_ready(
+                result,
+                per_hook_timeout_seconds=0.01,
+                total_timeout_seconds=0.1,
+            )
+        )
+
+        self.assertEqual(calls, ["blocked", "succeeds"])
+        self.assertEqual(delivery.failed_count, 1)
+        self.assertEqual(delivery.delivered_count, 1)
+        self.assertEqual(
+            delivery.hook_results[0].state,
+            AppLifecycleHookDeliveryState.FAILED,
+        )
+        self.assertEqual(
+            delivery.hook_results[0].detail,
+            "app lifecycle hook timed out.",
+        )
+
+    def test_deliver_app_lifecycle_ready_enforces_aggregate_budget(self) -> None:
+        from branespace.app.services.plugin_runtime import (
+            APP_LIFECYCLE_READY_SIGNAL,
+            AppLifecycleHookDescriptor,
+            AppLifecycleHookHandlerReference,
+            PluginRuntimeLoadingResult,
+            deliver_app_lifecycle_ready,
+        )
+        from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+
+        calls: list[str] = []
+
+        async def blocked(context) -> None:
+            calls.append(context.hook_id)
+            await asyncio.Event().wait()
+
+        result = PluginRuntimeLoadingResult(
+            plugin_results=(),
+            active_capabilities=ActiveCapabilityRegistry(),
+            app_lifecycle_hooks=(
+                AppLifecycleHookDescriptor(
+                    hook_id="first",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+                AppLifecycleHookDescriptor(
+                    hook_id="second",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                ),
+            ),
+            app_lifecycle_hook_handlers=(
+                AppLifecycleHookHandlerReference(
+                    hook_id="first",
+                    hook_plugin_id="ai.branespace.fixture.a",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=blocked,
+                ),
+                AppLifecycleHookHandlerReference(
+                    hook_id="second",
+                    hook_plugin_id="ai.branespace.fixture.b",
+                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
+                    handler=blocked,
+                ),
+            ),
+        )
+
+        delivery = asyncio.run(
+            deliver_app_lifecycle_ready(
+                result,
+                per_hook_timeout_seconds=1.0,
+                total_timeout_seconds=0.01,
+            )
+        )
+
+        self.assertEqual(calls, ["first"])
+        self.assertEqual(delivery.failed_count, 2)
+        self.assertEqual(delivery.hook_results[0].detail, "app lifecycle hook timed out.")
+        self.assertEqual(
+            delivery.hook_results[1].detail,
+            "app lifecycle signal delivery budget exhausted.",
         )
 
     def test_runtime_inspection_from_loading_result_summarizes_diagnostics_and_providers(
@@ -1181,7 +1463,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
         from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 
-        def on_ready(context) -> None:
+        async def on_ready(context) -> None:
             raise AssertionError("inspection must not deliver lifecycle hooks")
 
         loading_result = PluginRuntimeLoadingResult(
@@ -1355,6 +1637,78 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             "ai.branespace.fixture.scoped_model_provider",
         )
         self.assertEqual(result.model_inference_authorities[0].provider_class, "cloud_api")
+
+    def test_runtime_loading_rejects_model_provider_without_authority(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            plugin_id="ai.branespace.fixture.unscoped_model_provider",
+            runtime_source="\n".join(
+                [
+                    "def handle(request):",
+                    "    return {'schema_version': 1, 'output': []}",
+                    "",
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='ai.branespace.fixture.unscoped_model_provider.default',",
+                    "        capability_name='model.infer',",
+                    "        risk_class='high',",
+                    "        handler=handle,",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.infer",),
+            risk_class="high",
+        )
+
+        self.assertEqual(
+            result.plugin_results[0].state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertEqual(result.active_capabilities.providers_for("model.infer"), ())
+        self.assertEqual(result.provider_handlers, ())
+        self.assertIn(
+            "lacks a model inference authority declaration",
+            result.plugin_results[0].detail,
+        )
+
+    def test_runtime_loading_rejects_unsupported_model_authority_values(self) -> None:
+        from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
+
+        result = runtime_result_for_single_activated_plugin(
+            plugin_id="ai.branespace.fixture.invalid_model_authority",
+            runtime_source="\n".join(
+                [
+                    "def handle(request):",
+                    "    return {'schema_version': 1, 'output': []}",
+                    "",
+                    "def register(context):",
+                    "    context.provide_capability(",
+                    "        provider_id='ai.branespace.fixture.invalid_model_authority.default',",
+                    "        capability_name='model.infer',",
+                    "        risk_class='high',",
+                    "        handler=handle,",
+                    "    )",
+                    "    context.declare_model_inference_authority(",
+                    "        provider_id='ai.branespace.fixture.invalid_model_authority.default',",
+                    "        provider_class='unsupported',",
+                    "        data_egress_class='none',",
+                    "    )",
+                    "",
+                ]
+            ),
+            provides=("model.infer",),
+            risk_class="high",
+        )
+
+        self.assertEqual(
+            result.plugin_results[0].state,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        )
+        self.assertEqual(result.active_capabilities.providers_for("model.infer"), ())
+        self.assertEqual(result.provider_handlers, ())
+        self.assertIn("provider_class is unsupported", result.plugin_results[0].detail)
 
     def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
         from branespace.app.services.plugin_runtime import PluginRuntimeLoadState
@@ -2156,12 +2510,17 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     "entry",
                     "\n".join(
                         [
+                            "def handle(_request):",
+                            "    from .helper import provider_id",
+                            "    return provider_id",
+                            "",
                             "def register(context):",
                             "    from .helper import provider_id",
                             "    context.provide_capability(",
                             "        provider_id=provider_id,",
                             "        capability_name='model.chat.infer',",
                             "        risk_class='low',",
+                            "        handler=handle,",
                             "    )",
                             "",
                         ]
@@ -2202,6 +2561,14 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 ("runtime_pkg", "runtime_pkg.entry", "runtime_pkg.helper"),
                 (one_dir, two_dir),
             )
+            handler_results = {
+                handler.provider_id: handler.handler(object())
+                for handler in result.provider_handlers
+            }
+            assert_no_plugin_origin_modules(
+                ("runtime_pkg", "runtime_pkg.entry", "runtime_pkg.helper"),
+                (one_dir, two_dir),
+            )
 
         self.assertEqual(
             result.active_capabilities.providers_for("model.chat.infer"),
@@ -2215,6 +2582,13 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             {
                 "fixture.lazy_one.chat": "ai.branespace.fixture.lazy_one",
                 "fixture.lazy_two.chat": "ai.branespace.fixture.lazy_two",
+            },
+        )
+        self.assertEqual(
+            handler_results,
+            {
+                "fixture.lazy_one.chat": "fixture.lazy_one.chat",
+                "fixture.lazy_two.chat": "fixture.lazy_two.chat",
             },
         )
         self.assertEqual(
@@ -3043,7 +3417,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                         "from pathlib import Path",
                         f"READY_MARKER = Path({str(ready_marker)!r})",
                         "",
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    READY_MARKER.write_text(",
                         "        f'{context.hook_plugin_id}:{context.hook_id}:{context.signal_name}',",
                         "        encoding='utf-8',",
@@ -3082,7 +3456,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(len(result.app_lifecycle_hooks), 1)
             self.assertEqual(len(result.app_lifecycle_hook_handlers), 1)
 
-            delivery = deliver_app_lifecycle_ready(result)
+            delivery = asyncio.run(deliver_app_lifecycle_ready(result))
 
             self.assertEqual(delivery.delivered_count, 1)
             self.assertEqual(
@@ -3112,7 +3486,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                         f"REGISTER_MARKER = Path({str(register_marker)!r})",
                         f"READY_MARKER = Path({str(ready_marker)!r})",
                         "",
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    READY_MARKER.write_text(context.hook_id, encoding='utf-8')",
                         "",
                         "def register(context):",
@@ -3157,7 +3531,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             self.assertFalse(mounted.runtime_inspection.started)
             self.assertIsNone(mounted.runtime_inspection.app_lifecycle_ready_delivery)
 
-            delivery = mounted.start()
+            delivery = asyncio.run(mounted.start())
 
             self.assertEqual(ready_marker.read_text(encoding="utf-8"), "startup")
             self.assertTrue(mounted.runtime_inspection.started)
@@ -3191,7 +3565,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "runtime",
                 "\n".join(
                     [
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    raise AssertionError('failed plugins must not be delivered')",
                         "",
                         "def register(context):",

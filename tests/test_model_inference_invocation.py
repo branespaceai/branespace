@@ -94,6 +94,59 @@ def model_request(text: str = "hello") -> dict[str, object]:
 
 
 class ModelInferenceInvocationTests(unittest.TestCase):
+    def test_model_binding_uses_complete_registry_beyond_diagnostic_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            provider_ids = write_many_model_provider_fixture(
+                plugin_source_root,
+                provider_count=51,
+            )
+            selected_provider_id = provider_ids[-1]
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(
+                app_home,
+                MODEL_CALLER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            grant_scoped_model_infer(
+                app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                provider_id=selected_provider_id,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+            )
+
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("provider beyond diagnostics"),
+                provider_id=selected_provider_id,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            self.assertEqual(prepared.preparation.preparation_state, "ready")
+            assert prepared.preparation.preflight is not None
+            self.assertEqual(prepared.preparation.preflight.provider_count, 51)
+            self.assertEqual(len(prepared.preparation.preflight.providers), 50)
+            self.assertNotIn(
+                selected_provider_id,
+                tuple(
+                    provider.provider_id for provider in prepared.preparation.preflight.providers
+                ),
+            )
+            assert prepared.operation_binding_context is not None
+            self.assertEqual(
+                prepared.operation_binding_context.primary.provider_id,
+                selected_provider_id,
+            )
+
     def test_prepared_model_invocation_loads_and_retains_one_default_runtime_generation(
         self,
     ) -> None:
@@ -207,7 +260,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertEqual(traced.trace_state, "recorded")
             self.assertFalse(call_log_path.exists())
 
-    def test_invalid_model_infer_payload_without_grant_keeps_generic_admission_denial(
+    def test_invalid_model_infer_payload_without_grant_uses_scoped_authority_denial(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -227,6 +280,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                         "text": "secret-token-123",
                     },
                 ],
+                "model": {"requested_model_id": "deterministic.echo"},
             }
 
             traced = invoke_model_inference_with_trace(
@@ -243,7 +297,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertNotEqual(invocation.invocation_state, "payload_invalid")
             self.assertEqual(
                 invocation.invocation_reason,
-                "risk class high requires an explicit grant.",
+                "scoped model authority grant required",
             )
             self.assertEqual(traced.trace_state, "recorded")
             self.assertFalse(call_log_path.exists())
@@ -1642,7 +1696,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertFalse(call_log_path.exists())
             self.assertFalse(downstream_call_log_path.exists())
 
-    def test_prepared_model_invocation_rejects_legacy_primary_binding_context(
+    def test_prepared_model_invocation_rejects_deactivated_primary_authority(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1697,10 +1751,10 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             result = invoke_prepared_model_inference_provider(prepared)
 
-            self.assertEqual(result.invocation_state, "not_routed")
+            self.assertEqual(result.invocation_state, "admission_denied")
             self.assertEqual(
                 result.invocation_reason,
-                "prepared model invocation no longer matches current capability admission.",
+                "model authority scope unavailable",
             )
             self.assertFalse(call_log_path.exists())
             self.assertFalse(downstream_call_log_path.exists())
@@ -1959,6 +2013,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                         "text": "secret-token-123",
                     },
                 ],
+                "model": {"requested_model_id": "deterministic.echo"},
             }
 
             traced = invoke_model_inference_with_trace(
@@ -2156,7 +2211,7 @@ def write_model_provider_fixture(
     delegate_with_model_override: bool = False,
     handlerless: bool = False,
     requires_model_infer: bool = False,
-    declares_model_authority: bool = False,
+    declares_model_authority: bool = True,
 ) -> Path:
     plugin_dir = source_root / plugin_dir_name
     module_name = plugin_dir_name
@@ -2392,6 +2447,57 @@ def write_model_provider_fixture(
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
+
+
+def write_many_model_provider_fixture(
+    source_root: Path,
+    *,
+    provider_count: int,
+) -> tuple[str, ...]:
+    plugin_dir = source_root / "model_provider"
+    module_name = "model_provider"
+    provider_ids = tuple(
+        f"{MODEL_PROVIDER_PLUGIN_ID}.provider_{index:03d}" for index in range(provider_count)
+    )
+    write_manifest(
+        plugin_dir,
+        plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+        entrypoint=f"{module_name}:register",
+        provides=[{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
+        requires=[],
+    )
+    registration_lines: list[str] = []
+    for provider_id in provider_ids:
+        registration_lines.extend(
+            (
+                "    context.provide_capability(",
+                f"        provider_id={provider_id!r},",
+                f"        capability_name={MODEL_INFER_CAPABILITY_NAME!r},",
+                "        risk_class='high',",
+                "        handler=handle,",
+                "    )",
+                "    context.declare_model_inference_authority(",
+                f"        provider_id={provider_id!r},",
+                f"        provider_class={FIXTURE_MODEL_PROVIDER_CLASS!r},",
+                f"        data_egress_class={FIXTURE_MODEL_DATA_EGRESS_CLASS!r},",
+                f"        connection_type_id={FIXTURE_MODEL_CONNECTION_TYPE_ID!r},",
+                "    )",
+            )
+        )
+    (plugin_dir / f"{module_name}.py").write_text(
+        "\n".join(
+            (
+                "def handle(_request):",
+                "    return {'schema_version': 1, 'output': []}",
+                "",
+                "def register(context):",
+                *registration_lines,
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    return provider_ids
 
 
 def model_authority_registration_lines(

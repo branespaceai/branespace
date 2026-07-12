@@ -14,6 +14,11 @@ Extended by ADR-118: runtime artifact revisions and provider contract sidecars
 are inspectable identity facts, not model authority. ADR-118 does not alter
 grant matching, provider/model scope, or reauthorization semantics.
 
+Amended in place on 2026-07-12: every active runtime `model.infer` provider,
+including deterministic test providers and probes, must declare one exact
+provider authority descriptor, and every invocation requires the derived exact
+scoped grant. The former generic unscoped probe path is retired.
+
 ## Context
 
 ADR-071 accepted `model.infer` as a provider-agnostic, policy-gated model
@@ -295,7 +300,7 @@ approved invocation
 Cross-plugin use of another plugin's connection type still requires a later
 explicit grant or policy boundary.
 
-### 7. Existing Unscoped Grants Remain But Do Not Broaden Model Authority
+### 7. Unscoped Grants Do Not Authorize Runtime Model Inference
 
 Existing permission grants keyed by:
 
@@ -303,15 +308,19 @@ Existing permission grants keyed by:
 caller_plugin_id + capability_name + risk_class
 ```
 
-remain valid for current probes and existing behavior.
+remain valid where the governing capability contract accepts unscoped
+authority. They do not authorize an active runtime `model.infer` provider.
 
-Once official real provider calls are introduced, they must require the
-matching scoped model authority grant. A generic high-risk `model.infer` grant
-must not authorize all providers and models.
+Every active runtime `model.infer` provider must declare exactly one canonical
+authority descriptor for its provider identity. Missing or ambiguous authority
+declarations invalidate that plugin's runtime contribution. Every
+`model.infer` invocation must derive and match the exact scoped model authority
+grant before invoking the selected handler. This rule applies equally to
+deterministic tests, local runtimes, cloud providers, and composite providers.
 
-For official real provider calls, the scoped grant is the permission grant. A
-separate generic high-risk grant should not be required unless a later ADR
-explicitly introduces layered grants.
+The scoped grant is the permission grant. A separate generic high-risk grant is
+not required unless a later ADR explicitly introduces layered grants. There is
+no legacy probe exception.
 
 ### 8. Active Provider Descriptors Stay Small
 

@@ -6,6 +6,11 @@ Date: 2026-06-23
 
 Accepted
 
+Amends: ADR-030
+
+Changed rule: `ready` additionally requires a validated handler for the
+selected provider while preflight remains read-only and invokes no provider.
+
 ## Context
 
 ADR-029 joined provider routing with selected-provider permission admission.

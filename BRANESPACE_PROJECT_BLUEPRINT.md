@@ -816,6 +816,11 @@ decision corpus is `docs/adr/`, including explicit amendment and supersession
 metadata. The project is currently in Milestone 1 substrate dogfooding, not the
 blank Milestone 0 implementation phase.
 
+ADR governance is defined only by `docs/adr/README.md`; this blueprint is not a
+second decision register. Numbered ADRs are reserved for durable architecture
+choices. Design exploration, implementation plans, audits, acceptance matrices,
+smoke paths, and rollout evidence remain supporting records.
+
 Initial planned ADR topics included:
 
 - Artifacts are content-addressed files with SQLite metadata.

@@ -108,6 +108,40 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertEqual(blocker.code, REQUIRED_CAPABILITY_UNAVAILABLE)
         self.assertIn("llm.chat.generate", blocker.detail)
 
+    def test_inert_context_steward_does_not_satisfy_context_provider_requirement(
+        self,
+    ) -> None:
+        report = build_activation_preflight_report(
+            lifecycle_records=(
+                lifecycle_record("ai.branespace.consumer", state="enabled"),
+                lifecycle_record("ai.branespace.core.context_assembly", state="enabled"),
+            ),
+            activation_candidates=(
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.consumer",
+                    manifest_path="/fixture/plugins/consumer/plugin.json",
+                    manifest=plugin_manifest(
+                        "ai.branespace.consumer",
+                        requires=("context.composer",),
+                    ),
+                ),
+                ActivationManifestCandidate(
+                    plugin_id="ai.branespace.core.context_assembly",
+                    manifest_path="/fixture/plugins/context_assembly/plugin.json",
+                    manifest=plugin_manifest("ai.branespace.core.context_assembly"),
+                ),
+            ),
+            source_conflicts=(),
+        )
+
+        records = {record.plugin_id: record for record in report.records}
+        self.assertFalse(records["ai.branespace.consumer"].eligible)
+        self.assertEqual(
+            records["ai.branespace.consumer"].blockers[0].code,
+            REQUIRED_CAPABILITY_UNAVAILABLE,
+        )
+        self.assertTrue(records["ai.branespace.core.context_assembly"].eligible)
+
     def test_multiple_valid_providers_satisfy_required_capability_without_routing(self) -> None:
         report = build_activation_preflight_report(
             lifecycle_records=(

@@ -8,15 +8,19 @@ Accepted
 
 Accepted on 2026-07-11.
 
+Amends: ADR-008, ADR-064, ADR-073, ADR-116
+
+Normative companion: docs/superpowers/specs/2026-07-11-capability-contract-package-and-declared-compatibility-reference-boundary.md
+
 Acceptance evidence: the final Core suite passed all 2,176 tests after the
 security and architecture closure reviews; Ruff lint and formatting checks
 passed; `git diff --check` passed; and independent reproductions found no
 remaining actionable findings. The fixed `model.infer.v1` package digest is
 `sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391`.
 
-This ADR extends ADR-016, ADR-063, ADR-072, ADR-097, and ADR-115. It amends
-ADR-008, ADR-064, ADR-073, and ADR-116. The amendments cover durable release
-replacement; narrow capability-contract versioning; the source-only
+This ADR extends ADR-016, ADR-063, ADR-072, ADR-097, and ADR-115. The
+amendments cover durable release replacement; narrow capability-contract
+versioning; the source-only
 `core.models` stewardship representation; ADR-073's conceptual `temperature`
 field and malformed lone-surrogate acceptance; and removal of the inert
 `core.agent_runtime` source-provision claim. It does not authorize new provider
@@ -47,8 +51,9 @@ That was incorrect. A source manifest identifies a plugin and capability, not
 an exact runtime `provider_id` or runtime artifact revision. A plugin may
 register multiple providers for the same capability. A source declaration can
 therefore express only a plugin-capability compatibility claim or requirement.
-Actual provider conformance requires a later atomic runtime sidecar keyed by
-provider identity and runtime revision.
+Provider-specific runtime/package identity requires a later atomic runtime
+sidecar keyed by provider identity and runtime revision. ADR-118 later accepts
+that identity fact without treating it as semantic conformance proof.
 
 The contract package must also bind more than payload shape. Authority,
 effects, side effects, error behavior, lifecycle, cardinality, provenance, and
@@ -76,8 +81,8 @@ The package commits to:
 - a versioned response schema.
 
 The exact manifest grammar, schema language, canonical byte protocol, digest
-envelopes, limits, catalog records, and failure codes are fixed by the
-normative companion specification from the same documentation revision.
+envelopes, limits, catalog records, and failure codes are fixed by the sole
+normative companion declared in `Status`.
 
 The source shape is conceptually:
 
@@ -344,8 +349,8 @@ capability_name
 risk_class
 ```
 
-Actual provider conformance requires a later atomically published sidecar
-keyed by at least:
+Provider-specific runtime/package identity requires a later atomically
+published sidecar keyed by at least:
 
 ```text
 provider_id

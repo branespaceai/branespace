@@ -7,6 +7,7 @@ from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
     ProviderHandlerReference,
+    runtime_admission_unavailable_reason,
 )
 from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_CAPABILITY_NAME,
@@ -122,6 +123,13 @@ def prepare_agent_run_binding(
     agent_provider_id = _required_selection("agent_provider_id", agent_provider_id)
     model_provider_id = _required_selection("model_provider_id", model_provider_id)
     model_id = _required_selection("model_id", model_id)
+
+    runtime_unavailable_reason = runtime_admission_unavailable_reason(
+        runtime_snapshot,
+        caller_plugin_id=caller_plugin_id,
+    )
+    if runtime_unavailable_reason is not None:
+        raise AgentRunBindingError(runtime_unavailable_reason)
 
     registry = runtime_snapshot.active_capabilities
     if not registry.has_plugin(caller_plugin_id):

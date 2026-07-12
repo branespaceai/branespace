@@ -37,6 +37,7 @@ from branespace.app.services.model_inference.invocation_events import (
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
     load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -61,11 +62,6 @@ from branespace.kernel.domain.model_inference_authority import (
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.ports.secrets import SecretVault
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
-    ActiveCapabilityRegistry,
-    ActivePluginDescriptor,
-)
 
 from .delegation_runtime import (
     CompositeModelDelegationController,
@@ -554,6 +550,7 @@ def revalidate_prepared_model_inference_provider(
     if not model_inference_operation_binding_context_matches_preflight(
         operation_binding_context=prepared.operation_binding_context,
         preflight=current_prepared.preparation.preflight,
+        runtime=runtime_loading_result_for_prepared(current_prepared),
     ):
         return prepared_with_model_preparation_state(
             prepared=current_prepared,
@@ -597,53 +594,34 @@ def prepare_model_inference_provider_invocation_result(
         return prepared
 
     authority = selected_model_inference_authority(prepared)
-    if authority is not None:
-        if not scoped_model_authority_route_eligible(prepared):
-            return prepared
-        request_payload = model_request_payload(prepared, original_payload)
-        decision = decide_model_inference_authority(
-            app_home=prepared.preparation.app_home,
-            caller_plugin_id=prepared.preparation.caller_plugin_id,
-            selected_provider_id=prepared.preparation.preflight.selected_provider_id,
-            selected_provider_plugin_id=prepared.preparation.preflight.selected_provider_plugin_id,
-            selected_risk_class=prepared.preparation.preflight.selected_risk_class,
-            request_payload=request_payload,
-            authority=authority,
+    if authority is None:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="admission_denied",
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+            request_envelope=None,
         )
-        if not decision.allowed:
-            return prepared_with_model_preparation_state(
-                prepared=prepared,
-                state="admission_denied",
-                reason=decision.reason,
-                request_envelope=None,
-            )
-        try:
-            request = ModelInferenceRequest.from_payload(request_payload)
-        except ModelInferenceContractValidationError as exc:
-            return prepared_with_model_preparation_state(
-                prepared=prepared,
-                state="payload_invalid",
-                reason=str(exc),
-                request_envelope=prepared.request_envelope,
-            )
-
-        return prepared_with_model_inference_operation_binding_context(
-            prepared=prepared_with_scoped_model_authority(
-                prepared=prepared,
-                request=request,
-                reason=decision.reason,
-            ),
-            downstream_provider_id=downstream_provider_id,
+    if not scoped_model_authority_route_eligible(prepared):
+        return prepared
+    request_payload = model_request_payload(prepared, original_payload)
+    decision = decide_model_inference_authority(
+        app_home=prepared.preparation.app_home,
+        caller_plugin_id=prepared.preparation.caller_plugin_id,
+        selected_provider_id=prepared.preparation.preflight.selected_provider_id,
+        selected_provider_plugin_id=prepared.preparation.preflight.selected_provider_plugin_id,
+        selected_risk_class=prepared.preparation.preflight.selected_risk_class,
+        request_payload=request_payload,
+        authority=authority,
+    )
+    if not decision.allowed:
+        return prepared_with_model_preparation_state(
+            prepared=prepared,
+            state="admission_denied",
+            reason=decision.reason,
+            request_envelope=None,
         )
-
-    if prepared.preparation.preparation_state != "ready":
-        return prepared
-    request_envelope = prepared.request_envelope
-    if request_envelope is None:
-        return prepared
-
     try:
-        ModelInferenceRequest.from_payload(request_envelope.payload)
+        request = ModelInferenceRequest.from_payload(request_payload)
     except ModelInferenceContractValidationError as exc:
         return prepared_with_model_preparation_state(
             prepared=prepared,
@@ -653,7 +631,11 @@ def prepare_model_inference_provider_invocation_result(
         )
 
     return prepared_with_model_inference_operation_binding_context(
-        prepared=prepared,
+        prepared=prepared_with_scoped_model_authority(
+            prepared=prepared,
+            request=request,
+            reason=decision.reason,
+        ),
         downstream_provider_id=downstream_provider_id,
     )
 
@@ -672,7 +654,10 @@ def prepared_with_model_inference_operation_binding_context(
         return prepared
     runtime = runtime_loading_result_for_prepared(prepared)
     plan = plan_model_inference_provider_bindings(
-        active_capabilities=model_inference_active_capabilities_from_preflight(preflight),
+        active_capabilities=handler_ready_active_capabilities(
+            runtime,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+        ),
         primary_provider_id=preflight.selected_provider_id,
         downstream_provider_id=downstream_provider_id,
         downstream_requirements=runtime.model_inference_downstream_requirements,
@@ -761,31 +746,11 @@ def prepared_with_original_caller_downstream_authority(
     )
 
 
-def model_inference_active_capabilities_from_preflight(
-    preflight: Any,
-) -> ActiveCapabilityRegistry:
-    providers = tuple(
-        ActiveCapabilityProviderDescriptor(
-            provider_id=provider.provider_id,
-            provider_plugin_id=provider.provider_plugin_id,
-            capability_name=provider.capability_name,
-            risk_class=provider.risk_class,
-        )
-        for provider in preflight.providers
-        if provider.capability_name == MODEL_INFER_CAPABILITY_NAME
-        and provider.handler_registered is True
-    )
-    plugin_ids = tuple(sorted({provider.provider_plugin_id for provider in providers}))
-    return ActiveCapabilityRegistry.from_descriptors(
-        active_plugins=tuple(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
-        providers=providers,
-    )
-
-
 def model_inference_operation_binding_context_matches_preflight(
     *,
     operation_binding_context: Any | None,
     preflight: Any | None,
+    runtime: PluginRuntimeLoadingResult,
 ) -> bool:
     if operation_binding_context is None:
         return True
@@ -818,18 +783,19 @@ def model_inference_operation_binding_context_matches_preflight(
             return False
     providers_by_id = {
         provider.provider_id: provider
-        for provider in preflight.providers
-        if provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+        for provider in handler_ready_active_capabilities(
+            runtime,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+        ).descriptors()
     }
     for binding in operation_binding_context.bindings:
         provider = providers_by_id.get(binding.provider_id)
         if provider is None:
             return False
         if (
-            provider.handler_registered is not True
-            or provider.provider_plugin_id != binding.provider_plugin_id
+            provider.provider_plugin_id != binding.provider_plugin_id
             or provider.capability_name != binding.capability_name
-            or provider.risk_class != binding.risk_class
+            or provider.risk_class.value != binding.risk_class
         ):
             return False
     return True
@@ -856,8 +822,8 @@ def decide_model_inference_authority(
 ) -> ModelInferenceAuthorityDecision:
     if authority is None:
         return ModelInferenceAuthorityDecision(
-            allowed=True,
-            reason="provider has no scoped model authority declaration.",
+            allowed=False,
+            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
         )
 
     model_id = selected_model_id(request_payload)

@@ -1,13 +1,15 @@
-"""Process-local app lifecycle delivery.
+"""Bounded cooperative process-local app lifecycle delivery.
 
-This dispatcher invokes synchronous handlers cooperatively in the current
-process and does not provide hard preemption or background supervision.
+Handlers must be async and cooperative. The dispatcher applies per-hook and
+aggregate deadlines but does not claim it can preempt Python code that never
+yields control.
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
@@ -78,7 +80,10 @@ class AppLifecycleSignalContext:
         )
 
 
-AppLifecycleHookHandler = Callable[[AppLifecycleSignalContext], Any]
+APP_LIFECYCLE_PER_HOOK_TIMEOUT_SECONDS = 1.0
+APP_LIFECYCLE_TOTAL_TIMEOUT_SECONDS = 5.0
+
+AppLifecycleHookHandler = Callable[[AppLifecycleSignalContext], Awaitable[Any]]
 
 
 @dataclass(frozen=True)
@@ -102,6 +107,8 @@ class AppLifecycleHookHandlerReference:
         )
         if not callable(self.handler):
             raise TypeError("app lifecycle hook handler must be callable.")
+        if not inspect.iscoroutinefunction(self.handler):
+            raise TypeError("app lifecycle hook handler must be a cooperative async function.")
 
 
 class AppLifecycleHookDeliveryState(StrEnum):
@@ -168,27 +175,41 @@ def count_hook_results(
     return sum(1 for result in hook_results if result.state is state)
 
 
-def deliver_app_lifecycle_ready(
+async def deliver_app_lifecycle_ready(
     loading_result: AppLifecycleLoadingSnapshot,
     *,
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
+    per_hook_timeout_seconds: float = APP_LIFECYCLE_PER_HOOK_TIMEOUT_SECONDS,
+    total_timeout_seconds: float = APP_LIFECYCLE_TOTAL_TIMEOUT_SECONDS,
 ) -> AppLifecycleSignalDeliveryResult:
-    return deliver_app_lifecycle_signal(
+    return await deliver_app_lifecycle_signal(
         signal_name=APP_LIFECYCLE_READY_SIGNAL,
         descriptors=loading_result.app_lifecycle_hooks,
         handlers=loading_result.app_lifecycle_hook_handlers,
         observation_recorder=observation_recorder,
+        per_hook_timeout_seconds=per_hook_timeout_seconds,
+        total_timeout_seconds=total_timeout_seconds,
     )
 
 
-def deliver_app_lifecycle_signal(
+async def deliver_app_lifecycle_signal(
     *,
     signal_name: str,
     descriptors: Iterable[AppLifecycleHookDescriptor],
     handlers: Iterable[AppLifecycleHookHandlerReference],
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
+    per_hook_timeout_seconds: float = APP_LIFECYCLE_PER_HOOK_TIMEOUT_SECONDS,
+    total_timeout_seconds: float = APP_LIFECYCLE_TOTAL_TIMEOUT_SECONDS,
 ) -> AppLifecycleSignalDeliveryResult:
     signal_name = validate_app_lifecycle_signal(signal_name)
+    per_hook_timeout_seconds = validate_delivery_budget(
+        "per_hook_timeout_seconds",
+        per_hook_timeout_seconds,
+    )
+    total_timeout_seconds = validate_delivery_budget(
+        "total_timeout_seconds",
+        total_timeout_seconds,
+    )
     descriptors = tuple(
         sorted(
             (descriptor for descriptor in descriptors if descriptor.signal_name == signal_name),
@@ -201,6 +222,8 @@ def deliver_app_lifecycle_signal(
         if handler.signal_name == signal_name
     }
     results: list[AppLifecycleHookDeliveryResult] = []
+    loop = asyncio.get_running_loop()
+    delivery_deadline = loop.time() + total_timeout_seconds
     for descriptor in descriptors:
         handler_ref = handlers_by_key.get(
             lifecycle_hook_key(
@@ -219,24 +242,38 @@ def deliver_app_lifecycle_signal(
             )
             continue
 
-        if inspect.iscoroutinefunction(handler_ref.handler):
+        if not inspect.iscoroutinefunction(handler_ref.handler):
             results.append(
                 delivery_result(
                     descriptor,
                     AppLifecycleHookDeliveryState.FAILED,
-                    "async lifecycle hook handlers are not supported by this dispatcher",
+                    "lifecycle hook handler must be cooperative async",
                 )
             )
             continue
 
-        try:
-            returned = handler_ref.handler(
-                AppLifecycleSignalContext(
-                    hook_id=descriptor.hook_id,
-                    hook_plugin_id=descriptor.hook_plugin_id,
-                    signal_name=descriptor.signal_name,
-                    observation_recorder=observation_recorder,
+        remaining_seconds = delivery_deadline - loop.time()
+        if remaining_seconds <= 0:
+            results.append(
+                delivery_result(
+                    descriptor,
+                    AppLifecycleHookDeliveryState.FAILED,
+                    "app lifecycle signal delivery budget exhausted.",
                 )
+            )
+            continue
+        timeout_seconds = min(per_hook_timeout_seconds, remaining_seconds)
+        try:
+            returned = await asyncio.wait_for(
+                handler_ref.handler(
+                    AppLifecycleSignalContext(
+                        hook_id=descriptor.hook_id,
+                        hook_plugin_id=descriptor.hook_plugin_id,
+                        signal_name=descriptor.signal_name,
+                        observation_recorder=observation_recorder,
+                    )
+                ),
+                timeout=timeout_seconds,
             )
             if inspect.isawaitable(returned):
                 close = getattr(returned, "close", None)
@@ -246,7 +283,7 @@ def deliver_app_lifecycle_signal(
                     delivery_result(
                         descriptor,
                         AppLifecycleHookDeliveryState.FAILED,
-                        "async lifecycle hook handlers are not supported by this dispatcher",
+                        "lifecycle hook handler returned a nested awaitable",
                     )
                 )
             else:
@@ -257,6 +294,14 @@ def deliver_app_lifecycle_signal(
                         "delivered",
                     )
                 )
+        except TimeoutError:
+            results.append(
+                delivery_result(
+                    descriptor,
+                    AppLifecycleHookDeliveryState.FAILED,
+                    "app lifecycle hook timed out.",
+                )
+            )
         except Exception:
             results.append(
                 delivery_result(
@@ -269,6 +314,15 @@ def deliver_app_lifecycle_signal(
         signal_name=signal_name,
         hook_results=tuple(results),
     )
+
+
+def validate_delivery_budget(field_name: str, value: float) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise TypeError(f"{field_name} must be a number.")
+    normalized = float(value)
+    if normalized <= 0:
+        raise ValueError(f"{field_name} must be greater than zero.")
+    return normalized
 
 
 def lifecycle_hook_key(

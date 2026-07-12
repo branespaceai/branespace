@@ -482,9 +482,10 @@ contains that risk by requiring local command authority before body parsing,
 strict body schemas, sanitized validation errors, redacted idempotency digests,
 and no durable raw secret persistence.
 
-After ADR-077 is implemented, the next natural design is a temporary Web Shell
-onboarding surface that calls these routes. Runtime provider secret access
-still remains deferred.
+Historical sequencing note: at acceptance, the next contemplated slice was a
+temporary Web Shell onboarding surface and runtime provider secret access was
+still deferred. ADR-078 subsequently accepted operation-scoped runtime secret
+resolution; that later decision did not add the Web Shell surface.
 
 ## Companion Spec
 

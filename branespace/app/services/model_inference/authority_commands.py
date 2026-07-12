@@ -8,6 +8,7 @@ from pathlib import Path
 from branespace.app.services.plugin_runtime import (
     ModelInferenceProviderAuthorityDescriptor,
     load_plugin_runtime_providers,
+    runtime_admission_unavailable_reason,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -239,6 +240,12 @@ def derive_model_inference_authority(
         home=app_home,
         plugin_source_roots=plugin_source_roots,
     )
+    runtime_unavailable_reason = runtime_admission_unavailable_reason(
+        runtime,
+        caller_plugin_id=caller_plugin_id,
+    )
+    if runtime_unavailable_reason is not None:
+        raise ModelInferenceAuthorityCommandError(runtime_unavailable_reason)
     registry = runtime.active_capabilities
     if not registry.has_plugin(caller_plugin_id):
         raise ModelInferenceAuthorityCommandError(CALLER_INACTIVE_REASON)

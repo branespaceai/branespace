@@ -245,7 +245,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                     plugin_source_roots=(plugin_source_root,),
                 )
 
-    def test_grant_rejects_missing_provider_and_provider_without_model_authority(self) -> None:
+    def test_grant_rejects_missing_and_unscoped_model_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home, plugin_source_root, _ = scoped_fixture(root)
@@ -270,7 +270,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 ModelInferenceAuthorityCommandError,
-                "model provider does not declare model inference authority",
+                "model provider is not active for model.infer",
             ):
                 grant_model_inference_authority(
                     home=app_home,

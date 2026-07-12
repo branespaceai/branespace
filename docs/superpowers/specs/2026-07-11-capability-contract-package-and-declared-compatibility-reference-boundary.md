@@ -4,6 +4,10 @@ Date: 2026-07-11
 
 Status: Accepted normative companion to ADR-117
 
+Authority: This document inherits only ADR-117's Accepted status and scope.
+
+Governing ADR: ADR-117. No other ADR incorporates this file.
+
 Accepted on 2026-07-11 with the same 2,176-test Core gate, lint/format checks,
 independent digest reproduction, and security/architecture closure evidence
 recorded by ADR-117.
@@ -690,9 +694,10 @@ At minimum:
 
 ## 16. Deferred Security Work
 
-These remain production blockers for a future dynamic agent profile:
+At ADR-117 acceptance, these remained production blockers for a future dynamic
+agent profile:
 
-- exact runtime provider conformance sidecars;
+- exact runtime provider/package identity sidecars;
 - runtime artifact and staged-package revision hashing;
 - active consumer/provider exact-contract intersection and binding;
 - trusted installed-source provenance and stewardship policy;
@@ -702,3 +707,9 @@ These remain production blockers for a future dynamic agent profile:
 
 No package or resolved source reference may be cited as mitigation for those
 findings.
+
+ADR-118 later implements the first two items as host-derived runtime artifact
+revisions and exact provider contract sidecars. It does not establish semantic
+conformance, trust, routing, binding, authority, or successful invocation. The
+remaining selected-scope intersection, trust, operational-semantics, policy,
+and authority work is still required.

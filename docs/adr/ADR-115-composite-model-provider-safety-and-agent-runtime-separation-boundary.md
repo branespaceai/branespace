@@ -6,6 +6,8 @@ Date: 2026-07-10
 
 Accepted
 
+Amends: ADR-041, ADR-079, ADR-112, ADR-113, ADR-114
+
 Implementation status: the Core fail-closed composite-provider gate is
 implemented. Core derives downstream requirements from runtime registration,
 requires explicit downstream selection, enforces dual-subject downstream
@@ -295,7 +297,18 @@ Core may first add transaction-composable Job/Run/Move service methods and a
 shared revocable operation-scope mechanism. Those are substrate prerequisites,
 not permission for a `model.infer` handler to create an agent run.
 
-## Effect On ADR-112 Through ADR-114
+## Effect On Amended ADRs
+
+This ADR amends ADR-041:
+
+- generic HTTP capability invocation excludes `model.infer`; and
+- this decision creates no model or agent HTTP surface.
+
+This ADR amends ADR-079:
+
+- `composite_model` / `delegated` is an exact provider/egress pair; and
+- delegated inference requires exact downstream authority for both the
+  original caller and delegating provider.
 
 This ADR amends ADR-112:
 

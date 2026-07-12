@@ -4,6 +4,10 @@ Date: 2026-07-11
 
 Status: Accepted normative companion to ADR-118
 
+Authority: This document inherits only ADR-118's Accepted status and scope.
+
+Governing ADR: ADR-118. No other ADR incorporates this file.
+
 ## 1. Scope
 
 This specification fixes the first host-derived runtime artifact revision and

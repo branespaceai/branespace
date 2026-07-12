@@ -78,5 +78,5 @@ async def branespace_lifespan(
     lifespan_startup_service: LifespanStartupService | None,
 ) -> AsyncIterator[None]:
     if lifespan_startup_service is not None:
-        lifespan_startup_service.start()
+        await lifespan_startup_service.start()
     yield

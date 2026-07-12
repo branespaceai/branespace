@@ -159,6 +159,27 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertNotIn("transient goal", durable_text)
         self.assertNotIn("leaf model output", durable_text)
 
+    def test_failed_caller_runtime_blocks_before_lifecycle_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_fixture_plugins(app_home, source_root)
+            grant_fixture_authority(app_home, source_root)
+            (source_root / "caller" / "agent_run_caller_runtime.py").write_text(
+                "raise RuntimeError('private caller import failure')\n",
+                encoding="utf-8",
+            )
+
+            result = invoke_fixture(app_home, source_root)
+
+            self.assertEqual(result.invocation_state, "not_routed")
+            self.assertEqual(result.invocation_reason, "agent run binding is unavailable.")
+            self.assertIsNone(result.job_id)
+            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
+            self.assertNotIn("private caller import failure", repr(result))
+
     def test_missing_either_exact_grant_creates_no_lifecycle(self) -> None:
         for missing in ("agent", "model"):
             with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmpdir:

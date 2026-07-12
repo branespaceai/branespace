@@ -192,6 +192,57 @@ class RuntimeFixture:
 
 
 class PluginRuntimeContractSidecarIntegrationTests(unittest.TestCase):
+    def test_staged_handler_lazy_import_uses_activated_artifact_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = RuntimeFixture(Path(tmpdir))
+            installed = fixture.install_provider(
+                runtime_path="runtime_pkg/runtime.py",
+                entrypoint="runtime_pkg.runtime:register",
+                runtime_artifacts=(
+                    "runtime_pkg/__init__.py",
+                    "runtime_pkg/runtime.py",
+                    "runtime_pkg/helper.py",
+                ),
+                additional_artifacts={
+                    "runtime_pkg/__init__.py": "",
+                    "runtime_pkg/helper.py": "VALUE = 'staged-value'\n",
+                },
+                runtime_source="\n".join(
+                    (
+                        "def handle(_request):",
+                        "    from .helper import VALUE",
+                        "    return VALUE",
+                        "",
+                        "def register(context):",
+                        "    context.provide_capability(",
+                        f"        provider_id={PROVIDER_ID!r},",
+                        f"        capability_name={CAPABILITY_NAME!r},",
+                        "        risk_class='low',",
+                        "        handler=handle,",
+                        "    )",
+                        "    context.declare_provider_contract(",
+                        f"        provider_id={PROVIDER_ID!r},",
+                        f"        steward_plugin_id={STEWARD_PLUGIN_ID!r},",
+                        f"        contract_id={CONTRACT_ID!r},",
+                        f"        contract_digest={fixture.contract_digest!r},",
+                        "    )",
+                        "",
+                    )
+                ),
+            )
+            (installed.manifest_path.parent / "runtime_pkg" / "helper.py").write_text(
+                "VALUE = 'mutable-source-value'\n",
+                encoding="utf-8",
+            )
+
+            result = fixture.load()
+            handler_result = result.provider_handlers[0].handler(object())
+
+            self.assert_single_loaded_provider(result, provider_id=PROVIDER_ID)
+            self.assertEqual(handler_result, "staged-value")
+            self.assertNotIn("runtime_pkg", sys.modules)
+            self.assertNotIn("runtime_pkg.helper", sys.modules)
+
     def test_exact_claim_publishes_host_enriched_sidecar(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = RuntimeFixture(Path(tmpdir))
@@ -1095,18 +1146,13 @@ def register(context):
 
 def out_of_stage_lifecycle_handler_source(contract_digest: str) -> str:
     return (
-        runtime_source_prelude(
-            extra_import=(
-                "from branespace.kernel.services.plugins.activation "
-                "import manifest_contract_digest\n"
-            )
-        )
+        runtime_source_prelude(extra_import="from asyncio import sleep\n")
         + claim_registration_source(contract_digest)
         + """
     context.register_app_lifecycle_hook(
         hook_id="fixture.lifecycle_hook",
         signal_name="app.lifecycle.ready",
-        handler=manifest_contract_digest,
+        handler=sleep,
     )
 """
     )

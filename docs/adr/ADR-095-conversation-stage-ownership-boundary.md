@@ -6,7 +6,7 @@ Date: 2026-07-06
 
 Accepted
 
-Amended on 2026-07-10: the existing host context preview/composer is frozen as
+Clarified on 2026-07-10: the existing host context preview/composer is frozen as
 a temporary trusted-local diagnostic bridge. It is not a product-authoritative
 conversation stage, and no product conversation path may depend on it until a
 deterministically bound plugin runtime owns context/stage policy.

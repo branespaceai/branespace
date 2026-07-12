@@ -380,7 +380,15 @@ def write_model_provider_fixture(
     )
     handler_lines = ()
     provider_handler_lines = ()
-    composite_lines = ()
+    authority_lines = (
+        "    context.declare_model_inference_authority(",
+        f"        provider_id={provider_id!r},",
+        "        provider_class='deterministic_test',",
+        "        data_egress_class='none',",
+        "        connection_type_id=None,",
+        "    )",
+    )
+    requirement_lines = ()
     if composite:
         handler_lines = (
             "",
@@ -389,13 +397,15 @@ def write_model_provider_fixture(
             "    return {}",
         )
         provider_handler_lines = ("        handler=handle,",)
-        composite_lines = (
+        authority_lines = (
             "    context.declare_model_inference_authority(",
             f"        provider_id={provider_id!r},",
             "        provider_class='composite_model',",
             "        data_egress_class='delegated',",
             "        connection_type_id=None,",
             "    )",
+        )
+        requirement_lines = (
             "    context.declare_model_inference_downstream_requirement(",
             f"        provider_id={provider_id!r},",
             "        execution_profile="
@@ -416,7 +426,8 @@ def write_model_provider_fixture(
                 "        risk_class='high',",
                 *provider_handler_lines,
                 "    )",
-                *composite_lines,
+                *authority_lines,
+                *requirement_lines,
                 "",
             )
         ),

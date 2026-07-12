@@ -8,6 +8,8 @@ Accepted
 
 Accepted on 2026-07-11.
 
+Normative companion: docs/superpowers/specs/2026-07-11-runtime-artifact-revision-and-provider-contract-sidecar.md
+
 This ADR extends ADR-008, ADR-016, ADR-063, ADR-072, ADR-079, ADR-097,
 ADR-115, ADR-116, and ADR-117. It does not authorize capability-contract
 enforcement during routing or binding and does not change
@@ -73,7 +75,8 @@ the activation manifest digest.
 Artifact paths are bounded relative POSIX paths. Absolute paths, empty or dot
 segments, `..`, backslashes, duplicate paths, non-scalar Unicode, symlinks,
 directories, devices, and FIFOs are rejected. Exact count, path, per-file, and
-aggregate limits are fixed by the normative companion specification.
+aggregate limits are fixed by the sole normative companion declared in
+`Status`.
 
 ### Content-Addressed Artifact Stage
 

@@ -8,7 +8,7 @@ Accepted
 
 Extended by ADR-117: exact source compatibility references remain inert and do
 not select or bind providers. Future binding must intersect trusted source
-packages with an exact runtime provider conformance sidecar and policy.
+packages with an exact runtime provider contract identity sidecar and policy.
 
 Extended by ADR-116: `agent.run.binding.v1` is the first concrete
 contract-specific operation-scoped routed binding. It binds one explicit agent

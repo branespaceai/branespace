@@ -6,6 +6,12 @@ Date: 2026-07-11
 
 Completed architecture correction and feasibility audit. Proposed for review.
 
+Proposed ADR-119 now covers only a test-only exact same-owner connection-
+binding proof. An entropy-reduction review rejected its earlier generalized
+static-admission design and left the dynamic engine exchange, role contracts,
+Move behavior, and lifecycle for evidence-driven follow-up. This document
+remains non-authoritative input to that later dynamic decision.
+
 This document is not an accepted architecture decision and grants no
 implementation or production authority. ADR-116 and its accepted companion
 remain authoritative for `agent.run.single_move.model_only.v1`.
@@ -71,6 +77,17 @@ The complete Core suite passed 2,044 tests at that revision. The external
 ADR-116 production gate subsequently closed at immutable agentic-engine commit
 `a6c2c596e9857c272990d7e3569cc16b86909e1f`: all 62 external tests passed
 against that exact clean Core revision, as recorded below.
+
+The current Core revision for this updated feasibility note is:
+
+```text
+8f45ef3cce29c9d7ac791fb6ad331194e4eae87a
+```
+
+That later revision accepts ADR-117 source capability-contract packages and
+ADR-118 host-derived runtime artifact revisions plus exact provider contract
+sidecars. It does not change the ADR-116 proof profile or authorize dynamic
+agent execution.
 
 The generic Runtime substrate already stores multiple Moves per Run and orders
 them by host-assigned sequence. That storage capability does not define a
@@ -221,8 +238,8 @@ Each role binding needs:
 
 - a stable operation-local role key and typed role contract;
 - exact provider, plugin, capability, and contract identities;
-- exact manifest, runtime-descriptor, connection, and binding digests where
-  applicable;
+- exact activated manifest digest, runtime artifact revision, provider sidecar
+  identities, connection revisions, and binding digests where applicable;
 - a host-owned configuration/resource reference and digest rather than raw
   provider configuration;
 - multiplicity and concurrency semantics;
@@ -604,25 +621,29 @@ side-effect and retry-safety classification
 default result-disclosure and content-persistence policy
 ```
 
-A future atomically published runtime sidecar must declare each exact provider's
-conformance to a contract digest plus its operational descriptor:
+A future authoritative role binding must combine ADR-118's exact provider
+contract sidecar with separately accepted host-readable operational semantics:
 
 ```text
 provider/plugin identity and activated manifest digest
-effective provider-owned risk
+host-derived effective risk from provider declaration and policy floor
 egress, connection, and locality classification
 readiness and resource-lifecycle semantics
 supported result-disclosure contract
 ```
 
-ADR-117 now provides bounded source contract packages and exact compatibility
-references. Those source claims are not runtime conformance. No accepted
-runtime provider sidecar, memory contract steward, or computer-resource
-contract steward exists. A role plan may inspect ADR-117 source data, but it
-must fail closed unless a separately accepted runtime sidecar binds the exact
-provider, activated manifest digest, runtime artifact revision, and contract
-digest. Resolved source references alone are never machine-checkable runtime
-evidence.
+ADR-117 provides bounded source contract packages and exact compatibility
+references. ADR-118 now provides an atomically published runtime sidecar that
+binds the exact provider, activated manifest digest, host-derived runtime
+artifact revision, and contract digest. Both are declared identity claims, not
+semantic conformance proof, trust, routing, authority, or binding.
+
+No accepted memory contract steward, computer-resource contract steward,
+selected-package trust policy, role-plan resolver, or structured operational
+descriptor exists. A role plan must fail closed unless it proves the exact
+ADR-117/ADR-118 selected-scope intersection plus those later gates. Resolved
+source references or sidecar presence alone are never sufficient execution
+authority.
 
 Role authority must be dual-subject and operation-specific: the original caller
 authorizes the exact composed role plan, and the delegating engine independently
@@ -786,30 +807,28 @@ single-Move profile the general engine architecture.
 ## Decisions Required Before Implementation
 
 No production Core or external dynamic-loop code should be implemented from
-this feasibility note alone.
-
-One accepted decision and normative companion must define:
+this feasibility note alone. The next accepted dynamic-profile decision must
+define execution from one concrete engine exchange rather than depend on a
+speculative generic admission substrate:
 
 - the first general profile's host-visible semantics without exact-N identity;
 - whether zero-Move success is valid;
-- finite role-plan schemas, provider conformance, and composed authority;
-- contract packaging/stewardship and explicit ADR-078 connection-selection
-  reconciliation;
-- budget schema, consumption order, exhaustion, and future revision boundary;
-- execution-phase epochs for any future yield, budget extension, or rebinding;
 - provider advance/yield or synchronous-controller protocol;
+- budget reservation, consumption, exhaustion, and any future revision rule;
+- execution-phase epochs for any future yield, extension, or rebinding;
 - advance idempotency and worker fencing for any resumable protocol;
 - recoverable versus fatal Move outcome taxonomy;
 - per-Move and aggregate transaction shapes;
 - strict intent, child facts, provenance, and inspection;
-- result visibility and content ownership;
+- result delivery and content ownership during execution;
 - crash behavior and whether checkpoint/resume is included or explicitly
   deferred; and
 - an immutable external acceptance gate.
 
 Memory and computer-resource contract families need separate accepted designs.
-They must use the same role/binding membrane but must not be reduced to generic
-tools or private engine adapters.
+They must remain independent plugins and must not be reduced to private engine
+adapters. A common role/binding membrane should be generalized only after at
+least two concrete families demonstrate shared semantics.
 
 ## Recommended Sequence
 
@@ -818,22 +837,33 @@ Completed prerequisites:
 - the external ADR-116 gate is closed and immutably pinned; and
 - the permanent exact-cardinality/engine-ownership correction is accepted; and
 - ADR-117 source contract packaging and declared compatibility references are
-  implemented without claiming runtime conformance.
+  implemented without claiming runtime conformance; and
+- ADR-118 host-derived runtime artifact revisions and provider contract
+  sidecars are implemented as exact identity claims without routing or binding
+  enforcement.
+
+The phase-2 feasibility design is recorded in
+`2026-07-11-finite-agent-role-plan-and-independent-provider-binding-feasibility.md`.
+It is proposed and non-authoritative.
 
 Next sequence:
 
-1. Design and implement atomic runtime provider conformance sidecars tied to
-   activated manifest and runtime artifact revisions.
-2. Design separate memory/resource stewardship, the finite operation role
-   plan, composed authority, budgets, connection selection, and frontend
-   binding/rebinding boundary. Enforcement must intersect trusted ADR-117
-   source packages with exact runtime sidecars and fail closed otherwise.
-3. Accept and implement the dynamically sized sequential agent-run protocol,
-   preserving ADR-116 unchanged.
-4. Prove variable proposal counts and recoverable failure with test providers,
-   not concrete memory or computer-resource implementations in Core.
-5. Accept independent memory and computer-resource contract families and test
-   provider substitution through the same binding plan.
-6. Add checkpointed continuation, child-agent delegation, and later concurrent
+1. Review and accept the reduced ADR-119 only after its exact-connection
+   companion passes independent architecture, security, and documentation
+   closure.
+2. If accepted, prove exact named same-owner connection selection, snapshot
+   staleness, existing-authority narrowing, atomic binding/start facts, and
+   restart inspection with a deterministic model fixture.
+3. Separately accept and implement one dynamically sized agent-engine exchange
+   with one concrete bound model role, preserving ADR-116 unchanged.
+4. Prove variable proposal counts and recoverable failure with deterministic
+   test providers rather than concrete memory or computer implementations in
+   Core.
+5. Accept independent memory contracts and prove provider substitution.
+6. Accept independent computer-resource lifecycle and execution contracts and
+   prove local plus remote substitution.
+7. Generalize a shared role-binding contract only from the common behavior
+   demonstrated by those real families.
+8. Add checkpointed continuation, child-agent delegation, and later concurrent
    graph semantics through profiles that describe those host-visible runtime
    guarantees rather than algorithmic step counts.

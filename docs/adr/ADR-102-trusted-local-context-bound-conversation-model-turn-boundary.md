@@ -6,7 +6,7 @@ Date: 2026-07-07
 
 Accepted
 
-Amended on 2026-07-10: this host composer is frozen as a trusted-local
+Clarified on 2026-07-10: this host composer is frozen as a trusted-local
 diagnostic bridge. It must not become a product-authoritative conversation path
 or gain HTTP/Web Shell/default-stage exposure before deterministic plugin
 context/stage binding exists.

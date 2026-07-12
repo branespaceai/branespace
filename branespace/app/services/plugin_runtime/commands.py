@@ -9,6 +9,7 @@ import threading
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import closing, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
+from functools import wraps
 from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Any
@@ -41,6 +42,7 @@ from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
     PROVIDER_CLASS_COMPOSITE_MODEL,
+    ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
@@ -206,12 +208,16 @@ class RuntimeRegistrationContext:
         connection_type_id: str | None = None,
     ) -> None:
         normalized_provider_id = require_non_empty("provider_id", provider_id)
-        if not any(
-            descriptor.provider_id == normalized_provider_id
-            and descriptor.provider_plugin_id == self.plugin_id
+        matching_providers = tuple(
+            descriptor
             for descriptor in self._provider_descriptors
-        ):
-            raise ValueError("model inference authority provider is not registered.")
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise ValueError("model inference authority provider is not registered exactly once.")
+        if matching_providers[0].capability_name != MODEL_INFER_CAPABILITY_NAME:
+            raise ValueError("model inference authority provider must provide model.infer.")
         if any(
             authority.provider_id == normalized_provider_id
             for authority in self._model_inference_authorities
@@ -402,6 +408,8 @@ class RuntimeRegistrationContext:
         )
         handler_ref = None
         if handler is not None:
+            if not inspect.iscoroutinefunction(handler):
+                raise TypeError("app lifecycle hook handler must be a cooperative async function.")
             handler_ref = AppLifecycleHookHandlerReference(
                 hook_id=descriptor.hook_id,
                 hook_plugin_id=descriptor.hook_plugin_id,
@@ -500,6 +508,45 @@ class PluginRuntimeLoadingResult:
     @property
     def provider_contract_sidecar_count(self) -> int:
         return len(self.provider_contract_sidecars)
+
+
+def handler_ready_active_capabilities(
+    runtime: PluginRuntimeLoadingResult,
+    *,
+    capability_name: str,
+) -> ActiveCapabilityRegistry:
+    """Return complete active provider identities backed by exact handlers."""
+    capability_name = require_non_empty("capability_name", capability_name)
+    handler_counts: dict[tuple[str, str, str], int] = {}
+    for handler in runtime.provider_handlers:
+        if handler.capability_name != capability_name:
+            continue
+        identity = (
+            handler.provider_id,
+            handler.provider_plugin_id,
+            handler.capability_name,
+        )
+        handler_counts[identity] = handler_counts.get(identity, 0) + 1
+    unique_handler_identities = {
+        identity for identity, count in handler_counts.items() if count == 1
+    }
+    providers = tuple(
+        provider
+        for provider in runtime.active_capabilities.descriptors_for(capability_name)
+        if (
+            provider.provider_id,
+            provider.provider_plugin_id,
+            provider.capability_name,
+        )
+        in unique_handler_identities
+    )
+    plugin_ids = tuple(sorted({provider.provider_plugin_id for provider in providers}))
+    registry = ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=tuple(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
+        providers=providers,
+    )
+    registry.seal()
+    return registry
 
 
 def runtime_inspection_from_loading_result(
@@ -983,10 +1030,20 @@ def plugin_import_path(manifest_path: str):
 
 
 @contextmanager
-def isolated_runtime_modules(module_name: str, *, manifest_path: str):
+def isolated_runtime_modules(
+    module_name: str,
+    *,
+    manifest_path: str,
+    owned_module_names: Iterable[str] = (),
+):
     plugin_dir = Path(manifest_path).parent.resolve()
-    module_parts = module_name.split(".")
-    module_prefixes = {".".join(module_parts[:index]) for index in range(1, len(module_parts) + 1)}
+    module_names = {module_name, *owned_module_names}
+    module_prefixes = {
+        ".".join(module_parts[:index])
+        for owned_module_name in module_names
+        for module_parts in (owned_module_name.split("."),)
+        for index in range(1, len(module_parts) + 1)
+    }
     module_prefix_dots = tuple(f"{prefix}." for prefix in module_prefixes)
     previous_modules = {
         name: module
@@ -1020,6 +1077,84 @@ def module_originates_from(module: ModuleType, plugin_dir: Path) -> bool:
     return True
 
 
+def plugin_local_module_names(plugin_dir: Path) -> tuple[str, ...]:
+    module_names: set[str] = set()
+    for path in plugin_dir.rglob("*.py"):
+        if not path.is_file() or "__pycache__" in path.parts:
+            continue
+        relative_parts = path.relative_to(plugin_dir).parts
+        if relative_parts[-1] == "__init__.py":
+            module_parts = relative_parts[:-1]
+        else:
+            module_parts = (*relative_parts[:-1], Path(relative_parts[-1]).stem)
+        if module_parts and all(part.isidentifier() for part in module_parts):
+            module_names.add(".".join(module_parts))
+    return tuple(sorted(module_names))
+
+
+@contextmanager
+def runtime_import_scope(
+    module_name: str,
+    *,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Iterator[_RuntimeArtifactModuleFinder | None]:
+    plugin_dir = Path(manifest_path).parent
+    if runtime_artifact_snapshot is None:
+        owned_module_names = plugin_local_module_names(plugin_dir)
+        import_context = nullcontext(None)
+        path_context = plugin_import_path(manifest_path)
+    else:
+        owned_module_names = tuple(
+            sorted(runtime_artifact_module_records(runtime_artifact_snapshot))
+        )
+        import_context = runtime_artifact_snapshot_importer(runtime_artifact_snapshot)
+        path_context = nullcontext()
+    with (
+        _PLUGIN_RUNTIME_IMPORT_LOCK,
+        isolated_runtime_modules(
+            module_name,
+            manifest_path=manifest_path,
+            owned_module_names=owned_module_names,
+        ),
+        import_context as artifact_finder,
+        path_context,
+    ):
+        yield artifact_finder
+
+
+def retained_handler_with_runtime_import_scope(
+    handler: Callable[..., Any],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Callable[..., Any]:
+    if inspect.iscoroutinefunction(handler):
+
+        @wraps(handler)
+        async def invoke_async(*args: Any, **kwargs: Any) -> Any:
+            with runtime_import_scope(
+                module_name,
+                manifest_path=manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ):
+                return await handler(*args, **kwargs)
+
+        return invoke_async
+
+    @wraps(handler)
+    def invoke(*args: Any, **kwargs: Any) -> Any:
+        with runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+        ):
+            return handler(*args, **kwargs)
+
+    return invoke
+
+
 def run_runtime_entrypoint(
     entrypoint: str,
     *,
@@ -1045,8 +1180,6 @@ def run_runtime_entrypoint(
             if plugin_module_path is not None
             else None
         )
-        import_context = nullcontext(None)
-        path_context = plugin_import_path(manifest_path)
     else:
         plugin_module_path = runtime_artifact_entrypoint_module_path(
             module_name,
@@ -1056,20 +1189,17 @@ def run_runtime_entrypoint(
             module_name,
             snapshot=runtime_artifact_snapshot,
         )
-        import_context = runtime_artifact_snapshot_importer(runtime_artifact_snapshot)
-        path_context = nullcontext()
     if plugin_module_path is None:
         raise RuntimeEntrypointImportError(
             "runtime entrypoint module is absent from the activated plugin runtime."
         )
     if parent_package_error is not None:
         raise RuntimeEntrypointImportError(parent_package_error)
-    with (
-        _PLUGIN_RUNTIME_IMPORT_LOCK,
-        isolated_runtime_modules(module_name, manifest_path=manifest_path),
-        import_context as artifact_finder,
-        path_context,
-    ):
+    with runtime_import_scope(
+        module_name,
+        manifest_path=manifest_path,
+        runtime_artifact_snapshot=runtime_artifact_snapshot,
+    ) as artifact_finder:
         try:
             module: ModuleType = importlib.import_module(module_name)
         except Exception as exc:
@@ -1757,26 +1887,64 @@ def typed_model_inference_authorities_from_context(
     providers: Iterable[ActiveCapabilityProviderDescriptor],
 ) -> tuple[tuple[ModelInferenceProviderAuthorityDescriptor, ...], str | None]:
     authorities: list[ModelInferenceProviderAuthorityDescriptor] = []
-    provider_ids = {
-        provider.provider_id
-        for provider in providers
-        if provider.provider_plugin_id == context.plugin_id
-    }
+    model_providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        if (
+            provider.provider_plugin_id == context.plugin_id
+            and provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+        ):
+            model_providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    model_provider_ids = set(model_providers_by_id)
     seen_provider_ids: set[str] = set()
-    for index, authority in enumerate(context.model_inference_authorities):
-        if not isinstance(authority, ModelInferenceProviderAuthorityDescriptor):
-            return (), malformed_model_inference_authority_detail(index, authority)
+    for index, staged_authority in enumerate(context.model_inference_authorities):
+        if type(staged_authority) is not ModelInferenceProviderAuthorityDescriptor:
+            return (), malformed_model_inference_authority_detail(index, staged_authority)
+        try:
+            authority = ModelInferenceProviderAuthorityDescriptor(
+                provider_id=object.__getattribute__(staged_authority, "provider_id"),
+                provider_plugin_id=object.__getattribute__(
+                    staged_authority,
+                    "provider_plugin_id",
+                ),
+                provider_class=object.__getattribute__(staged_authority, "provider_class"),
+                data_egress_class=object.__getattribute__(
+                    staged_authority,
+                    "data_egress_class",
+                ),
+                connection_type_id=object.__getattribute__(
+                    staged_authority,
+                    "connection_type_id",
+                ),
+            )
+            ModelInferenceAuthorityScope.from_parts(
+                provider_id=authority.provider_id,
+                provider_plugin_id=authority.provider_plugin_id,
+                provider_class=authority.provider_class,
+                model_id="runtime-authority-validation",
+                data_egress_class=authority.data_egress_class,
+                connection_type_id=authority.connection_type_id,
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid model inference authority at index {index}: {exc}"
+        if authority != staged_authority:
+            return (), f"invalid model inference authority at index {index}."
         if authority.provider_plugin_id != context.plugin_id:
             return (), "model inference authority plugin id does not match loaded plugin"
-        if authority.provider_id not in provider_ids:
+        if len(model_providers_by_id.get(authority.provider_id, ())) != 1:
             return (), (
-                "model inference authority has no matching provider descriptor: "
+                "model inference authority has no unique matching model.infer provider: "
                 f"{authority.provider_id}."
             )
         if authority.provider_id in seen_provider_ids:
             return (), (f"model inference authority is already declared: {authority.provider_id}.")
         seen_provider_ids.add(authority.provider_id)
         authorities.append(authority)
+    missing_provider_ids = sorted(model_provider_ids - seen_provider_ids)
+    if missing_provider_ids:
+        return (), (
+            "model.infer provider lacks a model inference authority declaration: "
+            f"{missing_provider_ids[0]}."
+        )
     return tuple(authorities), None
 
 
@@ -2451,6 +2619,32 @@ def load_runtime_contribution(
             (),
             (),
         )
+
+    entrypoint_module_name = entrypoint.partition(":")[0]
+    provider_handlers = tuple(
+        replace(
+            handler,
+            handler=retained_handler_with_runtime_import_scope(
+                handler.handler,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
+        for handler in provider_handlers
+    )
+    app_lifecycle_hook_handlers = tuple(
+        replace(
+            handler,
+            handler=retained_handler_with_runtime_import_scope(
+                handler.handler,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
+        for handler in app_lifecycle_hook_handlers
+    )
 
     provider_contract_claims, staged_contract_claim_error = (
         typed_provider_contract_claims_from_context(context)

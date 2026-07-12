@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 
-def on_ready(context):
+async def on_ready(context):
     context.record_observation(
         kind="ready",
         data={"probe": "app_lifecycle_ready"},

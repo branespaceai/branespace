@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -30,6 +31,12 @@ class MountedPluginRuntime:
         default=None,
         init=False,
     )
+    _start_lock: asyncio.Lock = field(
+        default_factory=asyncio.Lock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
 
     @property
     def runtime_inspection(self) -> PluginRuntimeInspectionResult:
@@ -53,13 +60,16 @@ class MountedPluginRuntime:
     def app_lifecycle_ready_delivery(self) -> AppLifecycleSignalDeliveryResult | None:
         return self._app_lifecycle_ready_delivery
 
-    def start(self) -> AppLifecycleSignalDeliveryResult:
-        if self._app_lifecycle_ready_delivery is None:
-            self._app_lifecycle_ready_delivery = deliver_app_lifecycle_ready(
-                self._loading_result,
-                observation_recorder=self._observation_recorder,
-            )
-        return self._app_lifecycle_ready_delivery
+    async def start(self) -> AppLifecycleSignalDeliveryResult:
+        if self._app_lifecycle_ready_delivery is not None:
+            return self._app_lifecycle_ready_delivery
+        async with self._start_lock:
+            if self._app_lifecycle_ready_delivery is None:
+                self._app_lifecycle_ready_delivery = await deliver_app_lifecycle_ready(
+                    self._loading_result,
+                    observation_recorder=self._observation_recorder,
+                )
+            return self._app_lifecycle_ready_delivery
 
 
 def mount_plugin_runtime(

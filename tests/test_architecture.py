@@ -1250,6 +1250,68 @@ class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
 
 
 class ImportReferenceTests(unittest.TestCase):
+    def test_permission_broker_decide_reference_finds_inline_and_retained_brokers(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "from branespace.kernel.services.permissions.broker import PermissionBroker",
+                "",
+                "PermissionBroker(active_capabilities=registry).decide(request)",
+                "broker = PermissionBroker(active_capabilities=registry)",
+                "broker.decide(request)",
+                "broker.decide_for_provider(request, provider)",
+            )
+        )
+
+        offenders = permission_broker_decide_references(write_temporary_source(source))
+
+        self.assertEqual(
+            offenders,
+            (
+                "architecture_helper_fixture.py calls PermissionBroker.decide on line 3",
+                "architecture_helper_fixture.py calls PermissionBroker.decide on line 5",
+            ),
+        )
+
+    def test_plugin_sibling_import_guard_uses_entrypoint_module_ownership(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "first"
+            second = root / "second"
+            first.mkdir()
+            second.mkdir()
+            (first / "plugin.json").write_text(
+                json.dumps(
+                    {
+                        "id": "fixture.first",
+                        "entrypoints": {"python": "first_runtime:register"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (second / "plugin.json").write_text(
+                json.dumps(
+                    {
+                        "id": "fixture.second",
+                        "entrypoints": {"python": "second_runtime:register"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (first / "first_runtime.py").write_text(
+                "import second_runtime\n",
+                encoding="utf-8",
+            )
+            (second / "second_runtime.py").write_text("", encoding="utf-8")
+
+            offenders = plugin_sibling_import_offenders(root)
+
+        self.assertEqual(
+            offenders,
+            ("first/first_runtime.py imports sibling entrypoint module second_runtime on line 1",),
+        )
+
     def test_normalized_dependency_name_handles_versions_extras_and_direct_references(
         self,
     ) -> None:
@@ -2716,12 +2778,7 @@ class CapabilityBindingArchitectureTests(unittest.TestCase):
     def test_context_assembly_role_capabilities_have_no_runtime_provider_claims(
         self,
     ) -> None:
-        offenders = runtime_context_assembly_role_claim_offenders(
-            PROJECT_ROOT / "plugins",
-            allowed_source_manifest_paths={
-                PROJECT_ROOT / "plugins" / "core.context_assembly" / "plugin.json",
-            },
-        )
+        offenders = runtime_context_assembly_role_claim_offenders(PROJECT_ROOT / "plugins")
 
         self.assertEqual(offenders, ())
 
@@ -2931,6 +2988,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                         f"{reference.module_name} on line {reference.lineno}"
                     )
             offenders.extend(runtime_loading_symbol_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_executable_plugins_do_not_import_sibling_entrypoint_modules(self) -> None:
+        self.assertEqual(plugin_sibling_import_offenders(PROJECT_ROOT / "plugins"), ())
+
+    def test_generic_permission_broker_decision_stays_in_permission_service(self) -> None:
+        allowed_path = PACKAGE_ROOT / "app" / "services" / "permissions" / "decision_queries.py"
+        offenders = []
+        for path in python_source_files():
+            if path == allowed_path:
+                continue
+            offenders.extend(permission_broker_decide_references(path))
 
         self.assertEqual(offenders, [])
 
@@ -3828,7 +3898,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_core_context_assembly_manifest_remains_source_only_context_contract_data(
+    def test_core_context_assembly_manifest_remains_inert_stewardship_data(
         self,
     ) -> None:
         manifest_path = PROJECT_ROOT / "plugins" / "core.context_assembly" / "plugin.json"
@@ -3839,17 +3909,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for path in manifest_path.parent.rglob("*")
             if path.is_file()
         )
-        expected_capabilities = [
-            "context.contributor",
-            "context.filter",
-            "context.scorer",
-            "context.ranker",
-            "context.packer",
-            "context.compactor",
-            "context.composer",
-            "context.auditor",
-        ]
-
         self.assertEqual(plugin_files, ["plugin.json"])
         self.assertEqual(
             sorted(manifest),
@@ -3877,10 +3936,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(
             manifest["capabilities"],
             {
-                "provides": [
-                    {"name": capability_name, "risk_class": "high"}
-                    for capability_name in expected_capabilities
-                ],
+                "provides": [],
                 "requires": [],
             },
         )
@@ -4723,7 +4779,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "promptability_queries.py",
                 "recovery_commands.py",
             },
-            Path("app/services/plugin_runtime"): {"lifecycle.py", "mount.py"},
+            Path("app/services/plugin_runtime"): {"health.py", "lifecycle.py", "mount.py"},
         }
         for service_package in sorted(
             path for path in service_root.iterdir() if path.is_dir() and path.name != "__pycache__"
@@ -11762,12 +11818,7 @@ def executable_plugin_source_files() -> tuple[Path, ...]:
 
 def runtime_context_assembly_role_claim_offenders(
     root: Path,
-    *,
-    allowed_source_manifest_paths: Iterable[Path] = (),
 ) -> tuple[str, ...]:
-    allowed_manifest_paths = {
-        allowed_path.resolve() for allowed_path in allowed_source_manifest_paths
-    }
     offenders: list[str] = []
 
     for manifest_path in sorted(root.rglob("plugin.json")):
@@ -11783,8 +11834,6 @@ def runtime_context_assembly_role_claim_offenders(
 
         relative_manifest_path = relative_display_path(manifest_path, root)
         entrypoints = manifest.get("entrypoints")
-        if manifest_path.resolve() in allowed_manifest_paths and entrypoints == {}:
-            continue
         if entrypoints != {}:
             offenders.append(
                 f"{relative_manifest_path} declares runtime entrypoints for "
@@ -11844,6 +11893,125 @@ def relative_display_path(path: Path, root: Path) -> str:
 class ImportReference:
     module_name: str
     lineno: int
+
+
+def permission_broker_decide_references(path: Path) -> tuple[str, ...]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    permission_broker_aliases: set[str] = set()
+    permission_broker_module_aliases: set[str] = set()
+    broker_variables: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            permission_broker_module_aliases.update(
+                alias.asname or "branespace"
+                for alias in node.names
+                if alias.name == "branespace.kernel.services.permissions.broker"
+            )
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.kernel.services.permissions.broker"
+        ):
+            permission_broker_aliases.update(
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "PermissionBroker"
+            )
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.kernel.services.permissions"
+        ):
+            permission_broker_module_aliases.update(
+                alias.asname or alias.name for alias in node.names if alias.name == "broker"
+            )
+
+    def is_permission_broker_constructor(node: ast.AST) -> bool:
+        if isinstance(node, ast.Name):
+            return node.id in permission_broker_aliases
+        if not isinstance(node, ast.Attribute):
+            return False
+        dotted_name = attribute_dotted_name(node)
+        return dotted_name.endswith(".services.permissions.broker.PermissionBroker") or (
+            node.attr == "PermissionBroker"
+            and attribute_root_name(node) in permission_broker_module_aliases
+        )
+
+    for node in ast.walk(tree):
+        value: ast.AST | None = None
+        targets: tuple[ast.AST, ...] = ()
+        if isinstance(node, ast.Assign):
+            value = node.value
+            targets = tuple(node.targets)
+        elif isinstance(node, ast.AnnAssign):
+            value = node.value
+            targets = (node.target,)
+        if not isinstance(value, ast.Call) or not is_permission_broker_constructor(value.func):
+            continue
+        broker_variables.update(target.id for target in targets if isinstance(target, ast.Name))
+
+    offenders = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            continue
+        if node.func.attr != "decide":
+            continue
+        receiver = node.func.value
+        inline_constructor = isinstance(receiver, ast.Call) and is_permission_broker_constructor(
+            receiver.func
+        )
+        retained_broker = isinstance(receiver, ast.Name) and receiver.id in broker_variables
+        if inline_constructor or retained_broker:
+            offenders.append(
+                f"{display_path(path)} calls PermissionBroker.decide on line {node.lineno}"
+            )
+    return tuple(sorted(set(offenders)))
+
+
+def attribute_dotted_name(node: ast.Attribute) -> str:
+    parts = [node.attr]
+    value: ast.AST = node.value
+    while isinstance(value, ast.Attribute):
+        parts.append(value.attr)
+        value = value.value
+    if isinstance(value, ast.Name):
+        parts.append(value.id)
+    return ".".join(reversed(parts))
+
+
+def plugin_sibling_import_offenders(root: Path) -> tuple[str, ...]:
+    root = root.resolve()
+    entrypoint_owners: dict[str, set[Path]] = {}
+    plugin_dirs: set[Path] = set()
+    for manifest_path in sorted(root.rglob("plugin.json")):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        entrypoints = manifest.get("entrypoints")
+        if not isinstance(entrypoints, Mapping):
+            continue
+        python_entrypoint = entrypoints.get("python")
+        if not isinstance(python_entrypoint, str):
+            continue
+        module_name, separator, _attribute_name = python_entrypoint.partition(":")
+        if separator != ":" or not module_name:
+            continue
+        module_root = module_name.partition(".")[0]
+        plugin_dir = manifest_path.parent.resolve()
+        plugin_dirs.add(plugin_dir)
+        entrypoint_owners.setdefault(module_root, set()).add(plugin_dir)
+
+    offenders = []
+    for plugin_dir in sorted(plugin_dirs):
+        for source_path in sorted(plugin_dir.rglob("*.py")):
+            if "__pycache__" in source_path.parts:
+                continue
+            for reference in import_references(source_path):
+                module_root = reference.module_name.partition(".")[0]
+                sibling_owners = entrypoint_owners.get(module_root, set()) - {plugin_dir}
+                if sibling_owners:
+                    offenders.append(
+                        f"{relative_display_path(source_path, root)} imports sibling "
+                        f"entrypoint module {reference.module_name} on line {reference.lineno}"
+                    )
+    return tuple(offenders)
 
 
 def runtime_loading_symbol_references(path: Path) -> tuple[str, ...]:

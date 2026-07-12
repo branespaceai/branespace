@@ -15,6 +15,8 @@ from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
     ProviderHandlerReference,
 )
 from branespace.kernel.domain.agent_runs import (
@@ -192,6 +194,67 @@ class AgentRunBindingGoldenTests(unittest.TestCase):
                     model_provider_id=MODEL_PROVIDER_ID,
                     model_id=MODEL_ID,
                 )
+
+    def test_runtime_uncertainty_and_caller_failure_block_binding(self) -> None:
+        base = runtime_snapshot()
+        cases = (
+            (replace(base, source_error_count=1), "source state is uncertain"),
+            (replace(base, source_conflict_count=1), "source state is uncertain"),
+            (replace(base, lifecycle_error="private lifecycle detail"), "lifecycle state"),
+            (replace(base, activation_error="private activation detail"), "activation state"),
+            (
+                replace(
+                    base,
+                    plugin_results=(
+                        PluginRuntimeLoadResult(
+                            plugin_id=CALLER_PLUGIN_ID,
+                            state=PluginRuntimeLoadState.FAILED_IMPORT,
+                            detail="private import detail",
+                        ),
+                    ),
+                ),
+                "caller plugin runtime contribution failed",
+            ),
+        )
+
+        for snapshot, reason in cases:
+            with (
+                self.subTest(reason=reason),
+                self.assertRaisesRegex(
+                    AgentRunBindingError,
+                    reason,
+                ),
+            ):
+                prepare_agent_run_binding(
+                    runtime_snapshot=snapshot,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    agent_provider_id=AGENT_PROVIDER_ID,
+                    model_provider_id=MODEL_PROVIDER_ID,
+                    model_id=MODEL_ID,
+                )
+
+    def test_unrelated_runtime_failure_does_not_block_exact_binding(self) -> None:
+        snapshot = replace(
+            runtime_snapshot(),
+            plugin_results=(
+                PluginRuntimeLoadResult(
+                    plugin_id="ai.example.unrelated",
+                    state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+                    detail="private unrelated detail",
+                ),
+            ),
+        )
+
+        prepared = prepare_agent_run_binding(
+            runtime_snapshot=snapshot,
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            agent_provider_id=AGENT_PROVIDER_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            model_id=MODEL_ID,
+        )
+
+        self.assertEqual(prepared.agent_provider_id, AGENT_PROVIDER_ID)
+        self.assertEqual(prepared.model_provider_id, MODEL_PROVIDER_ID)
 
 
 class AgentRunBindingRejectionTests(unittest.TestCase):
@@ -383,6 +446,61 @@ class AgentRunBindingRejectionTests(unittest.TestCase):
 
 
 class AgentRunBindingRevalidationTests(unittest.TestCase):
+    def test_unrelated_providers_do_not_change_binding_and_cannot_replace_selection(
+        self,
+    ) -> None:
+        prepared = prepared_binding()
+        expanded = runtime_snapshot(additional_routes=True)
+
+        current = revalidate_prepared_agent_run_binding(
+            runtime_snapshot=expanded,
+            prepared=prepared,
+        )
+
+        self.assertEqual(current.model_provider_id, MODEL_PROVIDER_ID)
+        self.assertNotEqual(current.model_provider_id, SECOND_MODEL_PROVIDER_ID)
+
+        remaining_descriptors = tuple(
+            descriptor
+            for capability_name in (AGENT_RUN_CAPABILITY_NAME, MODEL_INFER_CAPABILITY_NAME)
+            for descriptor in expanded.active_capabilities.descriptors_for(capability_name)
+            if descriptor.provider_id != MODEL_PROVIDER_ID
+        )
+        without_selected = replace(
+            expanded,
+            active_capabilities=ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=(
+                    ActivePluginDescriptor(
+                        plugin_id=CALLER_PLUGIN_ID,
+                        required_capabilities=(AGENT_RUN_CAPABILITY_NAME,),
+                    ),
+                    ActivePluginDescriptor(
+                        plugin_id=AGENT_PLUGIN_ID,
+                        required_capabilities=(MODEL_INFER_CAPABILITY_NAME,),
+                    ),
+                    ActivePluginDescriptor(plugin_id=MODEL_PLUGIN_ID),
+                    ActivePluginDescriptor(
+                        plugin_id=SECOND_AGENT_PLUGIN_ID,
+                        required_capabilities=(MODEL_INFER_CAPABILITY_NAME,),
+                    ),
+                    ActivePluginDescriptor(plugin_id=SECOND_MODEL_PLUGIN_ID),
+                ),
+                providers=remaining_descriptors,
+            ),
+        )
+
+        self.assertFalse(
+            prepared_agent_run_binding_matches(
+                runtime_snapshot=without_selected,
+                prepared=prepared,
+            )
+        )
+        with self.assertRaisesRegex(AgentRunBindingError, "model provider is not active"):
+            revalidate_prepared_agent_run_binding(
+                runtime_snapshot=without_selected,
+                prepared=prepared,
+            )
+
     def test_rederivation_matches_new_handler_objects_but_rejects_manifest_drift(self) -> None:
         prepared = prepared_binding()
 

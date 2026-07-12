@@ -6,11 +6,12 @@ Date: 2026-07-06
 
 Accepted
 
-Implementation status: implemented as the source-only first-party
-`ai.branespace.core.context_assembly` stewardship manifest plus inertness and
-architecture guards. No runtime context assembly provider, resolver, binding
-profile, prompt injection, or model invocation behavior is accepted by this
-ADR.
+Amended in place on 2026-07-12: implemented as the source-only first-party
+`ai.branespace.core.context_assembly` stewardship manifest with an empty
+`capabilities.provides` list plus inertness and architecture guards. Contract
+vocabulary remains in ADR-099; the manifest does not claim unimplemented
+providers. No runtime context assembly provider, resolver, binding profile,
+prompt injection, or model invocation behavior is accepted by this ADR.
 
 ## Context
 
@@ -75,24 +76,24 @@ add a context assembly plugin
 
 That would bypass ADR-064 and prematurely introduce structured plugin claims.
 
-The required next slice is:
+The required boundary is:
 
 ```text
 source-only plugin manifest
--> declares context assembly capability contracts as vocabulary
+-> anchors stewardship identity without provider claims
 -> no entrypoints, no active providers, no binding, no prompt content
 ```
 
 ## Options Considered
 
-### Option A: Do Nothing After ADR-099
+### Option A: Keep Vocabulary Only In ADR-099
 
 Keep context assembly roles in ADR text only and delay source-catalog
 stewardship.
 
-This is rejected. The project has started using first-party source manifests
-as the concrete vocabulary catalog. Leaving context assembly out of that
-catalog would make later plugin work less inspectable.
+This remains viable for contract names. It is not chosen because the existing
+first-party stewardship identity is useful as an inert catalog anchor, but the
+anchor must not masquerade as a provider.
 
 ### Option B: Add A Runtime Context Assembly Plugin
 
@@ -105,8 +106,8 @@ provider invocation integration. Those are separate decisions.
 
 ### Option C: Add A Source-Only Stewardship Manifest
 
-Add one first-party manifest that declares the ADR-099 context assembly role
-contracts in `capabilities.provides`, with no runtime entrypoints or behavior.
+Add one first-party manifest with no capability claims, runtime entrypoints, or
+behavior. Keep the role contract names in ADR-099 until implementations exist.
 
 This is the chosen option.
 
@@ -135,23 +136,16 @@ with canonical plugin id:
 ai.branespace.core.context_assembly
 ```
 
-The manifest may declare exactly the ADR-099 context assembly role contracts
-as source capability declarations:
+The manifest preserves the stewardship plugin identity, but it must declare:
 
 ```text
-context.contributor
-context.filter
-context.scorer
-context.ranker
-context.packer
-context.compactor
-context.composer
-context.auditor
+capabilities.provides = []
 ```
 
-Those declarations are vocabulary stewardship only. They do not make
-`ai.branespace.core.context_assembly` the default context composer, a required
-participant, an active provider, or an implementation of context assembly.
+ADR-099 remains the vocabulary authority for `context.contributor` through
+`context.auditor`. The empty manifest does not make
+`ai.branespace.core.context_assembly` a provider, default context composer,
+required participant, or implementation of context assembly.
 
 ## Manifest Shape
 
@@ -165,16 +159,7 @@ The first manifest should be source-only and manifest-only:
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
-    "provides": [
-      {"name": "context.contributor", "risk_class": "high"},
-      {"name": "context.filter", "risk_class": "high"},
-      {"name": "context.scorer", "risk_class": "high"},
-      {"name": "context.ranker", "risk_class": "high"},
-      {"name": "context.packer", "risk_class": "high"},
-      {"name": "context.compactor", "risk_class": "high"},
-      {"name": "context.composer", "risk_class": "high"},
-      {"name": "context.auditor", "risk_class": "high"}
-    ],
+    "provides": [],
     "requires": []
   },
   "brane_types": [],
@@ -187,10 +172,10 @@ The first manifest should be source-only and manifest-only:
 }
 ```
 
-The conservative `high` risk class is source-contract metadata. It does not
-grant permission, imply runtime invocation, or authorize data reveal. It keeps
-future runtime providers honest until a later ADR proves narrower risk classes
-for metadata-only or advisory variants.
+Risk class belongs to a concrete capability declaration. Because this steward
+provides no capability, it declares no risk class. Future runtime providers
+must select a conservative risk class under ADR-099 and the registered
+capability contract.
 
 The plugin directory should contain only:
 
@@ -203,8 +188,9 @@ or shell files should be added in the first slice.
 
 ## Source Catalog Semantics
 
-The source manifest may be discovered by source plugin discovery. It may appear
-in declared capability catalogs and read-only plugin contract inspection.
+The source manifest may be discovered by source plugin discovery and appear in
+read-only plugin inspection. It must not appear as a declared provider for any
+context role.
 
 However:
 
@@ -228,9 +214,9 @@ The implementation slice should add focused guards proving:
    `ai.branespace.core.context_assembly`.
 2. The manifest has no runtime entrypoints, migrations, non-empty settings
    schema, brane types, relation types, event types, projections, or streams.
-3. The manifest declares exactly the eight ADR-099 capability contracts.
-4. Each declared context assembly contract uses conservative `high` risk.
-5. The active capability registry remains empty for those contracts unless
+3. The manifest has empty capability `provides` and `requires` lists.
+4. The eight role names remain explicit in ADR-099 and this ADR.
+5. Both source and active capability catalogs remain empty for those contracts unless
    later runtime code explicitly registers active providers.
 6. The plugin directory contains only `plugin.json`.
 7. No top-level `plugins` package import is introduced.
@@ -256,7 +242,7 @@ ADR-100 does not add or accept:
 - profile branes;
 - structured manifest claims;
 - new manifest fields;
-- role metadata beyond capability names and risk class;
+- context role metadata or provider claims in the stewardship manifest;
 - `ContextCandidate` schemas;
 - `ContextPacket` persistence;
 - `ContextTrace` persistence;
@@ -276,17 +262,16 @@ ADR-100 does not add or accept:
 
 ## Consequences
 
-The project gains a concrete source-catalog anchor for context assembly
-vocabulary while preserving the ADR-097 rule that activation is not selection.
+The project gains a concrete source-catalog stewardship identity while
+preserving the ADR-097 rule that activation is not selection and the stricter
+rule that vocabulary is not provider availability.
 
-The tradeoff is intentional: the manifest will look like it provides context
-assembly capabilities, but only as source contract declarations. Tests and
-documentation must keep that distinction explicit until a later ADR accepts
-runtime binding and execution.
+The tradeoff is intentional: source inspection must consult the governing ADR
+for reserved role names rather than infer them from false manifest claims.
 
-The next implementation slice can be small:
+The implementation slice is small:
 
 1. add `plugins/core.context_assembly/plugin.json`;
-2. add source-catalog and architecture guards;
+2. keep its capability claims empty and add source-catalog and architecture guards;
 3. verify that no runtime behavior, resolver, profile, or prompt mutation was
    introduced.

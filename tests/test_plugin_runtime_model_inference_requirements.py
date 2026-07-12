@@ -196,9 +196,15 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
                 execution_profile=PROFILE,
             )
 
-        loaded = load_contribution(register=register)
+        loaded = load_contribution(
+            register=register,
+            supply_missing_model_authorities=False,
+        )
 
-        assert_failed_provider_validation(loaded, "has no authority declaration")
+        assert_failed_provider_validation(
+            loaded,
+            "lacks a model inference authority declaration",
+        )
 
     def test_loading_rejects_requirement_with_local_authority_classification(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:
@@ -459,11 +465,26 @@ def load_contribution(
     register: Callable[[RuntimeRegistrationContext], None],
     provides: tuple[str, ...] = (MODEL_INFER_CAPABILITY_NAME,),
     requires: tuple[str, ...] = (MODEL_INFER_CAPABILITY_NAME,),
+    supply_missing_model_authorities: bool = True,
 ):
     activated = activated_manifest(provides=provides, requires=requires)
 
     def run_entrypoint(entrypoint, *, manifest_path, context):
         register(context)
+        if supply_missing_model_authorities:
+            authority_provider_ids = {
+                authority.provider_id for authority in context.model_inference_authorities
+            }
+            for provider in context.provider_descriptors:
+                if (
+                    provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+                    and provider.provider_id not in authority_provider_ids
+                ):
+                    context.declare_model_inference_authority(
+                        provider_id=provider.provider_id,
+                        provider_class="local_runtime",
+                        data_egress_class="local_process",
+                    )
 
     with patch.object(commands, "run_runtime_entrypoint", side_effect=run_entrypoint):
         return commands.load_runtime_contribution(activated)

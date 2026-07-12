@@ -9,6 +9,7 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
+    runtime_admission_unavailable_reason,
     runtime_inspection_from_loading_result,
 )
 from branespace.bootstrap.home.paths import resolve_home
@@ -116,9 +117,9 @@ def inspect_capability_admission(
     handler_provider_ids = set(handler_accepts_context_by_provider_id)
     provider_handler_count = runtime_inspection.provider_handler_count
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
-    caller_runtime_failed = plugin_runtime_contribution_failed(
-        runtime_result.plugin_results,
-        plugin_id=permission_request.caller_plugin_id,
+    runtime_unavailable_reason = runtime_admission_unavailable_reason(
+        runtime_result,
+        caller_plugin_id=permission_request.caller_plugin_id,
     )
     caller_active = runtime_result.active_capabilities.has_plugin(
         permission_request.caller_plugin_id
@@ -128,31 +129,7 @@ def inspect_capability_admission(
         permission_request.capability_name,
     )
 
-    if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:
-        return result_with_runtime_loading_result(
-            unavailable_result(
-                app_home=app_home,
-                permission_request=permission_request,
-                requested_provider_id=route_request.provider_id,
-                database_error=None,
-                grant_read_error=None,
-                runtime_lifecycle_error=runtime_result.lifecycle_error,
-                runtime_activation_error=runtime_result.activation_error,
-                runtime_failures=runtime_failures,
-                source_error_count=runtime_result.source_error_count,
-                source_conflict_count=runtime_result.source_conflict_count,
-                caller_active=caller_active,
-                caller_declares_capability=caller_declares_capability,
-                provider_handler_count=provider_handler_count,
-            ),
-            runtime_result,
-        )
-
-    if (
-        runtime_result.lifecycle_error is not None
-        or runtime_result.activation_error is not None
-        or caller_runtime_failed
-    ):
+    if runtime_unavailable_reason is not None:
         return result_with_runtime_loading_result(
             unavailable_result(
                 app_home=app_home,
@@ -303,23 +280,6 @@ def runtime_failure_diagnostics(
             results,
             PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
         ),
-    )
-
-
-def plugin_runtime_contribution_failed(
-    plugin_results: Iterable[PluginRuntimeLoadResult],
-    *,
-    plugin_id: str,
-) -> bool:
-    return any(
-        result.plugin_id == plugin_id
-        and result.state
-        in {
-            PluginRuntimeLoadState.FAILED_IMPORT,
-            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        }
-        for result in plugin_results
     )
 
 

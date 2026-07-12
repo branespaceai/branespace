@@ -368,7 +368,7 @@ class CountingStartupService:
     def __init__(self) -> None:
         self.count = 0
 
-    def start(self) -> None:
+    async def start(self) -> None:
         self.count += 1
 
 
@@ -376,7 +376,7 @@ class StackProbeStartupService:
     def __init__(self) -> None:
         self.http_services_locals: list[str] = []
 
-    def start(self) -> None:
+    async def start(self) -> None:
         frame = inspect.currentframe()
         while frame is not None:
             for name, value in frame.f_locals.items():

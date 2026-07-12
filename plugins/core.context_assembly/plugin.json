@@ -5,40 +5,7 @@
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
-    "provides": [
-      {
-        "name": "context.contributor",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.filter",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.scorer",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.ranker",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.packer",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.compactor",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.composer",
-        "risk_class": "high"
-      },
-      {
-        "name": "context.auditor",
-        "risk_class": "high"
-      }
-    ],
+    "provides": [],
     "requires": []
   },
   "brane_types": [],

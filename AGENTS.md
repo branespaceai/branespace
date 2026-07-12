@@ -13,7 +13,8 @@ Before making changes, read:
 
 1. `BRANESPACE_PROJECT_BLUEPRINT.md`
 2. `README.md`
-3. Relevant ADRs in `docs/adr/`
+3. `docs/adr/README.md`
+4. Only the governing and task-specific ADRs identified from that register
 
 ## North Star
 
@@ -130,6 +131,26 @@ Do not introduce React, Angular, Redux, Celery, Redis, RabbitMQ, Temporal, or ex
 - Use explicit state machines for jobs, runs, moves, plugins, and permissions.
 - Do not implement features that bypass the capability registry.
 - Do not implement AGI marketing copy or claims in product-facing files unless explicitly requested.
+
+## Architecture Decision Discipline
+
+- Before creating a numbered ADR, apply the admission gate in
+  `docs/adr/README.md`.
+- Prefer clarifying or narrowly amending an existing decision over allocating a
+  new number.
+- Design exploration, feasibility notes, implementation plans, audits,
+  acceptance matrices, smoke paths, rollout gates, and release evidence are
+  supporting records, not ADRs.
+- `Proposed` ADRs are never implementation or production authority.
+- Keep ADRs focused on one durable choice and its tradeoffs. Put exact schemas,
+  algorithms, limits, vectors, and rollout sequences in at most one explicitly
+  named companion.
+- Update the decision spine, reciprocal amendment/supersession metadata, and
+  structural corpus checks whenever an ADR status or governing relationship
+  changes.
+- Do not treat files under `docs/superpowers/specs/` or
+  `docs/superpowers/plans/` as authority unless an Accepted ADR incorporates one
+  exact file as its normative companion.
 
 ## Package Boundaries
 

@@ -58,7 +58,7 @@ class StatusReader(Protocol):
 
 
 class LifespanStartupService(Protocol):
-    def start(self) -> object: ...
+    async def start(self) -> object: ...
 
 
 class LocalHttpCommandAuthorityVerifier(Protocol):

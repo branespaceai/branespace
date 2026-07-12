@@ -388,7 +388,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         f"REGISTER_MARKER = Path({str(register_marker)!r})",
                         f"READY_MARKER = Path({str(ready_marker)!r})",
                         "",
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    READY_MARKER.write_text(context.hook_id, encoding='utf-8')",
                         "",
                         "def register(context):",
@@ -468,7 +468,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                         "from pathlib import Path",
                         f"READY_MARKER = Path({str(ready_marker)!r})",
                         "",
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    if READY_MARKER.exists():",
                         "        count = int(READY_MARKER.read_text(encoding='utf-8'))",
                         "    else:",
@@ -570,7 +570,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 "activated_runtime",
                 "\n".join(
                     [
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    context.record_observation(",
                         "        kind='ready',",
                         "        data={'detail': 'prepared'},",
@@ -658,7 +658,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 "activated_runtime",
                 "\n".join(
                     [
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    context.record_observation(kind='ready')",
                         "",
                         "def register(context):",
@@ -720,7 +720,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 "activated_runtime",
                 "\n".join(
                     [
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    context.record_observation(kind='ready', data=[])",
                         "",
                         "def register(context):",
@@ -798,7 +798,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 "activated_runtime",
                 "\n".join(
                     [
-                        "def on_ready(context):",
+                        "async def on_ready(context):",
                         "    raise RuntimeError('fixture ready failure')",
                         "",
                         "def register(context):",

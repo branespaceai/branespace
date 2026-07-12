@@ -332,9 +332,9 @@ Before implementation, the concrete provider HTTP mapping must be checked
 against current official provider documentation. The ADR owns the branespace
 boundary, not a frozen provider endpoint guess.
 
-## Implementation Boundary
+## Historical First Implementation Boundary
 
-The next implementation plan should:
+The first implementation plan following this ADR was required to:
 
 - activate the OpenAI source plugin as a runtime provider;
 - register one `model.infer` provider handler;
@@ -350,7 +350,7 @@ The next implementation plan should:
 - add architecture guards for dependency, package, HTTP route, Web Shell, and
   raw content persistence boundaries.
 
-The next implementation plan should not:
+That first plan was not to:
 
 - add Anthropic, Gemini, Ollama, Brave Search, Slack, or generic provider
   runtime behavior;
@@ -361,6 +361,9 @@ The next implementation plan should not:
 - add HTTP/Web Shell model invocation surfaces;
 - add conversation/message/artifact persistence;
 - add token usage normalization or cost ledgers.
+
+This historical sequencing constraint did not prohibit later independent
+provider decisions. ADR-086 subsequently accepted the Ollama runtime boundary.
 
 ## Consequences
 

@@ -116,6 +116,8 @@ class CapabilityRoleBinding:
 
 @dataclass(frozen=True)
 class CapabilityBindingPlan:
+    """Read-only singleton-role selection diagnostics, never execution authority."""
+
     state: CapabilityBindingPlanState
     reason: str
     bindings: tuple[CapabilityRoleBinding, ...]

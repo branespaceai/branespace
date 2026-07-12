@@ -17,6 +17,13 @@ from branespace.kernel.services.capabilities.registry import (
 
 
 class CapabilityBindingPolicy:
+    """Plan explicit singleton-role selections for inspection only.
+
+    A ready plan neither grants permission nor authorizes provider execution.
+    Operation commands must perform their own exact binding, policy, and
+    authority checks at execution time.
+    """
+
     def __init__(self, registry: ActiveCapabilityRegistry) -> None:
         self._registry = registry
 

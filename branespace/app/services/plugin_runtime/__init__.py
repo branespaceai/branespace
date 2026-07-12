@@ -1,6 +1,7 @@
 from branespace.app.services.plugin_runtime.commands import (
     PluginRuntimeLoadingResult,
     RuntimeRegistrationContext,
+    handler_ready_active_capabilities,
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
     record_plugin_runtime_observation,
@@ -24,6 +25,14 @@ from branespace.app.services.plugin_runtime.dtos import (
     ProviderContractSidecarResult,
     ProviderHandler,
     ProviderHandlerReference,
+)
+from branespace.app.services.plugin_runtime.health import (
+    CALLER_RUNTIME_FAILED_REASON,
+    RUNTIME_ACTIVATION_UNCERTAIN_REASON,
+    RUNTIME_LIFECYCLE_UNCERTAIN_REASON,
+    RUNTIME_SOURCE_UNCERTAIN_REASON,
+    plugin_runtime_contribution_failed,
+    runtime_admission_unavailable_reason,
 )
 from branespace.app.services.plugin_runtime.lifecycle import (
     AppLifecycleHookDeliveryResult,
@@ -54,6 +63,7 @@ __all__ = [
     "AGENT_RUN_CAPABILITY_NAME",
     "AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE",
     "APP_LIFECYCLE_READY_SIGNAL",
+    "CALLER_RUNTIME_FAILED_REASON",
     "MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE",
     "MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE",
     "PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE",
@@ -81,13 +91,19 @@ __all__ = [
     "ProviderContractSidecarResult",
     "ProviderHandler",
     "ProviderHandlerReference",
+    "RUNTIME_ACTIVATION_UNCERTAIN_REASON",
+    "RUNTIME_LIFECYCLE_UNCERTAIN_REASON",
+    "RUNTIME_SOURCE_UNCERTAIN_REASON",
     "RuntimeRegistrationContext",
     "MountedPluginRuntime",
     "deliver_app_lifecycle_ready",
+    "handler_ready_active_capabilities",
     "inspect_plugin_runtime_loading",
     "load_and_mount_plugin_runtime",
     "load_plugin_runtime_providers",
     "mount_plugin_runtime",
+    "plugin_runtime_contribution_failed",
     "record_plugin_runtime_observation",
     "runtime_inspection_from_loading_result",
+    "runtime_admission_unavailable_reason",
 ]
