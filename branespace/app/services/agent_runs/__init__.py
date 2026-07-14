@@ -8,8 +8,12 @@ from branespace.app.services.agent_runs.bindings import (
     AgentRunHandlerMissingError,
     PreparedAgentRunBinding,
     prepare_agent_run_binding,
+    prepare_agent_run_surface_binding,
 )
-from branespace.app.services.agent_runs.commands import invoke_agent_run
+from branespace.app.services.agent_runs.commands import (
+    invoke_agent_run,
+    invoke_agent_run_from_local_operator,
+)
 from branespace.app.services.agent_runs.context import (
     AgentRunContextUnavailable,
     AgentRunOperationBindingContext,
@@ -36,6 +40,8 @@ __all__ = [
     "grant_agent_run_authority",
     "inspect_agent_run",
     "invoke_agent_run",
+    "invoke_agent_run_from_local_operator",
     "prepare_agent_run_binding",
+    "prepare_agent_run_surface_binding",
     "revoke_agent_run_authority",
 ]

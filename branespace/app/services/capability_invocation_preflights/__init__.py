@@ -8,6 +8,7 @@ from branespace.app.services.capability_invocation_preflights.queries import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
     decide_capability_invocation_command,
     inspect_capability_invocation_preflight,
+    inspect_local_http_capability_invocation_preflight,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "CapabilityInvocationPreflightProviderResult",
     "decide_capability_invocation_command",
     "inspect_capability_invocation_preflight",
+    "inspect_local_http_capability_invocation_preflight",
 ]

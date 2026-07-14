@@ -68,6 +68,7 @@ def capability_invocation_trace_projection_from_entry(
         command_name=entry.command_name,
         command_origin=entry.command_origin,
         caller_plugin_id=entry.caller_plugin_id,
+        initiator=entry.initiator,
         capability_name=entry.capability_name,
         requested_provider_id=entry.requested_provider_id,
         selected_provider_id=entry.selected_provider_id,

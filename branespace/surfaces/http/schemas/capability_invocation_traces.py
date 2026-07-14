@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, Field
 
 from branespace.surfaces.http.contracts.capability_invocation_traces import (
     CapabilityInvocationTraceListProjection,
@@ -9,17 +11,15 @@ from branespace.surfaces.http.contracts.capability_invocation_traces import (
 )
 
 
-class CapabilityInvocationTraceResponse(BaseModel):
+class _CapabilityInvocationTraceResponseBase(BaseModel):
     sequence: int
     event_id: str
     actor_id: str | None
     source: str
     created_at: str
-    schema_version: int
     invocation_id: str | None
     command_name: str
     command_origin: str
-    caller_plugin_id: str
     capability_name: str
     requested_provider_id: str | None
     selected_provider_id: str | None
@@ -34,36 +34,67 @@ class CapabilityInvocationTraceResponse(BaseModel):
     payload_persisted: bool
     response_data_persisted: bool
 
-    @classmethod
-    def from_projection(
-        cls,
-        projection: CapabilityInvocationTraceProjection,
-    ) -> CapabilityInvocationTraceResponse:
-        return cls(
-            sequence=projection.sequence,
-            event_id=projection.event_id,
-            actor_id=projection.actor_id,
-            source=projection.source,
-            created_at=projection.created_at,
-            schema_version=projection.schema_version,
-            invocation_id=projection.invocation_id,
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
+
+
+class CapabilityInvocationTraceV1Response(_CapabilityInvocationTraceResponseBase):
+    schema_version: Literal[1]
+    caller_plugin_id: str
+
+
+class CapabilityInvocationTraceV2Response(_CapabilityInvocationTraceResponseBase):
+    schema_version: Literal[2]
+    initiator: dict[str, Any]
+
+
+CapabilityInvocationTraceResponse = Annotated[
+    CapabilityInvocationTraceV1Response | CapabilityInvocationTraceV2Response,
+    Field(discriminator="schema_version"),
+]
+
+
+def capability_invocation_trace_response_from_projection(
+    projection: CapabilityInvocationTraceProjection,
+) -> CapabilityInvocationTraceV1Response | CapabilityInvocationTraceV2Response:
+    common = {
+        "sequence": projection.sequence,
+        "event_id": projection.event_id,
+        "actor_id": projection.actor_id,
+        "source": projection.source,
+        "created_at": projection.created_at,
+        "invocation_id": projection.invocation_id,
+        "command_name": projection.command_name,
+        "command_origin": projection.command_origin,
+        "capability_name": projection.capability_name,
+        "requested_provider_id": projection.requested_provider_id,
+        "selected_provider_id": projection.selected_provider_id,
+        "selected_provider_plugin_id": projection.selected_provider_plugin_id,
+        "selected_capability_name": projection.selected_capability_name,
+        "selected_risk_class": projection.selected_risk_class,
+        "invocation_state": projection.invocation_state,
+        "invocation_reason": projection.invocation_reason,
+        "provider_error_type": projection.provider_error_type,
+        "provider_error_reason": projection.provider_error_reason,
+        "response_error": projection.response_error,
+        "payload_persisted": projection.payload_persisted,
+        "response_data_persisted": projection.response_data_persisted,
+    }
+    if projection.schema_version == 1:
+        if projection.caller_plugin_id is None or projection.initiator is not None:
+            raise ValueError("trace caller identity does not match schema_version.")
+        return CapabilityInvocationTraceV1Response(
+            schema_version=1,
             caller_plugin_id=projection.caller_plugin_id,
-            capability_name=projection.capability_name,
-            requested_provider_id=projection.requested_provider_id,
-            selected_provider_id=projection.selected_provider_id,
-            selected_provider_plugin_id=projection.selected_provider_plugin_id,
-            selected_capability_name=projection.selected_capability_name,
-            selected_risk_class=projection.selected_risk_class,
-            invocation_state=projection.invocation_state,
-            invocation_reason=projection.invocation_reason,
-            provider_error_type=projection.provider_error_type,
-            provider_error_reason=projection.provider_error_reason,
-            response_error=projection.response_error,
-            payload_persisted=projection.payload_persisted,
-            response_data_persisted=projection.response_data_persisted,
+            **common,
         )
+    if projection.schema_version == 2:
+        if projection.caller_plugin_id is not None or projection.initiator is None:
+            raise ValueError("trace caller identity does not match schema_version.")
+        return CapabilityInvocationTraceV2Response(
+            schema_version=2,
+            initiator=dict(projection.initiator),
+            **common,
+        )
+    raise ValueError("trace schema_version is unsupported.")
 
 
 class InvalidCapabilityInvocationTraceResponse(BaseModel):
@@ -108,7 +139,7 @@ class CapabilityInvocationTraceListResponse(BaseModel):
             returned_count=projection.returned_count,
             invalid_trace_count=projection.invalid_trace_count,
             traces=tuple(
-                CapabilityInvocationTraceResponse.from_projection(trace)
+                capability_invocation_trace_response_from_projection(trace)
                 for trace in projection.traces
             ),
             invalid_traces=tuple(

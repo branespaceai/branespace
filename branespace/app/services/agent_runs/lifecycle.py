@@ -14,7 +14,8 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_JOB_TYPE,
     AGENT_RUN_MOVE_TYPE,
-    agent_run_job_metadata_payload,
+    AgentRunInitiator,
+    agent_run_job_metadata_payload_for_initiator,
     agent_run_move_metadata_payload,
 )
 from branespace.kernel.domain.runtime import (
@@ -53,7 +54,7 @@ def initialize_agent_run_lifecycle(
     *,
     app_home: Path,
     agent_run_invocation_id: str,
-    caller_plugin_id: str,
+    caller_plugin_id: str | None,
     agent_provider_id: str,
     agent_provider_plugin_id: str,
     model_provider_id: str,
@@ -62,7 +63,12 @@ def initialize_agent_run_lifecycle(
     binding_digest: str,
     agent_authority_scope_digest: str,
     model_authority_scope_digest: str,
+    initiator: AgentRunInitiator | None = None,
 ) -> AgentRunInitializationResult:
+    resolved_initiator = _resolve_initiator(
+        initiator=initiator,
+        caller_plugin_id=caller_plugin_id,
+    )
     job: Job | None = None
     run: Run | None = None
     move: Move | None = None
@@ -78,21 +84,21 @@ def initialize_agent_run_lifecycle(
                 job = service.create_job_in_current_transaction(
                     scope=scope,
                     job_type=AGENT_RUN_JOB_TYPE,
-                    payload=agent_run_job_metadata_payload(
+                    payload=agent_run_job_metadata_payload_for_initiator(
                         agent_run_invocation_id=agent_run_invocation_id,
-                        caller_plugin_id=caller_plugin_id,
+                        initiator=resolved_initiator,
                         agent_provider_id=agent_provider_id,
                         agent_provider_plugin_id=agent_provider_plugin_id,
                         binding_digest=binding_digest,
                         agent_authority_scope_digest=agent_authority_scope_digest,
                     ),
-                    actor_id=caller_plugin_id,
+                    actor_id=resolved_initiator.actor_id,
                 )
                 service.transition_job_in_current_transaction(
                     scope=scope,
                     job_id=job.id,
                     state=JobState.RUNNING,
-                    actor_id=caller_plugin_id,
+                    actor_id=resolved_initiator.actor_id,
                 )
                 run = service.create_run_in_current_transaction(
                     scope=scope,
@@ -159,9 +165,14 @@ def transition_agent_run_lifecycle_in_current_transaction(
     scope: TransactionScope,
     lifecycle: AgentRunLifecycle,
     terminal_state: str,
-    caller_plugin_id: str,
+    caller_plugin_id: str | None,
     agent_provider_plugin_id: str,
+    initiator: AgentRunInitiator | None = None,
 ) -> tuple[Move, Run, Job]:
+    resolved_initiator = _resolve_initiator(
+        initiator=initiator,
+        caller_plugin_id=caller_plugin_id,
+    )
     if terminal_state == "completed":
         move_state = MoveState.COMPLETED
         run_state = RunState.COMPLETED
@@ -189,9 +200,25 @@ def transition_agent_run_lifecycle_in_current_transaction(
         scope=scope,
         job_id=lifecycle.job_id,
         state=job_state,
-        actor_id=caller_plugin_id,
+        actor_id=resolved_initiator.actor_id,
     )
     return move, run, job
+
+
+def _resolve_initiator(
+    *,
+    initiator: AgentRunInitiator | None,
+    caller_plugin_id: str | None,
+) -> AgentRunInitiator:
+    if initiator is None:
+        if caller_plugin_id is None:
+            raise ValueError("agent run initiator is required.")
+        return AgentRunInitiator.for_plugin(caller_plugin_id)
+    if not isinstance(initiator, AgentRunInitiator):
+        raise TypeError("initiator must be an AgentRunInitiator.")
+    if caller_plugin_id != initiator.caller_plugin_id:
+        raise ValueError("caller_plugin_id does not match initiator.")
+    return initiator
 
 
 def lifecycle_from_allocated(

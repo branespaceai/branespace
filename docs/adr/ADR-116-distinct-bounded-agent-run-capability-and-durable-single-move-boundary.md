@@ -8,6 +8,9 @@ Accepted
 
 Accepted on 2026-07-10.
 
+Amended in place on 2026-07-14 to add honest direct local-operator CLI and HTTP
+initiation while preserving the accepted plugin-caller contract.
+
 ADR-117 governs source capability-contract packages. ADR-118 governs
 activated runtime artifact identity and provider contract sidecars; it does
 not change `agent.run.binding.v1`.
@@ -93,6 +96,24 @@ failure-closure event              kernel.agent.run.failure_closed
 Move/model relation                core.move.attempted_model_inference
 ```
 
+Direct local-operator initiation adds only provenance versions around that
+same provider and execution-profile membrane:
+
+```text
+initiator schema                    agent.run.initiator.v1
+direct-operator Job metadata        agent.run.job_metadata.v2
+direct-operator model intent        agent.run.model_inference_intent.v2
+direct-operator failure closure     agent.run.failure_closure.v2
+direct-operator outer trace         capability trace payload schema version 2
+local operator actor                local.node.operator
+direct authority mode               direct_command
+```
+
+The v1 Job, intent, failure, and trace shapes remain valid only for an actual
+caller plugin. The v2 provenance shapes do not change `agent.run.request.v1`,
+`agent.run.provider_result.v1`, `agent.run.response.v1`,
+`agent.run.binding.v1`, provider eligibility, or the bounded Move cardinality.
+
 The identities and durable boundary rules in this ADR are architecture
 authority. Exact field catalogs, canonical vectors, and crash-state matrices
 remain pinned implementation-contract evidence until an exact ADR-117 package
@@ -123,16 +144,23 @@ The bounded proof uses the dedicated commands `kernel.agent_runs.invoke`,
 `kernel.agent_runs.authority.grant`, and
 `kernel.agent_runs.authority.revoke`.
 
-They admit only the host-supplied `local.cli` origin. Generic capability
-invocation and generic HTTP preflight/invocation reject `agent.run`; this ADR
-adds no HTTP mutation or Web Shell command. This is the accepted access surface
-for the v1 proof, not a permanent prohibition on a separately designed agent
-surface.
+The original plugin-caller form admits the host-supplied `local.cli` origin.
+The direct local-operator form admits `local.cli` and authority-verified
+`local.http`. Generic capability invocation and generic HTTP
+preflight/invocation still reject `agent.run`; the HTTP form is a distinct
+typed command governed jointly with ADR-040.
 
-The dedicated invocation service receives explicit original caller, agent
-provider, model provider, and model id. No registry order, sole-candidate
-fallback, request metadata, setting, environment value, or provider code may
-choose them.
+For an HTTP-initiated run, the bound `model.infer` child retains `local.http`
+as provenance. This does not expose direct HTTP model inference: the generic
+HTTP invocation and public preflight surfaces continue to reject it, while the
+already-admitted agent operation uses the provider plugin's exact model grant.
+
+The dedicated invocation service receives an explicit agent provider, model
+provider, and model id. Plugin-delegated invocation also receives the original
+caller plugin. Direct local-operator invocation receives no caller plugin and
+uses the host-authored `agent.run.initiator.v1` value instead. No registry
+order, sole-candidate fallback, request metadata, setting, environment value,
+or provider code may choose any identity.
 
 An eligible provider must provide high-risk `agent.run`, require
 `model.infer`, register one context-aware handler, and declare one runtime-owned
@@ -163,6 +191,20 @@ Admission is conjunctive and fail-closed:
 - the agent provider plugin independently holds exact
   `model.infer.authority_scope.v1` authority for the same leaf provider and
   model.
+
+The first two bullets apply to plugin-delegated invocation. Direct
+local-operator invocation replaces them with a named, one-attempt
+`direct_command` authority admitted by trusted CLI composition or by the
+ADR-040 HTTP authority boundary. It does not create a caller plugin, manifest
+requirement, scoped `agent.run` grant, reusable handle, or background
+delegation. The exact binding and authority-scope digest are still host-derived
+and recorded, and the selected agent provider's independent exact
+`model.infer` grant remains mandatory at every existing revalidation point.
+
+`local.node.operator` is bounded provenance for the local surface principal,
+not proof of a particular human identity. Plugin UI code cannot claim it or
+receive the HTTP bearer. Trusted shell code may submit a typed operation after
+human interaction; providers receive only the restricted operation context.
 
 Generic unscoped grants do not substitute for either exact grant. Core derives
 grant scopes from active runtime descriptors and explicit host selection;
@@ -202,9 +244,15 @@ to `running`, its Run from `queued` to `running`, and its sequence-1 Move from
 `pending` to `running`.
 
 Provider code executes outside database transactions. Core is the only direct
-mutator. Actor attribution identifies the original caller for Job facts and
-the agent provider for Run/Move and agent provenance facts; it does not grant
-plugin mutation power.
+mutator. Actor attribution identifies the original caller plugin for v1 Job
+facts or `local.node.operator` for direct-operator v2 Job facts. The agent
+provider remains the actor for Run/Move and agent provenance facts. Attribution
+does not grant mutation power.
+
+The direct-operator v2 Job, model-intent, failure-closure, and outer-trace
+payloads embed the same closed `agent.run.initiator.v1` value. Strict
+inspection rejects mixed initiators, false caller-plugin attribution, origin
+drift, authority-mode drift, or v1/v2 provenance mixing.
 
 Before the model side effect, Core records
 `kernel.agent.move.model_inference.intent_recorded`. The child uses the ordinary
@@ -268,9 +316,11 @@ Branespace contract explicitly promotes the boundary.
 ## Stewardship And Evolution
 
 The inert source plugin `ai.branespace.core.agent_runtime` stewards the v1
-agent identities, event types, and relation type. It has no runtime entrypoint
-and does not declare `provides: agent.run`; stewardship grants no authority or
-exclusive implementation right.
+agent identities, the direct-operator initiator and v2 provenance identities
+listed above, event types, and relation type. ADR-034 governs the shared trace
+event and its closed payload-version union. The steward has no runtime
+entrypoint and does not declare `provides: agent.run`; stewardship grants no
+authority or exclusive implementation right.
 
 No exact ADR-117 `agent.run` package is inferred from that stewardship. The v1
 provider result and public response are distinct, and a general dynamic profile
@@ -285,7 +335,8 @@ configurable step counts, streaming, cancellation, workers, leases,
 checkpoints, background continuation, recovery, replay, nested agents,
 provider-selected routing, direct agent-provider secrets or egress, durable
 content, run branes, output artifacts, conversation integration, migrations,
-new tables, HTTP mutation, Web Shell controls, or product UI.
+new tables, Web Shell controls, or product UI. The direct HTTP command exposes
+the existing bounded operation but does not add those product behaviors.
 
 Those exclusions constrain only this exact profile. The permanent constraints
 are the kernel/plugin ownership boundary, explicit typed role binding, exact

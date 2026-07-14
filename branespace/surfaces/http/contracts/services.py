@@ -10,6 +10,7 @@ from branespace.kernel.domain.status import KernelStatus
 from branespace.surfaces.http.contracts.activated_plugin_contracts import (
     ActivatedPluginContractReader,
 )
+from branespace.surfaces.http.contracts.agent_runs import AgentRunCommand
 from branespace.surfaces.http.contracts.branes import BraneRegistryReader
 from branespace.surfaces.http.contracts.capabilities import CapabilityCatalogReader
 from branespace.surfaces.http.contracts.capability_invocation_preflights import (
@@ -78,6 +79,7 @@ class HttpServices:
     lifespan_startup_service: LifespanStartupService | None = None
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
+    agent_run_command: AgentRunCommand | None = None
     brane_registry_reader: BraneRegistryReader | None = None
     capability_catalog_reader: CapabilityCatalogReader | None = None
     capability_invocation_command: CapabilityInvocationCommand | None = None

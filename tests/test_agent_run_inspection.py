@@ -16,6 +16,11 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+    AgentRunInitiator,
+)
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    capability_invocation_trace_payload_with_agent_run_initiator,
 )
 from branespace.kernel.services.agent_runs import AGENT_RUN_FACTS_UNAVAILABLE_REASON
 from tests.test_agent_run_facts import _rewind_completed_to_running
@@ -155,6 +160,48 @@ class AgentRunInspectionTests(unittest.TestCase):
         self.assertTrue(inspected.errors)
         self.assertNotIn(private_content, repr(inspected))
         self.assertNotIn("unexpected_field", repr(inspected))
+
+    def test_valid_v2_outer_trace_substituted_for_v1_child_is_structurally_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home, result = _invoke(Path(tmpdir), behavior="success")
+            with closing(connect_database(database_path(home))) as connection:
+                child_trace = next(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                    and event.payload.get("invocation_id")
+                    == result.child_model_invocation_id
+                )
+                replacement = capability_invocation_trace_payload_with_agent_run_initiator(
+                    invocation_id="replacement-agent-run",
+                    command_name="kernel.agent_runs.invoke",
+                    command_origin="local.cli",
+                    initiator=AgentRunInitiator.for_local_operator(
+                        command_origin="local.cli"
+                    ).payload,
+                    capability_name="agent.run",
+                    requested_provider_id="agent-provider",
+                    selected_provider_id="agent-provider",
+                    selected_provider_plugin_id="agent-plugin",
+                    selected_capability_name="agent.run",
+                    selected_risk_class="high",
+                    invocation_state="succeeded",
+                    invocation_reason="agent_run_completed",
+                    provider_error_type=None,
+                    provider_error_reason=None,
+                    response_error=None,
+                )
+                connection.execute("DROP TRIGGER events_no_update")
+                connection.execute(
+                    "UPDATE events SET payload_json = ? WHERE id = ?",
+                    (encode_canonical_json(replacement), child_trace.id),
+                )
+
+            inspected = inspect_agent_run(home, result.job_id)
+
+        self.assertEqual(inspected.inspection_state, "invalid")
+        self.assertEqual(inspected.inspection_reason, "bound_model_provenance_invalid")
+        self.assertTrue(inspected.errors)
 
 
 def _invoke(root: Path, *, behavior: str):

@@ -18,9 +18,12 @@ from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_FAILURE_CLOSURE_FIELDS,
     AGENT_RUN_FAILURE_CLOSURE_SCHEMA_ID,
     AGENT_RUN_FAILURE_REASON_PRECEDENCE,
+    AGENT_RUN_INITIATOR_SCHEMA_ID,
     AGENT_RUN_JOB_METADATA_FIELDS,
     AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+    AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
     AGENT_RUN_JOB_TYPE,
+    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
     AGENT_RUN_MODEL_INFERENCE_INTENT_FIELDS,
     AGENT_RUN_MODEL_INFERENCE_INTENT_RECORDED_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_ID,
@@ -38,6 +41,7 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunAuthorityScope,
     AgentRunBinding,
     AgentRunContractValidationError,
+    AgentRunInitiator,
     AgentRunModelRequirementDescriptor,
     AgentRunProviderResult,
     AgentRunRequest,
@@ -49,6 +53,7 @@ from branespace.kernel.domain.agent_runs import (
     agent_run_failure_terminal_shapes,
     agent_run_failure_terminal_stage_allows_degraded_retry,
     agent_run_job_metadata_payload,
+    agent_run_job_metadata_payload_for_initiator,
     agent_run_model_inference_intent_payload,
     agent_run_model_inference_relation,
     agent_run_model_inference_relation_participants,
@@ -65,6 +70,7 @@ from branespace.kernel.domain.agent_runs import (
     validate_agent_run_authority_scope_payload,
     validate_agent_run_binding_payload,
     validate_agent_run_failure_reason_code,
+    validate_agent_run_initiator_payload,
     validate_agent_run_model_inference_relation,
     validate_agent_run_model_inference_relation_participants,
     validate_agent_run_narrowed_model_request_payload,
@@ -161,6 +167,71 @@ class AgentRunIdentityAndValueObjectTests(unittest.TestCase):
             CORE_MOVE_ATTEMPTED_MODEL_INFERENCE_RELATION_TYPE,
             "core.move.attempted_model_inference",
         )
+
+    def test_initiator_contract_distinguishes_plugin_and_direct_operator_exactly(self) -> None:
+        plugin = AgentRunInitiator.for_plugin("ai.example.caller")
+        cli = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        http = AgentRunInitiator.for_local_operator(command_origin="local.http")
+
+        self.assertEqual(plugin.kind, "plugin")
+        self.assertEqual(plugin.actor_id, "ai.example.caller")
+        self.assertEqual(plugin.caller_plugin_id, "ai.example.caller")
+        self.assertEqual(plugin.authority_mode, "scoped_grant")
+        for initiator in (cli, http):
+            self.assertEqual(initiator.kind, "local_operator")
+            self.assertEqual(initiator.actor_id, AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID)
+            self.assertIsNone(initiator.caller_plugin_id)
+            self.assertEqual(initiator.authority_mode, "direct_command")
+            self.assertEqual(
+                validate_agent_run_initiator_payload(initiator.payload),
+                initiator.payload,
+            )
+
+    def test_initiator_contract_rejects_mixed_or_spoofed_authority(self) -> None:
+        local = dict(AgentRunInitiator.for_local_operator(command_origin="local.http").payload)
+        plugin = dict(AgentRunInitiator.for_plugin("ai.example.caller").payload)
+        mutations = (
+            {**local, "actor_id": "ai.example.caller"},
+            {**local, "caller_plugin_id": "ai.example.caller"},
+            {**local, "authority_mode": "scoped_grant"},
+            {**local, "command_origin": "plugin.runtime"},
+            {**plugin, "actor_id": "other.plugin"},
+            {**plugin, "caller_plugin_id": None},
+            {**plugin, "command_origin": "local.http"},
+            {**plugin, "authority_mode": "direct_command"},
+        )
+
+        for mutation in mutations:
+            with self.subTest(mutation=mutation), self.assertRaises(
+                AgentRunContractValidationError
+            ):
+                AgentRunInitiator.from_payload(mutation)
+
+    def test_direct_job_metadata_uses_closed_v2_shape_without_reinterpreting_v1(self) -> None:
+        initiator = AgentRunInitiator.for_local_operator(command_origin="local.http")
+        payload = agent_run_job_metadata_payload_for_initiator(
+            agent_run_invocation_id="agent-invocation-1",
+            initiator=initiator,
+            agent_provider_id="agent-provider",
+            agent_provider_plugin_id="agent-plugin",
+            binding_digest=BINDING_DIGEST,
+            agent_authority_scope_digest=AGENT_AUTHORITY_SCOPE_DIGEST,
+        )
+
+        self.assertEqual(payload["schema_id"], AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID)
+        self.assertEqual(payload["schema_version"], 2)
+        self.assertEqual(payload["initiator"], initiator.payload)
+        self.assertNotIn("caller_plugin_id", payload)
+        self.assertEqual(parse_agent_run_job_metadata_payload(payload), payload)
+
+        mixed = dict(payload)
+        mixed["schema_id"] = AGENT_RUN_JOB_METADATA_SCHEMA_ID
+        mixed["schema_version"] = 1
+        mixed["caller_plugin_id"] = "ai.example.caller"
+        with self.assertRaises(AgentRunContractValidationError):
+            parse_agent_run_job_metadata_payload(mixed)
+
+        self.assertEqual(AGENT_RUN_INITIATOR_SCHEMA_ID, "agent.run.initiator.v1")
 
     def test_request_result_and_response_are_closed_frozen_text_contracts(self) -> None:
         request_payload = valid_request_payload()

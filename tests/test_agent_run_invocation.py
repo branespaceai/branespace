@@ -12,6 +12,7 @@ from branespace.app.services.agent_runs import (
     AgentRunHandlerMissingError,
     grant_agent_run_authority,
     invoke_agent_run,
+    invoke_agent_run_from_local_operator,
     prepare_agent_run_binding,
     revoke_agent_run_authority,
 )
@@ -38,11 +39,15 @@ from branespace.data_layer.sqlite.runtime.store import (
 from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
+    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
     AgentRunResponse,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 from branespace.kernel.domain.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
@@ -82,7 +87,6 @@ class AgentRunInvocationTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 plugin_source_roots=(source_root,),
             )
-
             self.assertEqual(result.invocation_state, "succeeded", result)
             self.assertIsInstance(result.response_envelope, AgentRunResponse)
             assert isinstance(result.response_envelope, AgentRunResponse)
@@ -158,6 +162,106 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
         self.assertNotIn("transient goal", durable_text)
         self.assertNotIn("leaf model output", durable_text)
+
+    def test_direct_local_operator_needs_no_caller_plugin_or_outer_agent_grant(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
+                install_enable_activate_plugin(app_home, plugin_id, source_root)
+            grant_model_authority(app_home, source_root)
+
+            result = invoke_agent_run_from_local_operator(
+                home=app_home,
+                request_payload={
+                    "schema_version": 1,
+                    "goal": [{"type": "text", "text": "transient direct goal"}],
+                    "metadata": {},
+                },
+                agent_provider_id=AGENT_PROVIDER_ID,
+                model_provider_id=MODEL_PROVIDER_ID,
+                model_id=MODEL_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=(source_root,),
+            )
+
+            self.assertEqual(result.invocation_state, "succeeded", result)
+            self.assertEqual(result.initiator_kind, "local_operator")
+            self.assertEqual(result.initiator_id, AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID)
+            self.assertIsNone(result.caller_plugin_id)
+            assert result.job_id is not None
+            job = next(
+                job
+                for job in read_jobs(database_path(app_home), limit=20)
+                if job.id == result.job_id
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection).list_events()
+
+        self.assertEqual(job.payload["schema_id"], "agent.run.job_metadata.v2")
+        self.assertNotIn("caller_plugin_id", job.payload)
+        self.assertEqual(job.payload["initiator"]["kind"], "local_operator")
+        self.assertEqual(
+            job.payload["initiator"]["actor_id"],
+            AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
+        )
+        intent = next(
+            event
+            for event in events
+            if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
+        )
+        outer = next(event for event in events if event.id == result.trace_event_id)
+        self.assertEqual(intent.payload["schema_id"], "agent.run.model_inference_intent.v2")
+        self.assertEqual(intent.payload["initiator"], job.payload["initiator"])
+        self.assertEqual(outer.payload["schema_version"], 2)
+        self.assertEqual(outer.payload["initiator"], job.payload["initiator"])
+        self.assertNotIn("caller_plugin_id", outer.payload)
+        self.assertNotIn("transient direct goal", repr((job.payload, intent.payload, outer.payload)))
+
+    def test_direct_local_operator_still_requires_agent_provider_model_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
+                install_enable_activate_plugin(app_home, plugin_id, source_root)
+
+            result = invoke_agent_run_from_local_operator(
+                home=app_home,
+                request_payload={
+                    "schema_version": 1,
+                    "goal": [{"type": "text", "text": "not persisted"}],
+                },
+                agent_provider_id=AGENT_PROVIDER_ID,
+                model_provider_id=MODEL_PROVIDER_ID,
+                model_id=MODEL_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                plugin_source_roots=(source_root,),
+            )
+
+            self.assertEqual(result.invocation_state, "admission_denied")
+            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
+
+    def test_public_direct_operator_service_does_not_admit_http_origin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = invoke_agent_run_from_local_operator(
+                home=Path(tmpdir) / ".branespace",
+                request_payload={
+                    "schema_version": 1,
+                    "goal": [{"type": "text", "text": "must not be evaluated"}],
+                    "metadata": {},
+                },
+                agent_provider_id=AGENT_PROVIDER_ID,
+                model_provider_id=MODEL_PROVIDER_ID,
+                model_id=MODEL_ID,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+
+        self.assertEqual(result.invocation_state, "command_denied")
+        self.assertIsNone(result.app_home)
 
     def test_failed_caller_runtime_blocks_before_lifecycle_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

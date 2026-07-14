@@ -6,6 +6,9 @@ Date: 2026-07-06
 
 Accepted
 
+Clarified on 2026-07-14 for direct surface initiation and plugin-contributed
+operation UI.
+
 ## Context
 
 Users may install and enable several plugins for the same broad purpose:
@@ -172,6 +175,13 @@ trace records
 Surface selection may supply an explicit operation choice, but surfaces do not
 replace binding for scheduled, background, remote, agent-to-agent, or device
 operations.
+
+A trusted direct surface may submit exact role selections for one current
+operation without becoming a plugin caller. The host still validates those
+selections against one sealed runtime generation and records the resulting
+binding. Plugin-contributed UI may propose compatible choices to the trusted
+shell, but enablement alone never selects a provider and UI code never receives
+ambient provider discovery or invocation authority.
 
 ## Agent Binding Clarification
 

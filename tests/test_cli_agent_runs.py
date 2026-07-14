@@ -193,6 +193,34 @@ class AgentRunCliTests(unittest.TestCase):
                 self.assertNotIn(PRIVATE_MODEL_OUTPUT, stdout)
                 self.assertNotIn(PRIVATE_GOAL, stdout)
 
+    def test_invoke_without_caller_is_direct_local_operator_attempt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home, source_root = self.prepare_fixture(root, behavior="success")
+            self.grant_model_authority(app_home, source_root)
+            argv = self.invoke_args(app_home, source_root, goal_text="direct goal")
+            caller_index = argv.index("--caller-plugin-id")
+            del argv[caller_index : caller_index + 2]
+
+            code, stdout, stderr = self.run_cli(argv)
+
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("Agent run: succeeded", stdout)
+            self.assertIn("initiator_kind: local_operator", stdout)
+            self.assertIn("initiator_id: local.node.operator", stdout)
+            self.assertIn("caller_plugin_id: none", stdout)
+            self.assertIn("leaf model output", stdout)
+            job_id = output_value(stdout, "job_id")
+            job = next(
+                job
+                for job in read_jobs(database_path(app_home), limit=20)
+                if job.id == job_id
+            )
+
+        self.assertEqual(job.payload["schema_id"], "agent.run.job_metadata.v2")
+        self.assertEqual(job.payload["initiator"]["kind"], "local_operator")
+
     def test_empty_goal_is_rejected_before_home_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -571,6 +599,8 @@ def invocation_result(
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         command_allowed=True,
         command_reason="allowed",
+        initiator_kind="plugin",
+        initiator_id=CALLER_PLUGIN_ID,
         caller_plugin_id=CALLER_PLUGIN_ID,
         requested_agent_provider_id=AGENT_PROVIDER_ID,
         requested_model_provider_id=MODEL_PROVIDER_ID,

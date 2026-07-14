@@ -91,19 +91,6 @@ def inspect_capability_invocation_preflight(
             requested_provider_id=provider_id,
         )
 
-    if (
-        command_decision.origin == LOCAL_HTTP_COMMAND_ORIGIN
-        and capability_name == MODEL_INFER_CAPABILITY_NAME
-    ):
-        return command_denied_result(
-            command_name=command_decision.command_name,
-            command_origin=command_decision.origin,
-            command_reason=LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            requested_provider_id=provider_id,
-        )
-
     permission_request = PermissionRequest(
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
@@ -126,6 +113,38 @@ def inspect_capability_invocation_preflight(
         command_origin=command_decision.origin,
         command_reason=command_decision.reason,
         admission=admission,
+    )
+
+
+def inspect_local_http_capability_invocation_preflight(
+    *,
+    home: Path | None,
+    caller_plugin_id: str,
+    capability_name: str,
+    provider_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+) -> CapabilityInvocationPreflightInspectionResult:
+    if capability_name == MODEL_INFER_CAPABILITY_NAME:
+        decision = decide_capability_invocation_command(
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        )
+        return command_denied_result(
+            command_name=decision.command_name,
+            command_origin=decision.origin,
+            command_reason=LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+        )
+    return inspect_capability_invocation_preflight(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        provider_id=provider_id,
+        plugin_source_roots=plugin_source_roots,
+        runtime_loading_result=runtime_loading_result,
     )
 
 

@@ -13,7 +13,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
-    parse_capability_invocation_trace_payload,
+    parse_capability_invocation_trace_payload_union,
 )
 from branespace.kernel.domain.events import Event
 
@@ -123,7 +123,16 @@ def _trace_entry_from_event(event: Event) -> CapabilityInvocationTraceEntry:
             "trace event source does not match expected source."
         )
 
-    payload = parse_capability_invocation_trace_payload(event.payload)
+    payload = parse_capability_invocation_trace_payload_union(event.payload)
+    expected_actor = (
+        payload["caller_plugin_id"]
+        if payload["schema_version"] == 1
+        else payload["initiator"]["actor_id"]
+    )
+    if event.actor_id != expected_actor:
+        raise CapabilityInvocationTraceValidationError(
+            "trace event actor does not match caller identity."
+        )
     return CapabilityInvocationTraceEntry(
         sequence=event.sequence,
         event_id=event.id,
@@ -134,7 +143,8 @@ def _trace_entry_from_event(event: Event) -> CapabilityInvocationTraceEntry:
         invocation_id=payload["invocation_id"],
         command_name=payload["command_name"],
         command_origin=payload["command_origin"],
-        caller_plugin_id=payload["caller_plugin_id"],
+        caller_plugin_id=payload.get("caller_plugin_id"),
+        initiator=payload.get("initiator"),
         capability_name=payload["capability_name"],
         requested_provider_id=payload["requested_provider_id"],
         selected_provider_id=payload["selected_provider_id"],

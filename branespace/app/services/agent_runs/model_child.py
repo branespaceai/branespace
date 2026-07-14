@@ -237,6 +237,7 @@ def revalidate_strict_model_prepared(
             provider_id=request.selected_provider_id,
             plugin_source_roots=prepared.plugin_source_roots,
             vault=prepared.vault,
+            runtime_loading_result=prepared.runtime_loading_result,
         )
     except Exception:
         return "unavailable"

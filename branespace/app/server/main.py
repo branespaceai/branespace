@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 
 from branespace.app.runtime.status import local_status_service
 from branespace.app.server.activated_plugin_contracts import AppActivatedPluginContractReader
+from branespace.app.server.agent_runs import AppAgentRunCommand
 from branespace.app.server.branes import AppBraneRegistryReader
 from branespace.app.server.capabilities import AppCapabilityCatalogReader
 from branespace.app.server.capability_invocation_preflights import (
@@ -141,6 +142,11 @@ def create_server_app(
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+        ),
+        agent_run_command=AppAgentRunCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            runtime_loading_result=mounted_runtime.loading_result,
         ),
         brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
         capability_catalog_reader=AppCapabilityCatalogReader(

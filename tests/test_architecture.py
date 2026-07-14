@@ -7414,6 +7414,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
+            ("routes/agent_runs.py", "/agent-runs", "post"): 1,
             ("routes/capability_invocations.py", "/capability-invocations", "post"): 1,
             ("routes/connections.py", "/connections", "post"): 1,
             ("routes/connections.py", "/connections/{connection_id}", "delete"): 1,

@@ -144,6 +144,18 @@ Schema version 1 records only host-owned metadata:
 - final state and bounded reason or error categories; and
 - `payload_persisted=false` and `response_data_persisted=false`.
 
+Schema version 2 is a deliberately narrow capability-specific extension used
+only by ADR-116's direct local-operator `agent.run` command. It replaces
+`caller_plugin_id` with one closed `agent.run.initiator.v1` value and is valid
+only when the capability is `agent.run`, the initiator is the fixed local
+operator, and the initiator origin matches the trace origin. It is not a
+generic plugin-authored initiator envelope and grants no authority. Shared
+trace inspection and ADR-116 outer-fact validation opt into versions 1 and 2
+as a closed discriminated union. Existing model, message, and causality
+consumers remain strictly version 1. Wrong-version, mixed-caller,
+missing-version, or malformed facts are bounded invalid traces rather than
+partially projected data.
+
 The trace never contains request payload, provider response data, authority
 tokens, raw secrets, exception messages, tracebacks, handler names, module
 names, locals, or source paths.
@@ -170,7 +182,10 @@ facts.
 `agent.run` is rejected by every generic preflight, envelope, direct,
 prepared, and traced invocation entry point before generic runtime or provider
 execution. ADR-116 owns its dedicated binding, restricted context, lifecycle,
-provenance, and atomic terminal trace semantics.
+provenance, and atomic terminal trace semantics. Its host-owned terminal write
+may reuse the trace event identity and the closed schema-version-2 payload
+above; this does not admit `agent.run` through a generic invocation entry
+point.
 
 `model.infer` uses the accepted typed model contract and exact authority
 rules governed by ADR-071, ADR-079, ADR-115, and ADR-117. Its use of the shared

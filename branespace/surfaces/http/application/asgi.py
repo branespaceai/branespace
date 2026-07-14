@@ -9,6 +9,7 @@ from branespace.surfaces.http.contracts.services import HttpServices, LifespanSt
 from branespace.surfaces.http.routes.activated_plugin_contracts import (
     router as activated_plugin_contracts_router,
 )
+from branespace.surfaces.http.routes.agent_runs import router as agent_runs_router
 from branespace.surfaces.http.routes.branes import router as branes_router
 from branespace.surfaces.http.routes.capabilities import router as capabilities_router
 from branespace.surfaces.http.routes.capability_invocation_local_http_preflights import (
@@ -51,6 +52,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     )
     app.state.services = services
     app.include_router(activated_plugin_contracts_router)
+    app.include_router(agent_runs_router)
     app.include_router(branes_router)
     app.include_router(capabilities_router)
     app.include_router(capability_invocations_router)

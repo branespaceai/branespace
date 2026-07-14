@@ -7,7 +7,6 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from branespace.kernel.domain.agent_runs import (
-    AGENT_RUN_ALLOWED_COMMAND_ORIGIN,
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
@@ -21,8 +20,9 @@ from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_MOVE_TYPE,
     AGENT_RUN_RISK_CLASS,
     AgentRunContractValidationError,
-    agent_run_failure_closure_payload,
-    agent_run_model_inference_intent_payload,
+    AgentRunInitiator,
+    agent_run_failure_closure_payload_for_initiator,
+    agent_run_model_inference_intent_payload_for_initiator,
     agent_run_model_inference_relation_participants,
     parse_agent_run_failure_closure_payload,
     parse_agent_run_job_metadata_payload,
@@ -48,6 +48,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
+    parse_capability_invocation_trace_payload_union,
 )
 from branespace.kernel.domain.events import Event, EventValidationError
 from branespace.kernel.domain.model_inference import (
@@ -779,6 +780,14 @@ def _read_parent_facts(
     )
 
 
+def _initiator_from_job_metadata(
+    job_metadata: Mapping[str, Any],
+) -> AgentRunInitiator:
+    if "initiator" in job_metadata:
+        return AgentRunInitiator.from_payload(job_metadata["initiator"])
+    return AgentRunInitiator.for_plugin(job_metadata["caller_plugin_id"])
+
+
 def _validate_lifecycle_events(
     *,
     job: Job,
@@ -789,7 +798,8 @@ def _validate_lifecycle_events(
     durable_state: str,
     candidates: tuple[Event, ...],
 ) -> tuple[tuple[Event, ...], tuple[str, ...]]:
-    caller = job_metadata["caller_plugin_id"]
+    initiator = _initiator_from_job_metadata(job_metadata)
+    caller = initiator.actor_id
     agent = job_metadata["agent_provider_plugin_id"]
     expected = [
         (
@@ -1065,13 +1075,14 @@ def _intent_errors(
         payload = parse_agent_run_model_inference_intent_payload(event.payload)
     except AgentRunContractValidationError:
         return ("model intent payload is malformed.",), None
-    expected = agent_run_model_inference_intent_payload(
+    initiator = _initiator_from_job_metadata(parent.job_metadata)
+    expected = agent_run_model_inference_intent_payload_for_initiator(
         agent_run_invocation_id=parent.job_metadata["agent_run_invocation_id"],
         child_model_invocation_id=payload["child_model_invocation_id"],
         job_id=parent.job.id,
         run_id=parent.run.id,
         move_id=parent.move.id,
-        caller_plugin_id=parent.job_metadata["caller_plugin_id"],
+        initiator=initiator,
         agent_provider_id=parent.job_metadata["agent_provider_id"],
         agent_provider_plugin_id=parent.job_metadata["agent_provider_plugin_id"],
         model_provider_id=parent.move_metadata["model_provider_id"],
@@ -1113,7 +1124,9 @@ def _single_started_event(
     expected_fields = {
         "invocation_id": child_invocation_id,
         "command_name": _MODEL_CHILD_COMMAND,
-        "command_origin": AGENT_RUN_ALLOWED_COMMAND_ORIGIN,
+        "command_origin": _initiator_from_job_metadata(
+            parent.job_metadata
+        ).command_origin,
         "caller_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
         "capability_name": MODEL_INFER_CAPABILITY_NAME,
         "selected_provider_id": parent.move_metadata["model_provider_id"],
@@ -1230,10 +1243,15 @@ def _single_child_trace_event(
     except CapabilityInvocationTraceValidationError:
         errors.append("child model trace payload is malformed.")
         return None, None
+    if payload["schema_version"] != 1:
+        errors.append("child model trace schema version is invalid.")
+        return None, None
     expected_fields = {
         "invocation_id": child_invocation_id,
         "command_name": _MODEL_CHILD_COMMAND,
-        "command_origin": AGENT_RUN_ALLOWED_COMMAND_ORIGIN,
+        "command_origin": _initiator_from_job_metadata(
+            parent.job_metadata
+        ).command_origin,
         "caller_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
         "capability_name": MODEL_INFER_CAPABILITY_NAME,
         "requested_provider_id": parent.move_metadata["model_provider_id"],
@@ -1507,12 +1525,12 @@ def _validate_failed_shape(
         except AgentRunContractValidationError:
             errors.append("failure closure payload is malformed.")
         else:
-            expected = agent_run_failure_closure_payload(
+            expected = agent_run_failure_closure_payload_for_initiator(
                 agent_run_invocation_id=parent.job_metadata["agent_run_invocation_id"],
                 job_id=parent.job.id,
                 run_id=parent.run.id,
                 move_id=parent.move.id,
-                caller_plugin_id=parent.job_metadata["caller_plugin_id"],
+                initiator=_initiator_from_job_metadata(parent.job_metadata),
                 agent_provider_id=parent.job_metadata["agent_provider_id"],
                 agent_provider_plugin_id=parent.job_metadata["agent_provider_plugin_id"],
                 model_provider_id=parent.move_metadata["model_provider_id"],
@@ -1715,14 +1733,14 @@ def _canonical_outer_trace(
         return None, ()
     event = candidates[0]
     try:
-        payload = parse_capability_invocation_trace_payload(event.payload)
+        payload = parse_capability_invocation_trace_payload_union(event.payload)
     except CapabilityInvocationTraceValidationError:
         return None, ("outer agent trace payload is malformed.",)
+    initiator = _initiator_from_job_metadata(parent.job_metadata)
     expected_fields = {
         "invocation_id": parent.job_metadata["agent_run_invocation_id"],
         "command_name": AGENT_RUN_INVOKE_COMMAND,
-        "command_origin": AGENT_RUN_ALLOWED_COMMAND_ORIGIN,
-        "caller_plugin_id": parent.job_metadata["caller_plugin_id"],
+        "command_origin": initiator.command_origin,
         "capability_name": AGENT_RUN_CAPABILITY_NAME,
         "requested_provider_id": parent.job_metadata["agent_provider_id"],
         "selected_provider_id": parent.job_metadata["agent_provider_id"],
@@ -1737,12 +1755,22 @@ def _canonical_outer_trace(
         "provider_error_reason": None if succeeded else failure_reason_code,
         "response_error": None,
     }
+    if initiator.caller_plugin_id is not None:
+        expected_fields["schema_version"] = 1
+        expected_fields["caller_plugin_id"] = initiator.caller_plugin_id
+        if "initiator" in payload:
+            expected_fields["initiator"] = None
+    else:
+        expected_fields["schema_version"] = 2
+        expected_fields["initiator"] = initiator.payload
+        if "caller_plugin_id" in payload:
+            expected_fields["caller_plugin_id"] = None
     errors = []
-    if any(payload[field] != value for field, value in expected_fields.items()):
+    if any(payload.get(field) != value for field, value in expected_fields.items()):
         errors.append("outer agent trace identities or metadata are invalid.")
     if event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
         errors.append("outer agent trace source is invalid.")
-    if event.actor_id != parent.job_metadata["caller_plugin_id"]:
+    if event.actor_id != initiator.actor_id:
         errors.append("outer agent trace actor is invalid.")
     return (event if not errors else None), tuple(errors)
 

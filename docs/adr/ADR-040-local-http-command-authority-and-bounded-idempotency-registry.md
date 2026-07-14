@@ -6,6 +6,9 @@ Date: 2026-06-24
 
 Accepted
 
+Amended in place on 2026-07-14 to admit the dedicated direct-operator
+`agent.run` HTTP command without widening generic capability invocation.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -111,7 +114,74 @@ The generic HTTP command excludes:
 After authority and bounded syntax identify either excluded capability, the
 request is denied before home or database access, runtime loading, grant
 reads, handler lookup, idempotency reservation, event append, or lifecycle
-mutation. This ADR creates no model or agent HTTP surface.
+mutation. This generic route creates no model or agent HTTP surface. The
+2026-07-14 amendment adds the separate typed agent command below; generic HTTP
+capability invocation continues to reject `agent.run` and `model.infer`.
+
+### Direct-Operator Agent Run
+
+`POST /api/v1/agent-runs` is a dedicated typed command for the bounded ADR-116
+profile. Its request contains an explicit agent provider id, model provider
+id, model id, and `agent.run.request.v1` payload. It contains no caller plugin
+id, command origin, selected-provider facts, risk, grant, runtime control, or
+plugin-authored route.
+
+After bearer verification, trusted HTTP composition supplies `local.http` and
+attributes the attempt to the fixed local-node operator surface principal. The
+principal is not a plugin id or authenticated human identity. The admitted
+typed request is authority for this attempt only; it creates no permission
+grant, reusable handle, background delegation, or authority for plugin code.
+ADR-116 still requires the selected agent provider plugin's exact bound-model
+authority before any lifecycle or provider effect.
+
+The supported public direct app-service operation admits `local.cli` only.
+`local.http` is accepted only by the private host-composition path reached
+after the verifier above; an internal caller cannot obtain HTTP authority by
+supplying that origin string to the CLI operation.
+
+`local.http` remains the provenance origin for the bound child model call. The
+generic HTTP invocation endpoint and its public preflight still reject direct
+`model.infer`; that surface prohibition must not reject a child call already
+admitted inside this typed agent operation.
+
+The command order is:
+
+```text
+host HTTP authority
+-> bounded transport validation
+-> agent command admission
+-> exact request and explicit binding validation
+-> exact agent-provider model authority
+-> durable idempotency reservation
+-> durable agent lifecycle and provider execution
+-> idempotency finalization
+```
+
+One server generation uses the same sealed mounted runtime snapshot for this
+agent command's request admission, exact binding, handler lookup, child-model
+preparation, and all execution-time revalidation. Editing plugin source cannot
+replace a handler in a running generation. The synchronous provider operation
+crosses an explicit worker-thread boundary so it cannot block the HTTP event
+loop.
+
+The idempotency scope has no caller plugin. It includes command name,
+`local.http`, local authority scope, `agent.run`, selected agent provider, and
+the idempotency key; the request digest also covers the model provider, model
+id, and validated agent payload. Duplicate attempts never reinvoke either
+provider. As with generic invocation, completed response content is not stored
+for replay; duplicates receive bounded operation metadata only.
+
+If Core reports `outcome_unknown`, or the host catches an unexpected failure
+after reservation without proof of the durable outcome, the registry remains
+`in_progress`. It is not guessed to be `failed` or `completed`. Same-key
+duplicates remain suppressed as `duplicate_in_progress` until the bounded
+record expires, while durable agent inspection remains the authority for any
+facts that may have committed.
+
+This endpoint is not an arbitrary plugin endpoint dispatcher. Future shell
+ergonomics may expose one client facade or a host-owned catalog of typed
+surface operations, but the backend must retain contract-specific admission
+and may not accept a bare plugin id plus opaque payload as authority.
 
 ### Bounded Idempotency Registry
 
@@ -196,10 +266,11 @@ trusted CLI operations under ADR-010.
 
 ## Scope And Package Boundary
 
-This ADR governs the common local HTTP authority and the capability-invocation
-and fixed-recovery rules above. Other command-specific HTTP operations, such
-as connection and secret management under ADR-074, must explicitly reuse the
-authority boundary and define their own admission and idempotency semantics.
+This ADR governs the common local HTTP authority and the capability-invocation,
+direct agent-run, and fixed-recovery rules above. Other command-specific HTTP
+operations, such as connection and secret management under ADR-074, must
+explicitly reuse the authority boundary and define their own admission and
+idempotency semantics.
 No route becomes mutating merely because the verifier exists.
 
 HTTP adapters verify authority, validate transport schemas, call one

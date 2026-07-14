@@ -29,7 +29,7 @@ class PluginRuntimeHealthSnapshot(Protocol):
 def runtime_admission_unavailable_reason(
     snapshot: PluginRuntimeHealthSnapshot,
     *,
-    caller_plugin_id: str,
+    caller_plugin_id: str | None,
 ) -> str | None:
     if snapshot.source_error_count > 0 or snapshot.source_conflict_count > 0:
         return RUNTIME_SOURCE_UNCERTAIN_REASON
@@ -37,7 +37,7 @@ def runtime_admission_unavailable_reason(
         return RUNTIME_LIFECYCLE_UNCERTAIN_REASON
     if snapshot.activation_error is not None:
         return RUNTIME_ACTIVATION_UNCERTAIN_REASON
-    if plugin_runtime_contribution_failed(
+    if caller_plugin_id is not None and plugin_runtime_contribution_failed(
         snapshot.plugin_results,
         plugin_id=caller_plugin_id,
     ):

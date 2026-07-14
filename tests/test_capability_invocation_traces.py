@@ -28,13 +28,17 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import EventReadResult, SQLiteEventStore
+from branespace.kernel.domain.agent_runs import AgentRunInitiator
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+    CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
     CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     capability_invocation_trace_payload,
+    capability_invocation_trace_payload_with_agent_run_initiator,
     parse_capability_invocation_trace_payload,
+    parse_capability_invocation_trace_payload_union,
 )
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.events import Event
@@ -146,6 +150,56 @@ class CapabilityInvocationTracePayloadTests(unittest.TestCase):
         self.assertEqual(parsed, payload)
         with self.assertRaises(TypeError):
             parsed["capability_name"] = "changed"
+
+    def test_parse_trace_payload_accepts_closed_initiator_schema_without_caller_field(
+        self,
+    ) -> None:
+        initiator = AgentRunInitiator.for_local_operator(command_origin="local.http")
+        payload = capability_invocation_trace_payload_with_agent_run_initiator(
+            invocation_id="invocation-1",
+            command_name="kernel.agent_runs.invoke",
+            command_origin="local.http",
+            initiator=initiator.payload,
+            capability_name="agent.run",
+            requested_provider_id="agent-provider",
+            selected_provider_id="agent-provider",
+            selected_provider_plugin_id="agent-plugin",
+            selected_capability_name="agent.run",
+            selected_risk_class="high",
+            invocation_state="succeeded",
+            invocation_reason="agent_run_completed",
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=None,
+        )
+
+        self.assertEqual(
+            payload["schema_version"],
+            CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
+        )
+        self.assertEqual(payload["initiator"], initiator.payload)
+        self.assertNotIn("caller_plugin_id", payload)
+        self.assertEqual(parse_capability_invocation_trace_payload_union(payload), payload)
+        with self.assertRaises(CapabilityInvocationTraceValidationError):
+            parse_capability_invocation_trace_payload(payload)
+
+        mixed = dict(payload)
+        mixed["caller_plugin_id"] = "fake.caller"
+        with self.assertRaises(CapabilityInvocationTraceValidationError):
+            parse_capability_invocation_trace_payload_union(mixed)
+
+        wrong_capability = dict(payload)
+        wrong_capability["capability_name"] = "model.infer"
+        with self.assertRaises(CapabilityInvocationTraceValidationError):
+            parse_capability_invocation_trace_payload_union(wrong_capability)
+
+    def test_parse_trace_payload_rejects_missing_or_non_integer_version(self) -> None:
+        for payload in ({}, {"schema_version": True}, {"schema_version": "2"}):
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(CapabilityInvocationTraceValidationError),
+            ):
+                parse_capability_invocation_trace_payload(payload)
 
     def test_parse_trace_payload_rejects_schema_drift_without_exposing_payload_values(self) -> None:
         payload = dict(
@@ -1078,6 +1132,43 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("raw_secret", repr(result))
 
+    def test_trace_reader_rejects_event_actor_that_does_not_match_caller(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            payload = capability_invocation_trace_payload(
+                invocation_id="invocation-1",
+                command_name="kernel.capability_invocations.invoke",
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=CAPABILITY_NAME,
+                requested_provider_id=PROVIDER_ID,
+                selected_provider_id=PROVIDER_ID,
+                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+                selected_capability_name=CAPABILITY_NAME,
+                selected_risk_class="low",
+                invocation_state="succeeded",
+                invocation_reason="provider handler returned a JSON object.",
+                provider_error_type=None,
+                provider_error_reason=None,
+                response_error=None,
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                SQLiteEventStore(connection).append(
+                    event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                    actor_id="different.actor",
+                    source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                    payload=payload,
+                )
+
+            result = list_capability_invocation_traces(home=app_home)
+
+        self.assertEqual(result.traces, ())
+        self.assertEqual(result.invalid_trace_count, 1)
+        self.assertEqual(
+            result.invalid_traces[0].error,
+            "trace event actor does not match caller identity.",
+        )
+
     def test_row_level_invalid_trace_event_reports_diagnostic_without_raw_payload(
         self,
     ) -> None:
@@ -1243,8 +1334,8 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.capability_invocation_traces.queries."
-                    "parse_capability_invocation_trace_payload",
+                "branespace.app.services.capability_invocation_traces.queries."
+                "parse_capability_invocation_trace_payload_union",
                     side_effect=RuntimeError("programming failure should not be diagnostic"),
                 ),
                 self.assertRaisesRegex(RuntimeError, "programming failure"),

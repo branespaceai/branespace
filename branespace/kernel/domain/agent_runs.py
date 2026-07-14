@@ -49,9 +49,13 @@ AGENT_RUN_REQUEST_SCHEMA_ID = "agent.run.request.v1"
 AGENT_RUN_PROVIDER_RESULT_SCHEMA_ID = "agent.run.provider_result.v1"
 AGENT_RUN_RESPONSE_SCHEMA_ID = "agent.run.response.v1"
 AGENT_RUN_JOB_METADATA_SCHEMA_ID = "agent.run.job_metadata.v1"
+AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID = "agent.run.job_metadata.v2"
 AGENT_RUN_MOVE_METADATA_SCHEMA_ID = "agent.run.move_metadata.v1"
 AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_ID = "agent.run.model_inference_intent.v1"
+AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID = "agent.run.model_inference_intent.v2"
 AGENT_RUN_FAILURE_CLOSURE_SCHEMA_ID = "agent.run.failure_closure.v1"
+AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID = "agent.run.failure_closure.v2"
+AGENT_RUN_INITIATOR_SCHEMA_ID = "agent.run.initiator.v1"
 
 AGENT_RUN_SCHEMA_VERSION = 1
 AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_VERSION = 1
@@ -61,9 +65,13 @@ AGENT_RUN_REQUEST_SCHEMA_VERSION = 1
 AGENT_RUN_PROVIDER_RESULT_SCHEMA_VERSION = 1
 AGENT_RUN_RESPONSE_SCHEMA_VERSION = 1
 AGENT_RUN_JOB_METADATA_SCHEMA_VERSION = 1
+AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION = 2
 AGENT_RUN_MOVE_METADATA_SCHEMA_VERSION = 1
 AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_VERSION = 1
+AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION = 2
 AGENT_RUN_FAILURE_CLOSURE_SCHEMA_VERSION = 1
+AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION = 2
+AGENT_RUN_INITIATOR_SCHEMA_VERSION = 1
 
 AGENT_RUN_JOB_TYPE = "agent.run.v1"
 AGENT_RUN_MOVE_TYPE = "agent.run.model_inference.v1"
@@ -84,6 +92,13 @@ AGENT_RUN_INVOKE_COMMAND = "kernel.agent_runs.invoke"
 AGENT_RUN_AUTHORITY_GRANT_COMMAND = "kernel.agent_runs.authority.grant"
 AGENT_RUN_AUTHORITY_REVOKE_COMMAND = "kernel.agent_runs.authority.revoke"
 AGENT_RUN_ALLOWED_COMMAND_ORIGIN = "local.cli"
+AGENT_RUN_LOCAL_HTTP_COMMAND_ORIGIN = "local.http"
+
+AGENT_RUN_PLUGIN_INITIATOR_KIND = "plugin"
+AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND = "local_operator"
+AGENT_RUN_SCOPED_GRANT_AUTHORITY_MODE = "scoped_grant"
+AGENT_RUN_DIRECT_COMMAND_AUTHORITY_MODE = "direct_command"
+AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID = "local.node.operator"
 
 AGENT_RUN_RISK_CLASS = "high"
 AGENT_RUN_AGENT_PROVIDER_CLASS = "in_process_strategy"
@@ -174,6 +189,9 @@ AGENT_RUN_JOB_METADATA_FIELDS = frozenset(
         "response_data_persisted",
     )
 )
+AGENT_RUN_JOB_METADATA_V2_FIELDS = frozenset(
+    (AGENT_RUN_JOB_METADATA_FIELDS - {"caller_plugin_id"}) | {"initiator"}
+)
 AGENT_RUN_MOVE_METADATA_FIELDS = frozenset(
     (
         "schema_id",
@@ -219,6 +237,9 @@ AGENT_RUN_MODEL_INFERENCE_INTENT_FIELDS = frozenset(
         "response_data_persisted",
     )
 )
+AGENT_RUN_MODEL_INFERENCE_INTENT_V2_FIELDS = frozenset(
+    (AGENT_RUN_MODEL_INFERENCE_INTENT_FIELDS - {"caller_plugin_id"}) | {"initiator"}
+)
 AGENT_RUN_FAILURE_CLOSURE_FIELDS = frozenset(
     (
         "schema_id",
@@ -243,6 +264,21 @@ AGENT_RUN_FAILURE_CLOSURE_FIELDS = frozenset(
         "outer_trace_recorded",
         "payload_persisted",
         "response_data_persisted",
+    )
+)
+AGENT_RUN_FAILURE_CLOSURE_V2_FIELDS = frozenset(
+    (AGENT_RUN_FAILURE_CLOSURE_FIELDS - {"caller_plugin_id"}) | {"initiator"}
+)
+
+AGENT_RUN_INITIATOR_FIELDS = frozenset(
+    (
+        "schema_id",
+        "schema_version",
+        "kind",
+        "actor_id",
+        "command_origin",
+        "authority_mode",
+        "caller_plugin_id",
     )
 )
 
@@ -285,6 +321,66 @@ _RELATION_PARTICIPANT_CONTRACT = (
 
 class AgentRunContractValidationError(ValueError):
     """Raised when ADR-116 closed contract data is invalid."""
+
+
+@dataclass(frozen=True)
+class AgentRunInitiator:
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "payload", validate_agent_run_initiator_payload(self.payload))
+
+    @classmethod
+    def from_payload(cls, payload: Any) -> AgentRunInitiator:
+        return cls(payload)
+
+    @classmethod
+    def for_plugin(cls, caller_plugin_id: str) -> AgentRunInitiator:
+        return cls(
+            {
+                "schema_id": AGENT_RUN_INITIATOR_SCHEMA_ID,
+                "schema_version": AGENT_RUN_INITIATOR_SCHEMA_VERSION,
+                "kind": AGENT_RUN_PLUGIN_INITIATOR_KIND,
+                "actor_id": caller_plugin_id,
+                "command_origin": AGENT_RUN_ALLOWED_COMMAND_ORIGIN,
+                "authority_mode": AGENT_RUN_SCOPED_GRANT_AUTHORITY_MODE,
+                "caller_plugin_id": caller_plugin_id,
+            }
+        )
+
+    @classmethod
+    def for_local_operator(cls, *, command_origin: str) -> AgentRunInitiator:
+        return cls(
+            {
+                "schema_id": AGENT_RUN_INITIATOR_SCHEMA_ID,
+                "schema_version": AGENT_RUN_INITIATOR_SCHEMA_VERSION,
+                "kind": AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
+                "actor_id": AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
+                "command_origin": command_origin,
+                "authority_mode": AGENT_RUN_DIRECT_COMMAND_AUTHORITY_MODE,
+                "caller_plugin_id": None,
+            }
+        )
+
+    @property
+    def kind(self) -> str:
+        return self.payload["kind"]
+
+    @property
+    def actor_id(self) -> str:
+        return self.payload["actor_id"]
+
+    @property
+    def command_origin(self) -> str:
+        return self.payload["command_origin"]
+
+    @property
+    def authority_mode(self) -> str:
+        return self.payload["authority_mode"]
+
+    @property
+    def caller_plugin_id(self) -> str | None:
+        return self.payload["caller_plugin_id"]
 
 
 @dataclass(frozen=True)
@@ -539,6 +635,57 @@ class AgentRunAuthorityScope:
         return agent_run_authority_scope_digest(self)
 
 
+def validate_agent_run_initiator_payload(payload: Any) -> Mapping[str, Any]:
+    contract_payload = _json_object(payload, "agent run initiator")
+    _require_exact_fields(
+        contract_payload,
+        AGENT_RUN_INITIATOR_FIELDS,
+        "agent run initiator",
+    )
+    _require_fixed_text(
+        "schema_id",
+        contract_payload["schema_id"],
+        AGENT_RUN_INITIATOR_SCHEMA_ID,
+    )
+    _require_schema_version(
+        contract_payload["schema_version"],
+        AGENT_RUN_INITIATOR_SCHEMA_VERSION,
+        "agent run initiator",
+    )
+    kind = _required_text("kind", contract_payload["kind"])
+    actor_id = _required_text("actor_id", contract_payload["actor_id"])
+    command_origin = _required_text("command_origin", contract_payload["command_origin"])
+    authority_mode = _required_text("authority_mode", contract_payload["authority_mode"])
+    caller_plugin_id = contract_payload["caller_plugin_id"]
+
+    if kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
+        if (
+            not isinstance(caller_plugin_id, str)
+            or caller_plugin_id != actor_id
+            or command_origin != AGENT_RUN_ALLOWED_COMMAND_ORIGIN
+            or authority_mode != AGENT_RUN_SCOPED_GRANT_AUTHORITY_MODE
+        ):
+            raise AgentRunContractValidationError("plugin initiator fields are invalid.")
+        _required_text("caller_plugin_id", caller_plugin_id)
+    elif kind == AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+        if (
+            caller_plugin_id is not None
+            or actor_id != AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID
+            or command_origin
+            not in {AGENT_RUN_ALLOWED_COMMAND_ORIGIN, AGENT_RUN_LOCAL_HTTP_COMMAND_ORIGIN}
+            or authority_mode != AGENT_RUN_DIRECT_COMMAND_AUTHORITY_MODE
+        ):
+            raise AgentRunContractValidationError("local operator initiator fields are invalid.")
+    else:
+        raise AgentRunContractValidationError("agent run initiator kind is unsupported.")
+
+    try:
+        validate_payload(contract_payload)
+    except EventValidationError as exc:
+        raise AgentRunContractValidationError("agent run initiator is invalid.") from exc
+    return freeze_json_like(contract_payload)
+
+
 def validate_agent_run_request_payload(payload: Any) -> Mapping[str, Any]:
     contract_payload = _json_object(payload, "agent run request")
     _require_allowed_fields(contract_payload, AGENT_RUN_REQUEST_FIELDS, "agent run request")
@@ -791,23 +938,89 @@ def agent_run_job_metadata_payload(
     )
 
 
+def agent_run_job_metadata_payload_for_initiator(
+    *,
+    agent_run_invocation_id: str,
+    initiator: AgentRunInitiator,
+    agent_provider_id: str,
+    agent_provider_plugin_id: str,
+    binding_digest: str,
+    agent_authority_scope_digest: str,
+    payload_persisted: bool = False,
+    response_data_persisted: bool = False,
+) -> Mapping[str, Any]:
+    if not isinstance(initiator, AgentRunInitiator):
+        raise AgentRunContractValidationError("initiator must be an AgentRunInitiator.")
+    if initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
+        assert initiator.caller_plugin_id is not None
+        return agent_run_job_metadata_payload(
+            agent_run_invocation_id=agent_run_invocation_id,
+            caller_plugin_id=initiator.caller_plugin_id,
+            agent_provider_id=agent_provider_id,
+            agent_provider_plugin_id=agent_provider_plugin_id,
+            binding_digest=binding_digest,
+            agent_authority_scope_digest=agent_authority_scope_digest,
+            payload_persisted=payload_persisted,
+            response_data_persisted=response_data_persisted,
+        )
+    return parse_agent_run_job_metadata_payload(
+        {
+            "schema_id": AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
+            "schema_version": AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION,
+            "agent_run_invocation_id": agent_run_invocation_id,
+            "initiator": initiator.payload,
+            "agent_provider_id": agent_provider_id,
+            "agent_provider_plugin_id": agent_provider_plugin_id,
+            "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+            "binding_digest": binding_digest,
+            "agent_authority_scope_schema_id": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+            "agent_authority_scope_digest": agent_authority_scope_digest,
+            "payload_persisted": payload_persisted,
+            "response_data_persisted": response_data_persisted,
+        }
+    )
+
+
 def parse_agent_run_job_metadata_payload(payload: Any) -> Mapping[str, Any]:
-    contract_payload = _closed_durable_payload(
-        payload,
-        AGENT_RUN_JOB_METADATA_FIELDS,
-        "agent run job metadata",
-        schema_id=AGENT_RUN_JOB_METADATA_SCHEMA_ID,
-        schema_version=AGENT_RUN_JOB_METADATA_SCHEMA_VERSION,
-    )
-    _validate_required_text_fields(
-        contract_payload,
-        (
-            "agent_run_invocation_id",
-            "caller_plugin_id",
-            "agent_provider_id",
-            "agent_provider_plugin_id",
-        ),
-    )
+    candidate = _json_object(payload, "agent run job metadata")
+    if candidate.get("schema_id") == AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID:
+        contract_payload = _closed_durable_payload(
+            candidate,
+            AGENT_RUN_JOB_METADATA_V2_FIELDS,
+            "agent run job metadata",
+            schema_id=AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
+            schema_version=AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION,
+        )
+        _validate_required_text_fields(
+            contract_payload,
+            (
+                "agent_run_invocation_id",
+                "agent_provider_id",
+                "agent_provider_plugin_id",
+            ),
+        )
+        initiator = AgentRunInitiator.from_payload(contract_payload["initiator"])
+        if initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+            raise AgentRunContractValidationError(
+                "agent run job metadata v2 requires a local operator initiator."
+            )
+    else:
+        contract_payload = _closed_durable_payload(
+            candidate,
+            AGENT_RUN_JOB_METADATA_FIELDS,
+            "agent run job metadata",
+            schema_id=AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+            schema_version=AGENT_RUN_JOB_METADATA_SCHEMA_VERSION,
+        )
+        _validate_required_text_fields(
+            contract_payload,
+            (
+                "agent_run_invocation_id",
+                "caller_plugin_id",
+                "agent_provider_id",
+                "agent_provider_plugin_id",
+            ),
+        )
     _validate_common_profile_and_digest_fields(contract_payload)
     _require_fixed_text(
         "agent_authority_scope_schema_id",
@@ -942,14 +1155,101 @@ def agent_run_model_inference_intent_payload(
     )
 
 
-def parse_agent_run_model_inference_intent_payload(payload: Any) -> Mapping[str, Any]:
-    contract_payload = _closed_durable_payload(
-        payload,
-        AGENT_RUN_MODEL_INFERENCE_INTENT_FIELDS,
-        "agent run model inference intent",
-        schema_id=AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_ID,
-        schema_version=AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_VERSION,
+def agent_run_model_inference_intent_payload_for_initiator(
+    *,
+    agent_run_invocation_id: str,
+    child_model_invocation_id: str,
+    job_id: str,
+    run_id: str,
+    move_id: str,
+    initiator: AgentRunInitiator,
+    agent_provider_id: str,
+    agent_provider_plugin_id: str,
+    model_provider_id: str,
+    model_provider_plugin_id: str,
+    selected_model_id: str,
+    binding_digest: str,
+    agent_authority_scope_digest: str,
+    model_authority_scope_digest: str,
+    payload_persisted: bool = False,
+    response_data_persisted: bool = False,
+) -> Mapping[str, Any]:
+    if not isinstance(initiator, AgentRunInitiator):
+        raise AgentRunContractValidationError("initiator must be an AgentRunInitiator.")
+    common = {
+        "agent_run_invocation_id": agent_run_invocation_id,
+        "child_model_invocation_id": child_model_invocation_id,
+        "job_id": job_id,
+        "run_id": run_id,
+        "move_id": move_id,
+        "agent_provider_id": agent_provider_id,
+        "agent_provider_plugin_id": agent_provider_plugin_id,
+        "model_provider_id": model_provider_id,
+        "model_provider_plugin_id": model_provider_plugin_id,
+        "selected_model_id": selected_model_id,
+        "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+        "binding_digest": binding_digest,
+        "agent_authority_scope_schema_id": AGENT_RUN_AUTHORITY_SCOPE_SCHEMA_ID,
+        "agent_authority_scope_digest": agent_authority_scope_digest,
+        "model_authority_scope_schema_id": MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
+        "model_authority_scope_digest": model_authority_scope_digest,
+        "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+        "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
+        "payload_persisted": payload_persisted,
+        "response_data_persisted": response_data_persisted,
+    }
+    if initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
+        assert initiator.caller_plugin_id is not None
+        host_owned_fields = {
+            "execution_profile",
+            "agent_authority_scope_schema_id",
+            "model_authority_scope_schema_id",
+            "request_schema_id",
+            "response_schema_id",
+        }
+        return agent_run_model_inference_intent_payload(
+            caller_plugin_id=initiator.caller_plugin_id,
+            **{
+                key: value
+                for key, value in common.items()
+                if key not in host_owned_fields
+            },
+        )
+    return parse_agent_run_model_inference_intent_payload(
+        {
+            "schema_id": AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID,
+            "schema_version": AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION,
+            "initiator": initiator.payload,
+            **common,
+        }
     )
+
+
+def parse_agent_run_model_inference_intent_payload(payload: Any) -> Mapping[str, Any]:
+    candidate = _json_object(payload, "agent run model inference intent")
+    if candidate.get("schema_id") == AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID:
+        contract_payload = _closed_durable_payload(
+            candidate,
+            AGENT_RUN_MODEL_INFERENCE_INTENT_V2_FIELDS,
+            "agent run model inference intent",
+            schema_id=AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID,
+            schema_version=AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION,
+        )
+        initiator = AgentRunInitiator.from_payload(contract_payload["initiator"])
+        if initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+            raise AgentRunContractValidationError(
+                "agent run model inference intent v2 requires a local operator initiator."
+            )
+        caller_fields: tuple[str, ...] = ()
+    else:
+        contract_payload = _closed_durable_payload(
+            candidate,
+            AGENT_RUN_MODEL_INFERENCE_INTENT_FIELDS,
+            "agent run model inference intent",
+            schema_id=AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_ID,
+            schema_version=AGENT_RUN_MODEL_INFERENCE_INTENT_SCHEMA_VERSION,
+        )
+        caller_fields = ("caller_plugin_id",)
     _validate_required_text_fields(
         contract_payload,
         (
@@ -958,7 +1258,7 @@ def parse_agent_run_model_inference_intent_payload(payload: Any) -> Mapping[str,
             "job_id",
             "run_id",
             "move_id",
-            "caller_plugin_id",
+            *caller_fields,
             "agent_provider_id",
             "agent_provider_plugin_id",
             "model_provider_id",
@@ -1052,14 +1352,92 @@ def agent_run_failure_closure_payload(
     )
 
 
-def parse_agent_run_failure_closure_payload(payload: Any) -> Mapping[str, Any]:
-    contract_payload = _closed_durable_payload(
-        payload,
-        AGENT_RUN_FAILURE_CLOSURE_FIELDS,
-        "agent run failure closure",
-        schema_id=AGENT_RUN_FAILURE_CLOSURE_SCHEMA_ID,
-        schema_version=AGENT_RUN_FAILURE_CLOSURE_SCHEMA_VERSION,
+def agent_run_failure_closure_payload_for_initiator(
+    *,
+    agent_run_invocation_id: str,
+    job_id: str,
+    run_id: str,
+    move_id: str,
+    initiator: AgentRunInitiator,
+    agent_provider_id: str,
+    agent_provider_plugin_id: str,
+    model_provider_id: str,
+    model_provider_plugin_id: str,
+    selected_model_id: str,
+    binding_digest: str,
+    agent_authority_scope_digest: str,
+    model_authority_scope_digest: str,
+    failure_reason_code: str,
+    model_intent_recorded: bool,
+    model_relation_recorded: bool,
+    outer_trace_recorded: bool,
+    payload_persisted: bool = False,
+    response_data_persisted: bool = False,
+) -> Mapping[str, Any]:
+    if not isinstance(initiator, AgentRunInitiator):
+        raise AgentRunContractValidationError("initiator must be an AgentRunInitiator.")
+    common = {
+        "agent_run_invocation_id": agent_run_invocation_id,
+        "job_id": job_id,
+        "run_id": run_id,
+        "move_id": move_id,
+        "agent_provider_id": agent_provider_id,
+        "agent_provider_plugin_id": agent_provider_plugin_id,
+        "model_provider_id": model_provider_id,
+        "model_provider_plugin_id": model_provider_plugin_id,
+        "selected_model_id": selected_model_id,
+        "execution_profile": AGENT_RUN_EXECUTION_PROFILE,
+        "binding_digest": binding_digest,
+        "agent_authority_scope_digest": agent_authority_scope_digest,
+        "model_authority_scope_digest": model_authority_scope_digest,
+        "failure_reason_code": failure_reason_code,
+        "model_intent_recorded": model_intent_recorded,
+        "model_relation_recorded": model_relation_recorded,
+        "outer_trace_recorded": outer_trace_recorded,
+        "payload_persisted": payload_persisted,
+        "response_data_persisted": response_data_persisted,
+    }
+    if initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
+        assert initiator.caller_plugin_id is not None
+        return agent_run_failure_closure_payload(
+            caller_plugin_id=initiator.caller_plugin_id,
+            **{key: value for key, value in common.items() if key != "execution_profile"},
+        )
+    return parse_agent_run_failure_closure_payload(
+        {
+            "schema_id": AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID,
+            "schema_version": AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION,
+            "initiator": initiator.payload,
+            **common,
+        }
     )
+
+
+def parse_agent_run_failure_closure_payload(payload: Any) -> Mapping[str, Any]:
+    candidate = _json_object(payload, "agent run failure closure")
+    if candidate.get("schema_id") == AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID:
+        contract_payload = _closed_durable_payload(
+            candidate,
+            AGENT_RUN_FAILURE_CLOSURE_V2_FIELDS,
+            "agent run failure closure",
+            schema_id=AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID,
+            schema_version=AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION,
+        )
+        initiator = AgentRunInitiator.from_payload(contract_payload["initiator"])
+        if initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+            raise AgentRunContractValidationError(
+                "agent run failure closure v2 requires a local operator initiator."
+            )
+        caller_fields: tuple[str, ...] = ()
+    else:
+        contract_payload = _closed_durable_payload(
+            candidate,
+            AGENT_RUN_FAILURE_CLOSURE_FIELDS,
+            "agent run failure closure",
+            schema_id=AGENT_RUN_FAILURE_CLOSURE_SCHEMA_ID,
+            schema_version=AGENT_RUN_FAILURE_CLOSURE_SCHEMA_VERSION,
+        )
+        caller_fields = ("caller_plugin_id",)
     _validate_required_text_fields(
         contract_payload,
         (
@@ -1067,7 +1445,7 @@ def parse_agent_run_failure_closure_payload(payload: Any) -> Mapping[str, Any]:
             "job_id",
             "run_id",
             "move_id",
-            "caller_plugin_id",
+            *caller_fields,
             "agent_provider_id",
             "agent_provider_plugin_id",
             "model_provider_id",

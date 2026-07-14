@@ -10,6 +10,7 @@ from branespace.app.services.capability_invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
     inspect_capability_invocation_preflight,
+    inspect_local_http_capability_invocation_preflight,
 )
 from branespace.app.services.permissions.commands import grant_permission
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
@@ -70,11 +71,10 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                 "branespace.app.services.capability_invocation_preflights.queries."
                 "inspect_capability_admission"
             ) as inspect_admission:
-                result = inspect_capability_invocation_preflight(
+                result = inspect_local_http_capability_invocation_preflight(
                     home=app_home,
                     caller_plugin_id="fixture.model.caller",
                     capability_name=MODEL_INFER_CAPABILITY_NAME,
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                     provider_id="fixture.model.provider",
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )

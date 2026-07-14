@@ -12,7 +12,9 @@ class AgentRunInvocationResult:
     command_origin: str
     command_allowed: bool
     command_reason: str
-    caller_plugin_id: str
+    initiator_kind: str
+    initiator_id: str
+    caller_plugin_id: str | None
     requested_agent_provider_id: str
     requested_model_provider_id: str
     selected_model_id: str

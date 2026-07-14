@@ -15,6 +15,7 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunAuthorityScope,
     AgentRunBinding,
     AgentRunContractValidationError,
+    AgentRunInitiator,
     AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
@@ -71,7 +72,7 @@ class AgentRunHandlerMissingError(AgentRunBindingError):
 
 @dataclass(frozen=True, slots=True)
 class PreparedAgentRunBinding:
-    caller_plugin_id: str
+    initiator: AgentRunInitiator
     agent_provider: ActiveCapabilityProviderDescriptor
     agent_handler: ProviderHandlerReference = field(repr=False, compare=False)
     runtime_requirement: AgentRunModelRequirementDescriptor
@@ -81,6 +82,10 @@ class PreparedAgentRunBinding:
     model_authority_scope: ModelInferenceAuthorityScope
     binding: AgentRunBinding
     authority_scope: AgentRunAuthorityScope
+
+    @property
+    def caller_plugin_id(self) -> str | None:
+        return self.initiator.caller_plugin_id
 
     @property
     def agent_provider_id(self) -> str:
@@ -115,27 +120,65 @@ def prepare_agent_run_binding(
     model_provider_id: str | None,
     model_id: str | None,
 ) -> PreparedAgentRunBinding:
+    """Derive a plugin-delegated agent/model binding from one runtime snapshot."""
+    return _prepare_agent_run_binding(
+        runtime_snapshot=runtime_snapshot,
+        initiator=AgentRunInitiator.for_plugin(caller_plugin_id),
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+    )
+
+
+def prepare_agent_run_surface_binding(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    command_origin: str,
+    agent_provider_id: str | None,
+    model_provider_id: str | None,
+    model_id: str | None,
+) -> PreparedAgentRunBinding:
+    """Derive a direct local-operator binding from one runtime snapshot."""
+    return _prepare_agent_run_binding(
+        runtime_snapshot=runtime_snapshot,
+        initiator=AgentRunInitiator.for_local_operator(command_origin=command_origin),
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+    )
+
+
+def _prepare_agent_run_binding(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    initiator: AgentRunInitiator,
+    agent_provider_id: str | None,
+    model_provider_id: str | None,
+    model_id: str | None,
+) -> PreparedAgentRunBinding:
     """Derive one exact composed agent/model binding from one runtime snapshot."""
     if not isinstance(runtime_snapshot, PluginRuntimeLoadingResult):
         raise AgentRunBindingError("runtime_snapshot must be a PluginRuntimeLoadingResult.")
+    if not isinstance(initiator, AgentRunInitiator):
+        raise AgentRunBindingError("initiator must be an AgentRunInitiator.")
 
-    caller_plugin_id = _required_selection("caller_plugin_id", caller_plugin_id)
     agent_provider_id = _required_selection("agent_provider_id", agent_provider_id)
     model_provider_id = _required_selection("model_provider_id", model_provider_id)
     model_id = _required_selection("model_id", model_id)
 
     runtime_unavailable_reason = runtime_admission_unavailable_reason(
         runtime_snapshot,
-        caller_plugin_id=caller_plugin_id,
+        caller_plugin_id=initiator.caller_plugin_id,
     )
     if runtime_unavailable_reason is not None:
         raise AgentRunBindingError(runtime_unavailable_reason)
 
     registry = runtime_snapshot.active_capabilities
-    if not registry.has_plugin(caller_plugin_id):
-        raise AgentRunBindingError(CALLER_INACTIVE_REASON)
-    if not registry.plugin_requires(caller_plugin_id, AGENT_RUN_CAPABILITY_NAME):
-        raise AgentRunBindingError(CALLER_CAPABILITY_MISSING_REASON)
+    if initiator.caller_plugin_id is not None:
+        if not registry.has_plugin(initiator.caller_plugin_id):
+            raise AgentRunBindingError(CALLER_INACTIVE_REASON)
+        if not registry.plugin_requires(initiator.caller_plugin_id, AGENT_RUN_CAPABILITY_NAME):
+            raise AgentRunBindingError(CALLER_CAPABILITY_MISSING_REASON)
 
     agent_provider = _selected_provider(
         runtime_snapshot=runtime_snapshot,
@@ -238,7 +281,7 @@ def prepare_agent_run_binding(
         raise AgentRunBindingError(str(exc)) from exc
 
     return PreparedAgentRunBinding(
-        caller_plugin_id=caller_plugin_id,
+        initiator=initiator,
         agent_provider=agent_provider,
         agent_handler=agent_handler,
         runtime_requirement=runtime_requirement,
@@ -258,9 +301,9 @@ def rederive_prepared_agent_run_binding(
 ) -> PreparedAgentRunBinding:
     if not isinstance(prepared, PreparedAgentRunBinding):
         raise AgentRunBindingError("prepared must be a PreparedAgentRunBinding.")
-    return prepare_agent_run_binding(
+    return _prepare_agent_run_binding(
         runtime_snapshot=runtime_snapshot,
-        caller_plugin_id=prepared.caller_plugin_id,
+        initiator=prepared.initiator,
         agent_provider_id=prepared.agent_provider_id,
         model_provider_id=prepared.model_provider_id,
         model_id=prepared.selected_model_id,

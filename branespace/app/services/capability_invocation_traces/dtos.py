@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,8 @@ class CapabilityInvocationTraceEntry:
     invocation_id: str | None
     command_name: str
     command_origin: str
-    caller_plugin_id: str
+    caller_plugin_id: str | None
+    initiator: Mapping[str, Any] | None
     capability_name: str
     requested_provider_id: str | None
     selected_provider_id: str | None

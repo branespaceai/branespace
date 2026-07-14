@@ -6,6 +6,9 @@ Date: 2026-06-12
 
 Accepted
 
+Clarified on 2026-07-14 to distinguish plugin-contributed surface intent from
+HTTP command authority.
+
 ## Context
 
 The browser experience needs a clear source and authority boundary so it does
@@ -21,6 +24,18 @@ The Web Shell is a human-facing operating shell over the local node. It renders
 bounded projections and emits user intent through accepted surface contracts.
 It is not the kernel, an application-service layer, a plugin runtime, or a
 canonical data store.
+
+Plugin-contributed UI may describe or render operations owned by that plugin,
+but it does not mount arbitrary backend routes, receive the local HTTP bearer,
+or call plugin runtime handlers directly. A component proposes typed intent to
+trusted shell code; the shell resolves that intent to an accepted host-owned
+HTTP command and presents any required binding or risk choice. The backend
+derives command origin, authority, provider binding, and actor attribution.
+
+The shell may expose one client-side invocation facade across multiple typed
+HTTP commands. That ergonomic facade does not require a generic backend
+`plugin_id + opaque payload` dispatcher. Backend commands retain their own
+schemas, authority, idempotency, lifecycle, and provenance rules.
 
 Backend HTTP remains under `branespace/surfaces/http/`. The shell must not know
 SQLite schemas, migration mechanics, Python service internals, raw runtime

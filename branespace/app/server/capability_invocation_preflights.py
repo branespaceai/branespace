@@ -7,9 +7,10 @@ from branespace.app.services.capability_invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     CapabilityInvocationPreflightProviderResult,
     inspect_capability_invocation_preflight,
+    inspect_local_http_capability_invocation_preflight,
 )
 from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.surfaces.http.contracts.capability_invocation_preflights import (
     CapabilityInvocationPreflightProjection,
     CapabilityInvocationPreflightProviderProjection,
@@ -68,11 +69,10 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
         provider_id: str | None = None,
     ) -> CapabilityInvocationPreflightProjection:
         return capability_invocation_preflight_projection_from_result(
-            inspect_capability_invocation_preflight(
+            inspect_local_http_capability_invocation_preflight(
                 home=self._app_home,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 provider_id=provider_id,
                 plugin_source_roots=self._plugin_source_roots,
                 runtime_loading_result=self._runtime_loading_result,

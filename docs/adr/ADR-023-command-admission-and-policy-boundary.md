@@ -6,6 +6,9 @@ Date: 2026-06-21
 
 Accepted
 
+Clarified on 2026-07-14 to distinguish direct surface initiators from plugin
+callers.
+
 ## Context
 
 Every local-node mutation needs an outer decision before it reaches domain
@@ -44,6 +47,14 @@ Application services own the concrete descriptors for the operations they
 compose. An allowed decision applies only to the current attempt. It is not a
 bearer token, durable grant, provider route, capability handle, or reusable
 authorization result.
+
+Caller and initiator are not synonyms. A plugin-to-plugin capability request
+has a caller plugin whose active manifest requirement and grant can be proved.
+A direct CLI or authority-verified HTTP command may instead have a host-authored
+surface initiator. Such an initiator must not be represented by a fictitious
+plugin id or silently admitted through plugin permission tables. A command may
+define one-attempt direct-operator authority, but it must do so explicitly,
+attribute it honestly, and grant no reusable or delegated capability.
 
 ## Trusted Origins
 
@@ -130,6 +141,11 @@ providers directly.
 Plugins receive only narrowly defined, operation-scoped host actions accepted
 by their governing contracts. They do not receive a service locator, raw event
 store, database connection, permission mutator, or generic command dispatcher.
+
+An HTTP transport may offer multiple typed operation commands under one API
+namespace, and trusted shell code may wrap them in one client facade. This is
+not a generic command bus: each operation-specific application service still
+owns validation, binding, authority, effects, durability, and result semantics.
 
 ## Consequences
 

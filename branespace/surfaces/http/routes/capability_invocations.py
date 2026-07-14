@@ -12,6 +12,12 @@ from branespace.surfaces.http.contracts.capability_invocations import (
 )
 from branespace.surfaces.http.contracts.services import HttpServices
 from branespace.surfaces.http.routes.idempotency import require_idempotency_key
+from branespace.surfaces.http.routes.request_validation import (
+    parse_json_body,
+    require_optional_unpadded_request_string,
+    require_unpadded_request_string,
+    sanitized_validation_errors,
+)
 from branespace.surfaces.http.schemas.capability_invocations import (
     CapabilityInvocationRequest,
     CapabilityInvocationResponse,
@@ -81,31 +87,6 @@ async def post_capability_invocation(
     )
 
 
-def require_unpadded_request_string(field_name: str, value: str) -> str:
-    if not value or value != value.strip():
-        raise HTTPException(
-            status_code=422,
-            detail=f"{field_name} must not be empty or padded.",
-        )
-    return value
-
-
-def require_optional_unpadded_request_string(
-    field_name: str,
-    value: str | None,
-) -> str | None:
-    if value is None:
-        return None
-    return require_unpadded_request_string(field_name, value)
-
-
-async def parse_json_body(request: Request) -> object:
-    try:
-        return await request.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Malformed JSON request body.") from exc
-
-
 def validate_invocation_request(body: object) -> CapabilityInvocationRequest:
     try:
         return CapabilityInvocationRequest.model_validate(body)
@@ -114,23 +95,6 @@ def validate_invocation_request(body: object) -> CapabilityInvocationRequest:
             status_code=422,
             detail=sanitized_validation_errors(exc),
         ) from exc
-
-
-def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:
-    return [
-        {
-            "type": str(error.get("type", "value_error")),
-            "loc": sanitized_error_location(error),
-            "msg": str(error.get("msg", "Invalid request body.")),
-        }
-        for error in exc.errors()
-    ]
-
-
-def sanitized_error_location(error: dict[str, object]) -> tuple[object, ...]:
-    if error.get("type") == "extra_forbidden":
-        return ("body", "extra")
-    return tuple(error.get("loc", ()))
 
 
 def status_code_for_projection(projection: CapabilityInvocationCommandProjection) -> int:

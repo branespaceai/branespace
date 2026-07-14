@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 
 @dataclass(frozen=True)
@@ -15,7 +16,8 @@ class CapabilityInvocationTraceProjection:
     invocation_id: str | None
     command_name: str
     command_origin: str
-    caller_plugin_id: str
+    caller_plugin_id: str | None
+    initiator: Mapping[str, Any] | None
     capability_name: str
     requested_provider_id: str | None
     selected_provider_id: str | None

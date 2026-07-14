@@ -3,14 +3,17 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from branespace.app.services.model_inference import (
     prepare_model_inference_provider_invocation,
 )
-from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.database.manager import (
@@ -32,16 +35,19 @@ from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
     AGENT_RUN_INVOKE_COMMAND,
+    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
+    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+    AGENT_RUN_PLUGIN_INITIATOR_KIND,
     AgentRunContractValidationError,
     AgentRunProviderResult,
     AgentRunRequest,
     AgentRunResponse,
     AgentRunTerminalWriteStage,
-    agent_run_failure_closure_payload,
+    agent_run_failure_closure_payload_for_initiator,
     agent_run_failure_terminal_shapes,
     agent_run_failure_terminal_stage_allows_degraded_retry,
-    agent_run_model_inference_intent_payload,
+    agent_run_model_inference_intent_payload_for_initiator,
     build_agent_run_bound_model_inference_request,
     classify_agent_run_handler_outcome,
     classify_agent_run_success_terminal_write_failure,
@@ -51,9 +57,11 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
+    capability_invocation_trace_payload_with_agent_run_initiator,
 )
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDecision,
     CommandDescriptor,
     CommandRequest,
@@ -98,6 +106,7 @@ from .bindings import (
     AgentRunHandlerMissingError,
     PreparedAgentRunBinding,
     prepare_agent_run_binding,
+    prepare_agent_run_surface_binding,
     revalidate_prepared_agent_run_binding,
 )
 from .context import (
@@ -122,6 +131,14 @@ AGENT_RUN_COMMAND_POLICY = CommandPolicy(
         ),
     )
 )
+AGENT_RUN_DIRECT_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=AGENT_RUN_INVOKE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
+        ),
+    )
+)
 
 COMMAND_DENIED_REASON = "agent run command denied."
 PAYLOAD_INVALID_REASON = "agent run request payload is invalid."
@@ -142,6 +159,31 @@ class AgentRunTerminalWriteResult:
     trace_event: Event | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _AgentRunAdmissionPreview:
+    app_home: Path
+    decision: CommandDecision
+    request: AgentRunRequest = field(repr=False)
+    requested_agent_provider_id: str
+    requested_model_provider_id: str
+    selected_agent_provider_id: str
+    selected_model_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class _PreparedAgentRunInvocation:
+    app_home: Path
+    decision: CommandDecision
+    request: AgentRunRequest = field(repr=False)
+    binding: PreparedAgentRunBinding = field(repr=False)
+    source_roots: tuple[Path, ...]
+    vault: SecretVault | None = field(repr=False, compare=False)
+    runtime_loading_result: PluginRuntimeLoadingResult = field(repr=False, compare=False)
+    requested_agent_provider_id: str
+    requested_model_provider_id: str
+    selected_model_id: str
+
+
 class AgentRunAuthorityUnavailable(RuntimeError):
     """Raised when either exact scoped grant cannot be proven active."""
 
@@ -157,9 +199,180 @@ def invoke_agent_run(
     command_origin: str | None,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> AgentRunInvocationResult:
+    return _invoke_agent_run(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        direct_operator=False,
+        direct_http_authorized=False,
+        request_payload=request_payload,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        command_origin=command_origin,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        runtime_loading_result=runtime_loading_result,
+    )
+
+
+def invoke_agent_run_from_local_operator(
+    *,
+    home: Path | None,
+    request_payload: Any,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    command_origin: str | None,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+) -> AgentRunInvocationResult:
+    return _invoke_agent_run(
+        home=home,
+        caller_plugin_id=None,
+        direct_operator=True,
+        direct_http_authorized=False,
+        request_payload=request_payload,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        command_origin=command_origin,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        runtime_loading_result=runtime_loading_result,
+    )
+
+
+def _invoke_agent_run_from_local_http_with_id(
+    *,
+    home: Path | None,
+    request_payload: Any,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+    agent_run_invocation_id: str,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+) -> AgentRunInvocationResult:
+    return _invoke_agent_run(
+        home=home,
+        caller_plugin_id=None,
+        direct_operator=True,
+        direct_http_authorized=True,
+        request_payload=request_payload,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        agent_run_invocation_id=agent_run_invocation_id,
+        runtime_loading_result=runtime_loading_result,
+    )
+
+
+def _prepare_agent_run_from_local_http(
+    *,
+    home: Path | None,
+    request_payload: Any,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    plugin_source_roots: Iterable[Path] = (),
+    vault: SecretVault | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+) -> tuple[_AgentRunAdmissionPreview, PluginRuntimeLoadingResult] | AgentRunInvocationResult:
+    prepared = _prepare_agent_run_invocation(
+        home=home,
+        caller_plugin_id=None,
+        direct_operator=True,
+        direct_http_authorized=True,
+        request_payload=request_payload,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        runtime_loading_result=runtime_loading_result,
+    )
+    if isinstance(prepared, AgentRunInvocationResult):
+        return prepared
+    preview = _AgentRunAdmissionPreview(
+        app_home=prepared.app_home,
+        decision=prepared.decision,
+        request=prepared.request,
+        requested_agent_provider_id=prepared.requested_agent_provider_id,
+        requested_model_provider_id=prepared.requested_model_provider_id,
+        selected_agent_provider_id=prepared.binding.agent_provider_id,
+        selected_model_id=prepared.selected_model_id,
+    )
+    return preview, prepared.runtime_loading_result
+
+
+def _invoke_agent_run(
+    *,
+    home: Path | None,
+    caller_plugin_id: str | None,
+    direct_operator: bool,
+    direct_http_authorized: bool,
+    request_payload: Any,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    command_origin: str | None,
+    plugin_source_roots: Iterable[Path],
+    vault: SecretVault | None,
+    agent_run_invocation_id: str | None = None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+) -> AgentRunInvocationResult:
+    preparation = _prepare_agent_run_invocation(
+        home=home,
+        caller_plugin_id=caller_plugin_id,
+        direct_operator=direct_operator,
+        direct_http_authorized=direct_http_authorized,
+        request_payload=request_payload,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        command_origin=command_origin,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        runtime_loading_result=runtime_loading_result,
+    )
+    if isinstance(preparation, AgentRunInvocationResult):
+        return preparation
+    return _invoke_prepared_agent_run(
+        preparation,
+        agent_run_invocation_id=agent_run_invocation_id,
+    )
+
+
+def _prepare_agent_run_invocation(
+    *,
+    home: Path | None,
+    caller_plugin_id: str | None,
+    direct_operator: bool,
+    direct_http_authorized: bool,
+    request_payload: Any,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    command_origin: str | None,
+    plugin_source_roots: Iterable[Path],
+    vault: SecretVault | None,
+    runtime_loading_result: PluginRuntimeLoadingResult | None,
+) -> _PreparedAgentRunInvocation | AgentRunInvocationResult:
+    command_policy = (
+        AGENT_RUN_DIRECT_COMMAND_POLICY
+        if direct_operator and direct_http_authorized
+        else AGENT_RUN_COMMAND_POLICY
+    )
     try:
-        decision = AGENT_RUN_COMMAND_POLICY.decide(
+        decision = command_policy.decide(
             CommandRequest(command_name=AGENT_RUN_INVOKE_COMMAND, origin=command_origin)
         )
     except CommandValidationError:
@@ -216,17 +429,27 @@ def invoke_agent_run(
         )
 
     try:
-        runtime = load_plugin_runtime_providers(
+        runtime = runtime_loading_result or load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=source_roots,
         )
-        prepared = prepare_agent_run_binding(
-            runtime_snapshot=runtime,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
-        )
+        if direct_operator:
+            prepared = prepare_agent_run_surface_binding(
+                runtime_snapshot=runtime,
+                command_origin=decision.origin,
+                agent_provider_id=agent_provider_id,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+            )
+        else:
+            assert caller_plugin_id is not None
+            prepared = prepare_agent_run_binding(
+                runtime_snapshot=runtime,
+                caller_plugin_id=caller_plugin_id,
+                agent_provider_id=agent_provider_id,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+            )
     except AgentRunHandlerMissingError:
         return invocation_result(
             app_home=app_home,
@@ -264,7 +487,53 @@ def invoke_agent_run(
             reason=ADMISSION_DENIED_REASON,
         )
 
-    agent_run_invocation_id = str(uuid.uuid4())
+    return _PreparedAgentRunInvocation(
+        app_home=app_home,
+        decision=decision,
+        request=request,
+        binding=prepared,
+        source_roots=source_roots,
+        vault=vault,
+        runtime_loading_result=runtime,
+        requested_agent_provider_id=agent_provider_id,
+        requested_model_provider_id=model_provider_id,
+        selected_model_id=model_id,
+    )
+
+
+def _invoke_prepared_agent_run(
+    preparation: _PreparedAgentRunInvocation,
+    *,
+    agent_run_invocation_id: str | None = None,
+) -> AgentRunInvocationResult:
+    app_home = preparation.app_home
+    decision = preparation.decision
+    request = preparation.request
+    prepared = preparation.binding
+    source_roots = preparation.source_roots
+    vault = preparation.vault
+    caller_plugin_id = prepared.caller_plugin_id
+    agent_provider_id = preparation.requested_agent_provider_id
+    model_provider_id = preparation.requested_model_provider_id
+    model_id = preparation.selected_model_id
+
+    if agent_run_invocation_id is None:
+        agent_run_invocation_id = str(uuid.uuid4())
+    else:
+        try:
+            if str(uuid.UUID(agent_run_invocation_id)) != agent_run_invocation_id:
+                raise ValueError
+        except (AttributeError, TypeError, ValueError):
+            return invocation_result(
+                app_home=app_home,
+                decision=decision,
+                caller_plugin_id=caller_plugin_id,
+                agent_provider_id=agent_provider_id,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+                state="payload_invalid",
+                reason=PAYLOAD_INVALID_REASON,
+            )
     initialized = initialize_agent_run_lifecycle(
         app_home=app_home,
         agent_run_invocation_id=agent_run_invocation_id,
@@ -277,6 +546,7 @@ def invoke_agent_run(
         binding_digest=prepared.binding.digest,
         agent_authority_scope_digest=prepared.authority_scope.digest,
         model_authority_scope_digest=prepared.model_authority_scope.digest,
+        initiator=prepared.initiator,
     )
     if initialized.state == "outcome_unknown":
         return invocation_result(
@@ -346,8 +616,8 @@ def invoke_agent_run(
 
     current = revalidate_agent_run_operation(
         app_home=app_home,
-        source_roots=source_roots,
         prepared=prepared,
+        runtime_loading_result=preparation.runtime_loading_result,
     )
     if current is None:
         return close_failed_agent_run(
@@ -366,6 +636,7 @@ def invoke_agent_run(
             source_roots=source_roots,
             vault=vault,
             prepared=prepared,
+            runtime_loading_result=preparation.runtime_loading_result,
             lifecycle=lifecycle,
             agent_run_invocation_id=agent_run_invocation_id,
             payload=payload,
@@ -538,6 +809,7 @@ def invoke_bound_model_for_agent(
     source_roots: tuple[Path, ...],
     vault: SecretVault | None,
     prepared: PreparedAgentRunBinding,
+    runtime_loading_result: PluginRuntimeLoadingResult,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
     payload: Any,
@@ -552,8 +824,8 @@ def invoke_bound_model_for_agent(
 
     state, current = revalidate_agent_run_child_authority(
         app_home=app_home,
-        source_roots=source_roots,
         prepared=prepared,
+        runtime_loading_result=runtime_loading_result,
     )
     if current is None:
         return incomplete_attempt(state)
@@ -561,11 +833,12 @@ def invoke_bound_model_for_agent(
     child = prepare_model_inference_provider_invocation(
         home=app_home,
         caller_plugin_id=current.agent_provider_plugin_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        command_origin=current.initiator.command_origin,
         payload=request.payload,
         provider_id=current.model_provider_id,
         plugin_source_roots=source_roots,
         vault=vault,
+        runtime_loading_result=runtime_loading_result,
     )
     child_state = child.preparation.preparation_state
     if child_state != "ready":
@@ -576,13 +849,13 @@ def invoke_bound_model_for_agent(
         return incomplete_attempt("unavailable")
 
     def intent_payload(child_model_invocation_id: str) -> Mapping[str, Any]:
-        return agent_run_model_inference_intent_payload(
+        return agent_run_model_inference_intent_payload_for_initiator(
             agent_run_invocation_id=agent_run_invocation_id,
             child_model_invocation_id=child_model_invocation_id,
             job_id=lifecycle.job_id,
             run_id=lifecycle.run_id,
             move_id=lifecycle.move_id,
-            caller_plugin_id=current.caller_plugin_id,
+            initiator=current.initiator,
             agent_provider_id=current.agent_provider_id,
             agent_provider_plugin_id=current.agent_provider_plugin_id,
             model_provider_id=current.model_provider_id,
@@ -596,8 +869,8 @@ def invoke_bound_model_for_agent(
     def revalidate_before_provider() -> str | None:
         state, revalidated = revalidate_agent_run_child_authority(
             app_home=app_home,
-            source_roots=source_roots,
             prepared=prepared,
+            runtime_loading_result=runtime_loading_result,
         )
         return None if revalidated is not None else state
 
@@ -612,16 +885,12 @@ def invoke_bound_model_for_agent(
 def revalidate_agent_run_operation(
     *,
     app_home: Path,
-    source_roots: tuple[Path, ...],
     prepared: PreparedAgentRunBinding,
+    runtime_loading_result: PluginRuntimeLoadingResult,
 ) -> PreparedAgentRunBinding | None:
     try:
-        runtime = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=source_roots,
-        )
         current = revalidate_prepared_agent_run_binding(
-            runtime_snapshot=runtime,
+            runtime_snapshot=runtime_loading_result,
             prepared=prepared,
         )
         require_exact_agent_run_grants(app_home=app_home, prepared=current)
@@ -633,16 +902,12 @@ def revalidate_agent_run_operation(
 def revalidate_agent_run_child_authority(
     *,
     app_home: Path,
-    source_roots: tuple[Path, ...],
     prepared: PreparedAgentRunBinding,
+    runtime_loading_result: PluginRuntimeLoadingResult,
 ) -> tuple[str, PreparedAgentRunBinding | None]:
     try:
-        runtime = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=source_roots,
-        )
         current = revalidate_prepared_agent_run_binding(
-            runtime_snapshot=runtime,
+            runtime_snapshot=runtime_loading_result,
             prepared=prepared,
         )
     except AgentRunBindingError, OSError, RuntimeError, ValueError:
@@ -659,35 +924,44 @@ def require_exact_agent_run_grants(
     app_home: Path,
     prepared: PreparedAgentRunBinding,
 ) -> None:
-    try:
-        agent_record, model_record = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=(
-                ScopedPermissionGrant(
-                    caller_plugin_id=prepared.caller_plugin_id,
-                    capability_name=AGENT_RUN_CAPABILITY_NAME,
-                    risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id=prepared.authority_scope.schema_id,
-                    authority_scope_digest=prepared.authority_scope.digest,
-                ),
-                ScopedPermissionGrant(
-                    caller_plugin_id=prepared.agent_provider_plugin_id,
-                    capability_name=MODEL_INFER_CAPABILITY_NAME,
-                    risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id=prepared.model_authority_scope.schema_id,
-                    authority_scope_digest=prepared.model_authority_scope.digest,
-                ),
+    grants = [
+        ScopedPermissionGrant(
+            caller_plugin_id=prepared.agent_provider_plugin_id,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id=prepared.model_authority_scope.schema_id,
+            authority_scope_digest=prepared.model_authority_scope.digest,
+        )
+    ]
+    if prepared.caller_plugin_id is not None:
+        grants.insert(
+            0,
+            ScopedPermissionGrant(
+                caller_plugin_id=prepared.caller_plugin_id,
+                capability_name=AGENT_RUN_CAPABILITY_NAME,
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=prepared.authority_scope.schema_id,
+                authority_scope_digest=prepared.authority_scope.digest,
             ),
+        )
+    try:
+        records = read_scoped_permission_grant_snapshot(
+            database_path(app_home),
+            grants=tuple(grants),
         )
     except ScopedPermissionGrantReadError as exc:
         raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON) from exc
-    if (
-        agent_record is None
-        or agent_record.status is not ScopedPermissionGrantStatus.ACTIVE
-        or agent_record.risk_class is not RiskClass.HIGH
-        or agent_record.authority_scope != prepared.authority_scope.payload
-    ):
-        raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON)
+    if prepared.caller_plugin_id is not None:
+        agent_record, model_record = records
+        if (
+            agent_record is None
+            or agent_record.status is not ScopedPermissionGrantStatus.ACTIVE
+            or agent_record.risk_class is not RiskClass.HIGH
+            or agent_record.authority_scope != prepared.authority_scope.payload
+        ):
+            raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON)
+    else:
+        (model_record,) = records
     if (
         model_record is None
         or model_record.status is not ScopedPermissionGrantStatus.ACTIVE
@@ -783,6 +1057,7 @@ def write_success_terminal(
                         terminal_state="completed",
                         caller_plugin_id=prepared.caller_plugin_id,
                         agent_provider_plugin_id=prepared.agent_provider_plugin_id,
+                        initiator=prepared.initiator,
                     )
             except TransactionOutcomeUnknownError:
                 return AgentRunTerminalWriteResult(
@@ -1094,12 +1369,12 @@ def attempt_failure_terminal_variant(
                     event_type=AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
                     actor_id=prepared.agent_provider_plugin_id,
                     source=AGENT_RUN_EVENT_SOURCE,
-                    payload=agent_run_failure_closure_payload(
+                    payload=agent_run_failure_closure_payload_for_initiator(
                         agent_run_invocation_id=agent_run_invocation_id,
                         job_id=lifecycle.job_id,
                         run_id=lifecycle.run_id,
                         move_id=lifecycle.move_id,
-                        caller_plugin_id=prepared.caller_plugin_id,
+                        initiator=prepared.initiator,
                         agent_provider_id=prepared.agent_provider_id,
                         agent_provider_plugin_id=prepared.agent_provider_plugin_id,
                         model_provider_id=prepared.model_provider_id,
@@ -1122,6 +1397,7 @@ def attempt_failure_terminal_variant(
                     terminal_state="failed",
                     caller_plugin_id=prepared.caller_plugin_id,
                     agent_provider_plugin_id=prepared.agent_provider_plugin_id,
+                    initiator=prepared.initiator,
                 )
     except TransactionOutcomeUnknownError:
         raise
@@ -1191,27 +1467,40 @@ def append_outer_trace(
     invocation_reason: str,
 ) -> Event:
     transactions.require_active(scope)
+    trace_arguments = {
+        "invocation_id": agent_run_invocation_id,
+        "command_name": AGENT_RUN_INVOKE_COMMAND,
+        "command_origin": prepared.initiator.command_origin,
+        "capability_name": AGENT_RUN_CAPABILITY_NAME,
+        "requested_provider_id": prepared.agent_provider_id,
+        "selected_provider_id": prepared.agent_provider_id,
+        "selected_provider_plugin_id": prepared.agent_provider_plugin_id,
+        "selected_capability_name": AGENT_RUN_CAPABILITY_NAME,
+        "selected_risk_class": RiskClass.HIGH.value,
+        "invocation_state": invocation_state,
+        "invocation_reason": invocation_reason,
+        "provider_error_type": (
+            "provider_error" if invocation_state != "succeeded" else None
+        ),
+        "provider_error_reason": failure_reason_code(invocation_reason),
+        "response_error": None,
+    }
+    if prepared.initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND:
+        assert prepared.caller_plugin_id is not None
+        payload = capability_invocation_trace_payload(
+            caller_plugin_id=prepared.caller_plugin_id,
+            **trace_arguments,
+        )
+    else:
+        payload = capability_invocation_trace_payload_with_agent_run_initiator(
+            initiator=prepared.initiator.payload,
+            **trace_arguments,
+        )
     return events.append(
         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        actor_id=prepared.caller_plugin_id,
+        actor_id=prepared.initiator.actor_id,
         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-        payload=capability_invocation_trace_payload(
-            invocation_id=agent_run_invocation_id,
-            command_name=AGENT_RUN_INVOKE_COMMAND,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            caller_plugin_id=prepared.caller_plugin_id,
-            capability_name=AGENT_RUN_CAPABILITY_NAME,
-            requested_provider_id=prepared.agent_provider_id,
-            selected_provider_id=prepared.agent_provider_id,
-            selected_provider_plugin_id=prepared.agent_provider_plugin_id,
-            selected_capability_name=AGENT_RUN_CAPABILITY_NAME,
-            selected_risk_class=RiskClass.HIGH.value,
-            invocation_state=invocation_state,
-            invocation_reason=invocation_reason,
-            provider_error_type=("provider_error" if invocation_state != "succeeded" else None),
-            provider_error_reason=(failure_reason_code(invocation_reason)),
-            response_error=None,
-        ),
+        payload=payload,
     )
 
 
@@ -1322,7 +1611,7 @@ def invocation_result(
     *,
     app_home: Path | None,
     decision: Any,
-    caller_plugin_id: str,
+    caller_plugin_id: str | None,
     agent_provider_id: str,
     model_provider_id: str,
     model_id: str,
@@ -1334,12 +1623,24 @@ def invocation_result(
     response_envelope: Any | None = None,
     trace_event: Event | None = None,
 ) -> AgentRunInvocationResult:
+    initiator_kind = (
+        AGENT_RUN_PLUGIN_INITIATOR_KIND
+        if caller_plugin_id is not None
+        else AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND
+    )
+    initiator_id = (
+        caller_plugin_id
+        if caller_plugin_id is not None
+        else AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID
+    )
     return AgentRunInvocationResult(
         app_home=app_home,
         command_name=AGENT_RUN_INVOKE_COMMAND,
         command_origin=decision.origin,
         command_allowed=decision.allowed,
         command_reason=decision.reason,
+        initiator_kind=initiator_kind,
+        initiator_id=initiator_id,
         caller_plugin_id=caller_plugin_id,
         requested_agent_provider_id=agent_provider_id,
         requested_model_provider_id=model_provider_id,

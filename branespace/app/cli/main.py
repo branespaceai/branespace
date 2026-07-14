@@ -32,6 +32,7 @@ from branespace.app.services.agent_runs import (
     grant_agent_run_authority,
     inspect_agent_run,
     invoke_agent_run,
+    invoke_agent_run_from_local_operator,
     revoke_agent_run_authority,
 )
 from branespace.app.services.capability_admissions import (
@@ -1326,8 +1327,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_plugin_source_roots_argument(agent_runs_invoke_parser)
     agent_runs_invoke_parser.add_argument(
         "--caller-plugin-id",
-        required=True,
-        help="Original caller plugin id requesting the agent run.",
+        help=(
+            "Optional real caller plugin id for plugin-delegated invocation. "
+            "Omit for a direct local-operator attempt."
+        ),
     )
     agent_runs_invoke_parser.add_argument(
         "--agent-provider-id",
@@ -2525,16 +2528,22 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
 
 def run_agent_runs_invoke(args: argparse.Namespace) -> int:
     try:
-        result = invoke_agent_run(
-            home=args.home,
-            caller_plugin_id=args.caller_plugin_id,
-            request_payload=agent_run_request_payload_from_args(args),
-            agent_provider_id=args.agent_provider_id,
-            model_provider_id=args.model_provider_id,
-            model_id=args.model_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=plugin_source_roots_from_args(args),
-        )
+        arguments = {
+            "home": args.home,
+            "request_payload": agent_run_request_payload_from_args(args),
+            "agent_provider_id": args.agent_provider_id,
+            "model_provider_id": args.model_provider_id,
+            "model_id": args.model_id,
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+            "plugin_source_roots": plugin_source_roots_from_args(args),
+        }
+        if args.caller_plugin_id is None:
+            result = invoke_agent_run_from_local_operator(**arguments)
+        else:
+            result = invoke_agent_run(
+                caller_plugin_id=args.caller_plugin_id,
+                **arguments,
+            )
     except OSError, RuntimeError, ValueError:
         print("Agent run invocation failed.", file=sys.stderr)
         return 1
@@ -3664,6 +3673,8 @@ def print_agent_run_invocation_result(result: AgentRunInvocationResult) -> None:
     print(f"reason: {sanitized_agent_run_invocation_reason(state, result.invocation_reason)}")
     print(f"command_name: {sanitized_agent_run_output_value(result.command_name)}")
     print(f"command_origin: {sanitized_agent_run_output_value(result.command_origin)}")
+    print(f"initiator_kind: {sanitized_agent_run_output_value(result.initiator_kind)}")
+    print(f"initiator_id: {sanitized_agent_run_output_value(result.initiator_id)}")
     print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
     print(
         "requested_agent_provider_id: "
@@ -4705,7 +4716,11 @@ def print_capability_invocation_trace_list_result(
             print(f"    invocation_id: {trace.invocation_id or 'none'}")
             print(f"    command_name: {trace.command_name}")
             print(f"    command_origin: {trace.command_origin}")
-            print(f"    caller_plugin_id: {trace.caller_plugin_id}")
+            if trace.caller_plugin_id is not None:
+                print(f"    caller_plugin_id: {trace.caller_plugin_id}")
+            else:
+                assert trace.initiator is not None
+                print(f"    initiator: {json.dumps(dict(trace.initiator), sort_keys=True)}")
             print(f"    capability: {trace.capability_name}")
             print(f"    requested_provider_id: {trace.requested_provider_id or 'none'}")
             print(f"    selected_provider_id: {trace.selected_provider_id or 'none'}")
