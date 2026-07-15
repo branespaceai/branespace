@@ -202,8 +202,9 @@ class AgentRunIdentityAndValueObjectTests(unittest.TestCase):
         )
 
         for mutation in mutations:
-            with self.subTest(mutation=mutation), self.assertRaises(
-                AgentRunContractValidationError
+            with (
+                self.subTest(mutation=mutation),
+                self.assertRaises(AgentRunContractValidationError),
             ):
                 AgentRunInitiator.from_payload(mutation)
 

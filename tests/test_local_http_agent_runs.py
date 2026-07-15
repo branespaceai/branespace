@@ -105,8 +105,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             activate_direct_plugins(app_home, source_root)
 
             with patch(
-                "branespace.app.services.local_http_agent_runs.commands."
-                "reserve_command_idempotency"
+                "branespace.app.services.local_http_agent_runs.commands.reserve_command_idempotency"
             ) as reserve:
                 result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
 
@@ -190,8 +189,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             grant_model_authority(app_home, source_root)
 
             with patch(
-                "branespace.app.services.agent_runs.commands."
-                "initialize_agent_run_lifecycle",
+                "branespace.app.services.agent_runs.commands.initialize_agent_run_lifecycle",
                 return_value=AgentRunInitializationResult(
                     state="outcome_unknown",
                     reason="bounded unknown",

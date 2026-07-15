@@ -523,7 +523,7 @@ def _invoke_prepared_agent_run(
         try:
             if str(uuid.UUID(agent_run_invocation_id)) != agent_run_invocation_id:
                 raise ValueError
-        except (AttributeError, TypeError, ValueError):
+        except AttributeError, TypeError, ValueError:
             return invocation_result(
                 app_home=app_home,
                 decision=decision,
@@ -1479,9 +1479,7 @@ def append_outer_trace(
         "selected_risk_class": RiskClass.HIGH.value,
         "invocation_state": invocation_state,
         "invocation_reason": invocation_reason,
-        "provider_error_type": (
-            "provider_error" if invocation_state != "succeeded" else None
-        ),
+        "provider_error_type": ("provider_error" if invocation_state != "succeeded" else None),
         "provider_error_reason": failure_reason_code(invocation_reason),
         "response_error": None,
     }
@@ -1629,9 +1627,7 @@ def invocation_result(
         else AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND
     )
     initiator_id = (
-        caller_plugin_id
-        if caller_plugin_id is not None
-        else AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID
+        caller_plugin_id if caller_plugin_id is not None else AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID
     )
     return AgentRunInvocationResult(
         app_home=app_home,

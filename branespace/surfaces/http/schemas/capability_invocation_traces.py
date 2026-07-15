@@ -35,7 +35,6 @@ class _CapabilityInvocationTraceResponseBase(BaseModel):
     response_data_persisted: bool
 
 
-
 class CapabilityInvocationTraceV1Response(_CapabilityInvocationTraceResponseBase):
     schema_version: Literal[1]
     caller_plugin_id: str

@@ -1124,9 +1124,7 @@ def _single_started_event(
     expected_fields = {
         "invocation_id": child_invocation_id,
         "command_name": _MODEL_CHILD_COMMAND,
-        "command_origin": _initiator_from_job_metadata(
-            parent.job_metadata
-        ).command_origin,
+        "command_origin": _initiator_from_job_metadata(parent.job_metadata).command_origin,
         "caller_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
         "capability_name": MODEL_INFER_CAPABILITY_NAME,
         "selected_provider_id": parent.move_metadata["model_provider_id"],
@@ -1249,9 +1247,7 @@ def _single_child_trace_event(
     expected_fields = {
         "invocation_id": child_invocation_id,
         "command_name": _MODEL_CHILD_COMMAND,
-        "command_origin": _initiator_from_job_metadata(
-            parent.job_metadata
-        ).command_origin,
+        "command_origin": _initiator_from_job_metadata(parent.job_metadata).command_origin,
         "caller_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
         "capability_name": MODEL_INFER_CAPABILITY_NAME,
         "requested_provider_id": parent.move_metadata["model_provider_id"],

@@ -285,7 +285,10 @@ def parse_capability_invocation_trace_payload(payload: Mapping[str, Any]) -> Map
     if not isinstance(payload, Mapping):
         raise CapabilityInvocationTraceValidationError("trace payload must be an object.")
     schema_version = payload.get("schema_version")
-    if type(schema_version) is not int or schema_version != CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION:
+    if (
+        type(schema_version) is not int
+        or schema_version != CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION
+    ):
         raise CapabilityInvocationTraceValidationError("unsupported trace schema_version.")
     if frozenset(payload) != CAPABILITY_INVOCATION_TRACE_PAYLOAD_FIELDS:
         raise CapabilityInvocationTraceValidationError("trace payload fields do not match schema.")

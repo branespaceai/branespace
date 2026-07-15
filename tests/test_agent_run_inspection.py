@@ -169,8 +169,7 @@ class AgentRunInspectionTests(unittest.TestCase):
                     event
                     for event in SQLiteEventStore(connection).list_events()
                     if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                    and event.payload.get("invocation_id")
-                    == result.child_model_invocation_id
+                    and event.payload.get("invocation_id") == result.child_model_invocation_id
                 )
                 replacement = capability_invocation_trace_payload_with_agent_run_initiator(
                     invocation_id="replacement-agent-run",

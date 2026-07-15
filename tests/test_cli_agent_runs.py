@@ -213,9 +213,7 @@ class AgentRunCliTests(unittest.TestCase):
             self.assertIn("leaf model output", stdout)
             job_id = output_value(stdout, "job_id")
             job = next(
-                job
-                for job in read_jobs(database_path(app_home), limit=20)
-                if job.id == job_id
+                job for job in read_jobs(database_path(app_home), limit=20) if job.id == job_id
             )
 
         self.assertEqual(job.payload["schema_id"], "agent.run.job_metadata.v2")

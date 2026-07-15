@@ -261,9 +261,7 @@ def result_from_invocation(
 ) -> LocalHttpAgentRunResult:
     response = invocation.response_envelope
     response_payload = (
-        response.payload
-        if include_response and isinstance(response, AgentRunResponse)
-        else None
+        response.payload if include_response and isinstance(response, AgentRunResponse) else None
     )
     return LocalHttpAgentRunResult(
         command_name=invocation.command_name,

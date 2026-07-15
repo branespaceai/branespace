@@ -1334,8 +1334,8 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
 
             with (
                 patch(
-                "branespace.app.services.capability_invocation_traces.queries."
-                "parse_capability_invocation_trace_payload_union",
+                    "branespace.app.services.capability_invocation_traces.queries."
+                    "parse_capability_invocation_trace_payload_union",
                     side_effect=RuntimeError("programming failure should not be diagnostic"),
                 ),
                 self.assertRaisesRegex(RuntimeError, "programming failure"),

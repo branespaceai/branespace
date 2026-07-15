@@ -1209,11 +1209,7 @@ def agent_run_model_inference_intent_payload_for_initiator(
         }
         return agent_run_model_inference_intent_payload(
             caller_plugin_id=initiator.caller_plugin_id,
-            **{
-                key: value
-                for key, value in common.items()
-                if key not in host_owned_fields
-            },
+            **{key: value for key, value in common.items() if key not in host_owned_fields},
         )
     return parse_agent_run_model_inference_intent_payload(
         {
