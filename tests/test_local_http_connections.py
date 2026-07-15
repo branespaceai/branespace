@@ -182,7 +182,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_id=created.connection.connection_id,
                 display_name="OpenAI updated",
-                settings={"base_url": "https://api.openai.com/v1"},
+                settings={"organization_id": "org_http"},
                 secret_refs={"api_key": "env:OPENAI_API_KEY"},
             )
             defaulted = set_global_default_connection_from_local_http(

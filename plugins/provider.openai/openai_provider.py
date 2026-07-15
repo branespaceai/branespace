@@ -23,6 +23,7 @@ OPENAI_PROVIDER_CLASS = "cloud_api"
 OPENAI_DATA_EGRESS_CLASS = "external_provider"
 OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
 OPENAI_TIMEOUT_SECONDS = 30
+OPENAI_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
 MODEL_INFER_CONTRACT_ID = "model.infer.v1"
 MODEL_INFER_CONTRACT_DIGEST = (
@@ -34,18 +35,23 @@ class OpenAIProviderRuntimeError(RuntimeError):
     """Raised for sanitized OpenAI provider runtime failures."""
 
 
+class _RejectOpenAIRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, file_pointer, code, message, headers, new_url):
+        file_pointer.close()
+        raise OpenAIProviderRuntimeError("provider HTTP failure")
+
+
 def handle_model_infer(request, context):
     model_request = ModelInferenceRequest.from_payload(request.payload)
-    api_key = (
-        context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-        .require_secret("api_key")
-        .reveal()
-    )
+    connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+    organization_id = _openai_organization_id(connection.settings)
+    api_key = connection.require_secret("api_key").reveal()
     provider_payload = _openai_request_payload(model_request)
     provider_response = _post_openai_json(
         url=OPENAI_RESPONSES_URL,
         payload=provider_payload,
         api_key=api_key,
+        organization_id=organization_id,
         timeout=OPENAI_TIMEOUT_SECONDS,
     )
     return _model_response_from_openai_response(provider_response)
@@ -65,29 +71,55 @@ def _openai_request_payload(model_request: ModelInferenceRequest) -> dict[str, o
     return payload
 
 
+def _openai_organization_id(settings: Mapping[str, object]) -> str | None:
+    organization_id = settings.get("organization_id")
+    if organization_id is None:
+        return None
+    if (
+        not isinstance(organization_id, str)
+        or not organization_id
+        or organization_id != organization_id.strip()
+        or len(organization_id) > 256
+        or any(
+            not character.isascii() or not (character.isalnum() or character in "-_.")
+            for character in organization_id
+        )
+    ):
+        raise OpenAIProviderRuntimeError("invalid OpenAI organization id")
+    return organization_id
+
+
 def _post_openai_json(
     *,
     url: str,
     payload: Mapping[str, object],
     api_key: str,
+    organization_id: str | None,
     timeout: int,
 ) -> Mapping[str, object]:
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {api_key}",
+    }
+    if organization_id is not None:
+        headers["OpenAI-Organization"] = organization_id
     request = urllib.request.Request(
         url,
         data=json.dumps(dict(payload), separators=(",", ":")).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-        },
+        headers=headers,
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw_body = response.read()
+        opener = urllib.request.build_opener(_RejectOpenAIRedirects())
+        with opener.open(request, timeout=timeout) as response:
+            raw_body = _read_openai_response_body(response)
     except TimeoutError as exc:
         raise OpenAIProviderRuntimeError("provider timeout") from exc
     except urllib.error.HTTPError as exc:
-        raise OpenAIProviderRuntimeError("provider HTTP failure") from exc
+        try:
+            exc.close()
+        finally:
+            raise OpenAIProviderRuntimeError("provider HTTP failure") from exc
     except urllib.error.URLError as exc:
         raise OpenAIProviderRuntimeError("provider network failure") from exc
     except http.client.HTTPException as exc:
@@ -104,9 +136,24 @@ def _post_openai_json(
     return decoded
 
 
+def _read_openai_response_body(
+    response,
+    *,
+    max_bytes: int | None = None,
+) -> bytes:
+    if max_bytes is None:
+        max_bytes = OPENAI_MAX_RESPONSE_BYTES
+    raw_body = response.read(max_bytes + 1)
+    if not isinstance(raw_body, bytes):
+        raise OpenAIProviderRuntimeError("provider response body was invalid")
+    if len(raw_body) > max_bytes:
+        raise OpenAIProviderRuntimeError("provider response exceeded size limit")
+    return raw_body
+
+
 def _model_response_from_openai_response(response: Mapping[str, object]) -> Mapping[str, object]:
+    stop_reason = _openai_stop_reason(response)
     text = _aggregate_output_text(response)
-    stop_reason = "complete" if response.get("status") == "completed" else "provider_stopped"
     payload = {
         "schema_version": 1,
         "output": [{"type": "text", "text": text}],
@@ -123,6 +170,24 @@ def _model_response_from_openai_response(response: Mapping[str, object]) -> Mapp
         return ModelInferenceResponse.from_payload(payload).payload
     except ModelInferenceContractValidationError as exc:
         raise OpenAIProviderRuntimeError("provider response translation failed") from exc
+
+
+def _openai_stop_reason(response: Mapping[str, object]) -> str:
+    status = response.get("status")
+    if status == "completed":
+        return "complete"
+    if status != "incomplete":
+        raise OpenAIProviderRuntimeError("provider response status was not successful")
+
+    incomplete_details = response.get("incomplete_details")
+    if not isinstance(incomplete_details, Mapping):
+        raise OpenAIProviderRuntimeError("provider response status was not successful")
+    reason = incomplete_details.get("reason")
+    if reason in ("max_output_tokens", "max_tokens"):
+        return "max_output_tokens"
+    if reason == "content_filter":
+        return "provider_stopped"
+    raise OpenAIProviderRuntimeError("provider response status was not successful")
 
 
 def _aggregate_output_text(response: Mapping[str, object]) -> str:

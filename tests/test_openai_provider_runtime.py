@@ -55,6 +55,29 @@ OPENAI_PROVIDER_MODULE_PATH = PLUGIN_SOURCE_ROOTS[0] / "provider.openai" / "open
 
 
 class OpenAIProviderRuntimeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._original_build_opener = urllib.request.build_opener
+        urllib.request.build_opener = build_process_global_urlopen_opener
+
+    def tearDown(self) -> None:
+        urllib.request.build_opener = self._original_build_opener
+
+    def test_openai_manifest_declares_only_runtime_supported_connection_settings(self) -> None:
+        manifest_path = PLUGIN_SOURCE_ROOTS[0] / "provider.openai" / "plugin.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        self.assertEqual(manifest["version"], "0.1.3")
+        self.assertEqual(len(manifest["connection_types"]), 1)
+        self.assertEqual(
+            manifest["connection_types"][0]["settings_schema"],
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {"organization_id": {"type": "string"}},
+                "required": [],
+            },
+        )
+
     def test_openai_runtime_registers_model_provider_handler_and_authority(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
@@ -143,7 +166,10 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                 activate_openai_plugin(app_home)
                 write_openai_caller_fixture(caller_plugin_source_root)
                 activate_openai_caller_fixture(app_home, plugin_source_roots)
-                create_openai_connection_and_default(app_home)
+                create_openai_connection_and_default(
+                    app_home,
+                    settings={"organization_id": "org_integration"},
+                )
                 grant_openai_model_infer(app_home, model_id="gpt-5.5")
                 vault = RecordingReadableVault({"env:OPENAI_API_KEY": "sk-test-openai-key"})
 
@@ -189,9 +215,230 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
             header=call["headers"]["authorization"],
             secret_value="sk-test-openai-key",
         )
+        self.assertEqual(call["headers"]["openai-organization"], "org_integration")
         self.assertEqual(call["body"]["model"], "gpt-5.5")
         self.assertEqual(call["body"]["input"], "Hello OpenAI")
         self.assertEqual(call["body"]["max_output_tokens"], 64)
+
+    def test_openai_http_uses_redirect_rejecting_opener_and_organization_header(self) -> None:
+        provider = load_openai_provider_module()
+        fake_http = RecordingOpenAIHTTP(
+            {
+                "status": "completed",
+                "output": [{"content": [{"type": "output_text", "text": "provider response"}]}],
+            }
+        )
+        captured_handlers: list[object] = []
+        original_build_opener = urllib.request.build_opener
+        original_urlopen = urllib.request.urlopen
+
+        def build_redirect_rejecting_opener(*handlers):
+            captured_handlers.extend(handlers)
+            return RecordingOpenAIOpener(fake_http)
+
+        def reject_process_global_urlopen(*args, **kwargs):
+            raise AssertionError("OpenAI must use its redirect-rejecting opener")
+
+        urllib.request.build_opener = build_redirect_rejecting_opener
+        urllib.request.urlopen = reject_process_global_urlopen
+        try:
+            response = provider._post_openai_json(
+                url="https://api.openai.com/v1/responses",
+                payload={"model": "gpt-5.5", "input": "Hello OpenAI"},
+                api_key="sk-test-openai-key",
+                organization_id="org_test",
+                timeout=30,
+            )
+        finally:
+            urllib.request.build_opener = original_build_opener
+            urllib.request.urlopen = original_urlopen
+
+        self.assertEqual(response["status"], "completed")
+        self.assertEqual(
+            len(
+                [
+                    handler
+                    for handler in captured_handlers
+                    if isinstance(handler, provider._RejectOpenAIRedirects)
+                ]
+            ),
+            1,
+        )
+        self.assertEqual(len(fake_http.calls), 1)
+        self.assertEqual(fake_http.calls[0]["headers"]["openai-organization"], "org_test")
+
+    def test_openai_redirect_handler_rejects_every_redirect_without_second_request(self) -> None:
+        provider = load_openai_provider_module()
+
+        for status_code in (301, 302, 303, 307, 308):
+            response = RedirectResponse()
+            with (
+                self.subTest(status_code=status_code),
+                self.assertRaisesRegex(
+                    provider.OpenAIProviderRuntimeError,
+                    "provider HTTP failure",
+                ),
+            ):
+                provider._RejectOpenAIRedirects().redirect_request(
+                    None,
+                    response,
+                    status_code,
+                    "redirect",
+                    {},
+                    "https://attacker.invalid/collect",
+                )
+            self.assertTrue(response.closed)
+
+    def test_openai_response_body_limit_is_independent_of_content_length(self) -> None:
+        provider = load_openai_provider_module()
+        exact = SizedHTTPResponse(b"x" * 8, headers={"Content-Length": "8"})
+        absent_length = SizedHTTPResponse(b"x" * 8, headers={})
+        oversized = SizedHTTPResponse(b"x" * 9, headers={"Content-Length": "1"})
+        chunked_oversized = SizedHTTPResponse(
+            b"x" * 9,
+            headers={"Transfer-Encoding": "chunked"},
+        )
+
+        self.assertEqual(
+            provider._read_openai_response_body(exact, max_bytes=8),
+            b"x" * 8,
+        )
+        self.assertEqual(
+            provider._read_openai_response_body(absent_length, max_bytes=8),
+            b"x" * 8,
+        )
+        for response in (oversized, chunked_oversized):
+            with self.assertRaisesRegex(
+                provider.OpenAIProviderRuntimeError,
+                "provider response exceeded size limit",
+            ):
+                provider._read_openai_response_body(response, max_bytes=8)
+
+        self.assertEqual(exact.read_amounts, [9])
+        self.assertEqual(absent_length.read_amounts, [9])
+        self.assertEqual(oversized.read_amounts, [9])
+        self.assertEqual(chunked_oversized.read_amounts, [9])
+
+    def test_openai_post_closes_normal_oversized_and_http_error_responses(self) -> None:
+        provider = load_openai_provider_module()
+        normal = ClosableHTTPResponse(b"{}")
+        oversized = ClosableHTTPResponse(b"x" * 9)
+        http_errors = [TrackingHTTPError() for _ in range(3)]
+        original_build_opener = urllib.request.build_opener
+        original_limit = provider.OPENAI_MAX_RESPONSE_BYTES
+        try:
+            provider.OPENAI_MAX_RESPONSE_BYTES = 8
+            urllib.request.build_opener = lambda *handlers: StaticOpenAIOpener(normal)
+            self.assertEqual(
+                provider._post_openai_json(
+                    url="https://api.openai.com/v1/responses",
+                    payload={"model": "gpt-5.5", "input": "Hello OpenAI"},
+                    api_key="sk-test-openai-key",
+                    organization_id=None,
+                    timeout=30,
+                ),
+                {},
+            )
+
+            urllib.request.build_opener = lambda *handlers: StaticOpenAIOpener(oversized)
+            with self.assertRaisesRegex(
+                provider.OpenAIProviderRuntimeError,
+                "provider response exceeded size limit",
+            ):
+                provider._post_openai_json(
+                    url="https://api.openai.com/v1/responses",
+                    payload={"model": "gpt-5.5", "input": "Hello OpenAI"},
+                    api_key="sk-test-openai-key",
+                    organization_id=None,
+                    timeout=30,
+                )
+
+            for http_error in http_errors:
+                urllib.request.build_opener = lambda *handlers, error=http_error: (
+                    RaisingOpenAIOpener(error)
+                )
+                with self.assertRaisesRegex(
+                    provider.OpenAIProviderRuntimeError,
+                    "provider HTTP failure",
+                ):
+                    provider._post_openai_json(
+                        url="https://api.openai.com/v1/responses",
+                        payload={"model": "gpt-5.5", "input": "Hello OpenAI"},
+                        api_key="sk-test-openai-key",
+                        organization_id=None,
+                        timeout=30,
+                    )
+        finally:
+            provider.OPENAI_MAX_RESPONSE_BYTES = original_limit
+            urllib.request.build_opener = original_build_opener
+
+        self.assertTrue(normal.closed)
+        self.assertTrue(oversized.closed)
+        self.assertTrue(all(http_error.was_closed for http_error in http_errors))
+
+    def test_openai_response_mapping_requires_successful_terminal_status(self) -> None:
+        provider = load_openai_provider_module()
+        output = [{"content": [{"type": "output_text", "text": "bounded partial response"}]}]
+
+        max_tokens = provider._model_response_from_openai_response(
+            {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": output,
+            }
+        )
+        content_filter = provider._model_response_from_openai_response(
+            {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "content_filter"},
+                "output": output,
+            }
+        )
+
+        self.assertEqual(max_tokens["stop_reason"], "max_output_tokens")
+        self.assertEqual(content_filter["stop_reason"], "provider_stopped")
+        for status in (None, "queued", "in_progress", "failed", "cancelled"):
+            with (
+                self.subTest(status=status),
+                self.assertRaisesRegex(
+                    provider.OpenAIProviderRuntimeError,
+                    "provider response status was not successful",
+                ),
+            ):
+                provider._model_response_from_openai_response({"status": status, "output": output})
+        for incomplete_details in (None, {}, {"reason": "unknown"}):
+            with (
+                self.subTest(incomplete_details=incomplete_details),
+                self.assertRaisesRegex(
+                    provider.OpenAIProviderRuntimeError,
+                    "provider response status was not successful",
+                ),
+            ):
+                provider._model_response_from_openai_response(
+                    {
+                        "status": "incomplete",
+                        "incomplete_details": incomplete_details,
+                        "output": output,
+                    }
+                )
+
+    def test_openai_organization_id_rejects_header_injection_and_padding(self) -> None:
+        provider = load_openai_provider_module()
+
+        self.assertIsNone(provider._openai_organization_id({}))
+        self.assertEqual(
+            provider._openai_organization_id({"organization_id": "org_test-123"}),
+            "org_test-123",
+        )
+        for invalid in ("", " org_test", "org_test ", "org\r\nInjected: yes", 3):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaisesRegex(
+                    provider.OpenAIProviderRuntimeError,
+                    "invalid OpenAI organization id",
+                ),
+            ):
+                provider._openai_organization_id({"organization_id": invalid})
 
     def test_local_model_caller_openai_smoke_path_uses_connections_authority_and_events(
         self,
@@ -537,6 +784,7 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
                     url="https://api.openai.com/v1/responses",
                     payload={"model": "gpt-5.5", "input": "Hello OpenAI"},
                     api_key="sk-test-openai-key",
+                    organization_id=None,
                     timeout=30,
                 )
         finally:
@@ -959,13 +1207,17 @@ def assert_vault_read_refs(
     testcase.assertTrue(vault.read_refs == [expected_ref], "vault secret read refs mismatch")
 
 
-def create_openai_connection_and_default(app_home: Path) -> None:
+def create_openai_connection_and_default(
+    app_home: Path,
+    *,
+    settings: dict[str, object] | None = None,
+) -> None:
     created = create_connection(
         home=app_home,
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
         display_name="OpenAI default",
-        settings={},
+        settings={} if settings is None else settings,
         secret_refs={"api_key": "env:OPENAI_API_KEY"},
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
@@ -1154,8 +1406,8 @@ class FakeHTTPResponse:
     def __exit__(self, exc_type, exc, tb) -> bool:
         return False
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, amount: int = -1) -> bytes:
+        return self._body if amount < 0 else self._body[:amount]
 
 
 class FakeHTTPReadFailureResponse:
@@ -1168,7 +1420,7 @@ class FakeHTTPReadFailureResponse:
     def __exit__(self, exc_type, exc, tb) -> bool:
         return False
 
-    def read(self) -> bytes:
+    def read(self, amount: int = -1) -> bytes:
         raise self._exception
 
 
@@ -1189,6 +1441,93 @@ class RecordingOpenAIHTTP:
             }
         )
         return FakeHTTPResponse(self.response_payload)
+
+
+class RecordingOpenAIOpener:
+    def __init__(self, http: RecordingOpenAIHTTP) -> None:
+        self._http = http
+
+    def open(self, request, *, timeout: int):
+        return self._http(request, timeout=timeout)
+
+
+class ProcessGlobalURLopenOpener:
+    def open(self, request, *, timeout: int):
+        return urllib.request.urlopen(request, timeout=timeout)
+
+
+def build_process_global_urlopen_opener(*handlers):
+    return ProcessGlobalURLopenOpener()
+
+
+class RedirectResponse:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class SizedHTTPResponse:
+    def __init__(self, body: bytes, *, headers: dict[str, str]) -> None:
+        self._body = body
+        self.headers = headers
+        self.read_amounts: list[int] = []
+
+    def read(self, amount: int) -> bytes:
+        self.read_amounts.append(amount)
+        return self._body[:amount]
+
+
+class ClosableHTTPResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        self.close()
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+
+    def read(self, amount: int) -> bytes:
+        return self._body[:amount]
+
+
+class StaticOpenAIOpener:
+    def __init__(self, response: ClosableHTTPResponse) -> None:
+        self._response = response
+
+    def open(self, request, *, timeout: int):
+        return self._response
+
+
+class RaisingOpenAIOpener:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    def open(self, request, *, timeout: int):
+        raise self._error
+
+
+class TrackingHTTPError(urllib.error.HTTPError):
+    def __init__(self) -> None:
+        super().__init__(
+            "https://api.openai.com/v1/responses",
+            500,
+            "provider body marker",
+            {},
+            None,
+        )
+        self.was_closed = False
+
+    def close(self) -> None:
+        self.was_closed = True
+        super().close()
 
 
 class RecordingOpenAIHTTPReadFailure:
@@ -1226,7 +1565,7 @@ class InvalidJSONHTTPResponse:
     def __exit__(self, exc_type, exc, tb) -> bool:
         return False
 
-    def read(self) -> bytes:
+    def read(self, amount: int = -1) -> bytes:
         return b"{not-json"
 
 

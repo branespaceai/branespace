@@ -25,6 +25,7 @@ OLLAMA_PROVIDER_CLASS = "local_runtime"
 OLLAMA_DATA_EGRESS_CLASS = "local_process"
 OLLAMA_DEFAULT_BASE_URL = "http://localhost:11434/api"
 OLLAMA_GENERATE_TIMEOUT_SECONDS = 30
+OLLAMA_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
 MODEL_INFER_CONTRACT_ID = "model.infer.v1"
 MODEL_INFER_CONTRACT_DIGEST = (
@@ -160,11 +161,14 @@ def _post_ollama_json(
             _RejectOllamaRedirects(),
         )
         with opener.open(request, timeout=timeout) as response:
-            raw_body = response.read()
+            raw_body = _read_ollama_response_body(response)
     except TimeoutError as exc:
         raise OllamaProviderRuntimeError("provider timeout") from exc
     except urllib.error.HTTPError as exc:
-        raise OllamaProviderRuntimeError("provider HTTP failure") from exc
+        try:
+            exc.close()
+        finally:
+            raise OllamaProviderRuntimeError("provider HTTP failure") from exc
     except urllib.error.URLError as exc:
         raise OllamaProviderRuntimeError("provider network failure") from exc
     except http.client.HTTPException as exc:
@@ -181,14 +185,30 @@ def _post_ollama_json(
     return decoded
 
 
+def _read_ollama_response_body(
+    response,
+    *,
+    max_bytes: int | None = None,
+) -> bytes:
+    if max_bytes is None:
+        max_bytes = OLLAMA_MAX_RESPONSE_BYTES
+    raw_body = response.read(max_bytes + 1)
+    if not isinstance(raw_body, bytes):
+        raise OllamaProviderRuntimeError("provider response body was invalid")
+    if len(raw_body) > max_bytes:
+        raise OllamaProviderRuntimeError("provider response exceeded size limit")
+    return raw_body
+
+
 def _model_response_from_ollama_response(response: Mapping[str, object]) -> Mapping[str, object]:
+    stop_reason = _ollama_stop_reason(response)
     text = response.get("response")
     if not isinstance(text, str) or not text:
         raise OllamaProviderRuntimeError("provider response contained no output text")
     payload = {
         "schema_version": 1,
         "output": [{"type": "text", "text": text}],
-        "stop_reason": "complete",
+        "stop_reason": stop_reason,
         "usage": {},
         "provider_trace": {
             "provider_id": OLLAMA_PROVIDER_ID,
@@ -201,6 +221,20 @@ def _model_response_from_ollama_response(response: Mapping[str, object]) -> Mapp
         return ModelInferenceResponse.from_payload(payload).payload
     except ModelInferenceContractValidationError as exc:
         raise OllamaProviderRuntimeError("provider response translation failed") from exc
+
+
+def _ollama_stop_reason(response: Mapping[str, object]) -> str:
+    if response.get("done") is not True:
+        raise OllamaProviderRuntimeError("provider response was not terminal")
+    done_reason = response.get("done_reason")
+    if (
+        not isinstance(done_reason, str)
+        or not done_reason
+        or done_reason != done_reason.strip()
+        or any(0xD800 <= ord(character) <= 0xDFFF for character in done_reason)
+    ):
+        raise OllamaProviderRuntimeError("provider response stop reason was invalid")
+    return "complete" if done_reason == "stop" else "provider_stopped"
 
 
 def register(context) -> None:

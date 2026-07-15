@@ -32,13 +32,13 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                 "provider.openai",
                 "ai.branespace.provider.openai",
                 "ai.branespace.provider.openai.default",
-                "0.1.2",
+                "0.1.3",
             ),
             (
                 "provider.ollama",
                 "ai.branespace.provider.ollama",
                 "ai.branespace.provider.ollama.local",
-                "0.1.3",
+                "0.1.4",
             ),
         )
         for directory_name, plugin_id, provider_id, current_version in cases:

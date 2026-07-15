@@ -73,7 +73,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_id=created.connection_id,
                 display_name="OpenAI HTTP updated",
-                settings={"base_url": "https://api.openai.com/v1"},
+                settings={"organization_id": "org_http"},
                 secret_refs={"api_key": "env:OPENAI_API_KEY"},
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
@@ -182,7 +182,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_id=created.connection_id,
                 display_name="OpenAI team",
-                settings={"base_url": "https://api.openai.com/v1"},
+                settings={"organization_id": "org_456"},
                 secret_refs={"api_key": "os:openai.team"},
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
@@ -211,7 +211,7 @@ class ConnectionCommandTests(unittest.TestCase):
 
         self.assertEqual(updated.connection_id, created.connection_id)
         self.assertEqual(updated.display_name, "OpenAI team")
-        self.assertEqual(updated.settings, {"base_url": "https://api.openai.com/v1"})
+        self.assertEqual(updated.settings, {"organization_id": "org_456"})
         self.assertEqual(updated.secret_refs, {"api_key": "os:openai.team"})
         self.assertEqual(disabled.status, "disabled")
         self.assertFalse(disabled.already_disabled)
@@ -289,7 +289,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 "unknown setting",
             ),
             (
-                {"base_url": "sk-test"},
+                {"organization_id": "sk-test"},
                 {"api_key": "os:openai.personal"},
                 "settings must be a non-secret JSON object",
             ),

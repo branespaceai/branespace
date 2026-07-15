@@ -6,6 +6,7 @@ import os
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from contextlib import closing, contextmanager
@@ -52,7 +53,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
-        self.assertEqual(manifest["version"], "0.1.3")
+        self.assertEqual(manifest["version"], "0.1.4")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(manifest["runtime_artifacts"], ["ollama_provider.py"])
         self.assertEqual(
@@ -372,6 +373,87 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
             [b'{"prompt":"local only"}'],
         )
 
+    def test_ollama_response_body_limit_is_independent_of_content_length(self) -> None:
+        module = load_ollama_provider_module()
+        exact = SizedOllamaHTTPResponse(b"x" * 8, headers={"Content-Length": "8"})
+        absent_length = SizedOllamaHTTPResponse(b"x" * 8, headers={})
+        oversized = SizedOllamaHTTPResponse(b"x" * 9, headers={"Content-Length": "1"})
+        chunked_oversized = SizedOllamaHTTPResponse(
+            b"x" * 9,
+            headers={"Transfer-Encoding": "chunked"},
+        )
+
+        self.assertEqual(
+            module._read_ollama_response_body(exact, max_bytes=8),
+            b"x" * 8,
+        )
+        self.assertEqual(
+            module._read_ollama_response_body(absent_length, max_bytes=8),
+            b"x" * 8,
+        )
+        for response in (oversized, chunked_oversized):
+            with self.assertRaisesRegex(
+                module.OllamaProviderRuntimeError,
+                "provider response exceeded size limit",
+            ):
+                module._read_ollama_response_body(response, max_bytes=8)
+
+        self.assertEqual(exact.read_amounts, [9])
+        self.assertEqual(absent_length.read_amounts, [9])
+        self.assertEqual(oversized.read_amounts, [9])
+        self.assertEqual(chunked_oversized.read_amounts, [9])
+
+    def test_ollama_post_closes_normal_oversized_and_http_error_responses(self) -> None:
+        module = load_ollama_provider_module()
+        normal = ClosableOllamaHTTPResponse(b"{}")
+        oversized = ClosableOllamaHTTPResponse(b"x" * 9)
+        http_errors = [TrackingOllamaHTTPError() for _ in range(3)]
+        original_build_opener = urllib.request.build_opener
+        original_limit = module.OLLAMA_MAX_RESPONSE_BYTES
+        try:
+            module.OLLAMA_MAX_RESPONSE_BYTES = 8
+            urllib.request.build_opener = lambda *handlers: StaticOllamaOpener(normal)
+            self.assertEqual(
+                module._post_ollama_json(
+                    url="http://127.0.0.1:11434/api/generate",
+                    payload={"prompt": "local only"},
+                    timeout=30,
+                ),
+                {},
+            )
+
+            urllib.request.build_opener = lambda *handlers: StaticOllamaOpener(oversized)
+            with self.assertRaisesRegex(
+                module.OllamaProviderRuntimeError,
+                "provider response exceeded size limit",
+            ):
+                module._post_ollama_json(
+                    url="http://127.0.0.1:11434/api/generate",
+                    payload={"prompt": "local only"},
+                    timeout=30,
+                )
+
+            for http_error in http_errors:
+                urllib.request.build_opener = lambda *handlers, error=http_error: (
+                    RaisingOllamaOpener(error)
+                )
+                with self.assertRaisesRegex(
+                    module.OllamaProviderRuntimeError,
+                    "provider HTTP failure",
+                ):
+                    module._post_ollama_json(
+                        url="http://127.0.0.1:11434/api/generate",
+                        payload={"prompt": "local only"},
+                        timeout=30,
+                    )
+        finally:
+            module.OLLAMA_MAX_RESPONSE_BYTES = original_limit
+            urllib.request.build_opener = original_build_opener
+
+        self.assertTrue(normal.closed)
+        self.assertTrue(oversized.closed)
+        self.assertTrue(all(http_error.was_closed for http_error in http_errors))
+
     def test_ollama_redirect_handler_fails_closed_and_closes_response(self) -> None:
         module = load_ollama_provider_module()
         response = RedirectResponse()
@@ -393,7 +475,13 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
 
     def test_ollama_handler_posts_generate_request_and_returns_model_response(self) -> None:
         module = load_ollama_provider_module()
-        fake_http = RecordingOllamaHTTP({"response": "local handler answer"})
+        fake_http = RecordingOllamaHTTP(
+            {
+                "response": "local handler answer",
+                "done": True,
+                "done_reason": "stop",
+            }
+        )
         fake_context = FakeOllamaContext(settings={"temperature": 0.7, "top_p": 0.9})
         original_build_opener = urllib.request.build_opener
         urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
@@ -476,7 +564,9 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
     def test_ollama_response_mapping_returns_model_infer_response(self) -> None:
         module = load_ollama_provider_module()
 
-        payload = module._model_response_from_ollama_response({"response": "local answer"})
+        payload = module._model_response_from_ollama_response(
+            {"response": "local answer", "done": True, "done_reason": "stop"}
+        )
 
         self.assertEqual(
             payload,
@@ -494,10 +584,56 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
             },
         )
 
+    def test_ollama_response_mapping_requires_terminal_done_and_exact_reason(self) -> None:
+        module = load_ollama_provider_module()
+
+        provider_stopped = module._model_response_from_ollama_response(
+            {
+                "response": "provider stopped response",
+                "done": True,
+                "done_reason": "unload",
+            }
+        )
+        self.assertEqual(provider_stopped["stop_reason"], "provider_stopped")
+
+        for response in (
+            {"response": "partial"},
+            {"response": "partial", "done": False, "done_reason": "stop"},
+            {"response": "partial", "done": 1, "done_reason": "stop"},
+        ):
+            with (
+                self.subTest(response=response),
+                self.assertRaisesRegex(
+                    module.OllamaProviderRuntimeError,
+                    "provider response was not terminal",
+                ),
+            ):
+                module._model_response_from_ollama_response(response)
+
+        for done_reason in (None, "", " stop", "stop ", 3):
+            with (
+                self.subTest(done_reason=done_reason),
+                self.assertRaisesRegex(
+                    module.OllamaProviderRuntimeError,
+                    "provider response stop reason was invalid",
+                ),
+            ):
+                module._model_response_from_ollama_response(
+                    {
+                        "response": "terminal",
+                        "done": True,
+                        "done_reason": done_reason,
+                    }
+                )
+
     def test_ollama_response_mapping_rejects_missing_or_empty_text(self) -> None:
         module = load_ollama_provider_module()
 
-        for response in ({}, {"response": ""}, {"response": 3}):
+        for response in (
+            {"done": True, "done_reason": "stop"},
+            {"response": "", "done": True, "done_reason": "stop"},
+            {"response": 3, "done": True, "done_reason": "stop"},
+        ):
             with (
                 self.subTest(response=response),
                 self.assertRaisesRegex(
@@ -510,7 +646,13 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
     def test_local_model_caller_ollama_smoke_path_uses_connection_authority_and_events(
         self,
     ) -> None:
-        fake_http = RecordingOllamaHTTP({"response": "Ollama smoke response."})
+        fake_http = RecordingOllamaHTTP(
+            {
+                "response": "Ollama smoke response.",
+                "done": True,
+                "done_reason": "stop",
+            }
+        )
         original_build_opener = urllib.request.build_opener
         urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         try:
@@ -763,7 +905,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         )
 
     def test_ollama_malformed_provider_response_fails_with_sanitized_error(self) -> None:
-        fake_http = RecordingOllamaHTTP({"response": ""})
+        fake_http = RecordingOllamaHTTP({"response": "", "done": True, "done_reason": "stop"})
         original_build_opener = urllib.request.build_opener
         urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         prompt_text = "malformed response prompt"
@@ -1118,8 +1260,70 @@ class FakeHTTPResponse:
     def __exit__(self, exc_type, exc, traceback) -> bool:
         return False
 
-    def read(self) -> bytes:
-        return self._body
+    def read(self, amount: int = -1) -> bytes:
+        return self._body if amount < 0 else self._body[:amount]
+
+
+class SizedOllamaHTTPResponse:
+    def __init__(self, body: bytes, *, headers: dict[str, str]) -> None:
+        self._body = body
+        self.headers = headers
+        self.read_amounts: list[int] = []
+
+    def read(self, amount: int) -> bytes:
+        self.read_amounts.append(amount)
+        return self._body[:amount]
+
+
+class ClosableOllamaHTTPResponse:
+    def __init__(self, body: bytes) -> None:
+        self._body = body
+        self.closed = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback) -> bool:
+        self.close()
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+
+    def read(self, amount: int) -> bytes:
+        return self._body[:amount]
+
+
+class StaticOllamaOpener:
+    def __init__(self, response: ClosableOllamaHTTPResponse) -> None:
+        self._response = response
+
+    def open(self, request, *, timeout: int):
+        return self._response
+
+
+class RaisingOllamaOpener:
+    def __init__(self, error: Exception) -> None:
+        self._error = error
+
+    def open(self, request, *, timeout: int):
+        raise self._error
+
+
+class TrackingOllamaHTTPError(urllib.error.HTTPError):
+    def __init__(self) -> None:
+        super().__init__(
+            "http://127.0.0.1:11434/api/generate",
+            500,
+            "provider body marker",
+            {},
+            None,
+        )
+        self.was_closed = False
+
+    def close(self) -> None:
+        self.was_closed = True
+        super().close()
 
 
 def model_request_payload(
