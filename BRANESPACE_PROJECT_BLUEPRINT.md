@@ -299,7 +299,10 @@ into the shared brane space.
 
 Use SQLite for canonical local metadata, events, settings, job/run/move state, plugin registry, branes, relations, and projections.
 
-Use WAL mode and careful indexing. Avoid storing large binary artifacts in SQLite.
+Use rollback-journal `DELETE` mode and careful indexing for the current runtime
+baseline. WAL requires an explicit fixed SQLite runtime and concurrency
+conformance proof before activation. Avoid storing large binary artifacts in
+SQLite.
 
 ### 7.2 Content-addressed object store
 

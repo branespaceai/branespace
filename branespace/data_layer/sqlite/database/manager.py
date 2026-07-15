@@ -11,6 +11,7 @@ from pathlib import Path
 MIGRATION_TABLE = "kernel_migrations"
 MIGRATIONS_PACKAGE = "branespace.data_layer.sqlite.migrations"
 DATABASE_BUSY_TIMEOUT_MS = 5_000
+DATABASE_JOURNAL_MODE = "DELETE"
 DEFAULT_DB_FILENAME = "branespace.sqlite3"
 DATABASE_OPERATION_ERRORS = (OSError, sqlite3.Error)
 MIGRATION_VERSION_PATTERN = re.compile(r"\d{4,}")
@@ -72,9 +73,11 @@ def connect_database(path: Path) -> sqlite3.Connection:
         timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
     )
     connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
+    try:
+        configure_writable_database_connection(connection)
+    except Exception:
+        connection.close()
+        raise
     return connection
 
 
@@ -87,28 +90,47 @@ def connect_existing_database(path: Path) -> sqlite3.Connection:
         timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
     )
     connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
+    try:
+        configure_writable_database_connection(connection)
+    except Exception:
+        connection.close()
+        raise
     return connection
 
 
 def connect_readonly_database(path: Path) -> sqlite3.Connection:
-    """Open read-only without creating WAL sidecars when none exist."""
+    """Open read-only while retaining SQLite's live-database locking."""
 
     database_file = path.expanduser().resolve()
-    immutable = not (
-        database_file.with_name(database_file.name + "-wal").exists()
-        or database_file.with_name(database_file.name + "-shm").exists()
-    )
-    query = "mode=ro&immutable=1" if immutable else "mode=ro"
     connection = sqlite3.connect(
-        f"file:{database_file}?{query}",
+        f"{database_file.as_uri()}?mode=ro",
         uri=True,
         isolation_level=None,
+        timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
     )
     connection.row_factory = sqlite3.Row
+    try:
+        connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+    except Exception:
+        connection.close()
+        raise
     return connection
+
+
+def configure_writable_database_connection(connection: sqlite3.Connection) -> None:
+    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+    connection.execute("PRAGMA foreign_keys = ON")
+    journal_mode_row = connection.execute(
+        f"PRAGMA journal_mode = {DATABASE_JOURNAL_MODE}"
+    ).fetchone()
+    actual_journal_mode = (
+        str(journal_mode_row[0]).strip().upper() if journal_mode_row is not None else None
+    )
+    if actual_journal_mode != DATABASE_JOURNAL_MODE:
+        raise sqlite3.DatabaseError(
+            "SQLite refused the required journal mode "
+            f"{DATABASE_JOURNAL_MODE} (reported {actual_journal_mode!r})."
+        )
 
 
 def initialize_database(home: Path) -> Path:

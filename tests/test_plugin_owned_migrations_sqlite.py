@@ -46,6 +46,37 @@ class PluginOwnedMigrationSQLiteTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plugin_database_path(app_home, plugin_id="../kernel")
 
+    def test_plugin_database_connection_uses_delete_journal_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_db_path = plugin_database_path(app_home, plugin_id="ai.branespace.fixture")
+
+            with closing(connect_plugin_database(plugin_db_path)) as connection:
+                journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+
+            self.assertEqual(journal_mode.lower(), "delete")
+
+    def test_plugin_database_connection_converts_closed_wal_without_data_loss(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_db_path = plugin_database_path(app_home, plugin_id="ai.branespace.fixture")
+            plugin_db_path.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(plugin_db_path, isolation_level=None)) as connection:
+                journal_mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
+                connection.execute("CREATE TABLE records (value TEXT NOT NULL)")
+                connection.execute("INSERT INTO records (value) VALUES ('preserved')")
+
+            self.assertEqual(journal_mode.lower(), "wal")
+
+            with closing(connect_plugin_database(plugin_db_path)) as connection:
+                converted_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+                rows = connection.execute("SELECT value FROM records").fetchall()
+
+            self.assertEqual(converted_mode.lower(), "delete")
+            self.assertEqual([row["value"] for row in rows], ["preserved"])
+            self.assertFalse(Path(f"{plugin_db_path}-wal").exists())
+            self.assertFalse(Path(f"{plugin_db_path}-shm").exists())
+
     def test_plugin_migrations_create_plugin_database_and_ledger_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

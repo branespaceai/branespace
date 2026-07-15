@@ -314,7 +314,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertTrue(result.caller_active)
             self.assertTrue(result.caller_declares_capability)
 
-    def test_inspection_reads_committed_grants_from_live_wal_without_new_sidecars(
+    def test_inspection_reads_committed_grants_with_open_writer_without_sidecars(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -326,7 +326,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
             db_path = database_path(app_home)
-            remove_sqlite_sidecars(db_path)
+            remove_sqlite_journal_sidecars(db_path)
 
             with closing(connect_database(db_path)) as connection:
                 SQLitePermissionGrantStore(connection).grant(
@@ -335,9 +335,11 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
                     risk_class=RiskClass.HIGH,
                     granted_by=None,
                 )
-                self.assertTrue(sqlite_wal_path(db_path).exists())
-                self.assertTrue(sqlite_shm_path(db_path).exists())
-                before_sidecars = sqlite_sidecar_snapshot(db_path)
+                journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
+                before_sidecars = sqlite_journal_sidecar_snapshot(db_path)
+
+                self.assertEqual(journal_mode.lower(), "delete")
+                self.assertFalse(any(exists for _, exists, _ in before_sidecars))
 
                 result = inspect_permission_decision(
                     home=app_home,
@@ -348,7 +350,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
                 self.assertTrue(result.allowed)
                 self.assertEqual(result.reason, GRANT_MATCHED_REASON)
-                self.assertEqual(sqlite_sidecar_snapshot(db_path), before_sidecars)
+                self.assertEqual(sqlite_journal_sidecar_snapshot(db_path), before_sidecars)
 
     def test_wrong_risk_grant_does_not_allow_high_risk_fixture(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -462,14 +464,15 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
-    def test_inspection_preserves_default_wal_sqlite_file_state(self) -> None:
+    def test_inspection_preserves_default_rollback_sqlite_file_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             db_path = database_path(app_home)
-            remove_sqlite_sidecars(db_path)
+            remove_sqlite_journal_sidecars(db_path)
             before_stat = db_stat_snapshot(db_path)
+            before_sidecars = sqlite_journal_sidecar_snapshot(db_path)
 
             result = inspect_permission_decision(
                 home=app_home,
@@ -480,8 +483,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
             self.assertTrue(result.allowed)
             self.assertEqual(db_stat_snapshot(db_path), before_stat)
-            self.assertFalse(sqlite_wal_path(db_path).exists())
-            self.assertFalse(sqlite_shm_path(db_path).exists())
+            self.assertEqual(sqlite_journal_sidecar_snapshot(db_path), before_sidecars)
 
     def test_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -666,23 +668,23 @@ def lifecycle_states(app_home: Path) -> tuple[tuple[str, str], ...]:
         )
 
 
-def remove_sqlite_sidecars(db_path: Path) -> None:
-    sqlite_wal_path(db_path).unlink(missing_ok=True)
-    sqlite_shm_path(db_path).unlink(missing_ok=True)
+def remove_sqlite_journal_sidecars(db_path: Path) -> None:
+    for path in sqlite_journal_sidecar_paths(db_path):
+        path.unlink(missing_ok=True)
 
 
-def sqlite_wal_path(db_path: Path) -> Path:
-    return db_path.with_name(db_path.name + "-wal")
+def sqlite_journal_sidecar_paths(db_path: Path) -> tuple[Path, ...]:
+    return tuple(
+        db_path.with_name(db_path.name + suffix) for suffix in ("-journal", "-wal", "-shm")
+    )
 
 
-def sqlite_shm_path(db_path: Path) -> Path:
-    return db_path.with_name(db_path.name + "-shm")
-
-
-def sqlite_sidecar_snapshot(db_path: Path) -> tuple[tuple[str, bool, int | None], ...]:
+def sqlite_journal_sidecar_snapshot(
+    db_path: Path,
+) -> tuple[tuple[str, bool, int | None], ...]:
     return tuple(
         (path.name, path.exists(), path.stat().st_size if path.exists() else None)
-        for path in (sqlite_wal_path(db_path), sqlite_shm_path(db_path))
+        for path in sqlite_journal_sidecar_paths(db_path)
     )
 
 

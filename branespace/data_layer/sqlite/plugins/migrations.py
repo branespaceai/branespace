@@ -8,7 +8,10 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from branespace.data_layer.sqlite.database.manager import DATABASE_BUSY_TIMEOUT_MS
+from branespace.data_layer.sqlite.database.manager import (
+    DATABASE_BUSY_TIMEOUT_MS,
+    configure_writable_database_connection,
+)
 from branespace.kernel.domain.plugins import (
     validate_lifecycle_identifier,
     validate_lifecycle_string,
@@ -88,9 +91,11 @@ def connect_plugin_database(path: Path) -> sqlite3.Connection:
         timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
     )
     connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA foreign_keys = ON")
-    connection.execute("PRAGMA journal_mode = WAL")
+    try:
+        configure_writable_database_connection(connection)
+    except Exception:
+        connection.close()
+        raise
     enable_load_extension = getattr(connection, "enable_load_extension", None)
     if enable_load_extension is not None:
         with suppress(sqlite3.Error):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import threading
 import unittest
 from contextlib import closing
 from dataclasses import replace
@@ -218,7 +219,9 @@ class AgentRunInvocationTests(unittest.TestCase):
         self.assertEqual(outer.payload["schema_version"], 2)
         self.assertEqual(outer.payload["initiator"], job.payload["initiator"])
         self.assertNotIn("caller_plugin_id", outer.payload)
-        self.assertNotIn("transient direct goal", repr((job.payload, intent.payload, outer.payload)))
+        self.assertNotIn(
+            "transient direct goal", repr((job.payload, intent.payload, outer.payload))
+        )
 
     def test_direct_local_operator_still_requires_agent_provider_model_authority(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -490,13 +493,15 @@ class AgentRunInvocationTests(unittest.TestCase):
 
             original_get = SQLiteScopedPermissionGrantStore.get
             read_count = 0
+            start_authority_swap = threading.Event()
+            commit_attempted = threading.Event()
+            writer_errors: list[Exception] = []
 
-            def get_then_swap_authority(store, **kwargs):
-                nonlocal read_count
-                record = original_get(store, **kwargs)
-                read_count += 1
-                if read_count == 1:
+            def swap_authority() -> None:
+                start_authority_swap.wait()
+                try:
                     with closing(connect_database(database_path(app_home))) as writer:
+                        writer.execute("BEGIN IMMEDIATE")
                         writer.execute(
                             """
                             UPDATE scoped_permission_grants
@@ -512,23 +517,58 @@ class AgentRunInvocationTests(unittest.TestCase):
                             WHERE capability_name = 'model.infer'
                             """
                         )
-                        writer.commit()
+                        commit_attempted.set()
+                        writer.execute("COMMIT")
+                except Exception as exc:
+                    writer_errors.append(exc)
+
+            def get_then_swap_authority(store, **kwargs):
+                nonlocal read_count
+                record = original_get(store, **kwargs)
+                read_count += 1
+                if read_count == 1:
+                    start_authority_swap.set()
+                    if not commit_attempted.wait(timeout=1):
+                        raise RuntimeError("authority writer did not reach commit")
                 return record
 
-            with (
-                patch.object(
-                    SQLiteScopedPermissionGrantStore,
-                    "get",
-                    new=get_then_swap_authority,
-                ),
-                self.assertRaises(agent_run_commands.AgentRunAuthorityUnavailable),
-            ):
-                agent_run_commands.require_exact_agent_run_grants(
-                    app_home=app_home,
-                    prepared=prepared,
-                )
+            writer_thread = threading.Thread(target=swap_authority, daemon=True)
+            writer_thread.start()
+            try:
+                with (
+                    patch.object(
+                        SQLiteScopedPermissionGrantStore,
+                        "get",
+                        new=get_then_swap_authority,
+                    ),
+                    self.assertRaises(agent_run_commands.AgentRunAuthorityUnavailable),
+                ):
+                    agent_run_commands.require_exact_agent_run_grants(
+                        app_home=app_home,
+                        prepared=prepared,
+                    )
+            finally:
+                start_authority_swap.set()
+                writer_thread.join(timeout=6)
 
             self.assertEqual(read_count, 2)
+            self.assertFalse(writer_thread.is_alive())
+            self.assertEqual(writer_errors, [])
+            with closing(connect_database(database_path(app_home))) as connection:
+                grant_states = {
+                    row["capability_name"]: row["status"]
+                    for row in connection.execute(
+                        """
+                        SELECT capability_name, status
+                        FROM scoped_permission_grants
+                        WHERE capability_name IN ('agent.run', 'model.infer')
+                        """
+                    )
+                }
+            self.assertEqual(
+                grant_states,
+                {"agent.run": "revoked", "model.infer": "active"},
+            )
 
     def test_malformed_initialization_prefix_stops_before_provider_without_repair(self) -> None:
         original = agent_run_commands.initialize_agent_run_lifecycle
