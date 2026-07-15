@@ -123,7 +123,11 @@ class BranespaceCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            code, stdout, stderr = self.run_cli(["doctor", "--home", str(app_home)])
+            with patch(
+                "branespace.app.cli.main.tls_trust_store_status",
+                return_value="available",
+            ):
+                code, stdout, stderr = self.run_cli(["doctor", "--home", str(app_home)])
 
             self.assertEqual(code, 0)
             self.assertIn("not initialized", stdout)
@@ -131,6 +135,22 @@ class BranespaceCliTests(unittest.TestCase):
             expected_target = "supported" if sys.version_info[:2] == (3, 14) else "unsupported"
             self.assertIn(f"Python target: {expected_target}", stdout)
             self.assertIn("Virtual environment:", stdout)
+            self.assertIn("Python TLS trust store: available", stdout)
+            self.assertEqual(stderr, "")
+            self.assertFalse(app_home.exists())
+
+    def test_doctor_reports_unavailable_python_tls_trust_store(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            with patch(
+                "branespace.app.cli.main.tls_trust_store_status",
+                return_value="unavailable",
+            ):
+                code, stdout, stderr = self.run_cli(["doctor", "--home", str(app_home)])
+
+            self.assertEqual(code, 0)
+            self.assertIn("Python TLS trust store: unavailable", stdout)
             self.assertEqual(stderr, "")
             self.assertFalse(app_home.exists())
 

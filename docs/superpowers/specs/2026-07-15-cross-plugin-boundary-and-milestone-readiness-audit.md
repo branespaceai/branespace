@@ -241,7 +241,7 @@ select a provider.
 
 1. Repin the exact clean Core commit.
 2. Resolve `.idea/` release hygiene without changing production artifacts.
-3. Run `scripts/verify.py`; require all 65 tests to pass.
+3. Run `scripts/verify.py`; require every test in the pinned suite to pass.
 4. Record exact Core and agentic commits and fully clean status.
 
 ### Gate 3 - Deterministic production-composition acceptance
@@ -306,9 +306,10 @@ facts, and sanitized outcomes. The record is release evidence, not an ADR.
 
 ### Agentic engine
 
-Proceed after F-01 through F-06 close in their owning repositories and the exact
-Core pin is supplied. Its production surface is otherwise compatible with
-current Core, as demonstrated by 64 non-pin tests and mixed-source activation.
+The bounded model-only production profile passed the live gate recorded below.
+Dynamic loops, computer-resource use, memory use, artifact production,
+checkpoints, and continuation recovery remain separately gated; the live result
+must not be generalized to those profiles.
 
 ### Memory
 
@@ -322,7 +323,7 @@ Remain parked at explicit `NO_GO`. The Darwin host cannot substitute for exact
 bare Debian GNU/Linux 13.6 amd64 evidence. Do not activate a runner, infer a
 trusted-host pass from fixture tests, or compose it into agent runs.
 
-## Verification Performed
+## Initial Audit Verification
 
 - Core status: clean at `70afaa51...`.
 - Core provider tests: 32 passed, with one loopback-socket test skipped by the
@@ -337,7 +338,10 @@ trusted-host pass from fixture tests, or compose it into agent runs.
 - Exact direct-agent bindings derived independently for OpenAI and Ollama.
 - Memory and computer-resource repositories remained untouched and inactive.
 
-## Final Recommendation
+## Initial Recommendation
+
+This recommendation was executed and is superseded by the live milestone
+result below.
 
 Do not implement memory or computer-resource Core support next. First harden
 the two production model adapters, repin agentic acceptance, and add the
@@ -346,3 +350,110 @@ with both model providers active and explicitly selected.
 
 That sequence tests the architecture already accepted without expanding the
 kernel to satisfy designs that are not yet production consumers.
+
+## Live Model-Only Milestone Result
+
+Date: 2026-07-15
+
+Result: **PASS for the bounded model-only `agent.run` profile.** This is not a
+claim that dynamic agent loops, memory integration, computer-resource
+execution, durable artifacts, or restart-resilient continuation are ready.
+
+### Exact baselines
+
+- Core: `d54340fc74375eedc4519c0e302ebbc55dbfbd6e`.
+- External agentic engine: `cb87a6bae87b5e277cb180cb29d16b1cb3633777`.
+- External deterministic verification: 66 of 66 tests passed against that
+  exact clean Core baseline.
+- The resulting Core suite ran 2,338 tests: 2,337 passed and the existing
+  loopback-socket transport test was deliberately skipped in the restricted
+  sandbox. Repository-wide Ruff lint and format checks also passed.
+- Live home: a fresh temporary home with a five-manifest source catalog.
+  Memory and computer-resource sources were absent and inactive.
+
+The four activated production plugins had these durable identities:
+
+| Plugin | Version | Manifest digest | Runtime artifact revision |
+| --- | --- | --- | --- |
+| `ai.branespace.core.agentic_engine` | `0.1.2` | `sha256:ea625cfbd8eb622ff122413a2e57a60843b9128bc621ffdfae073cc928fe9642` | `sha256:fca47fff493267a50d4c50d46f50ffa7e37d0955f5871d25e1af140dd25dc55e` |
+| `ai.branespace.core.local_model_caller` | `0.1.0` | `sha256:375bad32c9169d4b997f62844c9834070469414366673c41b5fd9d22a4494715` | none |
+| `ai.branespace.provider.ollama` | `0.1.4` | `sha256:e6df3588c936c7f8a4dd0ac3d0c3bcba279893051aaaead05025c5797c135be0` | `sha256:3a7612353f2546a06fb83bf7aa7e2ee2a137f7cb90ed4e6745ee17eb32684a9b` |
+| `ai.branespace.provider.openai` | `0.1.3` | `sha256:daefe4fbc7c1a3a0d4fd81e4c8a28ebcf0b6cd41661306ee76a82c03e87178c6` | `sha256:4433a5886b7e14579118a0f0075d2f017209e8248812056577327474594f6dd5` |
+
+One sealed runtime generation exposed exactly one `agent.run` provider and
+three `model.infer` providers: the agentic composite plus the OpenAI and Ollama
+leaves. Discovery and runtime loading reported no invalid manifests,
+conflicts, import failures, entrypoint failures, or provider-validation errors.
+
+### Exact bindings and surfaces
+
+The selected agent provider was
+`ai.branespace.core.agentic_engine.agent_run`. The exact leaf bindings were:
+
+- `ai.branespace.provider.ollama.local` with `gemma4:latest`;
+- `ai.branespace.provider.openai.default` with `gpt-5.4-nano`.
+
+Each provider had its own default connection and exact scoped authority from
+the agentic plugin. The OpenAI API key was entered through the secret-onboarding
+path and persisted only as the opaque Keychain reference
+`os:conn_69addc01ad4d4a658d60f0dd510e1653.api_key`; no secret value entered a
+connection setting, SQLite row, event, trace, log, diagnostic, or audit output.
+
+The live commands exercised the production CLI shape
+`branespace agent-runs invoke` with explicit agent provider, leaf model
+provider, model, home, and source catalog. The production HTTP shape was an
+authenticated `POST /api/v1/agent-runs` carrying the same explicit identities
+and an `Idempotency-Key`. No generic plugin endpoint or request-supplied
+provider override was used.
+
+### Durable outcomes
+
+Four live requests completed with canonical Job/Run/Move and child model
+facts:
+
+| Provider and surface | Job | Run | Move | Child invocation |
+| --- | --- | --- | --- | --- |
+| Ollama CLI | `acc994fb-40f6-4619-a29e-87a2560a34e2` | `e90ee902-234a-4dc7-9f01-98930090bb90` | `18c5fc26-a968-4633-97fd-5d9d6a1e449c` | `16f776be-5e99-443b-bac9-21ccb675fc56` |
+| Ollama HTTP | `673e4f01-e24a-48e7-bc37-c3ae223b4a66` | `b51df49b-91fc-4bb2-87ce-a79f787a4c50` | `f57ce56e-a4d2-4dea-bb6a-5070811cab88` | `06930a54-0206-43f0-a090-c2ffd04e1916` |
+| OpenAI CLI | `b3fba31f-de77-43e2-bf8c-50e7d993d94d` | `0b5e1452-9cc4-44f6-a0ad-34ba290f1f81` | `123c8ba3-0672-413d-9564-7ff04bbeb96e` | `a3c0ca19-3d23-4db3-96f5-ca9e5f19c276` |
+| OpenAI HTTP | `7ddc7e25-9e0b-4257-a1f8-2e90b515e077` | `f090d127-e93d-4807-95ca-70bd2d611956` | `d2ccabb8-c28c-468c-bab3-dcb4d86f5173` | `eec250c6-53b6-4cb6-a999-38fc69e092cd` |
+
+Repeating each HTTP idempotency key returned `duplicate_completed` without a
+new Job or provider response. An ungranted OpenAI selection was denied before
+lifecycle creation. A nonexistent Ollama model and the initial OpenAI TLS
+trust failure each produced one canonical failed Job/Run/Move, one child fact,
+one provenance relation, one outer trace, and one sanitized failure closure.
+No attempt fell back to the other active provider.
+
+Fresh-process inspection found the exact `local.cli` or `local.http` origin,
+provider, model, caller, runtime artifact, five-role provenance relation, and
+zero validation errors for all six created Jobs. The final durable counts were
+four completed and two failed Jobs, Runs, and Moves, plus two completed HTTP
+idempotency records.
+
+### Environment and leakage checks
+
+The first OpenAI request exposed a local Python 3.14 installation defect: its
+default SSL context had no CA certificates. The same Keychain credential
+received HTTP 200 from the OpenAI Models API when the operating-system CA file
+was selected, isolating the failure from credentials, account access, model
+selection, and network reachability. Python's expected certificate path was
+then restored to its installed `certifi` bundle. A default SSL context loaded
+118 CA certificates, the status-only OpenAI check returned HTTP 200 without an
+environment override, and both OpenAI production invocations completed. TLS
+verification was never disabled and no provider-specific trust fallback was
+added.
+
+All seven unique live input sentinels and the exact OpenAI key were absent from
+every file under the milestone home. SQLite reported `integrity_check = ok`
+and `journal_mode = delete`. Provider outputs remained transient and were not
+recorded in this report.
+
+### Milestone boundary
+
+The bounded production composition is now proven through real CLI and typed
+HTTP initiation with both a local and a cloud model provider active at once.
+The next valid product phase is still separately gated dynamic agent execution
+and its explicitly bound memory, computer-resource, artifact, checkpoint, and
+recovery roles. This result supplies evidence for those future consumers; it
+does not authorize their behavior in Core.

@@ -126,6 +126,16 @@ If `python3.14` is not available, install Python 3.14 first, then recreate
 `.venv`. The virtual environment is intentionally local and should not be
 checked into source control.
 
+`branespace doctor` also reports whether Python's default TLS trust store is
+available. A `python.org` macOS installation can repair a missing store with:
+
+```sh
+"/Applications/Python 3.14/Install Certificates.command"
+```
+
+Do not bypass certificate verification. Packaged Branespace runtimes must ship
+with a working default trust store.
+
 The `dev` extra includes the local HTTP surface test stack. To install only the
 runtime HTTP server dependencies outside a dev environment:
 

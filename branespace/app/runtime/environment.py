@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ssl
 import sys
 from collections.abc import Sequence
 
@@ -20,3 +21,12 @@ def python_target_status(version_info: Sequence[int] = sys.version_info) -> str:
 
 def is_virtual_environment() -> bool:
     return sys.prefix != sys.base_prefix
+
+
+def tls_trust_store_status() -> str:
+    try:
+        stats = ssl.create_default_context().cert_store_stats()
+        certificate_count = stats["x509_ca"]
+    except KeyError, OSError, ssl.SSLError:
+        return "unavailable"
+    return "available" if certificate_count > 0 else "unavailable"

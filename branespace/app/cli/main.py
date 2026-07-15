@@ -13,6 +13,7 @@ from branespace.app.runtime.environment import (
     REQUIRED_PYTHON_SERIES,
     is_virtual_environment,
     python_target_status,
+    tls_trust_store_status,
 )
 from branespace.app.runtime.status import local_kernel_status
 from branespace.app.server.main import (
@@ -1949,6 +1950,7 @@ def run_doctor(args: argparse.Namespace) -> int:
     print(f"Python target: {python_target_status()}")
     venv_state = "active" if is_virtual_environment() else "inactive"
     print(f"Virtual environment: {venv_state}")
+    print(f"Python TLS trust store: {tls_trust_store_status()}")
     print(f"Branespace home: {app_home}")
 
     if not app_home.exists():
