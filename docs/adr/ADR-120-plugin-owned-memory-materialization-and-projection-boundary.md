@@ -229,7 +229,7 @@ attribution; a result-limited lookup then returns at most two raw candidates:
 - one exact complete fact with the same request and binding is canonical replay
   and creates nothing; and
 - malformed, ambiguous, conflicting, or multiple evidence blocks; query or
-  deadline uncertainty is attempt-unknown, never absence.
+  deadline uncertainty is `outcome_unknown / canonical`, never absence.
 
 The transaction serializes competing commits: callbacks may repeat, but two
 canonical graphs cannot commit. No at-most-once callback or metering is claimed.
@@ -243,9 +243,10 @@ and matching digests. A second materialization event is always corruption.
 
 A fresh continuation is reconstructed from readback and uses the bound semantic
 provider, plugin, manifest, artifact, handler slot, and sidecar. A fresh process
-may register a new callable for that exact slot from the same artifact. It gets
-no proposal object or phase-one authority and derives byte-stable projection
-data solely from canonical evidence.
+may register a new callable for that exact slot from the same artifact. Like the
+proposal, continuation is side-effect-free and replay-safe. It gets no proposal
+object or phase-one authority and derives byte-stable projection data solely
+from canonical evidence.
 
 ## Projection And Provider-Owned Storage
 
@@ -270,6 +271,10 @@ substitute.
 
 Only matching `committed`/known-commit and `already_committed`/known-replay are
 positive; both normalize to durable `projected`, never a raw acknowledgement.
+The provider-private transaction may commit before the outer handler response
+can be validated. A malformed or disagreeing response therefore produces no
+Core receipt while preserving the facet's known or unknown effect state; retry
+uses only the same stable key and digest.
 Another Core transaction applies the same attribution sentinel and bounded
 receipt lookup before validating the derived key:
 
@@ -298,10 +303,11 @@ Materialization and projection status is a fold over canonical facts:
 
 ```text
 no materialization fact and no receipt  -> not materialized
-one complete fact, no exact receipt      -> materialized / projection pending-or-unknown
+one complete fact, no exact receipt      -> materialized / projection unqualified
 one complete fact plus one exact receipt -> materialized / projected
 receipt without a complete fact          -> blocked
-any partial, mismatch, or multiplicity   -> blocked
+any partial or internally inconsistent durable evidence, or multiplicity
+                                          -> blocked
 ```
 
 A retry first reconciles both facts before any plugin call. Exact
