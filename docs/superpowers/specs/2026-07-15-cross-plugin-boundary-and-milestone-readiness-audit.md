@@ -457,3 +457,595 @@ The next valid product phase is still separately gated dynamic agent execution
 and its explicitly bound memory, computer-resource, artifact, checkpoint, and
 recovery roles. This result supplies evidence for those future consumers; it
 does not authorize their behavior in Core.
+
+## Test-Only Dynamic Proof Admission Addendum
+
+Date: 2026-07-16
+
+Status: supporting Milestone 2 readiness evidence only. This addendum is not an
+ADR, does not allocate a public identity, and grants no production authority.
+
+### Exact reviewed baselines
+
+- Core: `ce5a21ccd6ccfbb6d30686ee3d4d60af5a965b99`.
+- External agentic engine: `24fc44e83c1fa4a08e4862993d7d15c95c0412a3`.
+- Memory design repository: `724ffd2d458db0437aeb7248e560ab2d51f7d4e2`.
+- Local computer-resource fixture repository:
+  `100ca0b1dc0a910e1248cd9a294c36f3c5d835f2`.
+
+The Memory and Computer repositories remain pinned to the historical
+design-evidence Core baseline
+`70afaa51b1c61060aae5be770c3adf88325ee661`. They were not repinned because the
+new Core commit is a test-only proof and does not advance either repository's
+production compatibility or conformance claim.
+
+### Verification evidence
+
+- The focused Core dynamic-proof and v1 regression command passed 151 of 151
+  tests.
+- The external Agentic verifier passed 82 of 82 tests against the exact clean
+  Core baseline. Its production manifest and runtime remain byte-frozen at the
+  bounded `agent.run.single_move.model_only.v1` surface.
+- The Computer fixture repository's 37-test local suite completed with 30
+  passes and seven exact-Debian-only skips. Both executable status probes
+  returned exit 2 and `overall=NO_GO` on `unsupported_platform:darwin:arm64`.
+- The Memory repository contains design records and its historical Core pin
+  only; it has no manifest, runtime package, provider handler, or executable
+  test surface.
+- All four worktrees were clean before this addendum was written.
+
+### Admission result
+
+Result: **PASS for feasibility; NO-GO for production promotion or an
+all-plugin execution smoke.**
+
+The proof demonstrates that one explicitly test-composed agent handler can use
+an operation-scoped, multi-use bound-model callback while Core creates and
+proves a contiguous sequence of host-owned Moves. It also demonstrates zero,
+one, two, seventeen, and one thousand callback uses without a Core-owned Move
+limit. The agent fixture privately owns continuation and its optional
+`max_moves=None` policy.
+
+The proof changes no `branespace/**`, `plugins/**`, `shell/**`, package
+configuration, migration, manifest, runtime entrypoint, public command, or HTTP
+route. Its implementation remains under `tests/**`, is excluded from built
+packages, and is unreachable through normal registration. Passing therefore
+does not create a production dynamic profile, callback API, generic invoker,
+service locator, or reusable plugin continuation mechanism.
+
+The proof also does not close the parked plugin boundaries:
+
+- Memory still requires one typed selected-handler to closed-proposal to
+  independent host-commit boundary, a freshly authorized same-plugin
+  post-commit continuation, and operation-scoped access by a selected provider
+  to only its own ADR-013 private database.
+- Computer execution still requires separate trusted-host and
+  containment-guaranteed contracts, exact consent or finite delegation,
+  operation-affine cancellation, exact target-host conformance, and a separate
+  exact-byte artifact-materialization contract.
+- Dynamic production promotion remains separately blocked on a killable,
+  isolated agent-plugin process/runtime boundary consistent with ADR-016.
+
+These are different powers. Combining them behind the model callback or a
+generic host facade would create a union-of-authority service locator and fail
+the second-consumer and least-authority gates.
+
+### Honest installability state
+
+| Requested family | Install and activate now | Execute now |
+| --- | --- | --- |
+| `model.infer` | Yes, through a concrete production provider such as Ollama or OpenAI | Yes, with an exact connection, binding, model, and grant |
+| Agentic Engine | Yes | Yes, only through the admitted single-Move model-only production profile |
+| Memory | No production manifest | No; explicit production `NO-GO` |
+| Computer Resource | No production manifest | No; fixture-only and explicit `NO_GO` |
+
+`model.infer` is a capability rather than an installable plugin identity. The
+Core Models source manifest stewards its contract, the Local Model Caller is a
+non-runtime caller/grant identity, and concrete providers supply executable
+inference. Source discovery cannot turn the manifest-less Memory or Computer
+repositories into installed plugins; silently ignoring those directories
+would make an "all plugins installed" result false.
+
+### Step 2 disposition
+
+Do not add placeholder manifests, repin the parked repositories, promote test
+helpers, allocate another ADR, or add a generic Core abstraction from this
+evidence. The smallest lawful follow-ons remain independent:
+
+1. keep Memory in a narrow design-only review of its two exact Gate-A
+   boundaries;
+2. obtain an exact disposable bare Debian GNU/Linux 13.6 amd64 host and run the
+   already-defined Computer fixture evidence there; and
+3. review ADR-016-compatible killable agent-plugin isolation before considering
+   any production dynamic profile, ADR-117/118 package, CLI/HTTP surface, or
+   runtime promotion.
+
+## Memory Gate-A Current-Core Delta Review
+
+Date: 2026-07-16
+
+Status: supporting cross-plugin review only. This section allocates no public
+identity, schema, runtime facet, ADR, implementation authority, or production
+eligibility. The Memory repository and its historical `CORE_BASELINE` remain
+unchanged.
+
+### Exact delta and verification
+
+The review compared Memory's evidence baseline
+`70afaa51b1c61060aae5be770c3adf88325ee661` with current Core
+`ce5a21ccd6ccfbb6d30686ee3d4d60af5a965b99`.
+
+Only 12 production files changed across that range: TLS trust-store reporting,
+OpenAI and Ollama transport hardening and release metadata, plus formatting of
+existing agent-run code. The production modules governing plugin runtime
+registration, capability invocation, operation-scoped provider context,
+post-commit event publication, plugin activation/migrations and private-
+database custody, and generic object/brane/relation/event transactions have an
+empty exact diff.
+
+The current focused regression set passed 69 of 69 tests covering generic
+capability invocation, runtime connection scoping and revocation, post-commit
+event ordering, and ADR-013 plugin-owned migration storage. The new dynamic
+agent callback remains package-excluded under `tests/**`; it supplies no
+production Memory surface.
+
+### Boundary result
+
+Result: **NO-GO remains unchanged for Memory Gate A.**
+
+| Gate-A phase | Reusable current substrate | Still missing |
+| --- | --- | --- |
+| Select and invoke | Host-authored envelopes, exact provider/plugin/capability handler matching, sealed runtime snapshots, scoped grants, execution-time revalidation, immutable binding context, and return-time revocation | One typed Memory-operation selection/execution boundary in which the direct surface is only initiator and the selected Memory plugin owns semantics |
+| Closed proposal | Frozen bounded JSON-compatible envelopes | The closed decline-or-fact-proposal membrane, local-reference closure, exact source/scope/text fidelity, bounds, and rejection of plugin-authored durable IDs, routes, grants, or authority |
+| Independent commit | Content-addressed object writes, host-owned brane/relation IDs, event-backed transaction services, confirmed rollback, and explicit transaction outcome uncertainty | A host proposal validator/composer, generic graph readback and reconciliation, and exact operation provenance that never teaches Core Memory topology semantics |
+| Fresh continuation | Exact downstream provider invocation and revocable operation-context patterns | Fresh re-entry of the same selected plugin/runtime/operation with host-authored commit evidence and only its sealed projection/search requirements |
+| Provider-private storage | One host-custodied ADR-013 database path and migration ledger per canonical plugin | Operation-scoped runtime access by the selected provider to only its own already-activated database, with no caller/provider-supplied identity or path |
+
+The required control flow is materially different from the Agentic proof:
+
+```text
+selected Memory proposal handler
+-> handler returns and all phase-one authority is revoked
+-> host freezes and revalidates the proposal
+-> host validates generic invariants, commits, and strictly reads back
+-> host creates fresh immutable commit evidence
+-> same exact plugin/runtime receives a fresh post-commit continuation
+-> continuation may request only pre-bound projection/search roles
+-> exact provider acknowledgement is followed by host receipt readback
+```
+
+Agentic callback control instead stays inside one active handler while a narrow
+host callback completes one model/Move operation and returns. Reusing that
+shape for Memory would retain authority across canonical commit and violate the
+phase boundary.
+
+The in-memory event bus is not a substitute. It publishes after commit, but
+subscribes only by event type and carries no exact selected plugin/runtime,
+binding, permission, idempotency, durable delivery, receipt, or restart
+semantics. An event-handler failure occurs after canonical commit with no
+durable continuation state. The `app.lifecycle.ready` hook is similarly a
+startup broadcast, not operation-specific re-entry.
+
+### Failure and least-authority stop lines
+
+- A crash before proposal return creates no canonical success.
+- An object written before graph commit may remain orphaned, but it is not
+  canonical Memory truth and cannot be projected or revealed.
+- Unknown canonical commit or readback yields `outcome_unknown`; Phase 1 is not
+  redispatched and projection does not begin until exact durable facts are
+  reconstructed.
+- A confirmed canonical commit followed by failed continuation remains
+  materialized with indexing pending; it is not rolled back or called fully
+  indexed.
+- Provider commit with a lost or invalid acknowledgement creates no positive
+  host receipt. Any retry needs fresh gates and the exact stable delivery key;
+  a matching exact replay may acknowledge `already_committed`.
+- Phase-two output must either be uniquely reproducible from immutable committed
+  facts or use one stable logical delivery key with the payload digest as a
+  conflict discriminator. Changed payload must not silently create a second
+  effect.
+- Confirmed suppression must win across restart, rebuild, rebind, retry, and
+  late acknowledgement. Unknown cleanup remains pending.
+- Origin, policy, permission, exact plugin/runtime/binding, trust, suppression,
+  and object integrity are rechecked before Phase 1, canonical graph commit,
+  Phase 2, provider effect, and provider-private database commit.
+- Persisted literal content may exist only in the intended canonical object and
+  selected provider database. Events, receipts, lifecycle rows, traces,
+  diagnostics, errors, and logs remain metadata-only.
+- Runtime private-database authority must be host-derived from the exact
+  selected canonical plugin identity, confined to one already-migrated database
+  and one operation, and revoked on return, failure, cancellation, drift, or
+  trust loss. No app-home value, path, raw SQLite connection, cursor, migration
+  handle, `ATTACH`, extension loading, ledger mutation, journal-mode change, or
+  service locator may cross the boundary. Same-process mediation is least-
+  authority hygiene, not containment.
+
+### Admission disposition
+
+Do not add a generic fact writer, continuation context, capability invoker,
+event listener/outbox, runtime SQL handle, reusable Core abstraction, numbered
+ADR, manifest, public identity, CLI/HTTP command, or production code from this
+delta. Memory is still the only concrete consumer of both missing powers, and
+the Agentic callback, computer execution, and artifact materialization have
+different authority shapes.
+
+A package-excluded proof becomes worth considering only after a separate review
+selects one exact Memory-specific two-phase operation shape and one exact own-
+plugin database-access shape. That proof must use a real external fixture and
+prove fresh-process reconstruction without direct imports, ambient paths,
+retained context, provider-authored routing, or a generic invoker. Until then,
+implementing a proof would merely invent and validate its own provisional API.
+
+## Memory Gate-A Exact Shape Selection
+
+Date: 2026-07-16
+
+Status: supporting cross-plugin design evidence only. This section selects the
+smallest shapes precise enough for a package-excluded proof. It does not amend
+ADR-013, allocate a public operation, facet, capability, schema, event,
+relation, database API, or lifecycle state, and does not authorize a manifest,
+runtime, CLI/HTTP surface, production implementation, or Gate-A release. Names
+used below are descriptive proof labels only. The Memory repository and its
+historical `CORE_BASELINE` remain unchanged.
+
+### Selection result
+
+Result: **GO for one exact package-excluded proof; production and an all-plugin
+execution smoke remain NO-GO.**
+
+The two selected shapes are:
+
+1. one preselected Memory operation handler identity, invoked twice through
+   wholly fresh closed calls separated by handler return, authority revocation,
+   independent host commit, and strict durable readback; and
+2. one proof-local, one-use transaction membrane available only to the already-
+   selected projection provider for that provider's own existing, activated,
+   migrated ADR-013 database, with host-fixed read mode for a content-free
+   readiness call and write mode for the projection call.
+
+The review deliberately does not request a general fact writer, continuation
+SDK, runtime SQL service, new provider-context member, or other reusable Core
+abstraction. Memory is still the only real consumer of the combined powers, so
+the second-consumer gate remains open.
+
+| Question | Selected proof shape | Rejected expansion |
+| --- | --- | --- |
+| Memory feature owner | The same exact test-owned plugin label, external artifact digest, operation binding, and handler selector receive two disjoint phase envelopes | Two independently routed semantic handlers, a Core-owned Memory service, or shell orchestration |
+| Canonical commit | Phase 1 returns closed data and ends; the host alone validates, allocates identities, commits, and reads back | Commit callback, coroutine/generator, returned callable, writer, transaction, or retained context |
+| Post-commit ownership | A fresh Phase-2 invocation reconstructs from durable facts and returns projection data only | Ambient event/lifecycle listener, outbox, provider callback, registry, or generic invoker |
+| Projection route | Consumer and provider artifacts, contract intersection, logical store/generation, and caller attribution are host-sealed before content disclosure | Plugin-returned provider, capability, route, grant, database owner, path, or delivery identity |
+| Provider storage | One selected provider, one host-derived existing database, and one host-fixed transaction per readiness/projection invocation | Raw path/connection/cursor, migration handle, provider-selected mode/database, long-lived session, or generic SQL service |
+
+One handler with two host-selected discriminated inputs is smaller than two
+runtime facets and preserves the existing "single create handler" decision.
+The second call is nevertheless a new invocation: it cannot reuse the first
+call's stack, closure, context, mutable result, or process-local Phase-1 state.
+For this proof, each call starts a new subprocess from the same independently
+supplied artifact after its digest and fixed handler selector are rechecked. No
+activated manifest, ADR-016 mounted generation, or ADR-118 runtime-artifact
+claim is made. Those production identities remain a later gate. A changed
+fixture artifact or newly selected default provider cannot silently resume the
+operation.
+
+### Exact two-phase composition
+
+Before literal content crosses a plugin boundary, the host admits the trusted
+initiator and origin and seals the semantic fixture artifact/handler selector,
+both phase shapes, scope and source anchors, projection consumer/provider
+fixture binding, exact test contract intersection, permission, policy,
+locality, and trust prerequisites. The proof harness also supplies and seals
+the logical store/generation before Phase 1 from its test-owned provider
+binding declaration; the later content-free readiness call must confirm
+matching pre-existing private inventory. Neither handler may author or change
+the labels during the operation. The surface remains only the initiator. The
+selected Memory fixture is the real downstream projection consumer.
+
+The selected control flow is:
+
+```text
+admit and seal the complete operation and downstream binding
+-> fresh Phase 1 call with explicit-create input
+-> decline or closed fact proposal returned
+-> Phase 1 ends and every phase object loses authority
+-> host freezes, revalidates, validates generic invariants, and writes object
+-> host revalidates, atomically commits graph/event facts, and strictly reads back
+-> fresh process reconstructs immutable commit evidence from durable truth
+-> fresh Phase 2 call to the same sealed handler identity
+-> closed projection body returned and Phase 2 ends
+-> content-free exact provider readiness call with one-use own-database read
+-> host revalidates and invokes only the presealed projection provider
+-> provider commits through its one-use own-database write transaction
+-> exact acknowledgement, metadata-only receipt commit, and receipt readback
+```
+
+The Phase-1 request contains only one host-owned operation correlation outside
+plugin authority, the exact immutable literal envelope and byte count, one
+accepted scope anchor, and bounded accepted source anchors. The handler
+receives no provider identity, context, callback, registry, store, database,
+path, policy object, grant, route, transaction, or durable writer.
+
+Its exact result family is closed:
+
+- decline with at most a fixed non-content reason code; or
+- a bounded fact proposal containing the unchanged literal envelope, one or
+  more proposal-local object/brane/relation/event intents, proposal-local
+  references, and only the admitted scope/source anchors as external
+  references.
+
+The proposal may use fixture-local type tokens sealed before dispatch, but it
+cannot contain host-owned durable identities, timestamps, actors, receipts,
+authority observations, provider choices, routes, grants, lifecycle claims,
+arbitrary existing references, callables, or extra fields. The proof fixes
+finite depth, byte, count, and local-reference bounds in test code. The host
+validates JSON compatibility, exact text/scope/source fidelity, closed local
+references, type stewardship, target existence, generic graph integrity,
+content identity, and transaction rules; it does not judge Memory topology or
+construct the projection payload.
+
+After return, the host freezes the proposal, rechecks every gate, performs the
+content-addressed object put, rechecks immediately before canonical commit,
+allocates all durable identities, and atomically writes the generic graph plus
+metadata-only operation provenance. Success exists only after strict readback
+reconstructs the complete event, object, branes, relations, local-to-durable
+mapping, request/proposal digests, and exact selected artifact/binding facts.
+
+The Phase-2 input is freshly built from that readback. It contains the
+operation/request/proposal evidence, canonical item/object/materialization and
+relation identities, exact scope/source anchors, integrity-checked canonical
+content, and only the sealed contract-profile information needed to shape the
+projection body. It contains no Phase-1 object, retained context, writer,
+permission handle, provider route, database identity, path, registry, or host
+service. The same evidence must produce byte-identical canonical projection
+data in separate fresh processes.
+
+The Phase-2 result contains only canonical references and the contract-shaped
+projection body derived solely from commit evidence. The handler owns that
+derivation; the host validates canonical-reference and content fidelity. The
+result cannot choose or echo routing
+authority, a provider/capability/plugin identity, contract selection,
+store/generation, delivery key, payload digest, grant, path, or database. After
+the call ends, the host proves exact fidelity, recomputes the payload digest,
+enriches the fixed provider envelope, and dispatches only the binding sealed
+before Phase 1, attributed to the selected Memory fixture.
+
+### Exact own-plugin database membrane
+
+Only the selected projection-provider handler receives the proof-local
+database facet. The semantic Memory handler never receives it, and the current
+production `ProviderInvocationContext` is not changed. The provider may call
+one host-bound operation, descriptively `with_own_database(work)`, exactly once
+and non-reentrantly during each admitted provider invocation. The host fixes
+read mode for the content-free readiness invocation and write mode for the
+projection invocation, and derives database custody exclusively from the
+selected provider's canonical plugin identity; neither Memory output nor
+provider code supplies a plugin ID, database ID, path, mode, connection, or
+transaction.
+
+Before the projection body is disclosed, the host invokes the exact same
+selected provider artifact with a closed metadata-only readiness request for
+the presealed logical store/generation. That call receives no Memory literal,
+object bytes, projection body, query, or canonical preview. It may consume one
+host-fixed read-only `with_own_database` transaction and use `fetch_one` to
+check its provider-owned roster/inventory. The provider returns a bounded
+content-free attestation only of its private inventory result for the requested
+store/generation. It cannot see or attest the host-custodied path, file identity,
+activation, or managed migration ledger. The host accepts the attestation only
+when a matching read transaction is known and binds it to the separately host-
+verified database identity and activation/migration evidence. This keeps
+provider table and FTS semantics out of the host while giving the private
+inventory a lawful database-access path. Missing or drifted database, ledger,
+roster, inventory, or attestation denies before content disclosure.
+
+Each provider invocation then opens that canonical database in its host-fixed
+existing-only mode and repeats the generic identity and readiness checks.
+Missing files are not created; runtime code never migrates. Pre/open/post file
+identity, activation and migration-ledger match, SQLite structural integrity,
+foreign-key configuration, busy policy, and exact rollback-journal `DELETE`
+mode are checked before the inner facade is exposed. Provider-specific schema
+and FTS conformance remain provider-owned and are not host-interpreted.
+
+For readiness, the host opens an existing-only read connection, begins a
+deferred `BEGIN` read transaction, and exposes only bounded single-statement
+`fetch_one`. For projection, it opens existing-only read/write, owns one
+`BEGIN IMMEDIATE` transaction, and exposes a same-thread, one-use facade with
+exactly two proof needs:
+
+- bounded single-statement `fetch_one` over SQLite-scalar parameters, returning
+  either no row or one deeply copied immutable scalar row; and
+- bounded single-statement `execute` over SQLite-scalar parameters, returning
+  deeply copied immutable mutation metadata.
+
+Inside the projection transaction, provider work must use `fetch_one` to
+revalidate the same presealed store/generation inventory before any projection
+mutation. Its returned inert outcome binds that matching inventory observation
+to the delivery key, payload digest, and generation. The host carries that
+binding into the sticky known-write outcome. This closes the readiness-to-write
+gap without teaching the host provider schema.
+
+Finite aggregate limits across the whole transaction cover statement count,
+SQL and parameter bytes, rows, cells and result bytes, affected rows, SQLite
+virtual-machine work, elapsed time, and database growth. They are fixture
+constants, not public API.
+
+The provider still owns its SQL, schema, tables, FTS behavior, deduplication,
+and logical-generation inventory. The host authorizer admits only bounded
+queries/DML against `main` and rejects transaction/savepoint control, DDL,
+managed-ledger access, `ATTACH`/`DETACH`, explicit temporary-database access,
+`PRAGMA` including table-valued pragma paths, extension/UDF loading,
+`executescript`, backup, serialization, and writes outside the host-fixed mode.
+
+When `work` returns, the host first invalidates the inner facade. It then
+accepts only recursively exact built-in scalar/container types using checks
+that invoke no user protocol, property, iterator, mapping, subclass, callback,
+or lazy value; only that inert value is copied and frozen. The host rechecks
+cancellation/deadline, provider/plugin, exact test artifact and binding,
+activation, trust, database identity, ledger, structural integrity, and roster/
+inventory evidence. Readiness then ends its read transaction and records
+`known_read` before returning the copied inventory result. Projection alone
+begins and strictly checks a write commit; only a known write outcome records
+`known_committed` or `known_replay` and returns the copied result, allowing the
+provider to construct a truthful acknowledgement.
+
+The outer invocation owns a non-plugin-mutable sticky facet state:
+
+```text
+unused
+-> in_flight
+-> known_read(database, inventory, generation)
+ | known_committed(key, digest, generation, inventory)
+ | known_replay(key, digest, generation, inventory)
+ | failed
+ | outcome_unknown
+```
+
+A provider acknowledgement is accepted only when it exactly matches the host-
+recorded known outcome. Catching a sanitized database exception and returning
+`committed` cannot override `failed`, `outcome_unknown`, an unused facet, or a
+mismatch. Any exception, invalid or escaping value, recursive/repeated/cross-
+thread/retained use, sticky database failure, drift, revocation, or failed
+revalidation before commit triggers a confirmed rollback where possible and
+closes. Once commit begins, any commit exception poisons and closes the
+connection as `outcome_unknown`; it does not claim rollback. Deadline checks
+and SQLite progress interruption cover cooperative and SQLite-interruptible
+work only. A provider looping in ordinary same-process Python cannot be hard-
+cancelled or forced to release the transaction and remains unresolved.
+
+This narrowly callback-shaped transaction is allowed because it begins and
+ends inside one selected provider call and cannot mutate canonical Memory
+facts. It does not weaken the prohibition on a callback spanning Phase 1 and
+the independent canonical commit. It also makes no containment, hard-
+cancellation, or malicious-code isolation claim for trusted same-process
+Python. The admitted read is only the content-free readiness check; general
+Memory search remains deliberately left to later concrete pressure.
+
+### Replay, lifecycle, and receipt invariants
+
+Materialization and projection remain separate tracks reconstructed from
+durable facts rather than a new status table:
+
+```text
+no complete canonical facts
+-> no materialized success
+
+complete canonical readback, no exact receipt
+-> materialized / projection pending-or-unknown
+
+complete canonical readback plus exact receipt
+-> receipt-qualified projection
+```
+
+Suppression is a dominant overlay checked before Phase 2, provider admission,
+retry, receipt qualification, search, preview, and reveal. Effective, malformed,
+or unreadable suppression blocks new dispatch. A late acknowledgement remains
+historical evidence only and cannot reactivate the item.
+
+The host, not either plugin, derives one stable logical delivery key from the
+canonical item/object/materialization evidence, exact semantic-consumer test
+artifact/handler selector, exact projection-provider test artifact/contract
+binding, and the presealed logical store/generation. **The payload digest is
+deliberately excluded from that key and stored beside it as a conflict
+discriminator:**
+
+- absent key: perform the first projection mutation and store key plus digest
+  in the same private transaction;
+- same key and same digest: perform no second effect and acknowledge exact
+  replay as `already_committed`; and
+- same key and different digest: fail closed as conflict and perform no
+  mutation.
+
+This is a deliberate safety refinement over the current Memory design record,
+which includes the payload digest in the delivery key and therefore permits a
+changed payload to obtain another key. With no durable pre-dispatch exposure
+intent, that construction could silently create a second effect after a
+provider commit followed by acknowledgement or receipt loss. This supporting
+review does not amend the Memory record, but any admitted proof must use the
+stable-key-plus-conflict-digest rule above.
+
+The only positive provider results are matching `committed` and exact-replay
+`already_committed` acknowledgements echoing the stable key, payload digest,
+and logical generation. The host creates a metadata-only receipt only after a
+known provider commit and matching acknowledgement, then strictly reads it
+back. No receipt exists for an unknown provider outcome. Receipt uncertainty
+is reconciled before another provider call; a confirmed absent receipt retries
+only the same sealed binding, key, and digest after fresh gates.
+
+Crash handling is correspondingly strict:
+
+- a failure before proposal return has no canonical success;
+- an object left before failed graph commit is an orphan, never canonical
+  Memory and never projected or revealed;
+- unknown canonical commit/readback blocks Phase-1 redispatch and Phase 2 until
+  whole-fact reconciliation proves exactly one complete matching graph or a
+  confirmed rollback;
+- confirmed canonical commit followed by Phase-2 failure remains materialized
+  with projection pending;
+- Phase 2 may retry only as a fresh same-artifact invocation reconstructed from
+  durable truth;
+- provider commit or acknowledgement loss retries only the same stable key and
+  digest, whose dedupe row is atomic with the provider mutation; and
+- contradictory, partial, duplicate, corrupt, or unreadable canonical or
+  receipt evidence fails blocked/unknown rather than guessing compensation or
+  success.
+
+No lifecycle hook, ambient event subscription, outbox, background worker, or
+mutable in-flight enumeration is introduced. Restart recovery is an explicit,
+freshly authorized operation using a host-owned operation correlation and
+strict durable readback.
+
+### Proof admission and stop gate
+
+The exact admissible proof slice is:
+
+```text
+explicit create
+-> proposal return and revocation
+-> independent host commit/readback
+-> fresh-process same-handler continuation
+-> content-free selected-provider readiness call and own-database read
+-> one prebound projection-provider call
+-> selected provider's one-use own-database write transaction
+-> acknowledgement and host receipt readback
+```
+
+It must use a real Core-free external Memory fixture invoked twice without a
+shell through bounded canonical JSON, with its test-owned artifact digest and
+fixed handler/phase selectors sealed before Phase 1 and rechecked before Phase
+2. A Core restart between phases must reconstruct solely from durable Core
+facts plus the independently supplied exact fixture artifact. No mutable
+module-global or other process-local state may carry Phase-1 data into Phase 2.
+The external path is test input, not persisted authority. This proves a test
+artifact seam, not ADR-016/118 runtime activation. Subprocess use is a fresh-
+state seam, not a containment claim.
+
+Minimum evidence includes:
+
+- decline, valid proposal, closed-schema/bounds/reference validation, and
+  rejection of content/scope/source mutation, extra authority fields, and
+  plugin-authored durable IDs or routes;
+- object-orphan, graph rollback, canonical commit/readback uncertainty, exact
+  restart reconstruction, wrong-artifact/binding/gate denial, and no Phase-1
+  redispatch after an unknown commit;
+- existing/migrated own-database success plus missing, drifted, symlink/path-
+  injection, cross-plugin, mode/authorizer, retained/repeated/reentrant/cross-
+  thread facade, rollback, cancellation, and commit-unknown negatives, with an
+  unselected plugin database byte-unchanged;
+- first delivery, exact replay, changed-payload conflict, provider commit plus
+  acknowledgement loss, and receipt commit/readback fault injection;
+- literal sentinel persistence only in the intended canonical object and
+  selected provider database, never in events, receipts, lifecycle metadata,
+  SQL diagnostics, exceptions, traces, logs, or broadly readable inspection;
+  and
+- static and built-wheel/catalog proof that no production import, dormant
+  helper, manifest, public identity, migration, runtime facet, CLI/HTTP route,
+  event subscriber, generic invoker, service locator, or packaged test surface
+  was introduced.
+
+Stop and delete the proof if it needs any `branespace/**` or production package
+change, direct plugin import, shell orchestration, ambient path, retained
+control across canonical commit, raw SQLite object, Core-owned Memory topology
+or provider schema, generic fact/SQL service, provider-authored routing,
+different-key retry, guessed compensation, or a claim of containment. If the
+proof later passes, it remains feasibility evidence only; production runtime
+database access would still require a separately admitted architectural
+decision, and the Memory, Agentic, Computer, CLI, and HTTP execution milestones
+would remain independently gated.
