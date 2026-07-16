@@ -1049,3 +1049,119 @@ proof later passes, it remains feasibility evidence only; production runtime
 database access would still require a separately admitted architectural
 decision, and the Memory, Agentic, Computer, CLI, and HTTP execution milestones
 would remain independently gated.
+
+## Memory Gate-A Test-Only Proof Result
+
+Date: 2026-07-16
+
+Status: supporting feasibility and package-exclusion evidence only. This
+section records the result of the exact proof admitted above. It is not an ADR,
+does not amend an accepted decision, and grants no production authority.
+
+### Exact evidence baselines
+
+- Core proof commit:
+  `8d3da16277bc595baae9c535e0501c480723e4dd`.
+- External Memory acceptance commit:
+  `20156d461baf4eed1ee206d5c0fcd5f352ef8d97`.
+- Memory's historical design `CORE_BASELINE` remains exactly
+  `70afaa51b1c61060aae5be770c3adf88325ee661`.
+- Memory records the test-only Core proof separately in
+  `PROOF_CORE_BASELINE`; it does not repin or broaden the historical production
+  compatibility claim.
+
+The earlier exact-baseline tables in this audit remain the historical inputs
+to their respective reviews. This result advances only the selected
+package-excluded feasibility question. It does not change the installability
+or production-readiness rows for Memory.
+
+### Result
+
+Result: **PASS for the exact package-excluded feasibility proof; production
+Gate A and an all-plugin CLI/HTTP execution smoke remain NO-GO.**
+
+The proof demonstrates the selected end-to-end shape:
+
+```text
+real external Core-free Memory artifact
+-> closed Phase-1 proposal and authority revocation
+-> host-owned object/graph commit and strict durable readback
+-> fresh same-artifact Phase-2 process from committed evidence
+-> content-free readiness for one presealed projection provider
+-> that provider's one-use own-database transaction
+-> exact acknowledgement and metadata-only receipt readback
+```
+
+The external Memory repository owns the real semantic fixture and invokes it
+only as a sealed artifact through Core's test harness. The fixture imports no
+Core or Core-test module. Direct execution under `python -I -S -B` and both
+semantic phases pass. The restart acceptance performs Phase 1 in a fresh child
+Python process running the Core proof harness, lets that process exit, and
+resumes Phase 2 in the parent from durable facts plus the independently
+supplied exact fixture artifact. This establishes fresh-state continuation; it
+is not a claim that a composed production Core server was restarted.
+
+The selected provider proves content-free private inventory readiness before
+disclosure, then performs projection mutation and logical delivery-key dedupe
+atomically in only its host-derived existing private database. The proof uses
+one stable logical delivery key with payload digest as a conflict discriminator:
+first delivery commits once, exact replay makes no second effect, and changed
+payload conflicts. A receipt is created only after a known provider outcome
+and exact acknowledgement.
+
+### Verification evidence
+
+- The focused Core Memory proof suite passed 54 of 54 tests.
+- The complete Core suite ran 2,433 tests and completed successfully, with one
+  intentional skip.
+- Ruff lint and format checks and `git diff --check` passed.
+- The external Memory acceptance passed four of four tests in its real
+  repository, including direct Core-free execution, both phases through Core,
+  child-process Phase 1 followed by durable resume, and baseline/source
+  integrity.
+- The external acceptance validates the Core proof commit's ancestry, the
+  unchanged historical Memory baseline, all eight live proof sources against
+  the accepted tree, the external fixture's repository path, a strict standard-
+  library import allowlist, and each directly imported Core harness module's
+  origin before using the harness. A deliberately dirty proof source was
+  rejected before Core proof import.
+- Two independent final reviews returned GO for this narrow feasibility scope
+  with no remaining architecture or security blocker.
+- A clean source copy built
+  `branespace-0.0.0-py3-none-any.whl` with 390 members and size 537,905 bytes.
+  Its SHA-256 is
+  `2259478d3d286b653803557cd35a98102c900aa1261fe72b409b1a5bf43b8ee1`.
+  Wheel inspection found only the `branespace/` package and distribution
+  metadata: no proof/test marker, repo-local plugin source, external fixture,
+  unexpected catalog member, or test-only Memory surface was packaged.
+
+The proof matrix covers closed semantic shape and bounds, exact Unicode byte
+limits, scope/source/content fidelity, plugin-authored authority rejection,
+object-orphan and canonical transaction uncertainty, lifecycle and artifact
+drift, suppression and staged gate revocation, private-database identity and
+migration seals, path/symlink/cross-plugin/authorizer denial, retained and
+misused facade denial, read/write/rollback/commit uncertainty, stable-key
+replay and conflict, receipt uncertainty, and sentinel non-disclosure across
+metadata, diagnostics, exceptions, traces, and logging.
+
+### Package and authority boundary
+
+The Core proof changes only `tests/**` plus this supporting audit. It changes no
+`branespace/**`, `plugins/**`, `shell/**`, package configuration, manifest,
+migration, public identity, runtime registration, service, CLI command, HTTP
+route, or ADR. The external Memory acceptance adds no production manifest or
+runtime module. Its executable fixture and verifier remain test-owned.
+
+The proof therefore closes only the uncertainty that the exact two-phase and
+own-database shapes can be made coherent using existing substrate. It does not
+authorize copying the harness into production, expose a reusable fact writer,
+continuation context, generic invoker, SQL service, database handle, or claim
+same-process containment or hard cancellation.
+
+Production Memory work still requires a separately admitted architecture and
+implementation decision for public contracts and identities, runtime artifact
+custody, policy and trust integration, retrieval, preview, suppression,
+forgetting, recovery, observability, packaging, and CLI/HTTP behavior. Computer
+Resource and dynamic Agentic production gates also remain independent. An
+"all plugins installed" claim is still false until those real production
+surfaces exist and pass their own acceptance.
