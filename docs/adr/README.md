@@ -12,7 +12,8 @@ new decision.
 - A `Proposed` ADR is review material only. It cannot authorize implementation,
   production activation, migration, or external-plugin eligibility.
 - The Current Decision Spine below is the default navigation surface. Every
-  current numbered ADR is an anchor in that spine.
+  current Accepted ADR is an anchor in that spine; Proposed ADRs remain in the
+  separate proposal register until accepted.
 - Implementation sequences, tests, release pins, and acceptance evidence prove
   conformance at a point in time. They do not accept or amend architecture.
 - Files under `docs/superpowers/specs/` and `docs/superpowers/plans/` are
@@ -139,8 +140,9 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
-The spine is the complete current numbered corpus. Number gaps resolve through
-`LEGACY-MAP.md` and are intentional.
+The spine is the complete current Accepted corpus. Number gaps resolve through
+`LEGACY-MAP.md` and are intentional. Proposed decisions are deliberately not
+spine authority.
 
 ```text
 kernel truth, storage, and package boundaries
@@ -187,7 +189,10 @@ themselves grant trust, authority, routing, semantic conformance, or binding.
 
 ## Proposed Decisions
 
-None.
+- ADR-120: Plugin-Owned Memory Materialization And Projection Boundary. It is
+  review material only and does not authorize a production Memory manifest,
+  runtime, database facet, migration, CLI command, or external-plugin
+  eligibility.
 
 Every Proposed ADR must appear here. A proposal must be added or removed in the
 same change that creates it or changes its status.
@@ -202,8 +207,8 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 `LEGACY-MAP.md` records every absorbed, evidence-only, or rejected identity and
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical specs and plans may retain old references that resolve through the
-map and baseline. Removed numbers are permanently reserved. The next eligible
-number is `120`.
+map and baseline. Removed and allocated numbers are permanently reserved. The
+next eligible number is `121`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

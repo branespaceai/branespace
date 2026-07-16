@@ -67,6 +67,7 @@ CURRENT_ADR_NUMBERS = frozenset(
         "116",
         "117",
         "118",
+        "120",
     )
 )
 ADR_BASELINE_TAG = "adr-baseline-2026-07-12"
@@ -203,17 +204,17 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_baseline_numbers = {f"{number:03}" for number in range(1, 120)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 121)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
         self.assertEqual(len(legacy_numbers), 87)
         self.assertEqual(len(legacy_numbers), len(set(legacy_numbers)))
         self.assertEqual(current_numbers & set(legacy_numbers), set())
-        self.assertEqual(current_numbers | set(legacy_numbers), expected_baseline_numbers)
+        self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `120`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `121`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)
@@ -286,13 +287,16 @@ class ProjectMetadataTests(unittest.TestCase):
             {},
         )
 
-    def test_current_decision_spine_is_the_complete_current_corpus(self) -> None:
+    def test_current_decision_spine_is_the_complete_accepted_corpus(self) -> None:
+        records = adr_records()
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
         spine = markdown_section(register, "Current Decision Spine")
         spine_numbers = set(ADR_REFERENCE_PATTERN.findall(spine))
-        current_numbers = {number for number, _, _ in adr_records()}
+        accepted_numbers = {
+            number for number, _, contents in records if adr_status(contents) == "Accepted"
+        }
 
-        self.assertEqual(spine_numbers, current_numbers)
+        self.assertEqual(spine_numbers, accepted_numbers)
 
     def test_proposed_decision_register_matches_proposed_adrs(self) -> None:
         records = adr_records()
