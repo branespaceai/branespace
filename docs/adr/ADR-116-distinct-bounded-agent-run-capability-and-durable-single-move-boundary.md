@@ -11,6 +11,11 @@ Accepted on 2026-07-10.
 Amended in place on 2026-07-14 to add honest direct local-operator CLI and HTTP
 initiation while preserving the accepted plugin-caller contract.
 
+Amended in place on 2026-07-16 to clarify that agentic Move-limit policy,
+token/cost accounting, time policy, and termination policy belong to the
+agentic-engine plugin while preserving all accepted single-Move v1 semantics
+and Core-owned authority enforcement.
+
 ADR-117 governs source capability-contract packages. ADR-118 governs
 activated runtime artifact identity and provider contract sidecars; it does
 not change `agent.run.binding.v1`.
@@ -40,20 +45,22 @@ is a property of this exact versioned profile, not the general architecture of
 `agent.run`, not a kernel-owned reasoning loop, and not the first member of a
 required `one_move`, `two_move`, and `three_move` profile ladder.
 
-The permanent ownership boundary assigns authority, typed bindings, policy,
-budgets, durable Job/Run/Move primitives, lifecycle events, provenance,
-revocation, and strict inspection to the kernel. Agentic-engine plugins own the
-harness, loop, decomposition, planning, reflection, continuation, termination,
-move count, and orchestration strategy. Role-provider plugins own concrete
-memory, computer-resource, tool, channel, device, model, and other strategies
-or integrations.
+The permanent ownership boundary assigns authority, typed bindings, capability
+policy, scoped-grant enforcement, durable Job/Run/Move primitives, lifecycle
+events, provenance, revocation, and strict inspection to the kernel.
+Agentic-engine plugins own the harness, loop, decomposition, planning,
+reflection, continuation, Move-limit policy, token/cost accounting, time
+policy, termination policy, and orchestration strategy. Role-provider plugins
+own concrete memory, computer-resource, tool, channel, device, model, and other
+strategies or integrations.
 
 Core assigns identities and validates admitted state transitions. It does not
 decide how many logical steps a general agent needs, how a goal is decomposed,
 or when an engine should stop. A future general profile may let the engine make
-those dynamic decisions within host-owned authority, role bindings, budgets,
-lifecycle rules, and provenance. It must use a new versioned contract rather
-than reinterpret this v1 proof.
+those dynamic decisions and apply its resource policy while Core mediates
+authority and role bindings and enforces generic lifecycle rules and
+provenance. It must use a new versioned contract rather than reinterpret this
+v1 proof.
 
 ## Bounded Proof Semantics
 

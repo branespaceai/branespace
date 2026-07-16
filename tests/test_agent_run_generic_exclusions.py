@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import ast
+import fnmatch
+import importlib.util
+import tomllib
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +31,11 @@ from branespace.app.services.capability_invocations import queries as invocation
 from branespace.app.services.local_http_capability_invocations import (
     invoke_capability_from_local_http,
 )
-from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
+from branespace.app.services.plugin_runtime import RuntimeRegistrationContext
+from branespace.kernel.domain.agent_runs import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_EXECUTION_PROFILE,
+)
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -35,9 +43,121 @@ from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PROOF_SURFACE_MARKERS = (
+    "dynamic_agent_callback",
+    "agent.run.dynamic",
+    "agent.run.multi_move",
+    "agent.run.multimove",
+)
+
+
+def _agent_handler(_request: object, _context: object) -> dict[str, object]:
+    return {}
+
+
+def _agent_registration_context() -> RuntimeRegistrationContext:
+    context = RuntimeRegistrationContext(plugin_id="ai.example.agent")
+    context.provide_capability(
+        provider_id="ai.example.agent.default",
+        capability_name=AGENT_RUN_CAPABILITY_NAME,
+        risk_class="high",
+        handler=_agent_handler,
+    )
+    return context
 
 
 class AgentRunGenericExclusionTests(unittest.TestCase):
+    def test_normal_runtime_registration_accepts_only_existing_v1_requirement(self) -> None:
+        accepted = _agent_registration_context()
+        accepted.declare_agent_run_model_requirement(
+            provider_id="ai.example.agent.default",
+            execution_profile=AGENT_RUN_EXECUTION_PROFILE,
+        )
+
+        self.assertEqual(len(accepted.agent_run_model_requirements), 1)
+        self.assertEqual(
+            accepted.agent_run_model_requirements[0].execution_profile,
+            AGENT_RUN_EXECUTION_PROFILE,
+        )
+
+        for unsupported_profile in (
+            "agent.run.dynamic.proof",
+            "agent.run.multi_move.model_only.v1",
+        ):
+            rejected = _agent_registration_context()
+            with (
+                self.subTest(execution_profile=unsupported_profile),
+                self.assertRaisesRegex(
+                    CapabilityRegistrationError,
+                    "agent run execution profile is not supported",
+                ),
+            ):
+                rejected.declare_agent_run_model_requirement(
+                    provider_id="ai.example.agent.default",
+                    execution_profile=unsupported_profile,
+                )
+            self.assertEqual(rejected.agent_run_model_requirements, ())
+
+    def test_production_sources_do_not_import_or_expose_the_test_only_proof(self) -> None:
+        production_roots = (PROJECT_ROOT / "branespace", PROJECT_ROOT / "plugins")
+        marker_offenders: list[str] = []
+        test_import_offenders: list[str] = []
+
+        for root in production_roots:
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or path.suffix not in {".json", ".py"}:
+                    continue
+                relative_path = path.relative_to(PROJECT_ROOT).as_posix()
+                source = path.read_text(encoding="utf-8")
+                normalized_source = source.lower()
+                for marker in PROOF_SURFACE_MARKERS:
+                    if marker in normalized_source:
+                        marker_offenders.append(f"{relative_path}: {marker}")
+                if path.suffix != ".py":
+                    continue
+                tree = ast.parse(source, filename=str(path))
+                for node in ast.walk(tree):
+                    imported_names: tuple[str, ...] = ()
+                    if isinstance(node, ast.Import):
+                        imported_names = tuple(alias.name for alias in node.names)
+                    elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                        imported_names = (node.module,)
+                    if any(name == "tests" or name.startswith("tests.") for name in imported_names):
+                        test_import_offenders.append(relative_path)
+
+        self.assertEqual(marker_offenders, [])
+        self.assertEqual(test_import_offenders, [])
+        for module_name in (
+            "branespace.dynamic_agent_callback_proof",
+            "branespace.app.services.dynamic_agent_callback_proof",
+            "branespace.app.services.agent_runs.dynamic_agent_callback_proof",
+            "branespace.kernel.services.dynamic_agent_callback_proof",
+        ):
+            with self.subTest(module=module_name):
+                self.assertIsNone(importlib.util.find_spec(module_name))
+
+    def test_wheel_package_configuration_excludes_tests_and_proof_module(self) -> None:
+        pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        setuptools_config = pyproject["tool"]["setuptools"]
+        package_patterns = tuple(setuptools_config["packages"]["find"]["include"])
+
+        self.assertEqual(package_patterns, ("branespace*",))
+        self.assertFalse(any(fnmatch.fnmatchcase("tests", pattern) for pattern in package_patterns))
+        self.assertFalse(
+            any(
+                fnmatch.fnmatchcase("tests.dynamic_agent_callback_proof", pattern)
+                for pattern in package_patterns
+            )
+        )
+        self.assertNotIn("py-modules", setuptools_config)
+        self.assertEqual(
+            frozenset(setuptools_config.get("package-data", {})),
+            frozenset(("branespace.data_layer.sqlite.migrations",)),
+        )
+
     def test_preflight_denies_before_admission_or_home_work(self) -> None:
         home = Path("/must/not/be/resolved")
         with patch(

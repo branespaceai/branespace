@@ -16,6 +16,14 @@ This document is not an accepted architecture decision and grants no
 implementation or production authority. ADR-116 and its accepted companion
 remain authoritative for `agent.run.single_move.model_only.v1`.
 
+Historical-precedence note (2026-07-16): sections below that assign operation,
+Move, token/cost, or time budgets to Core are retained only as unadopted
+feasibility input. ADR-116 as amended on 2026-07-16 governs: agentic Move-limit
+policy, token/cost accounting, time policy, and termination policy belong to
+the agentic-engine plugin, while Core retains capability policy, scoped-grant
+enforcement, revocation, generic platform safeguards, lifecycle, and
+provenance.
+
 ADR-116's 2026-07-11 clarification accepts only the permanent ownership rule:
 exact cardinality is proof-specific, finite role binding is not an execution
 graph, and a future general engine owns continuation and termination inside an

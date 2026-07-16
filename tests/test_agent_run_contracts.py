@@ -93,6 +93,16 @@ BINDING_DIGEST = "sha256:6590ac83deaa5a46349a15b686c1910e2ff1c87de6cdf297561bd77
 AGENT_AUTHORITY_SCOPE_DIGEST = (
     "sha256:55ffdfe59e73aed0d97e2d49a37ee0fb6fb8147050df6f2c04df3100b9d1db70"
 )
+AGENT_POLICY_TOP_LEVEL_FIELDS = (
+    "max_moves",
+    "move_limit",
+    "token_budget",
+    "cost_budget",
+    "time_budget_ms",
+    "timeout_ms",
+    "deadline",
+    "remaining_budget",
+)
 
 
 class AgentRunGoldenDigestTests(unittest.TestCase):
@@ -313,6 +323,60 @@ class AgentRunIdentityAndValueObjectTests(unittest.TestCase):
 
 
 class AgentRunClosedSchemaRejectionTests(unittest.TestCase):
+    def test_v1_closed_schemas_reject_agent_policy_top_level_fields(self) -> None:
+        cases = (
+            ("request", validate_agent_run_request_payload, valid_request_payload()),
+            (
+                "provider_result",
+                validate_agent_run_provider_result_payload,
+                valid_provider_result_payload(),
+            ),
+            ("binding", validate_agent_run_binding_payload, golden_binding_payload()),
+            (
+                "authority_scope",
+                validate_agent_run_authority_scope_payload,
+                golden_agent_authority_scope_payload(),
+            ),
+            (
+                "job_metadata",
+                parse_agent_run_job_metadata_payload,
+                dict(valid_job_metadata_payload()),
+            ),
+            (
+                "move_metadata",
+                parse_agent_run_move_metadata_payload,
+                dict(valid_move_metadata_payload()),
+            ),
+            (
+                "failure_closure",
+                parse_agent_run_failure_closure_payload,
+                dict(valid_failure_payload()),
+            ),
+            ("response", validate_agent_run_response_payload, valid_response_payload()),
+        )
+
+        for contract_name, validator, payload in cases:
+            for field_name in AGENT_POLICY_TOP_LEVEL_FIELDS:
+                with (
+                    self.subTest(contract=contract_name, field=field_name),
+                    self.assertRaises(AgentRunContractValidationError),
+                ):
+                    validator(payload | {field_name: None})
+
+    def test_generation_max_output_tokens_remains_transient_model_data_only(self) -> None:
+        transient_model_payload = {
+            "schema_version": 1,
+            "input": [{"type": "text", "text": "transient prompt"}],
+            "generation": {"max_output_tokens": 128},
+        }
+
+        self.assertEqual(
+            validate_agent_run_narrowed_model_request_payload(transient_model_payload),
+            transient_model_payload,
+        )
+        with self.assertRaises(AgentRunContractValidationError):
+            validate_agent_run_request_payload(valid_request_payload() | {"max_output_tokens": 128})
+
     def test_every_closed_schema_rejects_unknown_top_level_fields(self) -> None:
         for name, validator, payload, _required_fields, _wrong_types in closed_contract_cases():
             with (
