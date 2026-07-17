@@ -8,7 +8,7 @@ Accepted
 
 Accepted on 2026-07-17.
 
-Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-079, ADR-081, ADR-116
+Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
 ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-088, ADR-095, ADR-097, ADR-103,
@@ -128,6 +128,44 @@ default.
 
 The contracts do not require every strategy to use embeddings. Vector-backed
 providers bind that dependency exactly and obey the rules below.
+
+### Content-free model target and options query
+
+Exact vector-space authority and useful dynamic options require a provider to
+resolve model metadata before an embedding request can be authorized. The host
+therefore mediates one typed, provider-owned, content-free query used either to
+resolve one exact model target or to return bounded model options. It is a
+runtime facet, not a semantic capability invocation, router, persistent model
+catalog, setting, or grant.
+
+After selecting one exact active provider and verifying its runtime artifact,
+contract sidecar, authority descriptor, and declared connection type, the host
+may make only that provider's current valid default connection settings
+available to the query. The query receives a deeply immutable snapshot of
+validated non-secret settings only when it explicitly requests them; static
+target/options queries need no connection. It receives no connection selector
+or id, secret refs, requirement names, secret values, vault, environment or
+dotenv access, paths, database handle, provider override, invocation callback,
+or authority token. When settings are requested, missing, disabled, deleted,
+ownership-mismatched, digest-drifted, schema-invalid, or incomplete connection
+state makes the query unavailable; there is no ambient or provider-chosen
+fallback.
+
+The query may conduct bounded provider-owned metadata inspection, but receives
+no prompt, Memory text, embedding input, or other semantic content. It cannot
+invoke inference or embedding, mutate provider state, install, pull, start,
+delete, or substitute a model, persist a choice, route a request, or grant
+authority. Its output is closed, sanitized, inert data. For exact embedding
+target resolution, the host validates and seals that output into the
+vector-space identity; an options result alone never authorizes selection or
+execution.
+
+Because the vector-space digest is part of the exact embedding grant key, this
+content-free query may run after exact provider/runtime/contract selection but
+before grant matching and the embedding started fact. It receives at most the
+bounded model selector in that path. The secret-capable
+`ProviderInvocationContext` remains a distinct post-authority invocation
+context and is never exposed to model target or options queries.
 
 ### Vector-space invariant
 

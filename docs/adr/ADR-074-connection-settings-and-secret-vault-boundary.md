@@ -6,6 +6,11 @@ Date: 2026-07-02
 
 Accepted
 
+Amended by ADR-121 on 2026-07-17 to admit a distinct typed,
+provider-owned, content-free model target/options query over validated
+non-secret settings for one exact provider-owned connection, without widening
+the secret-capable `ProviderInvocationContext`.
+
 ## Context
 
 Model providers, search providers, channels, developer services, devices, and
@@ -29,7 +34,9 @@ Connection and secret mutation is performed by trusted local app-service
 operations, including one combined onboarding operation. Runtime code may
 resolve a selected provider-owned connection and its declared secrets only
 through a revocable operation-scoped host context created for an approved
-capability invocation.
+capability invocation. ADR-121's narrower content-free model target/options
+query receives no connection or secret authority and is governed separately
+below.
 
 The durable shape is:
 
@@ -284,6 +291,39 @@ not contain secret values, refs used for reads, environment or dotenv data,
 credential paths, backend stderr, or provider request bodies. Runtime failures
 use coarse reasons such as connection unavailable, requirement missing,
 backend unavailable, or value not found.
+
+### 14. Content-Free Model Target And Options Queries Are Secretless
+
+ADR-121 admits a separate typed, provider-owned query for resolving one model
+target or returning bounded model options. After the host has selected one
+exact active provider and its verified runtime and contract identity, the query
+may request the non-secret settings of only that provider's exact declared
+connection type and current global default. A provider whose target/options are
+static need not request connection settings. When settings are requested, the
+connection must satisfy the same active, ownership, digest, schema,
+completeness, and lifecycle checks as runtime resolution.
+
+The query receives only a deeply immutable snapshot of validated non-secret
+settings for that exact provider-owned connection when requested. It receives
+no connection selector, connection id, secret ref or requirement name, secret
+value, vault, environment or dotenv access, app-home or source-root path,
+database handle, provider override, invocation callback, or authority token.
+It cannot select another connection or ask the host to resolve one. A provider
+with no usable exact connection cannot obtain connection settings and receives
+no ambient fallback; a static query that does not request them remains valid.
+
+The query may perform only bounded, provider-owned, content-free metadata
+inspection needed to resolve a target or describe options. It receives no
+prompt, Memory text, embedding input, or other semantic content and must not
+invoke inference or embedding, pull, install, start, delete, or substitute a
+model, mutate provider state, persist a selection, or grant authority. Its
+closed sanitized result is inert until a separate host operation validates and
+binds it.
+
+This query is not `ProviderInvocationContext`. The latter remains
+secret-capable, operation-scoped, and available only after ordinary typed
+payload, routing, permission, and handler admission. No generic pre-authority
+connection or vault context is admitted.
 
 ## Consequences
 

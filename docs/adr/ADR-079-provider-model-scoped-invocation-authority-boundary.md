@@ -325,10 +325,23 @@ kernel.model.embedding.failed
 kernel.model.embedding.response_invalid
 ~~~
 
-Started is appended after authority and request validation but before
-connection, secret, or provider effects. Started and terminal facts contain
-only command, caller, provider, model, contract, connection, classification,
-scope, and vector-space identities, with `payload_persisted: false` and
+The exact vector-space identity is part of the authority key, so ADR-121's
+typed, provider-owned, content-free model target query may run after exact
+provider/runtime/contract selection but before authority matching and the
+started fact. It receives at most the bounded model selector plus the validated
+immutable non-secret settings of the exact provider-owned connection when the
+query requests them. Static target/options queries require no connection. The
+query may perform bounded provider metadata inspection, but it is not model
+invocation, receives no embedding input, cannot resolve secrets, and grants no
+authority.
+
+Started is appended after authority and request validation but before creation
+of the secret-capable `ProviderInvocationContext`, secret resolution, semantic
+input disclosure, or inference/embedding provider effects. After started, the
+host freshly revalidates the exact target, binding, and grant before provider
+execution. Started and terminal facts contain only command, caller, provider,
+model, contract, connection, classification, scope, and vector-space
+identities, with `payload_persisted: false` and
 `response_data_persisted: false`. They never contain text, vectors, provider
 bodies, headers, secrets, scores, or content hashes. Generic capability traces
 remain separate, and a crash may leave an honest incomplete attempt; no

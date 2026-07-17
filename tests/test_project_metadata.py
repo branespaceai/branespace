@@ -207,7 +207,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(
             adr_declared_amendment_targets(adr),
-            {"013", "040", "064", "071", "079", "081", "116"},
+            {"013", "040", "064", "071", "074", "079", "081", "116"},
         )
         self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
         self.assertNotIn("Before acceptance", adr)
@@ -308,6 +308,10 @@ class ProjectMetadataTests(unittest.TestCase):
             "ADR-071-model-inference-capability-and-provider-boundary.md": (
                 "model.embed.v1",
                 "model.provider_options.v1",
+            ),
+            "ADR-074-connection-settings-and-secret-vault-boundary.md": (
+                "model target/options query",
+                "ProviderInvocationContext",
             ),
             "ADR-079-provider-model-scoped-invocation-authority-boundary.md": (
                 "model.embed.authority_scope.v1",
