@@ -28,8 +28,15 @@ from branespace.kernel.services.plugins.settings_schema_catalog import (
 from branespace.kernel.services.plugins.source_catalog import PluginLifecycleState
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+CORE_MEMORY_PLUGIN_ID = "ai.branespace.core.memory"
 CORE_MODELS_PLUGIN_ID = "ai.branespace.core.models"
+MODEL_EMBED_CAPABILITY = "model.embed"
 MODEL_INFER_CAPABILITY = "model.infer"
+MEMORY_CAPABILITIES = (
+    "memory.observe",
+    "memory.recall",
+    "memory.revectorize",
+)
 CORE_MODEL_PROVIDER_METADATA_FACET_SCHEMA = {
     "type": "object",
     "additionalProperties": False,
@@ -365,7 +372,7 @@ class PluginSourceCatalogTests(unittest.TestCase):
             ],
         )
 
-    def test_repository_core_models_declares_source_only_model_inference_contract(
+    def test_repository_core_models_declares_source_only_model_contracts(
         self,
     ) -> None:
         discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
@@ -387,10 +394,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
 
         self.assertEqual(manifest.entrypoints, {})
         self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(len(manifest.capabilities.contracts), 1)
+        self.assertEqual(len(manifest.capabilities.contracts), 2)
         self.assertEqual(
-            manifest.capabilities.contracts[0].contract_id,
-            "model.infer.v1",
+            tuple(contract.contract_id for contract in manifest.capabilities.contracts),
+            ("model.infer.v1", "model.embed.v1"),
         )
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.brane_types, ())
@@ -442,12 +449,54 @@ class PluginSourceCatalogTests(unittest.TestCase):
             MODEL_INFER_CAPABILITY,
         )
         self.assertEqual(declarations, ())
-        self.assertEqual(capability_contract_catalog.package_count(), 1)
+        self.assertEqual(capability_contract_catalog.package_count(), 2)
+        packages_by_id = {
+            package.contract_id: package for package in capability_contract_catalog.packages()
+        }
         self.assertEqual(
-            capability_contract_catalog.packages()[0].contract_digest,
+            packages_by_id["model.infer.v1"].contract_digest,
             "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391",
         )
         self.assertEqual(active_registry.providers_for(MODEL_INFER_CAPABILITY), ())
+        self.assertEqual(capability_catalog.providers_for(MODEL_EMBED_CAPABILITY), ())
+        self.assertEqual(active_registry.providers_for(MODEL_EMBED_CAPABILITY), ())
+
+    def test_repository_core_memory_declares_source_only_memory_contracts(self) -> None:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertIn(CORE_MEMORY_PLUGIN_ID, records_by_id)
+        record = records_by_id[CORE_MEMORY_PLUGIN_ID]
+        manifest = record.manifest
+        capability_catalog = CapabilityCatalog.from_manifests([manifest])
+        contract_catalog = DeclaredCapabilityContractCatalog.from_source_records([record])
+        active_registry = ActiveCapabilityRegistry()
+
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(
+            tuple(contract.contract_id for contract in manifest.capabilities.contracts),
+            (
+                "memory.observe.v1",
+                "memory.recall.v1",
+                "memory.revectorize.v1",
+            ),
+        )
+        self.assertEqual(manifest.brane_types, ())
+        self.assertEqual(manifest.relation_types, ())
+        self.assertEqual(manifest.event_types, ())
+        self.assertEqual(manifest.projections, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+        self.assertEqual(manifest.settings_schema, {})
+        self.assertEqual(contract_catalog.package_count(), 3)
+        for capability_name in MEMORY_CAPABILITIES:
+            with self.subTest(capability_name=capability_name):
+                self.assertEqual(capability_catalog.providers_for(capability_name), ())
+                self.assertEqual(active_registry.providers_for(capability_name), ())
 
     def test_repository_core_context_assembly_stays_inert_and_provider_free(
         self,

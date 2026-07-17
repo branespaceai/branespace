@@ -17,6 +17,8 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
     def test_contract_schema_digest_and_catalog_modules_are_runtime_inert(self) -> None:
         paths = (
             PACKAGE_ROOT / "kernel" / "domain" / "capability_contracts.py",
+            PACKAGE_ROOT / "kernel" / "domain" / "model_embedding.py",
+            PACKAGE_ROOT / "kernel" / "domain" / "memory_operations.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "capability_contract_catalog.py",
         )
         forbidden_import_prefixes = (
@@ -84,6 +86,18 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
 
     def test_core_models_steward_contains_no_runtime_source(self) -> None:
         plugin_dir = PROJECT_ROOT / "plugins" / "core.models"
+        files = tuple(
+            sorted(
+                str(path.relative_to(plugin_dir))
+                for path in plugin_dir.rglob("*")
+                if path.is_file() and "__pycache__" not in path.parts
+            )
+        )
+
+        self.assertEqual(files, ("plugin.json",))
+
+    def test_core_memory_steward_contains_no_runtime_source(self) -> None:
+        plugin_dir = PROJECT_ROOT / "plugins" / "core.memory"
         files = tuple(
             sorted(
                 str(path.relative_to(plugin_dir))

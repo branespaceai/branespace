@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.models",
   "name": "Core Models",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -164,6 +164,220 @@
             "required": [
               "schema_version",
               "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "model.embed.v1",
+        "capability_name": "model.embed",
+        "semantic_profile": {
+          "profile_id": "model.embed.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# model.embed.semantics.v1\n\n- Effect: one bounded ordered text batch is transformed into one same-cardinality ordered batch of embedding vectors.\n- Request: the exact requested model ID is required; purpose is retrieval_query or retrieval_document; request metadata is optional and content-free.\n- Host context: provider selection, artifact, model binding, connection, authority, egress, and expected vector space are immutable host-authored context, not caller routing fields.\n- Order: response vector position is the corresponding request-input position; response cardinality must equal request cardinality.\n- Encoding: every vector is canonical base64-f32le whose decoded length is exactly dimensions multiplied by four; every float32 is finite and every vector has non-zero norm.\n- Vector space: the response reports one closed model.embed.vector_space.v1 identity covering provider, provider artifact, model, honest revision, dimensions, preprocessing, encoding, normalization, and cosine distance semantics.\n- Validation: provider, model, artifact, and vector-space identity must equal the sealed expectation; malformed or mismatched output produces no successful response.\n- Effects: a provider call may disclose text and incur cost; rejecting its output cannot undo an attempted call.\n- Durability: Core does not persist request text or vectors.\n- Exclusions: this contract grants no inference, Memory semantics, routing, fallback, retry, authority, or lifecycle control."
+        },
+        "request_schema": {
+          "schema_id": "model.embed.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32768
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 64
+              },
+              "purpose": {
+                "type": "string",
+                "enum": [
+                  "retrieval_query",
+                  "retrieval_document"
+                ]
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "requested_model_id"
+                ],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "input",
+              "purpose",
+              "model"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "model.embed.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "vectors": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string",
+                      "minLength": 8,
+                      "maxLength": 43692,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 64
+              },
+              "vector_space": {
+                "type": "object",
+                "properties": {
+                  "schema_id": {
+                    "type": "string",
+                    "const": "model.embed.vector_space.v1"
+                  },
+                  "provider_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_plugin_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "provider_artifact_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71,
+                    "unpadded": true
+                  },
+                  "model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "revision_kind": {
+                    "type": "string",
+                    "enum": [
+                      "immutable",
+                      "provider_managed"
+                    ]
+                  },
+                  "revision_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "dimensions": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 8192
+                  },
+                  "query_preprocessing_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "document_preprocessing_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64-f32le"
+                  },
+                  "normalization": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "unit_l2"
+                    ]
+                  },
+                  "distance_metric": {
+                    "type": "string",
+                    "const": "cosine"
+                  }
+                },
+                "required": [
+                  "schema_id",
+                  "provider_id",
+                  "provider_plugin_id",
+                  "provider_artifact_digest",
+                  "model_id",
+                  "revision_kind",
+                  "revision_id",
+                  "dimensions",
+                  "query_preprocessing_id",
+                  "document_preprocessing_id",
+                  "encoding",
+                  "normalization",
+                  "distance_metric"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "vectors",
+              "vector_space"
             ],
             "additionalProperties": false
           }

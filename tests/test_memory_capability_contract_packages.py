@@ -758,7 +758,9 @@ class MemoryCapabilityContractPackageTests(unittest.TestCase):
                         facet_state=facet_state,
                     )
 
-    def test_fixture_has_no_production_manifest_runtime_or_kernel_memory_authority(self) -> None:
+    def test_fixture_has_no_production_manifest_runtime_or_rejected_memory_authority(
+        self,
+    ) -> None:
         contract_ids = {"memory.materialize.v1", "memory.project.v1"}
         for manifest_path in sorted((PROJECT_ROOT / "plugins").rglob("plugin.json")):
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -782,11 +784,6 @@ class MemoryCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(fixture_imports, [])
 
         kernel_root = PROJECT_ROOT / "branespace" / "kernel"
-        named_memory_modules = [
-            path.relative_to(kernel_root)
-            for path in kernel_root.rglob("*.py")
-            if "memory" in path.stem.lower()
-        ]
         kernel_capability_authority = [
             path.relative_to(kernel_root)
             for path in kernel_root.rglob("*.py")
@@ -795,7 +792,6 @@ class MemoryCapabilityContractPackageTests(unittest.TestCase):
                 for token in ("memory.materialize", "memory.project")
             )
         ]
-        self.assertEqual(named_memory_modules, [])
         self.assertEqual(kernel_capability_authority, [])
 
     @staticmethod

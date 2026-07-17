@@ -294,7 +294,7 @@ class ModelInferenceCapabilityContractPackageTests(unittest.TestCase):
         )
         capability_catalog = CapabilityCatalog.from_manifests([core_models])
 
-        self.assertEqual(core_models.version, "0.1.1")
+        self.assertEqual(core_models.version, "0.1.2")
         self.assertEqual(core_models.entrypoints, {})
         self.assertEqual(core_models.capabilities.provides, ())
         self.assertEqual(capability_catalog.providers_for("model.infer"), ())

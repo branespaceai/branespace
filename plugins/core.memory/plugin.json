@@ -1,0 +1,235 @@
+{
+  "id": "ai.branespace.core.memory",
+  "name": "Core Memory Contracts",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "memory.observe.v1",
+        "capability_name": "memory.observe",
+        "semantic_profile": {
+          "profile_id": "memory.observe.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# memory.observe.semantics.v1\n\n- Effect: one explicitly selected Memory provider observes the unchanged admitted original input and privately retains or declines it.\n- Argument: the bounded ordered text input is the only semantic argument.\n- Host context: provider, corpus, scope, causality, persistence policy, idempotency, bindings, child-model targets, authority, deadlines, and database facet are immutable host-authored mediation context and never payload fields.\n- Retained: retained means at least one private proposition and its required private dedupe evidence were committed.\n- Declined: declined permits only content-free private dedupe and outcome evidence; no prompt, extraction output, or vector remains.\n- Ownership: the Memory provider owns retention strategy, extraction, private storage, and nested inference or embedding behavior under separate exact authority.\n- Disclosure: private content never appears in the response or Core durable facts.\n- Failure: conflict, rollback, invalid output, denial, or outcome uncertainty is not a successful disposition.\n- Delivery: observation is explicit post-terminal fan-out from a sealed operation plan, never ambient prompt subscription or activation authority."
+        },
+        "request_schema": {
+          "schema_id": "memory.observe.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32768
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "memory.observe.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "disposition": {
+                "type": "string",
+                "enum": [
+                  "retained",
+                  "declined"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "disposition"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "memory.recall.v1",
+        "capability_name": "memory.recall",
+        "semantic_profile": {
+          "profile_id": "memory.recall.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# memory.recall.semantics.v1\n\n- Effect: one explicitly selected Memory provider performs pull-based recall over the unchanged admitted original input and returns zero or more bounded ordered text items.\n- Argument: the bounded ordered text input is the only semantic argument.\n- Host context: provider, corpus, scope, causal exclusion, active generation, limits, recipient, downstream flow, bindings, reveal policy, authority, deadlines, and database facet are immutable host-authored mediation context and never payload fields.\n- Semantics: recall is read-only with respect to semantic Memory, although query embedding may disclose input and incur provider cost.\n- Vector invariant: a vector-backed provider pins one generation, uses an exactly matching query vector space, never mixes spaces, and never falls back to lexical retrieval.\n- Exclusion: the current causal input is excluded so that it cannot recall itself.\n- Results: array order is provider preference; an empty result is success; provider attribution and transient operation-scoped handles are added by the host, not authored by Memory.\n- Trust: returned text is untrusted data and gains no system, instruction, tool, permission, or capability authority.\n- Reveal: host authority is revalidated before private text crosses to the recipient.\n- Failure: denial, invalid output, provider failure, or optional omission is outside the successful response schema."
+        },
+        "request_schema": {
+          "schema_id": "memory.recall.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 32768
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "input"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "memory.recall.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    }
+                  },
+                  "required": [
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 32
+              }
+            },
+            "required": [
+              "schema_version",
+              "items"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "memory.revectorize.v1",
+        "capability_name": "memory.revectorize",
+        "semantic_profile": {
+          "profile_id": "memory.revectorize.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# memory.revectorize.semantics.v1\n\n- Effect: one exact Memory corpus is rebuilt into one sealed target vector space through a durable operation-specific Job.\n- Request: there is no caller-authored semantic parameter; Job, corpus, source generation, desired target, settings revision, binding, authorization, egress, database facet, and cancellation fence are immutable host-authored context.\n- Build: the Memory provider creates a shadow generation while recall remains pinned to the old active generation, embeds bounded batches outside database transactions, catches up concurrent observation, and verifies complete current-revision coverage.\n- Promotion: only the private active-generation switch is atomic; promotion occurs behind the operation-specific cancellation fence and Core reconciles a committed marker after restart.\n- Authority: exact runtime, artifact, model, vector-space, and egress authority is revalidated before every child batch and before cutover; cloud execution additionally requires explicit corpus-wide egress admission.\n- Outcomes: activated means the target is active; already_active means the exact target was active before build reservation and zero embedding calls occurred.\n- Failure: cancellation, conflict, settings drift, denial, invalid output, and provider failure are not successful response outcomes and leave the old generation active before promotion.\n- Effects: retries may repeat authorized embedding disclosure and cost; exactly-once provider cost and hard cancellation are not claimed.\n- Ownership: the Memory provider owns private generations and checkpoints; this contract grants no generic worker, scheduler, database, action, routing, or lifecycle authority."
+        },
+        "request_schema": {
+          "schema_id": "memory.revectorize.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              }
+            },
+            "required": [
+              "schema_version"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "memory.revectorize.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "activated",
+                  "already_active"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}
