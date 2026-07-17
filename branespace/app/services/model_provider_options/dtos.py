@@ -1,0 +1,54 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
+MODEL_PROVIDER_OPTIONS_READY = "ready"
+MODEL_PROVIDER_OPTIONS_UNAVAILABLE = "unavailable"
+MODEL_PROVIDER_OPTION_AVAILABLE = "available"
+MODEL_PROVIDER_OPTION_UNAVAILABLE = "unavailable"
+MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON = "model provider options unavailable."
+MODEL_PROVIDER_OPTIONS_MAX_OPTIONS = 256
+
+
+class ModelProviderOptionsError(RuntimeError):
+    """Raised with a fixed reason when exact provider options cannot be trusted."""
+
+
+@dataclass(frozen=True, slots=True)
+class ModelProviderOptionsQuery:
+    requested_model_id: str | None
+    max_options: int
+
+
+@dataclass(frozen=True, repr=False, slots=True)
+class ModelProviderOption:
+    schema_id: str
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
+    provider_artifact_digest: str
+    model_id: str
+    availability: str
+    vector_space: Any | None
+
+
+@dataclass(frozen=True, repr=False, slots=True)
+class ModelProviderOptionsResult:
+    app_home: Path
+    state: str
+    reason: str | None
+    requested_provider_id: str
+    provider_id: str | None
+    provider_plugin_id: str | None
+    capability_name: str | None
+    provider_class: str | None
+    data_egress_class: str | None
+    connection_type_id: str | None
+    provider_artifact_digest: str | None
+    options: tuple[ModelProviderOption, ...]

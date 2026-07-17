@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from dataclasses import fields, replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.app.services.model_embedding.bindings import (
@@ -15,7 +16,6 @@ from branespace.app.services.model_embedding.bindings import (
     resolve_model_embedding_operation_binding,
 )
 from branespace.app.services.plugin_runtime import (
-    ModelEmbeddingTargetResolverReference,
     ProviderContractSidecarResult,
     load_plugin_runtime_providers,
 )
@@ -33,14 +33,9 @@ from branespace.kernel.services.plugins.activation import manifest_contract_dige
 from tests.model_embedding_provider_fixture import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_DIMENSIONS,
-    FIXTURE_DOCUMENT_PREPROCESSING_ID,
     FIXTURE_MODEL_ID,
-    FIXTURE_NORMALIZATION,
     FIXTURE_PROVIDER_ID,
     FIXTURE_PROVIDER_PLUGIN_ID,
-    FIXTURE_QUERY_PREPROCESSING_ID,
-    FIXTURE_REVISION_ID,
-    FIXTURE_REVISION_KIND,
     ModelEmbeddingProviderFixture,
     build_model_embedding_fixture,
 )
@@ -102,56 +97,27 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             ):
                 self.assertNotIn(marker, repr(binding))
 
-    def test_target_resolver_receives_only_model_and_host_injects_identity(self) -> None:
+    def test_binding_uses_one_loader_produced_runtime_generation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))
             runtime = _runtime(fixture)
-            calls: list[tuple[object, ...]] = []
+            with patch(
+                "branespace.app.services.model_provider_options.queries."
+                "load_plugin_runtime_providers"
+            ) as reload_runtime:
+                resolution = resolve_model_embedding_operation_binding(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    runtime_snapshot=runtime,
+                    caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+                    provider_id=FIXTURE_PROVIDER_ID,
+                    model_id=FIXTURE_MODEL_ID,
+                )
 
-            def resolver(model_id: str) -> dict[str, object]:
-                calls.append((model_id,))
-                return {
-                    "revision_kind": FIXTURE_REVISION_KIND,
-                    "revision_id": FIXTURE_REVISION_ID,
-                    "dimensions": FIXTURE_DIMENSIONS,
-                    "query_preprocessing_id": FIXTURE_QUERY_PREPROCESSING_ID,
-                    "document_preprocessing_id": FIXTURE_DOCUMENT_PREPROCESSING_ID,
-                    "normalization": FIXTURE_NORMALIZATION,
-                }
-
-            runtime = replace(
-                runtime,
-                model_embedding_target_resolvers=(
-                    ModelEmbeddingTargetResolverReference(
-                        provider_id=FIXTURE_PROVIDER_ID,
-                        provider_plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                        resolver=resolver,
-                    ),
-                ),
-            )
-
-            binding = resolve_model_embedding_operation_binding(
-                plugin_source_roots=(fixture.plugin_source_root,),
-                runtime_snapshot=runtime,
-                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                provider_id=FIXTURE_PROVIDER_ID,
-                model_id=FIXTURE_MODEL_ID,
-            )
-
-            self.assertEqual(calls, [(FIXTURE_MODEL_ID,)])
+            self.assertEqual(resolution.provider_id, FIXTURE_PROVIDER_ID)
+            self.assertEqual(resolution.model_id, FIXTURE_MODEL_ID)
+            reload_runtime.assert_not_called()
             self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(binding.vector_space.payload["provider_id"], FIXTURE_PROVIDER_ID)
-            self.assertEqual(
-                binding.vector_space.payload["provider_plugin_id"],
-                FIXTURE_PROVIDER_PLUGIN_ID,
-            )
-            self.assertEqual(binding.vector_space.payload["model_id"], FIXTURE_MODEL_ID)
-            self.assertEqual(
-                binding.vector_space.payload["provider_artifact_digest"],
-                binding.provider_runtime_artifact_revision,
-            )
-            self.assertEqual(binding.vector_space.payload["encoding"], "base64-f32le")
-            self.assertEqual(binding.vector_space.payload["distance_metric"], "cosine")
 
     def test_fails_closed_on_missing_duplicate_or_stale_runtime_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -181,7 +147,7 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
                         runtime.model_embedding_authorities[0],
                     ),
                 ),
-                replace(runtime, model_embedding_target_resolvers=()),
+                replace(runtime, model_provider_option_resolvers=()),
                 replace(runtime, provider_contract_sidecars=()),
                 replace(
                     runtime,
@@ -272,53 +238,6 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             _assert_binding_denied(self, fixture, runtime)
             self.assertEqual(fixture.provider_call_count, 0)
 
-    def test_rejects_resolver_identity_override_or_exception_without_leaking_it(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_model_embedding_fixture(Path(tmpdir))
-            runtime = _runtime(fixture)
-
-            def identity_override(model_id: str) -> dict[str, object]:
-                return {
-                    "revision_kind": FIXTURE_REVISION_KIND,
-                    "revision_id": FIXTURE_REVISION_ID,
-                    "dimensions": FIXTURE_DIMENSIONS,
-                    "query_preprocessing_id": FIXTURE_QUERY_PREPROCESSING_ID,
-                    "document_preprocessing_id": FIXTURE_DOCUMENT_PREPROCESSING_ID,
-                    "normalization": FIXTURE_NORMALIZATION,
-                    "provider_id": "must-not-escape",
-                }
-
-            def raises_secret(model_id: str) -> dict[str, object]:
-                raise RuntimeError("must-not-escape")
-
-            class PrivateResolverFailure(Exception):
-                pass
-
-            def raises_custom_secret(model_id: str) -> dict[str, object]:
-                raise PrivateResolverFailure("custom-must-not-escape")
-
-            for resolver in (identity_override, raises_secret, raises_custom_secret):
-                with self.subTest(resolver=resolver.__name__):
-                    invalid_runtime = replace(
-                        runtime,
-                        model_embedding_target_resolvers=(
-                            ModelEmbeddingTargetResolverReference(
-                                provider_id=FIXTURE_PROVIDER_ID,
-                                provider_plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                                resolver=resolver,
-                            ),
-                        ),
-                    )
-                    with self.assertRaises(ModelEmbeddingBindingError) as raised:
-                        _resolve(fixture, invalid_runtime)
-                    self.assertEqual(
-                        str(raised.exception),
-                        MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
-                    )
-                    self.assertNotIn("must-not-escape", str(raised.exception))
-
-            self.assertEqual(fixture.provider_call_count, 0)
-
     def test_rejects_sidecar_with_wrong_exact_contract_identity(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_model_embedding_fixture(Path(tmpdir))
@@ -356,6 +275,7 @@ def _runtime(fixture: ModelEmbeddingProviderFixture):
 
 def _resolve(fixture: ModelEmbeddingProviderFixture, runtime):
     return resolve_model_embedding_binding(
+        home=fixture.app_home,
         plugin_source_roots=(fixture.plugin_source_root,),
         runtime_snapshot=runtime,
         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -12,7 +12,6 @@ APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
 PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
 PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE = "kernel.plugins.runtime"
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
-_MODEL_EMBED_MAX_IDENTIFIER_CHARACTERS = 255
 
 
 class PluginRuntimeLoadState(StrEnum):
@@ -169,14 +168,15 @@ class ModelEmbeddingProviderAuthorityDescriptor:
         object.__setattr__(self, "connection_type_id", connection_type_id)
 
 
-ModelEmbeddingTargetResolver = Callable[[str], Mapping[str, object]]
+ModelProviderOptionsResolver = Callable[[Any, Any], Any]
 
 
 @dataclass(frozen=True)
-class ModelEmbeddingTargetResolverReference:
+class ModelProviderOptionsResolverReference:
     provider_id: str
     provider_plugin_id: str
-    resolver: ModelEmbeddingTargetResolver = field(repr=False)
+    capability_name: str
+    resolver: ModelProviderOptionsResolver = field(repr=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -189,11 +189,15 @@ class ModelEmbeddingTargetResolverReference:
             "provider_plugin_id",
             require_non_empty("provider_plugin_id", self.provider_plugin_id),
         )
-        validate_model_embedding_target_resolver(self.resolver)
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty("capability_name", self.capability_name),
+        )
+        validate_model_provider_options_resolver(self.resolver)
 
-    def resolve(self, model_id: str) -> Mapping[str, object]:
-        model_id = require_model_embedding_identifier("model_id", model_id)
-        return self.resolver(model_id)
+    def resolve(self, query: Any, context: Any) -> Any:
+        return self.resolver(query, context)
 
 
 @dataclass(frozen=True)
@@ -335,37 +339,28 @@ def validate_app_lifecycle_signal(signal_name: str) -> str:
     return signal_name
 
 
-def validate_model_embedding_target_resolver(
-    resolver: ModelEmbeddingTargetResolver,
+def validate_model_provider_options_resolver(
+    resolver: ModelProviderOptionsResolver,
 ) -> None:
     if not callable(resolver):
-        raise TypeError("model embedding target resolver must be callable.")
+        raise TypeError("model provider options resolver must be callable.")
     if inspect.iscoroutinefunction(resolver):
-        raise TypeError("model embedding target resolver must be synchronous.")
+        raise TypeError("model provider options resolver must be synchronous.")
     try:
         signature = inspect.signature(resolver)
     except (TypeError, ValueError) as exc:
-        raise TypeError("model embedding target resolver signature must be inspectable.") from exc
+        raise TypeError("model provider options resolver signature must be inspectable.") from exc
     parameters = tuple(signature.parameters.values())
-    if (
-        len(parameters) != 1
-        or parameters[0].kind
+    if len(parameters) != 2 or any(
+        parameter.kind
         not in {
             inspect.Parameter.POSITIONAL_ONLY,
             inspect.Parameter.POSITIONAL_OR_KEYWORD,
         }
-        or parameters[0].default is not inspect.Parameter.empty
+        or parameter.default is not inspect.Parameter.empty
+        for parameter in parameters
     ):
-        raise TypeError("model embedding target resolver must accept exactly one model id.")
-
-
-def require_model_embedding_identifier(field_name: str, value: Any) -> str:
-    value = require_non_empty(field_name, value)
-    if len(value) > _MODEL_EMBED_MAX_IDENTIFIER_CHARACTERS:
-        raise ValueError(f"{field_name} is too long.")
-    if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
-        raise ValueError(f"{field_name} must contain only Unicode scalar values.")
-    return value
+        raise TypeError("model provider options resolver must accept exactly query and context.")
 
 
 def provider_handler_accepts_context(handler: ProviderHandler) -> bool:

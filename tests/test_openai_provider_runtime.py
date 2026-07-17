@@ -66,7 +66,7 @@ class OpenAIProviderRuntimeTests(unittest.TestCase):
         manifest_path = PLUGIN_SOURCE_ROOTS[0] / "provider.openai" / "plugin.json"
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-        self.assertEqual(manifest["version"], "0.1.3")
+        self.assertEqual(manifest["version"], "0.1.4")
         self.assertEqual(len(manifest["connection_types"]), 1)
         self.assertEqual(
             manifest["connection_types"][0]["settings_schema"],

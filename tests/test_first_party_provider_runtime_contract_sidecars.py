@@ -32,16 +32,21 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                 "provider.openai",
                 "ai.branespace.provider.openai",
                 "ai.branespace.provider.openai.default",
-                "0.1.3",
+                (
+                    "ai.branespace.provider.openai.default",
+                    "ai.branespace.provider.openai.embedding",
+                ),
+                "0.1.4",
             ),
             (
                 "provider.ollama",
                 "ai.branespace.provider.ollama",
                 "ai.branespace.provider.ollama.local",
+                ("ai.branespace.provider.ollama.local",),
                 "0.1.4",
             ),
         )
-        for directory_name, plugin_id, provider_id, current_version in cases:
+        for directory_name, plugin_id, provider_id, provider_ids, current_version in cases:
             with self.subTest(plugin_id=plugin_id), tempfile.TemporaryDirectory() as tmpdir:
                 root = Path(tmpdir)
                 app_home = ensure_home(root / ".branespace")
@@ -128,8 +133,8 @@ class FirstPartyProviderRuntimeContractSidecarTests(unittest.TestCase):
                 self.assertNotEqual(old_identity.manifest_digest, new_identity.manifest_digest)
                 self.assertEqual(new_identity.manifest_digest, new_activation.manifest_digest)
                 fresh = fresh_process_runtime(app_home=app_home, source_root=source_root)
-                self.assertEqual(fresh["provider_ids"], [provider_id])
-                self.assertEqual(fresh["sidecars"], [provider_id])
+                self.assertEqual(set(fresh["provider_ids"]), set(provider_ids))
+                self.assertEqual(set(fresh["sidecars"]), set(provider_ids))
                 self.assertEqual(
                     fresh["runtime_artifact_revisions"],
                     [new_identity.runtime_artifact_revision],

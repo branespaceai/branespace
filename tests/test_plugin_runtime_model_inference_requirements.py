@@ -8,6 +8,7 @@ from branespace.app.services.plugin_runtime import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE,
     ModelInferenceDownstreamProviderRequirementDescriptor,
+    ModelProviderOptionsResolverReference,
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
     commands,
@@ -31,7 +32,42 @@ def legacy_handler(request):
     raise AssertionError("provider handler must not be invoked")
 
 
+def inference_options_resolver(query: object, context: object) -> dict[str, object]:
+    return {
+        "schema_id": "model.provider_options.v1",
+        "provider_id": PROVIDER_ID,
+        "capability_name": MODEL_INFER_CAPABILITY_NAME,
+        "options": [
+            {
+                "model_id": "fixture-inference-1",
+                "availability": "available",
+                "resolved_target": None,
+            }
+        ],
+    }
+
+
 class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
+    def test_model_infer_provider_options_are_optional_and_plugin_owned(self) -> None:
+        context = registered_model_context()
+
+        self.assertEqual(context.model_provider_option_resolvers, ())
+        context.declare_model_provider_options(
+            provider_id=PROVIDER_ID,
+            resolver=inference_options_resolver,
+        )
+
+        self.assertEqual(len(context.model_provider_option_resolvers), 1)
+        reference = context.model_provider_option_resolvers[0]
+        self.assertIs(type(reference), ModelProviderOptionsResolverReference)
+        self.assertEqual(reference.provider_id, PROVIDER_ID)
+        self.assertEqual(reference.provider_plugin_id, PLUGIN_ID)
+        self.assertEqual(reference.capability_name, MODEL_INFER_CAPABILITY_NAME)
+        self.assertEqual(
+            reference.resolve(object(), object()),
+            inference_options_resolver(object(), object()),
+        )
+
     def test_registration_collects_closed_downstream_requirement(self) -> None:
         context = registered_model_context()
 
@@ -150,7 +186,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             hook_handlers,
             agent_requirements,
             model_embedding_authorities,
-            model_embedding_target_resolvers,
+            model_provider_option_resolvers,
         ) = loaded
 
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
@@ -159,7 +195,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(requirements[0].provider_id, PROVIDER_ID)
         self.assertEqual(agent_requirements, ())
         self.assertEqual(model_embedding_authorities, ())
-        self.assertEqual(model_embedding_target_resolvers, ())
+        self.assertEqual(model_provider_option_resolvers, ())
 
         contribution = commands.RuntimeContribution(
             plugin_result=plugin_result,
@@ -178,6 +214,8 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         )
 
         self.assertEqual(published[4], requirements)
+        self.assertEqual(published[9], model_embedding_authorities)
+        self.assertEqual(published[10], model_provider_option_resolvers)
         loading_result = commands.PluginRuntimeLoadingResult(
             plugin_results=tuple(published[0]),
             active_capabilities=published[1],
@@ -186,6 +224,8 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             model_inference_downstream_requirements=published[4],
             app_lifecycle_hooks=published[5],
             app_lifecycle_hook_handlers=published[6],
+            model_embedding_authorities=published[9],
+            model_provider_option_resolvers=published[10],
         )
         self.assertEqual(
             loading_result.model_inference_downstream_requirements,
@@ -272,6 +312,24 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
 
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(loaded[5], ())
+        self.assertEqual(loaded[10], ())
+
+    def test_loading_carries_optional_model_infer_provider_options(self) -> None:
+        def register(context: RuntimeRegistrationContext) -> None:
+            register_model_provider(context)
+            context.declare_model_provider_options(
+                provider_id=PROVIDER_ID,
+                resolver=inference_options_resolver,
+            )
+
+        loaded = load_contribution(register=register, requires=())
+
+        self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
+        self.assertEqual(len(loaded[10]), 1)
+        reference = loaded[10][0]
+        self.assertEqual(reference.provider_id, PROVIDER_ID)
+        self.assertEqual(reference.provider_plugin_id, PLUGIN_ID)
+        self.assertEqual(reference.capability_name, MODEL_INFER_CAPABILITY_NAME)
 
     def test_loading_rejects_malformed_staged_requirement_type(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:

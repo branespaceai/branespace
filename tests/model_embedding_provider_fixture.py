@@ -229,16 +229,27 @@ MODEL_ID = {FIXTURE_MODEL_ID!r}
 CALL_LOG_PATH = {str(provider_call_log_path)!r}
 
 
-def resolve_embedding_target(model_id):
-    if model_id != MODEL_ID:
-        raise ValueError("embedding model is unavailable")
+def resolve_model_provider_options(query, context):
+    requested_model_id = query.requested_model_id
+    options = []
+    if requested_model_id is None or requested_model_id == MODEL_ID:
+        options.append({{
+            "model_id": MODEL_ID,
+            "availability": "available",
+            "resolved_target": {{
+                "revision_kind": {FIXTURE_REVISION_KIND!r},
+                "revision_id": {FIXTURE_REVISION_ID!r},
+                "dimensions": {FIXTURE_DIMENSIONS},
+                "query_preprocessing_id": {FIXTURE_QUERY_PREPROCESSING_ID!r},
+                "document_preprocessing_id": {FIXTURE_DOCUMENT_PREPROCESSING_ID!r},
+                "normalization": {FIXTURE_NORMALIZATION!r},
+            }},
+        }})
     return {{
-        "revision_kind": {FIXTURE_REVISION_KIND!r},
-        "revision_id": {FIXTURE_REVISION_ID!r},
-        "dimensions": {FIXTURE_DIMENSIONS},
-        "query_preprocessing_id": {FIXTURE_QUERY_PREPROCESSING_ID!r},
-        "document_preprocessing_id": {FIXTURE_DOCUMENT_PREPROCESSING_ID!r},
-        "normalization": {FIXTURE_NORMALIZATION!r},
+        "schema_id": "model.provider_options.v1",
+        "provider_id": PROVIDER_ID,
+        "capability_name": "model.embed",
+        "options": options,
     }}
 
 
@@ -277,7 +288,10 @@ def register(context):
         provider_class="deterministic_test",
         data_egress_class="none",
         connection_type_id=None,
-        target_resolver=resolve_embedding_target,
+    )
+    context.declare_model_provider_options(
+        provider_id=PROVIDER_ID,
+        resolver=resolve_model_provider_options,
     )
 """
 

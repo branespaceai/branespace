@@ -7,10 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.services.model_provider_options import (
+    MODEL_PROVIDER_OPTION_AVAILABLE,
+    MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
+    ModelProviderOption,
+    resolve_model_provider_option,
+)
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     ModelEmbeddingProviderAuthorityDescriptor,
-    ModelEmbeddingTargetResolverReference,
     PluginRuntimeLoadingResult,
     ProviderContractSidecarResult,
 )
@@ -222,6 +227,7 @@ class _ModelEmbeddingBindingEvidence:
 
 def resolve_model_embedding_binding(
     *,
+    home: Path | None,
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_plugin_id: str,
@@ -231,6 +237,7 @@ def resolve_model_embedding_binding(
     """Resolve exact runtime evidence without invoking the embedding handler."""
     try:
         evidence = _resolve_model_embedding_binding_evidence(
+            home=home,
             plugin_source_roots=tuple(plugin_source_roots),
             runtime_snapshot=runtime_snapshot,
             caller_plugin_id=_require_text("caller_plugin_id", caller_plugin_id),
@@ -256,6 +263,7 @@ def resolve_model_embedding_binding(
 
 def resolve_model_embedding_operation_binding(
     *,
+    home: Path | None,
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_plugin_id: str,
@@ -263,6 +271,7 @@ def resolve_model_embedding_operation_binding(
     model_id: str,
 ) -> ModelEmbeddingOperationBindingContext:
     return resolve_model_embedding_binding(
+        home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
         caller_plugin_id=caller_plugin_id,
@@ -273,6 +282,7 @@ def resolve_model_embedding_operation_binding(
 
 def _resolve_model_embedding_binding_evidence(
     *,
+    home: Path | None,
     plugin_source_roots: tuple[Path, ...],
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_plugin_id: str,
@@ -327,26 +337,6 @@ def _resolve_model_embedding_binding_evidence(
     if authority != exact_authority or any(
         callable(getattr(authority, descriptor_field.name))
         for descriptor_field in fields(authority)
-    ):
-        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
-
-    target_resolver = _exact_one(
-        candidate
-        for candidate in runtime_snapshot.model_embedding_target_resolvers
-        if candidate.provider_id == provider_id
-        and candidate.provider_plugin_id == provider_plugin_id
-    )
-    if type(target_resolver) is not ModelEmbeddingTargetResolverReference:
-        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
-    exact_target_resolver = ModelEmbeddingTargetResolverReference(
-        provider_id=provider_id,
-        provider_plugin_id=provider_plugin_id,
-        resolver=target_resolver.resolver,
-    )
-    if (
-        target_resolver.provider_id != exact_target_resolver.provider_id
-        or target_resolver.provider_plugin_id != exact_target_resolver.provider_plugin_id
-        or target_resolver.resolver is not exact_target_resolver.resolver
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
 
@@ -438,17 +428,29 @@ def _resolve_model_embedding_binding_evidence(
     ):
         raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
 
-    try:
-        resolved_target = target_resolver.resolve(model_id)
-    except Exception:
-        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
-    vector_space = ModelEmbeddingVectorSpace.from_resolved_target(
+    option = resolve_model_provider_option(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
         provider_id=provider_id,
-        provider_plugin_id=provider_plugin_id,
-        provider_artifact_digest=provider_activation.runtime_artifact_revision,
         model_id=model_id,
-        resolved_target=resolved_target,
     )
+    if type(option) is not ModelProviderOption or option.vector_space is None:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    vector_space = ModelEmbeddingVectorSpace.from_payload(option.vector_space.payload)
+    if (
+        option.provider_id != provider_id
+        or option.provider_plugin_id != provider_plugin_id
+        or option.capability_name != MODEL_EMBED_CAPABILITY_NAME
+        or option.schema_id != MODEL_PROVIDER_OPTIONS_SCHEMA_ID
+        or option.availability != MODEL_PROVIDER_OPTION_AVAILABLE
+        or option.provider_class != exact_authority.provider_class
+        or option.data_egress_class != exact_authority.data_egress_class
+        or option.connection_type_id != exact_authority.connection_type_id
+        or option.provider_artifact_digest != provider_activation.runtime_artifact_revision
+        or option.model_id != model_id
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
     return _ModelEmbeddingBindingEvidence(
         provider_descriptor=provider_descriptor,
         authority=authority,

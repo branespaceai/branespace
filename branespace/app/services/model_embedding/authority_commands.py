@@ -259,6 +259,7 @@ def derive_model_embedding_authority(
 
     try:
         binding = resolve_model_embedding_operation_binding(
+            home=app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=runtime,
             caller_plugin_id=caller_plugin_id,

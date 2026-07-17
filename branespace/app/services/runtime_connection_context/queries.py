@@ -204,6 +204,87 @@ class ProviderInvocationContext:
         self._invalidate_operation_scope()
 
 
+class _ModelProviderOptionsConnectionAttempt:
+    __slots__ = ("_lock", "_requested", "_settings", "_state")
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._requested = False
+        self._settings: Mapping[str, Any] | None = None
+        self._state = "unresolved"
+
+    def mark_requested(self) -> None:
+        with self._lock:
+            self._requested = True
+
+    def resolve(self, resolver: Callable[[], Mapping[str, Any]]) -> Mapping[str, Any]:
+        with self._lock:
+            if self._state == "available":
+                if self._settings is None:
+                    self._state = "unavailable"
+                    raise RuntimeConnectionResolutionError("connection unavailable") from None
+                return self._settings
+            if self._state == "unavailable":
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
+            try:
+                settings = resolver()
+            except Exception:
+                self._state = "unavailable"
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
+            self._settings = settings
+            self._state = "available"
+            return settings
+
+    def outcome(self) -> tuple[bool, bool]:
+        with self._lock:
+            return self._requested, self._state == "available"
+
+
+class ModelProviderOptionsContext:
+    """Secretless access to settings for one host-bound provider connection type."""
+
+    __slots__ = ("_connection_attempt", "_require_bound_connection_settings_callback")
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+        selected_provider_plugin_id: str,
+        bound_connection_type_id: str | None,
+    ) -> None:
+        resolved_app_home = app_home
+        resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        operation_scope = _OperationScope()
+        connection_attempt = _ModelProviderOptionsConnectionAttempt()
+
+        def require_bound_connection_settings(_payload: Any) -> Mapping[str, Any]:
+            return connection_attempt.resolve(
+                lambda: _resolve_bound_connection_settings(
+                    app_home=resolved_app_home,
+                    plugin_source_roots=resolved_source_roots,
+                    selected_provider_plugin_id=selected_provider_plugin_id,
+                    bound_connection_type_id=bound_connection_type_id,
+                )
+            )
+
+        self._connection_attempt = connection_attempt
+        self._require_bound_connection_settings_callback = operation_scope.register(
+            require_bound_connection_settings,
+            unavailable_message="connection unavailable",
+        )
+
+    def require_bound_connection_settings(self) -> Mapping[str, Any]:
+        self._connection_attempt.mark_requested()
+        return self._require_bound_connection_settings_callback(None)
+
+    def _connection_settings_outcome(self) -> tuple[bool, bool]:
+        return self._connection_attempt.outcome()
+
+    def _invalidate_operation_scope(self) -> None:
+        self._require_bound_connection_settings_callback.invalidate()
+
+
 def require_immutable_operation_binding_context(value: Any | None) -> Any | None:
     if value is None:
         return None
@@ -336,6 +417,44 @@ def _resolve_default_connection(
             unavailable_message="secret unavailable",
         ),
     )
+
+
+def _resolve_bound_connection_settings(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    selected_provider_plugin_id: str,
+    bound_connection_type_id: str | None,
+) -> Mapping[str, Any]:
+    if bound_connection_type_id is None:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
+    try:
+        resolved_type = resolve_activated_connection_type(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=bound_connection_type_id,
+        )
+        if resolved_type.plugin_id != selected_provider_plugin_id:
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        default = resolve_global_default_connection(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=bound_connection_type_id,
+        )
+        connection = default.connection
+        if (
+            not default.available
+            or connection is None
+            or connection.connection_type_id != bound_connection_type_id
+            or connection.declaring_plugin_id != selected_provider_plugin_id
+        ):
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        settings = freeze_json_like(to_json_compatible(connection.settings))
+        if not isinstance(settings, Mapping):
+            raise RuntimeConnectionResolutionError("connection unavailable")
+        return settings
+    except Exception:
+        raise RuntimeConnectionResolutionError("connection unavailable") from None
 
 
 def _resolve_secret_by_requirement_name(

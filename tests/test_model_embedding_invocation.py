@@ -227,6 +227,7 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
                 plugin_source_roots=(fixture.plugin_source_root,),
             )
             binding = resolve_model_embedding_operation_binding(
+                home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
                 runtime_snapshot=runtime,
                 caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,

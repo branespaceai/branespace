@@ -4,7 +4,7 @@ import json
 import shutil
 import tempfile
 import unittest
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import fields
 from pathlib import Path
@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from branespace.app.services.plugin_runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
-    ModelEmbeddingTargetResolverReference,
+    ModelProviderOptionsResolverReference,
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
@@ -64,10 +64,23 @@ def legacy_handler(request: object) -> dict[str, object]:
     raise AssertionError("embedding handler must not run during registration")
 
 
-def target_resolver(model_id: str) -> dict[str, object]:
-    if model_id != "fixture-embedding-1":
-        raise ValueError("model unavailable")
-    return valid_target()
+def valid_options_envelope() -> dict[str, object]:
+    return {
+        "schema_id": "model.provider_options.v1",
+        "provider_id": PROVIDER_ID,
+        "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+        "options": [
+            {
+                "model_id": "fixture-embedding-1",
+                "availability": "available",
+                "resolved_target": valid_target(),
+            }
+        ],
+    }
+
+
+def options_resolver(query: object, context: object) -> dict[str, object]:
+    return valid_options_envelope()
 
 
 class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
@@ -79,10 +92,11 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
             data_egress_class="local_process",
             connection_type_id=CONNECTION_TYPE_ID,
         )
-        resolver = ModelEmbeddingTargetResolverReference(
+        resolver = ModelProviderOptionsResolverReference(
             provider_id=PROVIDER_ID,
             provider_plugin_id=PLUGIN_ID,
-            resolver=target_resolver,
+            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            resolver=options_resolver,
         )
 
         self.assertEqual(
@@ -100,10 +114,10 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
         )
         self.assertEqual(
             {field.name for field in fields(resolver)},
-            {"provider_id", "provider_plugin_id", "resolver"},
+            {"provider_id", "provider_plugin_id", "capability_name", "resolver"},
         )
-        self.assertNotIn("target_resolver", repr(descriptor))
-        self.assertNotIn("target_resolver", repr(resolver))
+        self.assertNotIn("options_resolver", repr(descriptor))
+        self.assertNotIn("options_resolver", repr(resolver))
         self.assertNotIn("fixture-embedding-1", repr(resolver))
 
     def test_registration_collects_one_high_risk_authority_and_resolver(self) -> None:
@@ -119,19 +133,61 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
             provider_class="local_runtime",
             data_egress_class="local_process",
             connection_type_id=CONNECTION_TYPE_ID,
-            target_resolver=target_resolver,
+        )
+        context.declare_model_provider_options(
+            provider_id=PROVIDER_ID,
+            resolver=options_resolver,
         )
 
         self.assertEqual(len(context.model_embedding_authorities), 1)
-        self.assertEqual(len(context.model_embedding_target_resolvers), 1)
+        self.assertEqual(len(context.model_provider_option_resolvers), 1)
         authority = context.model_embedding_authorities[0]
-        resolver = context.model_embedding_target_resolvers[0]
+        resolver = context.model_provider_option_resolvers[0]
         self.assertIs(type(authority), ModelEmbeddingProviderAuthorityDescriptor)
-        self.assertIs(type(resolver), ModelEmbeddingTargetResolverReference)
+        self.assertIs(type(resolver), ModelProviderOptionsResolverReference)
         self.assertEqual(authority.provider_id, PROVIDER_ID)
         self.assertEqual(authority.provider_plugin_id, PLUGIN_ID)
         self.assertEqual(resolver.provider_id, PROVIDER_ID)
         self.assertEqual(resolver.provider_plugin_id, PLUGIN_ID)
+        self.assertEqual(resolver.capability_name, MODEL_EMBED_CAPABILITY_NAME)
+
+    def test_rematerialization_rejects_forged_options_resolver_atomically(self) -> None:
+        cases = (
+            (
+                {"provider_plugin_id": "ai.branespace.fixture.other"},
+                "plugin id",
+            ),
+            (
+                {"provider_id": "ai.branespace.fixture.missing"},
+                "no unique matching model provider",
+            ),
+            ({"capability_name": "model.infer"}, "capability does not match"),
+            ({"resolver": lambda query: valid_options_envelope()}, "invalid"),
+        )
+        for updates, expected_detail in cases:
+            with self.subTest(updates=updates):
+                context = embedding_context()
+                context.declare_model_embedding_authority(
+                    provider_id=PROVIDER_ID,
+                    provider_class="local_runtime",
+                    data_egress_class="local_process",
+                    connection_type_id=CONNECTION_TYPE_ID,
+                )
+                context._model_provider_option_resolvers.append(forged_options_resolver(**updates))
+
+                authorities, resolvers, error = (
+                    plugin_runtime_commands.typed_model_embedding_contributions_from_context(
+                        context,
+                        providers=context.provider_descriptors,
+                        handlers=context.provider_handlers,
+                    )
+                )
+
+                self.assertEqual(authorities, ())
+                self.assertEqual(resolvers, ())
+                self.assertIsNotNone(error)
+                assert error is not None
+                self.assertIn(expected_detail, error)
 
     def test_registration_rejects_composite_or_delegated_embedding_authority(self) -> None:
         context = embedding_context()
@@ -142,28 +198,28 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                 provider_class="composite_model",
                 data_egress_class="delegated",
                 connection_type_id=None,
-                target_resolver=target_resolver,
             )
 
         self.assertEqual(context.model_embedding_authorities, ())
-        self.assertEqual(context.model_embedding_target_resolvers, ())
+        self.assertEqual(context.model_provider_option_resolvers, ())
 
-    def test_target_resolver_reference_validates_signature_but_remains_output_inert(self) -> None:
-        expected = valid_target()
-        reference = ModelEmbeddingTargetResolverReference(
+    def test_options_resolver_reference_uses_closed_two_argument_envelope(self) -> None:
+        expected = valid_options_envelope()
+        reference = ModelProviderOptionsResolverReference(
             provider_id=PROVIDER_ID,
             provider_plugin_id=PLUGIN_ID,
-            resolver=lambda model_id: expected,
+            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            resolver=lambda query, context: expected,
         )
 
-        self.assertEqual(reference.resolve("fixture-embedding-1"), expected)
+        self.assertEqual(reference.resolve(object(), object()), expected)
 
     def test_resolver_callable_equality_is_never_executed_during_rematerialization(
         self,
     ) -> None:
         class ResolverWithHostileEquality:
-            def __call__(self, model_id: str) -> dict[str, object]:
-                return valid_target()
+            def __call__(self, query: object, context: object) -> dict[str, object]:
+                return valid_options_envelope()
 
             def __eq__(self, other: object) -> bool:
                 raise AssertionError("plugin-owned resolver equality must not execute")
@@ -174,7 +230,10 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
             provider_class="local_runtime",
             data_egress_class="local_process",
             connection_type_id=CONNECTION_TYPE_ID,
-            target_resolver=ResolverWithHostileEquality(),
+        )
+        context.declare_model_provider_options(
+            provider_id=PROVIDER_ID,
+            resolver=ResolverWithHostileEquality(),
         )
 
         authorities, resolvers, error = (
@@ -189,29 +248,10 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
         self.assertEqual(len(authorities), 1)
         self.assertEqual(len(resolvers), 1)
 
-    def test_retained_resolver_materializes_lazy_mapping_inside_runtime_import_scope(
+    def test_retained_options_resolver_executes_inside_runtime_import_scope(
         self,
     ) -> None:
         scope_active = False
-        mapping_reads = 0
-
-        class LazyTarget(Mapping[str, object]):
-            def __getitem__(self, key: str) -> object:
-                nonlocal mapping_reads
-                if not scope_active:
-                    raise AssertionError("lazy target was read outside runtime import scope")
-                mapping_reads += 1
-                return valid_target()[key]
-
-            def __iter__(self) -> Iterator[str]:
-                if not scope_active:
-                    raise AssertionError("lazy target was iterated outside runtime import scope")
-                return iter(valid_target())
-
-            def __len__(self) -> int:
-                if not scope_active:
-                    raise AssertionError("lazy target was sized outside runtime import scope")
-                return len(valid_target())
 
         @contextmanager
         def runtime_scope(*args: object, **kwargs: object) -> Iterator[None]:
@@ -223,32 +263,30 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
             finally:
                 scope_active = False
 
-        def lazy_resolver(model_id: str) -> Mapping[str, object]:
-            self.assertEqual(model_id, "fixture-embedding-1")
-            return LazyTarget()
+        def scoped_resolver(query: object, context: object) -> dict[str, object]:
+            self.assertTrue(scope_active)
+            return valid_options_envelope()
 
         with patch.object(
             plugin_runtime_commands,
             "runtime_import_scope",
             new=runtime_scope,
         ):
-            retained = (
-                plugin_runtime_commands.retained_model_embedding_resolver_with_runtime_import_scope(
-                    lazy_resolver,
-                    module_name="fixture_runtime",
-                    manifest_path="/fixture/plugin.json",
-                    runtime_artifact_snapshot=None,
-                )
+            retained = plugin_runtime_commands.retained_model_provider_options_resolver_with_runtime_import_scope(
+                scoped_resolver,
+                module_name="fixture_runtime",
+                manifest_path="/fixture/plugin.json",
+                runtime_artifact_snapshot=None,
             )
-            resolved = ModelEmbeddingTargetResolverReference(
+            resolved = ModelProviderOptionsResolverReference(
                 provider_id=PROVIDER_ID,
                 provider_plugin_id=PLUGIN_ID,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
                 resolver=retained,
-            ).resolve("fixture-embedding-1")
+            ).resolve(object(), object())
 
         self.assertFalse(scope_active)
-        self.assertGreater(mapping_reads, 0)
-        self.assertEqual(dict(resolved), valid_target())
+        self.assertEqual(resolved, valid_options_envelope())
 
     def test_registration_rejects_missing_wrong_or_low_risk_provider(self) -> None:
         cases = (
@@ -273,11 +311,10 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                         provider_class="local_runtime",
                         data_egress_class="local_process",
                         connection_type_id=CONNECTION_TYPE_ID,
-                        target_resolver=target_resolver,
                     )
 
                 self.assertEqual(context.model_embedding_authorities, ())
-                self.assertEqual(context.model_embedding_target_resolvers, ())
+                self.assertEqual(context.model_provider_option_resolvers, ())
 
     def test_registration_requires_exactly_one_context_aware_handler(self) -> None:
         for handler in (None, legacy_handler):
@@ -296,46 +333,61 @@ class ModelEmbeddingRuntimeRegistrationTests(unittest.TestCase):
                         provider_class="local_runtime",
                         data_egress_class="local_process",
                         connection_type_id=CONNECTION_TYPE_ID,
-                        target_resolver=target_resolver,
                     )
 
                 self.assertEqual(context.model_embedding_authorities, ())
-                self.assertEqual(context.model_embedding_target_resolvers, ())
+                self.assertEqual(context.model_provider_option_resolvers, ())
 
-    def test_registration_rejects_invalid_resolver_signatures_and_duplicates(self) -> None:
+    def test_registration_rejects_invalid_options_resolver_signatures_and_duplicates(
+        self,
+    ) -> None:
+        async def async_resolver(query: object, context: object) -> dict[str, object]:
+            return valid_options_envelope()
+
         invalid_resolvers = (
             None,
-            lambda: valid_target(),
-            lambda model_id, extra: valid_target(),
-            lambda *model_ids: valid_target(),
+            lambda: valid_options_envelope(),
+            lambda query: valid_options_envelope(),
+            lambda query, context, extra: valid_options_envelope(),
+            lambda *args: valid_options_envelope(),
+            async_resolver,
         )
         for resolver in invalid_resolvers:
             with self.subTest(resolver=resolver):
                 context = embedding_context()
                 with self.assertRaises((TypeError, ValueError)):
-                    context.declare_model_embedding_authority(
+                    context.declare_model_provider_options(
                         provider_id=PROVIDER_ID,
-                        provider_class="local_runtime",
-                        data_egress_class="local_process",
-                        connection_type_id=CONNECTION_TYPE_ID,
-                        target_resolver=resolver,
+                        resolver=resolver,
                     )
                 self.assertEqual(context.model_embedding_authorities, ())
-                self.assertEqual(context.model_embedding_target_resolvers, ())
+                self.assertEqual(context.model_provider_option_resolvers, ())
 
         context = embedding_context()
-        declaration = {
-            "provider_id": PROVIDER_ID,
-            "provider_class": "local_runtime",
-            "data_egress_class": "local_process",
-            "connection_type_id": CONNECTION_TYPE_ID,
-            "target_resolver": target_resolver,
-        }
-        context.declare_model_embedding_authority(**declaration)
+        context.declare_model_embedding_authority(
+            provider_id=PROVIDER_ID,
+            provider_class="local_runtime",
+            data_egress_class="local_process",
+            connection_type_id=CONNECTION_TYPE_ID,
+        )
         with self.assertRaises(ValueError):
-            context.declare_model_embedding_authority(**declaration)
+            context.declare_model_embedding_authority(
+                provider_id=PROVIDER_ID,
+                provider_class="local_runtime",
+                data_egress_class="local_process",
+                connection_type_id=CONNECTION_TYPE_ID,
+            )
+        context.declare_model_provider_options(
+            provider_id=PROVIDER_ID,
+            resolver=options_resolver,
+        )
+        with self.assertRaises(ValueError):
+            context.declare_model_provider_options(
+                provider_id=PROVIDER_ID,
+                resolver=options_resolver,
+            )
         self.assertEqual(len(context.model_embedding_authorities), 1)
-        self.assertEqual(len(context.model_embedding_target_resolvers), 1)
+        self.assertEqual(len(context.model_provider_option_resolvers), 1)
 
 
 class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
@@ -358,7 +410,10 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             provider_class="local_runtime",
             data_egress_class="local_process",
             connection_type_id=CONNECTION_TYPE_ID,
-            target_resolver=target_resolver,
+        )
+        context.declare_model_provider_options(
+            provider_id=PROVIDER_ID,
+            resolver=options_resolver,
         )
         wrong_sidecar = ProviderContractSidecarResult(
             provider_id=PROVIDER_ID,
@@ -375,7 +430,7 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             activated,
             providers=context.provider_descriptors,
             authorities=context.model_embedding_authorities,
-            resolvers=context.model_embedding_target_resolvers,
+            option_resolvers=context.model_provider_option_resolvers,
             sidecars=(wrong_sidecar,),
         )
 
@@ -391,7 +446,7 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             {field.name for field in fields(PluginRuntimeLoadResult)},
         )
         self.assertNotIn(
-            "model_embedding_target_resolvers",
+            "model_provider_option_resolvers",
             {field.name for field in fields(PluginRuntimeLoadResult)},
         )
 
@@ -405,10 +460,10 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
                 PluginRuntimeLoadState.LOADED,
             )
             self.assertEqual(len(runtime.model_embedding_authorities), 1)
-            self.assertEqual(len(runtime.model_embedding_target_resolvers), 1)
+            self.assertEqual(len(runtime.model_provider_option_resolvers), 1)
             self.assertEqual(len(runtime.provider_contract_sidecars), 1)
             authority = runtime.model_embedding_authorities[0]
-            resolver = runtime.model_embedding_target_resolvers[0]
+            resolver = runtime.model_provider_option_resolvers[0]
             sidecar = runtime.provider_contract_sidecars[0]
             identity = next(
                 item for item in runtime.activated_manifest_digests if item.plugin_id == PLUGIN_ID
@@ -416,6 +471,7 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
 
             self.assertEqual(authority.provider_id, PROVIDER_ID)
             self.assertEqual(resolver.provider_id, PROVIDER_ID)
+            self.assertEqual(resolver.capability_name, MODEL_EMBED_CAPABILITY_NAME)
             self.assertEqual(sidecar.provider_id, PROVIDER_ID)
             self.assertEqual(sidecar.capability_name, MODEL_EMBED_CAPABILITY_NAME)
             self.assertEqual(sidecar.contract_id, "model.embed.v1")
@@ -433,12 +489,19 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(len(providers), 1)
             self.assertIs(providers[0].risk_class, RiskClass.HIGH)
 
-    def test_loading_rejects_provider_without_authority_and_resolver(self) -> None:
+    def test_loading_rejects_provider_without_authority(self) -> None:
         with activated_embedding_runtime(
             runtime_source=embedding_runtime_source(declare_authority=False)
         ) as runtime:
             assert_embedding_contribution_rejected(self, runtime)
             self.assertIn("authority", embedding_plugin_result(runtime).detail)
+
+    def test_loading_rejects_provider_without_options_resolver(self) -> None:
+        with activated_embedding_runtime(
+            runtime_source=embedding_runtime_source(declare_options=False)
+        ) as runtime:
+            assert_embedding_contribution_rejected(self, runtime)
+            self.assertIn("options resolver", embedding_plugin_result(runtime).detail)
 
     def test_loading_rejects_provider_without_exact_contract_sidecar(self) -> None:
         with activated_embedding_runtime(
@@ -481,11 +544,17 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
             self.assertIn("resolver", embedding_plugin_result(runtime).detail)
 
     def test_loading_rejects_malformed_staged_authority_or_resolver_atomically(self) -> None:
-        mutations = (
-            "    context._model_embedding_authorities.append(object())",
-            "    context._model_embedding_target_resolvers.append(object())",
+        cases = (
+            (
+                "    context._model_embedding_authorities.append(object())",
+                "model embedding",
+            ),
+            (
+                "    context._model_provider_option_resolvers.append(object())",
+                "model provider options",
+            ),
         )
-        for mutation in mutations:
+        for mutation, expected_detail in cases:
             with (
                 self.subTest(mutation=mutation),
                 activated_embedding_runtime(
@@ -493,7 +562,7 @@ class ModelEmbeddingRuntimeLoadingTests(unittest.TestCase):
                 ) as runtime,
             ):
                 assert_embedding_contribution_rejected(self, runtime)
-                self.assertIn("model embedding", embedding_plugin_result(runtime).detail)
+                self.assertIn(expected_detail, embedding_plugin_result(runtime).detail)
 
 
 def embedding_context() -> RuntimeRegistrationContext:
@@ -510,6 +579,7 @@ def embedding_context() -> RuntimeRegistrationContext:
 def embedding_runtime_source(
     *,
     declare_authority: bool = True,
+    declare_options: bool = True,
     declare_sidecar: bool = True,
     context_aware_handler: bool = True,
     resolver_raises: bool = False,
@@ -528,8 +598,8 @@ def embedding_runtime_source(
     if external_resolver:
         lines.extend(
             [
-                "from branespace.kernel.domain.model_embedding import (",
-                "    validate_model_embed_request_payload as resolve_target,",
+                "from tests.test_plugin_runtime_model_embedding_authorities import (",
+                "    options_resolver as resolve_options,",
                 ")",
                 "",
             ]
@@ -537,9 +607,9 @@ def embedding_runtime_source(
     else:
         lines.extend(
             [
-                "def resolve_target(model_id):",
+                "def resolve_options(query, context):",
                 (
-                    "    raise AssertionError('target resolver must not run during loading')"
+                    "    raise AssertionError('options resolver must not run during loading')"
                     if resolver_raises
                     else "    return {"
                 ),
@@ -548,12 +618,21 @@ def embedding_runtime_source(
         if not resolver_raises:
             lines.extend(
                 [
-                    "        'revision_kind': 'immutable',",
-                    "        'revision_id': 'sha256:" + "3" * 64 + "',",
-                    "        'dimensions': 4,",
-                    "        'query_preprocessing_id': 'fixture.query.v1',",
-                    "        'document_preprocessing_id': 'fixture.document.v1',",
-                    "        'normalization': 'unit_l2',",
+                    "        'schema_id': 'model.provider_options.v1',",
+                    f"        'provider_id': {PROVIDER_ID!r},",
+                    f"        'capability_name': {MODEL_EMBED_CAPABILITY_NAME!r},",
+                    "        'options': [{",
+                    "            'model_id': 'fixture-embedding-1',",
+                    "            'availability': 'available',",
+                    "            'resolved_target': {",
+                    "                'revision_kind': 'immutable',",
+                    "                'revision_id': 'sha256:" + "3" * 64 + "',",
+                    "                'dimensions': 4,",
+                    "                'query_preprocessing_id': 'fixture.query.v1',",
+                    "                'document_preprocessing_id': 'fixture.document.v1',",
+                    "                'normalization': 'unit_l2',",
+                    "            },",
+                    "        }],",
                     "    }",
                 ]
             )
@@ -589,7 +668,15 @@ def embedding_runtime_source(
                 f"        provider_class={provider_class!r},",
                 f"        data_egress_class={data_egress_class!r},",
                 f"        connection_type_id={connection_type_id!r},",
-                "        target_resolver=resolve_target,",
+                "    )",
+            ]
+        )
+    if declare_options:
+        lines.extend(
+            [
+                "    context.declare_model_provider_options(",
+                f"        provider_id={PROVIDER_ID!r},",
+                "        resolver=resolve_options,",
                 "    )",
             ]
         )
@@ -690,6 +777,22 @@ def embedding_manifest(*, declare_runtime_artifacts: bool) -> dict[str, Any]:
     return manifest
 
 
+def forged_options_resolver(
+    **updates: object,
+) -> ModelProviderOptionsResolverReference:
+    values: dict[str, object] = {
+        "provider_id": PROVIDER_ID,
+        "provider_plugin_id": PLUGIN_ID,
+        "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+        "resolver": options_resolver,
+    }
+    values.update(updates)
+    reference = object.__new__(ModelProviderOptionsResolverReference)
+    for field_name, field_value in values.items():
+        object.__setattr__(reference, field_name, field_value)
+    return reference
+
+
 def assert_embedding_contribution_rejected(
     test_case: unittest.TestCase,
     runtime: PluginRuntimeLoadingResult,
@@ -704,7 +807,7 @@ def assert_embedding_contribution_rejected(
     )
     test_case.assertEqual(runtime.provider_handlers, ())
     test_case.assertEqual(runtime.model_embedding_authorities, ())
-    test_case.assertEqual(runtime.model_embedding_target_resolvers, ())
+    test_case.assertEqual(runtime.model_provider_option_resolvers, ())
     test_case.assertEqual(runtime.provider_contract_sidecars, ())
 
 

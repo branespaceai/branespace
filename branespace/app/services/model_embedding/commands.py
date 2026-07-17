@@ -290,6 +290,7 @@ def _invoke_model_embedding(
 
     try:
         binding = resolve_model_embedding_operation_binding(
+            home=admission.app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=runtime,
             caller_plugin_id=caller_plugin_id,
@@ -518,6 +519,7 @@ def _revalidate_before_provider(
         ):
             return _ModelEmbeddingRevalidationResult(_ModelEmbeddingRevalidationState.UNAVAILABLE)
         current_binding = resolve_model_embedding_operation_binding(
+            home=app_home,
             plugin_source_roots=prepared.plugin_source_roots,
             runtime_snapshot=runtime,
             caller_plugin_id=request_envelope.caller_plugin_id,
