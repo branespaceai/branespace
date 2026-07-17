@@ -1,0 +1,633 @@
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.services.plugin_runtime import (
+    ActivatedPluginManifestDigest,
+    ModelEmbeddingProviderAuthorityDescriptor,
+    ModelEmbeddingTargetResolverReference,
+    PluginRuntimeLoadingResult,
+    ProviderContractSidecarResult,
+)
+from branespace.kernel.domain.capability_contracts import (
+    CapabilityContractPackage,
+    CapabilityContractReferenceDirection,
+    CapabilityContractSchema,
+    CapabilityContractSchemaRole,
+    CapabilityContractSemanticProfile,
+    capability_contract_digest,
+    capability_contract_schema_digest,
+    capability_semantic_profile_digest,
+)
+from branespace.kernel.domain.json_values import freeze_json_like
+from branespace.kernel.domain.model_embedding import (
+    MODEL_EMBED_BINDING_SCHEMA_ID,
+    MODEL_EMBED_BINDING_SCHEMA_VERSION,
+    MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_CONTRACT_DIGEST,
+    MODEL_EMBED_CONTRACT_ID,
+    MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+    MODEL_EMBED_REQUIRED_RISK_CLASS,
+    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+    ModelEmbeddingVectorSpace,
+)
+from branespace.kernel.domain.scoped_permissions import scoped_authority_scope_digest
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+)
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.plugins.capability_contract_catalog import (
+    DeclaredCapabilityContractCatalog,
+    DeclaredCapabilityContractPackage,
+    DeclaredCapabilityContractReference,
+)
+from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
+
+MODEL_EMBED_BINDING_UNAVAILABLE_REASON = "model embedding binding unavailable."
+
+_SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+class ModelEmbeddingBindingError(RuntimeError):
+    """Raised when exact model-embedding binding evidence is unavailable."""
+
+
+@dataclass(frozen=True, repr=False)
+class ModelEmbeddingOperationBindingContext:
+    """Callable-free, content-free evidence sealed for one embedding operation."""
+
+    caller_plugin_id: str
+    caller_activated_manifest_digest: str
+    provider_id: str
+    provider_plugin_id: str
+    provider_activated_manifest_digest: str
+    provider_runtime_artifact_revision: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None
+    risk_class: str
+    contract_steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+    model_id: str
+    vector_space: ModelEmbeddingVectorSpace
+    _payload: Mapping[str, Any] = field(init=False, repr=False, compare=False)
+    _digest: str = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        for field_name in (
+            "caller_plugin_id",
+            "provider_id",
+            "provider_plugin_id",
+            "provider_class",
+            "data_egress_class",
+            "contract_steward_plugin_id",
+            "contract_id",
+            "model_id",
+        ):
+            _require_text(field_name, getattr(self, field_name))
+        for field_name in (
+            "caller_activated_manifest_digest",
+            "provider_activated_manifest_digest",
+            "provider_runtime_artifact_revision",
+            "contract_digest",
+        ):
+            _require_digest(field_name, getattr(self, field_name))
+        if self.connection_type_id is not None:
+            _require_text("connection_type_id", self.connection_type_id)
+        if self.risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        try:
+            ModelEmbeddingProviderAuthorityDescriptor(
+                provider_id=self.provider_id,
+                provider_plugin_id=self.provider_plugin_id,
+                provider_class=self.provider_class,
+                data_egress_class=self.data_egress_class,
+                connection_type_id=self.connection_type_id,
+            )
+        except TypeError, ValueError:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+        if self.contract_steward_plugin_id != MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        if self.contract_id != MODEL_EMBED_CONTRACT_ID:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        if self.contract_digest != MODEL_EMBED_CONTRACT_DIGEST:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        if type(self.vector_space) is not ModelEmbeddingVectorSpace:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        vector_space = ModelEmbeddingVectorSpace.from_payload(self.vector_space.payload)
+        vector_payload = vector_space.payload
+        expected_vector_identity = (
+            self.provider_id,
+            self.provider_plugin_id,
+            self.provider_runtime_artifact_revision,
+            self.model_id,
+        )
+        actual_vector_identity = (
+            vector_payload["provider_id"],
+            vector_payload["provider_plugin_id"],
+            vector_payload["provider_artifact_digest"],
+            vector_payload["model_id"],
+        )
+        if actual_vector_identity != expected_vector_identity:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        object.__setattr__(self, "vector_space", vector_space)
+
+        payload = freeze_json_like(
+            {
+                "schema_id": MODEL_EMBED_BINDING_SCHEMA_ID,
+                "schema_version": MODEL_EMBED_BINDING_SCHEMA_VERSION,
+                "caller": {
+                    "plugin_id": self.caller_plugin_id,
+                    "activated_manifest_digest": self.caller_activated_manifest_digest,
+                },
+                "provider": {
+                    "provider_id": self.provider_id,
+                    "provider_plugin_id": self.provider_plugin_id,
+                    "capability_name": MODEL_EMBED_CAPABILITY_NAME,
+                    "risk_class": self.risk_class,
+                    "activated_manifest_digest": self.provider_activated_manifest_digest,
+                    "runtime_artifact_revision": self.provider_runtime_artifact_revision,
+                    "provider_class": self.provider_class,
+                    "data_egress_class": self.data_egress_class,
+                    "connection_type_id": self.connection_type_id,
+                },
+                "contract": {
+                    "steward_plugin_id": self.contract_steward_plugin_id,
+                    "contract_id": self.contract_id,
+                    "contract_digest": self.contract_digest,
+                },
+                "model": {"model_id": self.model_id},
+                "vector_space": {
+                    "schema_id": MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+                    "digest": vector_space.digest,
+                },
+            }
+        )
+        object.__setattr__(self, "_payload", payload)
+        object.__setattr__(self, "_digest", scoped_authority_scope_digest(payload))
+
+    @property
+    def schema_id(self) -> str:
+        return MODEL_EMBED_BINDING_SCHEMA_ID
+
+    @property
+    def schema_version(self) -> int:
+        return MODEL_EMBED_BINDING_SCHEMA_VERSION
+
+    @property
+    def capability_name(self) -> str:
+        return MODEL_EMBED_CAPABILITY_NAME
+
+    @property
+    def vector_space_digest(self) -> str:
+        return self.vector_space.digest
+
+    @property
+    def payload(self) -> Mapping[str, Any]:
+        return self._payload
+
+    @property
+    def digest(self) -> str:
+        return self._digest
+
+
+@dataclass(frozen=True, repr=False)
+class ModelEmbeddingBindingResolution:
+    """Exact callable-free runtime evidence plus the sealed binding."""
+
+    provider_descriptor: ActiveCapabilityProviderDescriptor
+    authority: ModelEmbeddingProviderAuthorityDescriptor
+    binding: ModelEmbeddingOperationBindingContext
+    vector_space: ModelEmbeddingVectorSpace
+
+
+@dataclass(frozen=True, repr=False)
+class _ModelEmbeddingBindingEvidence:
+    provider_descriptor: ActiveCapabilityProviderDescriptor
+    authority: ModelEmbeddingProviderAuthorityDescriptor
+    caller_activation: ActivatedPluginManifestDigest
+    provider_activation: ActivatedPluginManifestDigest
+    package: DeclaredCapabilityContractPackage
+    caller_reference: DeclaredCapabilityContractReference
+    provider_reference: DeclaredCapabilityContractReference
+    sidecar: ProviderContractSidecarResult
+    vector_space: ModelEmbeddingVectorSpace
+
+
+def resolve_model_embedding_binding(
+    *,
+    plugin_source_roots: Iterable[Path],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    caller_plugin_id: str,
+    provider_id: str,
+    model_id: str,
+) -> ModelEmbeddingBindingResolution:
+    """Resolve exact runtime evidence without invoking the embedding handler."""
+    try:
+        evidence = _resolve_model_embedding_binding_evidence(
+            plugin_source_roots=tuple(plugin_source_roots),
+            runtime_snapshot=runtime_snapshot,
+            caller_plugin_id=_require_text("caller_plugin_id", caller_plugin_id),
+            provider_id=_require_text("provider_id", provider_id),
+            model_id=_require_text("model_id", model_id),
+        )
+        binding = _binding_from_evidence(
+            caller_plugin_id=caller_plugin_id,
+            model_id=model_id,
+            evidence=evidence,
+        )
+        return ModelEmbeddingBindingResolution(
+            provider_descriptor=evidence.provider_descriptor,
+            authority=evidence.authority,
+            binding=binding,
+            vector_space=binding.vector_space,
+        )
+    except ModelEmbeddingBindingError:
+        raise
+    except AttributeError, OSError, RuntimeError, TypeError, ValueError:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+
+
+def resolve_model_embedding_operation_binding(
+    *,
+    plugin_source_roots: Iterable[Path],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    caller_plugin_id: str,
+    provider_id: str,
+    model_id: str,
+) -> ModelEmbeddingOperationBindingContext:
+    return resolve_model_embedding_binding(
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        caller_plugin_id=caller_plugin_id,
+        provider_id=provider_id,
+        model_id=model_id,
+    ).binding
+
+
+def _resolve_model_embedding_binding_evidence(
+    *,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    caller_plugin_id: str,
+    provider_id: str,
+    model_id: str,
+) -> _ModelEmbeddingBindingEvidence:
+    if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    registry = runtime_snapshot.active_capabilities
+    if not registry.sealed or not registry.has_plugin(caller_plugin_id):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    if not registry.plugin_requires(caller_plugin_id, MODEL_EMBED_CAPABILITY_NAME):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    provider_descriptor = _exact_one(
+        descriptor
+        for descriptor in registry.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
+        if descriptor.provider_id == provider_id
+    )
+    if (
+        type(provider_descriptor) is not ActiveCapabilityProviderDescriptor
+        or provider_descriptor.capability_name != MODEL_EMBED_CAPABILITY_NAME
+        or provider_descriptor.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    exact_provider_descriptor = ActiveCapabilityProviderDescriptor(
+        provider_id=provider_id,
+        provider_plugin_id=provider_descriptor.provider_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+    )
+    if provider_descriptor != exact_provider_descriptor:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    provider_descriptor = exact_provider_descriptor
+    provider_plugin_id = provider_descriptor.provider_plugin_id
+
+    authority = _exact_one(
+        candidate
+        for candidate in runtime_snapshot.model_embedding_authorities
+        if candidate.provider_id == provider_id
+        and candidate.provider_plugin_id == provider_plugin_id
+    )
+    if type(authority) is not ModelEmbeddingProviderAuthorityDescriptor:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    exact_authority = ModelEmbeddingProviderAuthorityDescriptor(
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        provider_class=authority.provider_class,
+        data_egress_class=authority.data_egress_class,
+        connection_type_id=authority.connection_type_id,
+    )
+    if authority != exact_authority or any(
+        callable(getattr(authority, descriptor_field.name))
+        for descriptor_field in fields(authority)
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    target_resolver = _exact_one(
+        candidate
+        for candidate in runtime_snapshot.model_embedding_target_resolvers
+        if candidate.provider_id == provider_id
+        and candidate.provider_plugin_id == provider_plugin_id
+    )
+    if type(target_resolver) is not ModelEmbeddingTargetResolverReference:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    exact_target_resolver = ModelEmbeddingTargetResolverReference(
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        resolver=target_resolver.resolver,
+    )
+    if (
+        target_resolver.provider_id != exact_target_resolver.provider_id
+        or target_resolver.provider_plugin_id != exact_target_resolver.provider_plugin_id
+        or target_resolver.resolver is not exact_target_resolver.resolver
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    caller_activation = _exact_activation(
+        runtime_snapshot,
+        plugin_id=caller_plugin_id,
+    )
+    provider_activation = _exact_activation(
+        runtime_snapshot,
+        plugin_id=provider_plugin_id,
+    )
+    if provider_activation.runtime_artifact_revision is None:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    sidecar = _exact_one(
+        candidate
+        for candidate in runtime_snapshot.provider_contract_sidecars
+        if candidate.provider_id == provider_id
+        and candidate.provider_plugin_id == provider_plugin_id
+        and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        and candidate.steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
+        and candidate.contract_id == MODEL_EMBED_CONTRACT_ID
+        and candidate.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
+    )
+    if type(sidecar) is not ProviderContractSidecarResult:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    exact_sidecar = ProviderContractSidecarResult(
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        activated_manifest_digest=sidecar.activated_manifest_digest,
+        runtime_artifact_revision=sidecar.runtime_artifact_revision,
+        steward_plugin_id=MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=MODEL_EMBED_CONTRACT_ID,
+        contract_digest=MODEL_EMBED_CONTRACT_DIGEST,
+    )
+    if sidecar != exact_sidecar:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    sidecar = exact_sidecar
+    if (
+        sidecar.activated_manifest_digest != provider_activation.manifest_digest
+        or sidecar.runtime_artifact_revision != provider_activation.runtime_artifact_revision
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    source_records = _exact_source_records(
+        plugin_source_roots=plugin_source_roots,
+        plugin_ids=(
+            MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+            caller_plugin_id,
+            provider_plugin_id,
+        ),
+    )
+    caller_record = source_records[caller_plugin_id]
+    provider_record = source_records[provider_plugin_id]
+    if (
+        manifest_contract_digest(caller_record.manifest) != caller_activation.manifest_digest
+        or manifest_contract_digest(provider_record.manifest) != provider_activation.manifest_digest
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    catalog = DeclaredCapabilityContractCatalog.from_source_records(tuple(source_records.values()))
+    if not catalog.structurally_valid():
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    package = _exact_one(
+        candidate
+        for candidate in catalog.packages()
+        if candidate.declared_steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
+        and candidate.contract_id == MODEL_EMBED_CONTRACT_ID
+        and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        and candidate.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
+    )
+    if not _contract_package_integrity_matches(package):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    caller_reference = _exact_contract_reference(
+        catalog=catalog,
+        declaring_plugin_id=caller_plugin_id,
+        direction=CapabilityContractReferenceDirection.REQUIRES,
+    )
+    provider_reference = _exact_contract_reference(
+        catalog=catalog,
+        declaring_plugin_id=provider_plugin_id,
+        direction=CapabilityContractReferenceDirection.PROVIDES,
+    )
+    if (
+        sidecar.steward_plugin_id != package.declared_steward_plugin_id
+        or sidecar.contract_id != package.contract_id
+        or sidecar.contract_digest != package.contract_digest
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+
+    try:
+        resolved_target = target_resolver.resolve(model_id)
+    except Exception:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON) from None
+    vector_space = ModelEmbeddingVectorSpace.from_resolved_target(
+        provider_id=provider_id,
+        provider_plugin_id=provider_plugin_id,
+        provider_artifact_digest=provider_activation.runtime_artifact_revision,
+        model_id=model_id,
+        resolved_target=resolved_target,
+    )
+    return _ModelEmbeddingBindingEvidence(
+        provider_descriptor=provider_descriptor,
+        authority=authority,
+        caller_activation=caller_activation,
+        provider_activation=provider_activation,
+        package=package,
+        caller_reference=caller_reference,
+        provider_reference=provider_reference,
+        sidecar=sidecar,
+        vector_space=vector_space,
+    )
+
+
+def _binding_from_evidence(
+    *,
+    caller_plugin_id: str,
+    model_id: str,
+    evidence: _ModelEmbeddingBindingEvidence,
+) -> ModelEmbeddingOperationBindingContext:
+    provider = evidence.provider_descriptor
+    authority = evidence.authority
+    return ModelEmbeddingOperationBindingContext(
+        caller_plugin_id=caller_plugin_id,
+        caller_activated_manifest_digest=evidence.caller_activation.manifest_digest,
+        provider_id=provider.provider_id,
+        provider_plugin_id=provider.provider_plugin_id,
+        provider_activated_manifest_digest=evidence.provider_activation.manifest_digest,
+        provider_runtime_artifact_revision=_require_digest(
+            "provider_runtime_artifact_revision",
+            evidence.provider_activation.runtime_artifact_revision,
+        ),
+        provider_class=authority.provider_class,
+        data_egress_class=authority.data_egress_class,
+        connection_type_id=authority.connection_type_id,
+        risk_class=provider.risk_class.value,
+        contract_steward_plugin_id=evidence.package.declared_steward_plugin_id,
+        contract_id=evidence.package.contract_id,
+        contract_digest=evidence.package.contract_digest,
+        model_id=model_id,
+        vector_space=evidence.vector_space,
+    )
+
+
+def _exact_activation(
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    *,
+    plugin_id: str,
+) -> ActivatedPluginManifestDigest:
+    activation = _exact_one(
+        candidate
+        for candidate in runtime_snapshot.activated_manifest_digests
+        if candidate.plugin_id == plugin_id
+    )
+    if type(activation) is not ActivatedPluginManifestDigest:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    exact_activation = ActivatedPluginManifestDigest(
+        plugin_id=plugin_id,
+        manifest_digest=activation.manifest_digest,
+        runtime_artifact_revision=activation.runtime_artifact_revision,
+    )
+    if activation != exact_activation:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    return exact_activation
+
+
+def _exact_source_records(
+    *,
+    plugin_source_roots: tuple[Path, ...],
+    plugin_ids: tuple[str, ...],
+) -> dict[str, SourcePluginRecord]:
+    discovery = discover_source_plugins(plugin_source_roots)
+    records: dict[str, SourcePluginRecord] = {}
+    for plugin_id in dict.fromkeys(plugin_ids):
+        record = _exact_one(
+            candidate for candidate in discovery.records if candidate.manifest.id == plugin_id
+        )
+        if type(record) is not SourcePluginRecord:
+            raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        records[plugin_id] = record
+    return records
+
+
+def _exact_contract_reference(
+    *,
+    catalog: DeclaredCapabilityContractCatalog,
+    declaring_plugin_id: str,
+    direction: CapabilityContractReferenceDirection,
+) -> DeclaredCapabilityContractReference:
+    reference = _exact_one(
+        candidate
+        for candidate in catalog.references()
+        if candidate.declaring_plugin_id == declaring_plugin_id
+        and candidate.direction is direction
+        and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        and candidate.declared_steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
+        and candidate.contract_id == MODEL_EMBED_CONTRACT_ID
+    )
+    if (
+        type(reference) is not DeclaredCapabilityContractReference
+        or reference.declared_contract_digest != MODEL_EMBED_CONTRACT_DIGEST
+        or reference.available_contract_digest != MODEL_EMBED_CONTRACT_DIGEST
+        or not reference.reference_resolved
+        or reference.failure_codes != ()
+    ):
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    return reference
+
+
+def _contract_package_integrity_matches(
+    package: DeclaredCapabilityContractPackage,
+) -> bool:
+    try:
+        semantic_profile = CapabilityContractSemanticProfile(
+            profile_id=package.profile_id,
+            media_type=package.media_type,
+            document=package.semantic_profile_document,
+        )
+        request_schema = CapabilityContractSchema(
+            schema_id=package.request_schema_id,
+            schema_language=package.request_schema_language,
+            schema=package.request_schema,
+        )
+        response_schema = CapabilityContractSchema(
+            schema_id=package.response_schema_id,
+            schema_language=package.response_schema_language,
+            schema=package.response_schema,
+        )
+        declared_package = CapabilityContractPackage(
+            contract_id=package.contract_id,
+            capability_name=package.capability_name,
+            semantic_profile=semantic_profile,
+            request_schema=request_schema,
+            response_schema=response_schema,
+        )
+        return (
+            package.semantic_profile_digest
+            == capability_semantic_profile_digest(
+                steward_plugin_id=package.declared_steward_plugin_id,
+                capability_name=package.capability_name,
+                profile=semantic_profile,
+            )
+            and package.request_schema_digest
+            == capability_contract_schema_digest(
+                steward_plugin_id=package.declared_steward_plugin_id,
+                capability_name=package.capability_name,
+                schema_role=CapabilityContractSchemaRole.REQUEST,
+                schema=request_schema,
+            )
+            and package.response_schema_digest
+            == capability_contract_schema_digest(
+                steward_plugin_id=package.declared_steward_plugin_id,
+                capability_name=package.capability_name,
+                schema_role=CapabilityContractSchemaRole.RESPONSE,
+                schema=response_schema,
+            )
+            and package.contract_digest
+            == capability_contract_digest(
+                steward_plugin_id=package.declared_steward_plugin_id,
+                package=declared_package,
+            )
+        )
+    except AttributeError, TypeError, ValueError:
+        return False
+
+
+def _exact_one(values: Iterable[Any]) -> Any:
+    materialized = tuple(values)
+    if len(materialized) != 1:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    return materialized[0]
+
+
+def _require_text(field_name: str, value: Any) -> str:
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    return value
+
+
+def _require_digest(field_name: str, value: Any) -> str:
+    if not isinstance(value, str) or _SHA256_DIGEST_PATTERN.fullmatch(value) is None:
+        raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+    return value

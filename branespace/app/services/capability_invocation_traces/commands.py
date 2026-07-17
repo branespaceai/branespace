@@ -11,6 +11,7 @@ from branespace.app.services.capability_invocations import (
 )
 from branespace.app.services.capability_invocations.queries import (
     generic_agent_run_denied_invocation_result,
+    generic_model_embedding_denied_invocation_result,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -25,6 +26,7 @@ from branespace.kernel.domain.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import (
@@ -51,6 +53,20 @@ def invoke_capability_provider_with_trace(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
+    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
+        denied = generic_model_embedding_denied_invocation_result(
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            requested_provider_id=provider_id,
+        )
+        return CapabilityProviderTracedInvocationResult(
+            invocation_result=denied,
+            trace_state=TRACE_SKIPPED_STATE,
+            trace_reason=TRACE_SKIPPED_REASON,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
     if capability_name == AGENT_RUN_CAPABILITY_NAME:
         denied = generic_agent_run_denied_invocation_result(
             caller_plugin_id=caller_plugin_id,
@@ -128,6 +144,12 @@ def trace_capability_provider_invocation_result(
 
 def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
     if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
+        return False
+    # The typed embedding service only attaches a request envelope after exact
+    # caller/provider/model authority has been established. Early routing and
+    # admission results still contain caller-controlled selectors and must not
+    # become durable generic trace metadata.
+    if result.capability_name == MODEL_EMBED_CAPABILITY_NAME and result.request_envelope is None:
         return False
     if not result.command_allowed:
         return False

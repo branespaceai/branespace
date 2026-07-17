@@ -4836,6 +4836,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "invocation_event_queries.py",
                 "invocation_events.py",
             },
+            Path("app/services/model_embedding"): {
+                "authority_commands.py",
+                "bindings.py",
+                "invocation_events.py",
+            },
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
@@ -11314,6 +11319,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "secret_value_recorder",
                 "operation_binding_context",
                 "bound_model_inference_invoker",
+                "enforce_bound_connection_type",
+                "bound_connection_type_id",
             ),
         )
         self.assertEqual(
@@ -11327,6 +11334,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 REQUIRED_KEYWORD_ONLY_DEFAULT,
                 None,
                 None,
+                None,
+                False,
                 None,
             ),
         )

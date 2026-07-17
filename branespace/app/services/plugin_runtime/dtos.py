@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -12,6 +12,7 @@ APP_LIFECYCLE_READY_SIGNAL = "app.lifecycle.ready"
 PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE = "kernel.plugin.runtime.observation.recorded"
 PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE = "kernel.plugins.runtime"
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_MODEL_EMBED_MAX_IDENTIFIER_CHARACTERS = 255
 
 
 class PluginRuntimeLoadState(StrEnum):
@@ -134,6 +135,65 @@ class ModelInferenceProviderAuthorityDescriptor:
                 "connection_type_id",
                 require_non_empty("connection_type_id", self.connection_type_id),
             )
+
+
+@dataclass(frozen=True)
+class ModelEmbeddingProviderAuthorityDescriptor:
+    provider_id: str
+    provider_plugin_id: str
+    provider_class: str
+    data_egress_class: str
+    connection_type_id: str | None = None
+
+    def __post_init__(self) -> None:
+        provider_id = require_non_empty("provider_id", self.provider_id)
+        provider_plugin_id = require_non_empty(
+            "provider_plugin_id",
+            self.provider_plugin_id,
+        )
+        provider_class = require_non_empty("provider_class", self.provider_class)
+        data_egress_class = require_non_empty(
+            "data_egress_class",
+            self.data_egress_class,
+        )
+        connection_type_id = self.connection_type_id
+        if connection_type_id is not None:
+            connection_type_id = require_non_empty(
+                "connection_type_id",
+                connection_type_id,
+            )
+        object.__setattr__(self, "provider_id", provider_id)
+        object.__setattr__(self, "provider_plugin_id", provider_plugin_id)
+        object.__setattr__(self, "provider_class", provider_class)
+        object.__setattr__(self, "data_egress_class", data_egress_class)
+        object.__setattr__(self, "connection_type_id", connection_type_id)
+
+
+ModelEmbeddingTargetResolver = Callable[[str], Mapping[str, object]]
+
+
+@dataclass(frozen=True)
+class ModelEmbeddingTargetResolverReference:
+    provider_id: str
+    provider_plugin_id: str
+    resolver: ModelEmbeddingTargetResolver = field(repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "provider_id",
+            require_non_empty("provider_id", self.provider_id),
+        )
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        validate_model_embedding_target_resolver(self.resolver)
+
+    def resolve(self, model_id: str) -> Mapping[str, object]:
+        model_id = require_model_embedding_identifier("model_id", model_id)
+        return self.resolver(model_id)
 
 
 @dataclass(frozen=True)
@@ -273,6 +333,39 @@ def validate_app_lifecycle_signal(signal_name: str) -> str:
     if signal_name != APP_LIFECYCLE_READY_SIGNAL:
         raise ValueError("app lifecycle signal is not supported.")
     return signal_name
+
+
+def validate_model_embedding_target_resolver(
+    resolver: ModelEmbeddingTargetResolver,
+) -> None:
+    if not callable(resolver):
+        raise TypeError("model embedding target resolver must be callable.")
+    if inspect.iscoroutinefunction(resolver):
+        raise TypeError("model embedding target resolver must be synchronous.")
+    try:
+        signature = inspect.signature(resolver)
+    except (TypeError, ValueError) as exc:
+        raise TypeError("model embedding target resolver signature must be inspectable.") from exc
+    parameters = tuple(signature.parameters.values())
+    if (
+        len(parameters) != 1
+        or parameters[0].kind
+        not in {
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        }
+        or parameters[0].default is not inspect.Parameter.empty
+    ):
+        raise TypeError("model embedding target resolver must accept exactly one model id.")
+
+
+def require_model_embedding_identifier(field_name: str, value: Any) -> str:
+    value = require_non_empty(field_name, value)
+    if len(value) > _MODEL_EMBED_MAX_IDENTIFIER_CHARACTERS:
+        raise ValueError(f"{field_name} is too long.")
+    if any(0xD800 <= ord(character) <= 0xDFFF for character in value):
+        raise ValueError(f"{field_name} must contain only Unicode scalar values.")
+    return value
 
 
 def provider_handler_accepts_context(handler: ProviderHandler) -> bool:

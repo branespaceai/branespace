@@ -18,6 +18,7 @@ from branespace.kernel.domain.commands import (
     CommandDescriptor,
     CommandRequest,
 )
+from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import PermissionRequest
 from branespace.kernel.services.commands import CommandPolicy
@@ -33,6 +34,9 @@ LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON = (
 )
 GENERIC_AGENT_RUN_UNSUPPORTED_REASON = (
     "agent.run is not available through generic capability invocation."
+)
+GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
+    "model.embed is not available through generic capability invocation."
 )
 
 CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
@@ -86,6 +90,16 @@ def inspect_capability_invocation_preflight(
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
             command_reason=GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+        )
+
+    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
+        return command_denied_result(
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,

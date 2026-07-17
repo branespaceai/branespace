@@ -38,6 +38,15 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.capability_contracts import CapabilityContractReferenceDirection
+from branespace.kernel.domain.model_embedding import (
+    MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_CONTRACT_DIGEST,
+    MODEL_EMBED_CONTRACT_ID,
+    MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+    MODEL_EMBED_REQUIRED_RISK_CLASS,
+    validate_model_embedding_resolved_target,
+)
+from branespace.kernel.domain.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -79,6 +88,8 @@ from .dtos import (
     ActiveProviderInspectionResult,
     AppLifecycleHookDescriptor,
     AppLifecycleHookInspectionResult,
+    ModelEmbeddingProviderAuthorityDescriptor,
+    ModelEmbeddingTargetResolverReference,
     ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
@@ -95,6 +106,7 @@ from .lifecycle import AppLifecycleHookHandler, AppLifecycleHookHandlerReference
 _PLUGIN_RUNTIME_IMPORT_LOCK = threading.RLock()
 RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
 RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
+_MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST = "sha256:" + "0" * 64
 
 
 @dataclass(frozen=True)
@@ -113,6 +125,14 @@ class RuntimeRegistrationContext:
         init=False,
     )
     _model_inference_authorities: list[ModelInferenceProviderAuthorityDescriptor] = field(
+        default_factory=list,
+        init=False,
+    )
+    _model_embedding_authorities: list[ModelEmbeddingProviderAuthorityDescriptor] = field(
+        default_factory=list,
+        init=False,
+    )
+    _model_embedding_target_resolvers: list[ModelEmbeddingTargetResolverReference] = field(
         default_factory=list,
         init=False,
     )
@@ -152,6 +172,18 @@ class RuntimeRegistrationContext:
         self,
     ) -> tuple[ModelInferenceProviderAuthorityDescriptor, ...]:
         return tuple(self._model_inference_authorities)
+
+    @property
+    def model_embedding_authorities(
+        self,
+    ) -> tuple[ModelEmbeddingProviderAuthorityDescriptor, ...]:
+        return tuple(self._model_embedding_authorities)
+
+    @property
+    def model_embedding_target_resolvers(
+        self,
+    ) -> tuple[ModelEmbeddingTargetResolverReference, ...]:
+        return tuple(self._model_embedding_target_resolvers)
 
     @property
     def model_inference_downstream_requirements(
@@ -232,6 +264,93 @@ class RuntimeRegistrationContext:
                 connection_type_id=connection_type_id,
             )
         )
+
+    def declare_model_embedding_authority(
+        self,
+        *,
+        provider_id: str,
+        provider_class: str,
+        data_egress_class: str,
+        connection_type_id: str | None = None,
+        target_resolver: Callable[[str], Mapping[str, object]],
+    ) -> None:
+        normalized_provider_id = require_non_empty("provider_id", provider_id)
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "model embedding authority provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != MODEL_EMBED_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "model embedding authority provider must provide model.embed."
+            )
+        if provider.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS:
+            raise CapabilityRegistrationError(
+                "model embedding authority provider must be registered at high risk."
+            )
+        matching_handlers = tuple(
+            handler
+            for handler in self._provider_handlers
+            if handler.provider_id == normalized_provider_id
+            and handler.provider_plugin_id == self.plugin_id
+            and handler.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            raise CapabilityRegistrationError(
+                "model embedding authority provider must register exactly one handler."
+            )
+        if not matching_handlers[0].accepts_context:
+            raise CapabilityRegistrationError(
+                "model embedding authority provider handler must accept context."
+            )
+        if any(
+            authority.provider_id == normalized_provider_id
+            for authority in self._model_embedding_authorities
+        ) or any(
+            resolver.provider_id == normalized_provider_id
+            for resolver in self._model_embedding_target_resolvers
+        ):
+            raise CapabilityRegistrationError("model embedding authority is already declared.")
+
+        try:
+            ModelEmbeddingAuthorityScope.from_parts(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                provider_class=provider_class,
+                model_id="runtime-authority-validation",
+                vector_space_digest=_MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST,
+                data_egress_class=data_egress_class,
+                connection_type_id=connection_type_id,
+            )
+            if (
+                provider_class == PROVIDER_CLASS_COMPOSITE_MODEL
+                or data_egress_class == DATA_EGRESS_CLASS_DELEGATED
+            ):
+                raise ValueError(
+                    "composite or delegated model embedding providers are not supported."
+                )
+            authority = ModelEmbeddingProviderAuthorityDescriptor(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                provider_class=provider_class,
+                data_egress_class=data_egress_class,
+                connection_type_id=connection_type_id,
+            )
+            resolver = ModelEmbeddingTargetResolverReference(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                resolver=target_resolver,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._model_embedding_authorities.append(authority)
+        self._model_embedding_target_resolvers.append(resolver)
 
     def declare_provider_contract(
         self,
@@ -462,6 +581,8 @@ class RuntimeContribution:
     app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...]
     provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
     agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
+    model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
+    model_embedding_target_resolvers: tuple[ModelEmbeddingTargetResolverReference, ...] = ()
 
 
 def active_plugin_descriptor_from_activated_manifest(
@@ -481,6 +602,8 @@ class PluginRuntimeLoadingResult:
     provider_handlers: tuple[ProviderHandlerReference, ...] = ()
     provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
     model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
+    model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
+    model_embedding_target_resolvers: tuple[ModelEmbeddingTargetResolverReference, ...] = ()
     model_inference_downstream_requirements: tuple[
         ModelInferenceDownstreamProviderRequirementDescriptor, ...
     ] = ()
@@ -580,7 +703,10 @@ def runtime_inspection_from_loading_result(
         lifecycle_error=result.lifecycle_error,
         activation_error=result.activation_error,
         plugin_results=tuple(
-            replace(plugin_result, provider_contract_sidecars=())
+            replace(
+                plugin_result,
+                provider_contract_sidecars=(),
+            )
             for plugin_result in result.plugin_results
         ),
         loaded_plugin_count=count_plugin_results(
@@ -798,6 +924,8 @@ def load_plugin_runtime_providers(
             app_lifecycle_hook_descriptors,
             app_lifecycle_hook_handlers,
             agent_run_model_requirements,
+            model_embedding_authorities,
+            model_embedding_target_resolvers,
         ) = load_runtime_contribution(
             activated,
             app_home=app_home,
@@ -819,6 +947,8 @@ def load_plugin_runtime_providers(
                     app_lifecycle_hook_descriptors=app_lifecycle_hook_descriptors,
                     app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
                     agent_run_model_requirements=agent_run_model_requirements,
+                    model_embedding_authorities=model_embedding_authorities,
+                    model_embedding_target_resolvers=model_embedding_target_resolvers,
                 )
             )
 
@@ -832,6 +962,8 @@ def load_plugin_runtime_providers(
         app_lifecycle_hook_handlers,
         agent_run_model_requirements,
         provider_contract_sidecars,
+        model_embedding_authorities,
+        model_embedding_target_resolvers,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -857,6 +989,8 @@ def load_plugin_runtime_providers(
         provider_handlers=provider_handlers,
         provider_contract_sidecars=provider_contract_sidecars,
         model_inference_authorities=model_inference_authorities,
+        model_embedding_authorities=model_embedding_authorities,
+        model_embedding_target_resolvers=model_embedding_target_resolvers,
         model_inference_downstream_requirements=model_inference_downstream_requirements,
         agent_run_model_requirements=agent_run_model_requirements,
         app_lifecycle_hooks=app_lifecycle_hooks,
@@ -1155,6 +1289,25 @@ def retained_handler_with_runtime_import_scope(
     return invoke
 
 
+def retained_model_embedding_resolver_with_runtime_import_scope(
+    resolver: Callable[[str], Mapping[str, object]],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Callable[[str], Mapping[str, object]]:
+    @wraps(resolver)
+    def resolve(model_id: str) -> Mapping[str, object]:
+        with runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+        ):
+            return validate_model_embedding_resolved_target(resolver(model_id))
+
+    return resolve
+
+
 def run_runtime_entrypoint(
     entrypoint: str,
     *,
@@ -1289,6 +1442,7 @@ def runtime_handler_origin_error(
     *,
     provider_handlers: Iterable[ProviderHandlerReference],
     lifecycle_handlers: Iterable[AppLifecycleHookHandlerReference],
+    model_embedding_target_resolvers: Iterable[ModelEmbeddingTargetResolverReference] = (),
     provenance: _RuntimeArtifactImportProvenance,
 ) -> str | None:
     try:
@@ -1303,6 +1457,12 @@ def runtime_handler_origin_error(
                 handler_ref.handler,
                 provenance=provenance,
                 handler_kind="app lifecycle handler",
+            )
+        for resolver_ref in model_embedding_target_resolvers:
+            _require_handler_origin(
+                resolver_ref.resolver,
+                provenance=provenance,
+                handler_kind="model embedding target resolver",
             )
     except RuntimeProviderValidationError as exc:
         return str(exc)
@@ -1400,6 +1560,8 @@ def publish_runtime_contributions(
     tuple[AppLifecycleHookHandlerReference, ...],
     tuple[AgentRunModelRequirementDescriptor, ...],
     tuple[ProviderContractSidecarResult, ...],
+    tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
+    tuple[ModelEmbeddingTargetResolverReference, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -1485,6 +1647,16 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for requirement in contribution.agent_run_model_requirements
     )
+    model_embedding_authorities = tuple(
+        authority
+        for contribution in eligible_contributions
+        for authority in contribution.model_embedding_authorities
+    )
+    model_embedding_target_resolvers = tuple(
+        resolver
+        for contribution in eligible_contributions
+        for resolver in contribution.model_embedding_target_resolvers
+    )
 
     if not provider_validation_failures:
         return (
@@ -1497,6 +1669,8 @@ def publish_runtime_contributions(
             app_lifecycle_hook_handlers,
             agent_run_model_requirements,
             provider_contract_sidecars,
+            model_embedding_authorities,
+            model_embedding_target_resolvers,
         )
 
     return (
@@ -1514,6 +1688,8 @@ def publish_runtime_contributions(
         app_lifecycle_hook_handlers,
         agent_run_model_requirements,
         provider_contract_sidecars,
+        model_embedding_authorities,
+        model_embedding_target_resolvers,
     )
 
 
@@ -1670,6 +1846,79 @@ def provider_contract_sidecars_for(
         )
     except ProviderContractSidecarValidationError as exc:
         return (), str(exc)
+
+
+def validate_model_embedding_runtime_contract(
+    activated: ActivatedPluginManifest,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    authorities: Iterable[ModelEmbeddingProviderAuthorityDescriptor],
+    resolvers: Iterable[ModelEmbeddingTargetResolverReference],
+    sidecars: Iterable[ProviderContractSidecarResult],
+) -> str | None:
+    embedding_providers = tuple(
+        provider
+        for provider in providers
+        if provider.provider_plugin_id == activated.plugin_id
+        and provider.capability_name == MODEL_EMBED_CAPABILITY_NAME
+    )
+    if not embedding_providers:
+        return None
+    if not activated.manifest.runtime_artifacts:
+        return "model embedding providers require a declared runtime artifact set"
+    if activated.runtime_artifact_revision is None:
+        return "model embedding providers require an activated runtime artifact revision"
+
+    authorities_by_provider_id: dict[
+        str,
+        list[ModelEmbeddingProviderAuthorityDescriptor],
+    ] = {}
+    for authority in authorities:
+        authorities_by_provider_id.setdefault(authority.provider_id, []).append(authority)
+    resolvers_by_provider_id: dict[str, list[ModelEmbeddingTargetResolverReference]] = {}
+    for resolver in resolvers:
+        resolvers_by_provider_id.setdefault(resolver.provider_id, []).append(resolver)
+    sidecars = tuple(sidecars)
+
+    for provider in embedding_providers:
+        if provider.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS:
+            return (
+                f"model embedding provider must be registered at high risk: {provider.provider_id}."
+            )
+        if len(authorities_by_provider_id.get(provider.provider_id, ())) != 1:
+            return (
+                f"model embedding provider must have exactly one authority: {provider.provider_id}."
+            )
+        if len(resolvers_by_provider_id.get(provider.provider_id, ())) != 1:
+            return (
+                "model embedding provider must have exactly one target resolver: "
+                f"{provider.provider_id}."
+            )
+        matching_sidecars = tuple(
+            sidecar
+            for sidecar in sidecars
+            if sidecar.provider_id == provider.provider_id
+            and sidecar.provider_plugin_id == activated.plugin_id
+            and sidecar.capability_name == MODEL_EMBED_CAPABILITY_NAME
+            and sidecar.steward_plugin_id == MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID
+            and sidecar.contract_id == MODEL_EMBED_CONTRACT_ID
+            and sidecar.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
+        )
+        if len(matching_sidecars) != 1:
+            return (
+                "model embedding provider requires exactly one exact model.embed.v1 "
+                f"contract sidecar: {provider.provider_id}."
+            )
+        sidecar = matching_sidecars[0]
+        if (
+            sidecar.activated_manifest_digest != activated.manifest_digest
+            or sidecar.runtime_artifact_revision != activated.runtime_artifact_revision
+        ):
+            return (
+                "model embedding provider contract sidecar does not match the activated "
+                f"runtime artifact: {provider.provider_id}."
+            )
+    return None
 
 
 def validate_provider_contract_claim_sources(
@@ -1946,6 +2195,206 @@ def typed_model_inference_authorities_from_context(
             f"{missing_provider_ids[0]}."
         )
     return tuple(authorities), None
+
+
+def typed_model_embedding_contributions_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+) -> tuple[
+    tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
+    tuple[ModelEmbeddingTargetResolverReference, ...],
+    str | None,
+]:
+    try:
+        staged_authorities = context.model_embedding_authorities
+        staged_resolvers = context.model_embedding_target_resolvers
+    except Exception:
+        return (), (), "model embedding declarations could not be read"
+
+    embedding_providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        if (
+            provider.provider_plugin_id == context.plugin_id
+            and provider.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        ):
+            embedding_providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    embedding_handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
+    for handler in handlers:
+        if (
+            handler.provider_plugin_id == context.plugin_id
+            and handler.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        ):
+            embedding_handlers_by_id.setdefault(handler.provider_id, []).append(handler)
+
+    authorities: list[ModelEmbeddingProviderAuthorityDescriptor] = []
+    authorities_by_provider_id: dict[str, ModelEmbeddingProviderAuthorityDescriptor] = {}
+    for index, staged_authority in enumerate(staged_authorities):
+        if type(staged_authority) is not ModelEmbeddingProviderAuthorityDescriptor:
+            return (), (), malformed_model_embedding_authority_detail(index, staged_authority)
+        try:
+            authority = ModelEmbeddingProviderAuthorityDescriptor(
+                provider_id=object.__getattribute__(staged_authority, "provider_id"),
+                provider_plugin_id=object.__getattribute__(
+                    staged_authority,
+                    "provider_plugin_id",
+                ),
+                provider_class=object.__getattribute__(staged_authority, "provider_class"),
+                data_egress_class=object.__getattribute__(
+                    staged_authority,
+                    "data_egress_class",
+                ),
+                connection_type_id=object.__getattribute__(
+                    staged_authority,
+                    "connection_type_id",
+                ),
+            )
+            ModelEmbeddingAuthorityScope.from_parts(
+                provider_id=authority.provider_id,
+                provider_plugin_id=authority.provider_plugin_id,
+                provider_class=authority.provider_class,
+                model_id="runtime-authority-validation",
+                vector_space_digest=_MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST,
+                data_egress_class=authority.data_egress_class,
+                connection_type_id=authority.connection_type_id,
+            )
+            if (
+                authority.provider_class == PROVIDER_CLASS_COMPOSITE_MODEL
+                or authority.data_egress_class == DATA_EGRESS_CLASS_DELEGATED
+            ):
+                raise ValueError(
+                    "composite or delegated model embedding providers are not supported."
+                )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (), f"invalid model embedding authority at index {index}: {exc}"
+        if authority != staged_authority:
+            return (), (), f"invalid model embedding authority at index {index}."
+        if authority.provider_plugin_id != context.plugin_id:
+            return (), (), "model embedding authority plugin id does not match loaded plugin"
+        if len(embedding_providers_by_id.get(authority.provider_id, ())) != 1:
+            return (
+                (),
+                (),
+                (
+                    "model embedding authority has no unique matching model.embed provider: "
+                    f"{authority.provider_id}."
+                ),
+            )
+        provider = embedding_providers_by_id[authority.provider_id][0]
+        if provider.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS:
+            return (
+                (),
+                (),
+                (
+                    "model embedding authority provider must be registered at high risk: "
+                    f"{authority.provider_id}."
+                ),
+            )
+        matching_handlers = embedding_handlers_by_id.get(authority.provider_id, ())
+        if len(matching_handlers) != 1:
+            return (
+                (),
+                (),
+                (
+                    "model embedding authority provider has no unique matching handler: "
+                    f"{authority.provider_id}."
+                ),
+            )
+        if not matching_handlers[0].accepts_context:
+            return (
+                (),
+                (),
+                (
+                    "model embedding authority provider handler must accept context: "
+                    f"{authority.provider_id}."
+                ),
+            )
+        if authority.provider_id in authorities_by_provider_id:
+            return (
+                (),
+                (),
+                (f"model embedding authority is already declared: {authority.provider_id}."),
+            )
+        authorities_by_provider_id[authority.provider_id] = authority
+        authorities.append(authority)
+
+    resolvers: list[ModelEmbeddingTargetResolverReference] = []
+    resolvers_by_provider_id: dict[str, ModelEmbeddingTargetResolverReference] = {}
+    for index, staged_resolver in enumerate(staged_resolvers):
+        if type(staged_resolver) is not ModelEmbeddingTargetResolverReference:
+            return (
+                (),
+                (),
+                malformed_model_embedding_target_resolver_detail(
+                    index,
+                    staged_resolver,
+                ),
+            )
+        try:
+            resolver = ModelEmbeddingTargetResolverReference(
+                provider_id=object.__getattribute__(staged_resolver, "provider_id"),
+                provider_plugin_id=object.__getattribute__(
+                    staged_resolver,
+                    "provider_plugin_id",
+                ),
+                resolver=object.__getattribute__(staged_resolver, "resolver"),
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (), f"invalid model embedding target resolver at index {index}: {exc}"
+        if (
+            resolver.provider_id != object.__getattribute__(staged_resolver, "provider_id")
+            or resolver.provider_plugin_id
+            != object.__getattribute__(staged_resolver, "provider_plugin_id")
+            or resolver.resolver is not object.__getattribute__(staged_resolver, "resolver")
+        ):
+            return (), (), f"invalid model embedding target resolver at index {index}."
+        if resolver.provider_plugin_id != context.plugin_id:
+            return (
+                (),
+                (),
+                ("model embedding target resolver plugin id does not match loaded plugin"),
+            )
+        if resolver.provider_id not in authorities_by_provider_id:
+            return (
+                (),
+                (),
+                (
+                    "model embedding target resolver has no matching authority: "
+                    f"{resolver.provider_id}."
+                ),
+            )
+        if resolver.provider_id in resolvers_by_provider_id:
+            return (
+                (),
+                (),
+                (f"model embedding target resolver is already declared: {resolver.provider_id}."),
+            )
+        resolvers_by_provider_id[resolver.provider_id] = resolver
+        resolvers.append(resolver)
+
+    embedding_provider_ids = set(embedding_providers_by_id)
+    missing_authority_ids = sorted(embedding_provider_ids - set(authorities_by_provider_id))
+    if missing_authority_ids:
+        return (
+            (),
+            (),
+            (
+                "model.embed provider lacks a model embedding authority declaration: "
+                f"{missing_authority_ids[0]}."
+            ),
+        )
+    missing_resolver_ids = sorted(embedding_provider_ids - set(resolvers_by_provider_id))
+    if missing_resolver_ids:
+        return (
+            (),
+            (),
+            (
+                "model.embed provider lacks a model embedding target resolver: "
+                f"{missing_resolver_ids[0]}."
+            ),
+        )
+    return tuple(authorities), tuple(resolvers), None
 
 
 def typed_agent_run_model_requirements_from_context(
@@ -2290,6 +2739,22 @@ def malformed_model_inference_authority_detail(index: int, authority: Any) -> st
     )
 
 
+def malformed_model_embedding_authority_detail(index: int, authority: Any) -> str:
+    return (
+        "malformed model embedding authority at index "
+        f"{index}: expected ModelEmbeddingProviderAuthorityDescriptor, "
+        f"got {type(authority).__name__}"
+    )
+
+
+def malformed_model_embedding_target_resolver_detail(index: int, resolver: Any) -> str:
+    return (
+        "malformed model embedding target resolver at index "
+        f"{index}: expected ModelEmbeddingTargetResolverReference, "
+        f"got {type(resolver).__name__}"
+    )
+
+
 def malformed_agent_run_model_requirement_detail(
     index: int,
     requirement: Any,
@@ -2327,6 +2792,8 @@ def load_runtime_contribution(
     tuple[AppLifecycleHookDescriptor, ...],
     tuple[AppLifecycleHookHandlerReference, ...],
     tuple[AgentRunModelRequirementDescriptor, ...],
+    tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
+    tuple[ModelEmbeddingTargetResolverReference, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -2337,6 +2804,8 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2379,6 +2848,8 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
+                (),
             )
         runtime_manifest_path = str(staged.root_path / "plugin.json")
 
@@ -2413,6 +2884,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
     except RuntimeRegistrationValidationError:
         return (
@@ -2422,6 +2895,8 @@ def load_runtime_contribution(
                 detail="python runtime registration failed validation.",
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2445,6 +2920,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
     except RuntimeProviderValidationError as exc:
         return (
@@ -2454,6 +2931,8 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2482,6 +2961,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
     except Exception:
         return (
@@ -2491,6 +2972,8 @@ def load_runtime_contribution(
                 detail="python runtime entrypoint failed.",
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2532,6 +3015,8 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
+                (),
             )
 
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
@@ -2550,6 +3035,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
@@ -2560,6 +3047,36 @@ def load_runtime_contribution(
                 detail=staged_handler_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    (
+        model_embedding_authorities,
+        model_embedding_target_resolvers,
+        staged_model_embedding_error,
+    ) = typed_model_embedding_contributions_from_context(
+        context,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+    )
+    if staged_model_embedding_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_model_embedding_error,
+            ),
+            None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2592,6 +3109,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
     handler_origin_error = None
     if activated.runtime_artifact_revision is not None:
@@ -2601,6 +3120,7 @@ def load_runtime_contribution(
             handler_origin_error = runtime_handler_origin_error(
                 provider_handlers=provider_handlers,
                 lifecycle_handlers=app_lifecycle_hook_handlers,
+                model_embedding_target_resolvers=model_embedding_target_resolvers,
                 provenance=runtime_import_provenance,
             )
     if handler_origin_error is not None:
@@ -2611,6 +3131,8 @@ def load_runtime_contribution(
                 detail=handler_origin_error,
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2645,6 +3167,18 @@ def load_runtime_contribution(
         )
         for handler in app_lifecycle_hook_handlers
     )
+    model_embedding_target_resolvers = tuple(
+        replace(
+            resolver,
+            resolver=retained_model_embedding_resolver_with_runtime_import_scope(
+                resolver.resolver,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
+        for resolver in model_embedding_target_resolvers
+    )
 
     provider_contract_claims, staged_contract_claim_error = (
         typed_provider_contract_claims_from_context(context)
@@ -2657,6 +3191,8 @@ def load_runtime_contribution(
                 detail=staged_contract_claim_error,
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2688,6 +3224,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
 
     model_inference_authorities, staged_authority_error = (
@@ -2704,6 +3242,8 @@ def load_runtime_contribution(
                 detail=staged_authority_error,
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2729,6 +3269,8 @@ def load_runtime_contribution(
                 detail=staged_downstream_requirement_error,
             ),
             None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2777,6 +3319,8 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+            (),
         )
 
     provider_contract_sidecars, sidecar_error = provider_contract_sidecars_for(
@@ -2793,6 +3337,34 @@ def load_runtime_contribution(
                 detail=sidecar_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    model_embedding_contract_error = validate_model_embedding_runtime_contract(
+        activated,
+        providers=provider_descriptors,
+        authorities=model_embedding_authorities,
+        resolvers=model_embedding_target_resolvers,
+        sidecars=provider_contract_sidecars,
+    )
+    if model_embedding_contract_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=model_embedding_contract_error,
+            ),
+            None,
+            (),
+            (),
             (),
             (),
             (),
@@ -2825,4 +3397,6 @@ def load_runtime_contribution(
         app_lifecycle_hook_descriptors,
         app_lifecycle_hook_handlers,
         agent_run_model_requirements,
+        model_embedding_authorities,
+        model_embedding_target_resolvers,
     )

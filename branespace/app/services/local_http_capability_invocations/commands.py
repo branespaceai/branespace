@@ -8,6 +8,7 @@ from typing import Any
 from branespace.app.services.capability_invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
     GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
+    GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
 from branespace.app.services.capability_invocation_traces import (
@@ -39,6 +40,7 @@ from branespace.kernel.domain.command_idempotency import (
     command_idempotency_request_digest,
 )
 from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 
 from .dtos import (
@@ -112,6 +114,30 @@ def invoke_capability_from_local_http(
             requested_provider_id=provider_id,
             result_state="command_denied",
             result_reason=LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
+            idempotency_state=None,
+            idempotency_reason=None,
+            idempotency_record_state=None,
+            idempotency_failure_category=None,
+            idempotency_failure_reason=None,
+            invocation_state=None,
+            invocation_reason=None,
+            request_envelope=None,
+            response_envelope=None,
+            trace_state=None,
+            trace_reason=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
+
+    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
+        return LocalHttpCapabilityInvocationResult(
+            command_name=CAPABILITY_INVOCATION_COMMAND,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+            result_state="command_denied",
+            result_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
             idempotency_state=None,
             idempotency_reason=None,
             idempotency_record_state=None,

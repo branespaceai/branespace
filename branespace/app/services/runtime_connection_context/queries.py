@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
 from threading import Condition, Lock, get_ident
 from types import MappingProxyType
@@ -143,12 +143,18 @@ class ProviderInvocationContext:
         secret_value_recorder: Callable[[str], None] | None = None,
         operation_binding_context: Any | None = None,
         bound_model_inference_invoker: Callable[[Any], Any] | None = None,
+        enforce_bound_connection_type: bool = False,
+        bound_connection_type_id: str | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
         operation_scope = _OperationScope()
 
         def require_default_connection_by_type(connection_type_id: str) -> RuntimeConnection:
+            if enforce_bound_connection_type and (
+                bound_connection_type_id is None or connection_type_id != bound_connection_type_id
+            ):
+                raise RuntimeConnectionResolutionError("connection unavailable") from None
             return _resolve_default_connection(
                 app_home=resolved_app_home,
                 plugin_source_roots=resolved_source_roots,
@@ -201,14 +207,25 @@ class ProviderInvocationContext:
 def require_immutable_operation_binding_context(value: Any | None) -> Any | None:
     if value is None:
         return None
-    if is_immutable_operation_binding_value(value):
-        return value
-    raise ValueError("operation_binding_context must be immutable data.")
+    if not is_immutable_operation_binding_value(value):
+        raise ValueError("operation_binding_context must be immutable data.")
+    try:
+        snapshot = _snapshot_immutable_operation_binding_value(value)
+    except Exception:
+        raise ValueError("operation_binding_context must be immutable data.") from None
+    if not is_immutable_operation_binding_value(snapshot):
+        raise ValueError("operation_binding_context must be immutable data.")
+    return snapshot
 
 
 def is_immutable_operation_binding_value(value: Any) -> bool:
     if value is None or type(value) in {str, bool, int}:
         return True
+    if isinstance(value, MappingProxyType):
+        return all(
+            type(key) is str and is_immutable_operation_binding_value(item)
+            for key, item in value.items()
+        )
     if isinstance(value, tuple | frozenset):
         return all(is_immutable_operation_binding_value(item) for item in value)
     if is_dataclass(value) and not isinstance(value, type):
@@ -220,6 +237,45 @@ def is_immutable_operation_binding_value(value: Any) -> bool:
             for field_info in fields(value)
         )
     return False
+
+
+def _snapshot_immutable_operation_binding_value(value: Any) -> Any:
+    if value is None or type(value) in {str, bool, int}:
+        return value
+    if isinstance(value, MappingProxyType):
+        return MappingProxyType(
+            {key: _snapshot_immutable_operation_binding_value(item) for key, item in value.items()}
+        )
+    if isinstance(value, tuple):
+        items = tuple(_snapshot_immutable_operation_binding_value(item) for item in value)
+        return (
+            value
+            if all(item is original for item, original in zip(items, value, strict=True))
+            else items
+        )
+    if isinstance(value, frozenset):
+        originals = tuple(value)
+        items = tuple(_snapshot_immutable_operation_binding_value(item) for item in originals)
+        return (
+            value
+            if all(item is original for item, original in zip(items, originals, strict=True))
+            else frozenset(items)
+        )
+    if is_dataclass(value) and not isinstance(value, type):
+        replacements = {
+            field_info.name: _snapshot_immutable_operation_binding_value(
+                getattr(value, field_info.name)
+            )
+            for field_info in fields(value)
+            if field_info.init
+        }
+        if all(
+            replacement is getattr(value, field_name)
+            for field_name, replacement in replacements.items()
+        ):
+            return value
+        return replace(value, **replacements)
+    raise ValueError("operation_binding_context must be immutable data.")
 
 
 def _resolve_default_connection(

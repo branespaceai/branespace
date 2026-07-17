@@ -2,13 +2,17 @@ from __future__ import annotations
 
 import base64
 import binascii
+import hashlib
 import math
 import struct
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.capability_contracts import is_capability_contract_unpadded
+from branespace.kernel.domain.capability_contracts import (
+    canonical_json_bytes,
+    is_capability_contract_unpadded,
+)
 from branespace.kernel.domain.json_values import (
     JsonValueValidationError,
     freeze_json_like,
@@ -17,11 +21,18 @@ from branespace.kernel.domain.json_values import (
 from branespace.kernel.domain.permissions import RiskClass
 
 MODEL_EMBED_CAPABILITY_NAME = "model.embed"
+MODEL_EMBED_INVOKE_COMMAND_NAME = "kernel.model_embedding.invoke"
+MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
 MODEL_EMBED_CONTRACT_ID = "model.embed.v1"
+MODEL_EMBED_CONTRACT_DIGEST = (
+    "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfccf9ec02b948c89a9776a1cc33"
+)
 MODEL_EMBED_SEMANTIC_PROFILE_ID = "model.embed.semantics.v1"
 MODEL_EMBED_REQUEST_SCHEMA_ID = "model.embed.request.v1"
 MODEL_EMBED_RESPONSE_SCHEMA_ID = "model.embed.response.v1"
 MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID = "model.embed.vector_space.v1"
+MODEL_EMBED_BINDING_SCHEMA_ID = "model.embed.binding.v1"
+MODEL_EMBED_BINDING_SCHEMA_VERSION = 1
 # A provider declaration/descriptor must match this invariant; it grants no authority.
 MODEL_EMBED_REQUIRED_RISK_CLASS = RiskClass.HIGH
 MODEL_EMBED_REQUEST_SCHEMA_VERSION = 1
@@ -61,6 +72,16 @@ _VECTOR_SPACE_FIELDS = frozenset(
         "encoding",
         "normalization",
         "distance_metric",
+    )
+)
+_RESOLVED_VECTOR_SPACE_TARGET_FIELDS = frozenset(
+    (
+        "revision_kind",
+        "revision_id",
+        "dimensions",
+        "query_preprocessing_id",
+        "document_preprocessing_id",
+        "normalization",
     )
 )
 _PURPOSES = frozenset((MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE))
@@ -124,6 +145,99 @@ class ModelEmbeddingResponse:
             for vector in self.payload["vectors"]
         )
 
+    @property
+    def vector_space(self) -> ModelEmbeddingVectorSpace:
+        return ModelEmbeddingVectorSpace.from_payload(self.payload["vector_space"])
+
+
+@dataclass(frozen=True, repr=False)
+class ModelEmbeddingVectorSpace:
+    """One immutable, content-free mathematical embedding-space identity."""
+
+    payload: Mapping[str, Any]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "payload",
+            validate_model_embedding_vector_space_payload(self.payload),
+        )
+
+    @classmethod
+    def from_payload(cls, payload: Any) -> ModelEmbeddingVectorSpace:
+        return cls(payload)
+
+    @classmethod
+    def from_resolved_target(
+        cls,
+        *,
+        provider_id: str,
+        provider_plugin_id: str,
+        provider_artifact_digest: str,
+        model_id: str,
+        resolved_target: Any,
+    ) -> ModelEmbeddingVectorSpace:
+        target = validate_model_embedding_resolved_target(resolved_target)
+        return cls(
+            {
+                "schema_id": MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+                "provider_id": provider_id,
+                "provider_plugin_id": provider_plugin_id,
+                "provider_artifact_digest": provider_artifact_digest,
+                "model_id": model_id,
+                "revision_kind": target["revision_kind"],
+                "revision_id": target["revision_id"],
+                "dimensions": target["dimensions"],
+                "query_preprocessing_id": target["query_preprocessing_id"],
+                "document_preprocessing_id": target["document_preprocessing_id"],
+                "encoding": MODEL_EMBED_VECTOR_ENCODING,
+                "normalization": target["normalization"],
+                "distance_metric": MODEL_EMBED_DISTANCE_METRIC,
+            }
+        )
+
+    @classmethod
+    def from_parts(
+        cls,
+        *,
+        provider_id: str,
+        provider_plugin_id: str,
+        provider_artifact_digest: str,
+        model_id: str,
+        revision_kind: str,
+        revision_id: str,
+        dimensions: int,
+        query_preprocessing_id: str,
+        document_preprocessing_id: str,
+        normalization: str,
+    ) -> ModelEmbeddingVectorSpace:
+        return cls.from_resolved_target(
+            provider_id=provider_id,
+            provider_plugin_id=provider_plugin_id,
+            provider_artifact_digest=provider_artifact_digest,
+            model_id=model_id,
+            resolved_target={
+                "revision_kind": revision_kind,
+                "revision_id": revision_id,
+                "dimensions": dimensions,
+                "query_preprocessing_id": query_preprocessing_id,
+                "document_preprocessing_id": document_preprocessing_id,
+                "normalization": normalization,
+            },
+        )
+
+    @property
+    def digest(self) -> str:
+        return model_embedding_vector_space_digest(self)
+
+    @property
+    def model_id(self) -> str:
+        return self.payload["model_id"]
+
+    @property
+    def dimensions(self) -> int:
+        return self.payload["dimensions"]
+
 
 def validate_model_embed_request_payload(payload: Any) -> Mapping[str, Any]:
     contract_payload = _json_object(payload, "model embedding request")
@@ -179,11 +293,39 @@ def validate_model_embed_response_payload(payload: Any) -> Mapping[str, Any]:
     return freeze_json_like(contract_payload)
 
 
+def validate_model_embedding_resolved_target(payload: Any) -> Mapping[str, Any]:
+    """Validate the six fields an embedding provider may resolve for a model."""
+    target = _json_object(payload, "model embedding resolved target")
+    _require_exact_fields(
+        target,
+        _RESOLVED_VECTOR_SPACE_TARGET_FIELDS,
+        "model embedding resolved target",
+    )
+    _validate_resolved_vector_space_target(target, field_name="model embedding resolved target")
+    return freeze_json_like(target)
+
+
+def validate_model_embedding_vector_space_payload(payload: Any) -> Mapping[str, Any]:
+    """Validate and freeze a complete host-sealed vector-space identity."""
+    vector_space = _json_object(payload, "model embedding vector space")
+    _validate_vector_space(vector_space, field_name="model embedding vector space")
+    return freeze_json_like(vector_space)
+
+
+def model_embedding_vector_space_digest(vector_space: ModelEmbeddingVectorSpace) -> str:
+    if not isinstance(vector_space, ModelEmbeddingVectorSpace):
+        raise ModelEmbeddingContractValidationError(
+            "vector_space must be a ModelEmbeddingVectorSpace."
+        )
+    return "sha256:" + hashlib.sha256(canonical_json_bytes(vector_space.payload)).hexdigest()
+
+
 def validate_model_embed_response_for_request(
     request: ModelEmbeddingRequest,
     response: ModelEmbeddingResponse,
+    expected_vector_space: ModelEmbeddingVectorSpace | None = None,
 ) -> ModelEmbeddingResponse:
-    """Validate request-derived invariants; sealed vector-space equality is host context."""
+    """Validate request invariants and, when supplied, the exact host-sealed space."""
     if not isinstance(request, ModelEmbeddingRequest):
         raise ModelEmbeddingContractValidationError(
             "model embedding exchange request must be a ModelEmbeddingRequest."
@@ -200,7 +342,29 @@ def validate_model_embed_response_for_request(
         raise ModelEmbeddingContractValidationError(
             "model embedding response model does not match the request."
         )
+    if expected_vector_space is not None:
+        if not isinstance(expected_vector_space, ModelEmbeddingVectorSpace):
+            raise ModelEmbeddingContractValidationError(
+                "expected_vector_space must be a ModelEmbeddingVectorSpace."
+            )
+        if request.requested_model_id != expected_vector_space.model_id:
+            raise ModelEmbeddingContractValidationError(
+                "sealed model embedding vector space does not match the request."
+            )
+        if response.payload["vector_space"] != expected_vector_space.payload:
+            raise ModelEmbeddingContractValidationError(
+                "model embedding response vector space does not match the sealed identity."
+            )
     return response
+
+
+def validate_model_embed_response_for_vector_space(
+    request: ModelEmbeddingRequest,
+    response: ModelEmbeddingResponse,
+    vector_space: ModelEmbeddingVectorSpace,
+) -> ModelEmbeddingResponse:
+    """Validate one response against both its request and exact sealed vector space."""
+    return validate_model_embed_response_for_request(request, response, vector_space)
 
 
 def _validate_text_blocks(value: Any, field_name: str) -> None:
@@ -235,60 +399,70 @@ def _validate_text_blocks(value: Any, field_name: str) -> None:
             )
 
 
-def _validate_vector_space(value: Any) -> int:
+def _validate_vector_space(
+    value: Any,
+    *,
+    field_name: str = "model embedding response vector space",
+) -> int:
     if not isinstance(value, Mapping):
-        raise ModelEmbeddingContractValidationError(
-            "model embedding response vector space must be an object."
-        )
-    _require_exact_fields(value, _VECTOR_SPACE_FIELDS, "model embedding response vector space")
+        raise ModelEmbeddingContractValidationError(f"{field_name} must be an object.")
+    _require_exact_fields(value, _VECTOR_SPACE_FIELDS, field_name)
 
     if value["schema_id"] != MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID:
-        raise ModelEmbeddingContractValidationError(
-            "model embedding response vector-space schema is unsupported."
-        )
+        raise ModelEmbeddingContractValidationError(f"{field_name} schema is unsupported.")
 
-    for field_name in (
+    for identity_field_name in (
         "provider_id",
         "provider_plugin_id",
         "model_id",
-        "revision_id",
-        "query_preprocessing_id",
-        "document_preprocessing_id",
     ):
         _require_bounded_unpadded_string(
-            value[field_name],
-            f"model embedding response vector space {field_name}",
+            value[identity_field_name],
+            f"{field_name} {identity_field_name}",
             maximum=255,
         )
 
     _require_sha256_digest(
         value["provider_artifact_digest"],
-        "model embedding response provider artifact digest",
+        f"{field_name} provider artifact digest",
     )
+
+    if value["encoding"] != MODEL_EMBED_VECTOR_ENCODING:
+        raise ModelEmbeddingContractValidationError(f"{field_name} encoding is unsupported.")
+    if value["distance_metric"] != MODEL_EMBED_DISTANCE_METRIC:
+        raise ModelEmbeddingContractValidationError(f"{field_name} distance metric is unsupported.")
+
+    return _validate_resolved_vector_space_target(value, field_name=field_name)
+
+
+def _validate_resolved_vector_space_target(
+    value: Mapping[str, Any],
+    *,
+    field_name: str,
+) -> int:
+    for identity_field_name in (
+        "revision_id",
+        "query_preprocessing_id",
+        "document_preprocessing_id",
+    ):
+        _require_bounded_unpadded_string(
+            value[identity_field_name],
+            f"{field_name} {identity_field_name}",
+            maximum=255,
+        )
 
     revision_kind = value["revision_kind"]
     if not isinstance(revision_kind, str) or revision_kind not in _REVISION_KINDS:
-        raise ModelEmbeddingContractValidationError(
-            "model embedding response revision kind is unsupported."
-        )
-    if value["encoding"] != MODEL_EMBED_VECTOR_ENCODING:
-        raise ModelEmbeddingContractValidationError(
-            "model embedding response vector encoding is unsupported."
-        )
+        raise ModelEmbeddingContractValidationError(f"{field_name} revision kind is unsupported.")
     normalization = value["normalization"]
     if not isinstance(normalization, str) or normalization not in _NORMALIZATION_RULES:
         raise ModelEmbeddingContractValidationError(
-            "model embedding response normalization rule is unsupported."
+            f"{field_name} normalization rule is unsupported."
         )
-    if value["distance_metric"] != MODEL_EMBED_DISTANCE_METRIC:
-        raise ModelEmbeddingContractValidationError(
-            "model embedding response distance metric is unsupported."
-        )
-
     dimensions = value["dimensions"]
     if not _is_int(dimensions) or not 1 <= dimensions <= MODEL_EMBED_MAX_DIMENSIONS:
         raise ModelEmbeddingContractValidationError(
-            "model embedding response dimensions are outside the supported range."
+            f"{field_name} dimensions are outside the supported range."
         )
     return dimensions
 

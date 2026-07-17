@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from branespace.app.services.capability_invocation_preflights import (
     GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
+    GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
     CapabilityInvocationPreflightInspectionResult,
     decide_capability_invocation_command,
     inspect_capability_invocation_preflight,
@@ -18,6 +19,7 @@ from branespace.kernel.domain.capability_invocations import (
     freeze_invocation_json_object,
 )
 from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
+from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import PermissionRequest
 
 from .dtos import CapabilityInvocationEnvelopePreparationResult
@@ -67,6 +69,23 @@ def prepare_capability_invocation_envelope(
             requested_provider_id=provider_id,
             preparation_state="command_denied",
             preparation_reason=GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
+            payload_error=None,
+            preflight=None,
+            request_envelope=None,
+        )
+
+    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
+        return CapabilityInvocationEnvelopePreparationResult(
+            app_home=None,
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_allowed=False,
+            command_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            requested_provider_id=provider_id,
+            preparation_state="command_denied",
+            preparation_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
             payload_error=None,
             preflight=None,
             request_envelope=None,

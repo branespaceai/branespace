@@ -5,6 +5,7 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Thread
+from types import MappingProxyType
 
 from branespace.app.services.connections import (
     ConnectionQueryError,
@@ -372,6 +373,24 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertIs(context.operation_binding_context, binding_context)
         with self.assertRaises(AttributeError):
             context.operation_binding_context = None
+
+    def test_provider_context_snapshots_mapping_proxy_backing_state(self) -> None:
+        backing = {"identity": "sealed"}
+        binding_context = MappingProxyType(backing)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            context = ProviderInvocationContext(
+                app_home=initialized_home(tmpdir),
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                vault=RecordingReadableVault({}),
+                operation_binding_context=binding_context,
+            )
+
+        backing["identity"] = "mutated"
+        backing["added"] = "later"
+
+        self.assertEqual(context.operation_binding_context, {"identity": "sealed"})
+        self.assertIsNot(context.operation_binding_context, binding_context)
 
     def test_provider_context_rejects_mutable_operation_binding_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

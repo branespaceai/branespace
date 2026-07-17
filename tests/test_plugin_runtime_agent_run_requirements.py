@@ -129,12 +129,12 @@ class AgentRunModelRequirementTests(unittest.TestCase):
 
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertIsNotNone(loaded[1])
-        self.assertEqual(len(loaded[-1]), 1)
-        self.assertEqual(loaded[-1][0].digest, EXPECTED_REQUIREMENT_DIGEST)
+        self.assertEqual(len(loaded[8]), 1)
+        self.assertEqual(loaded[8][0].digest, EXPECTED_REQUIREMENT_DIGEST)
 
         snapshot = load_runtime_snapshot(register=register)
 
-        self.assertEqual(snapshot.agent_run_model_requirements, loaded[-1])
+        self.assertEqual(snapshot.agent_run_model_requirements, loaded[8])
         self.assertEqual(
             snapshot.active_capabilities.providers_for(AGENT_RUN_CAPABILITY_NAME),
             (PROVIDER_ID,),
@@ -164,7 +164,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
 
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(
-            tuple(requirement.provider_id for requirement in loaded[-1]),
+            tuple(requirement.provider_id for requirement in loaded[8]),
             (PROVIDER_ID, SECOND_PROVIDER_ID),
         )
 
@@ -187,7 +187,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
             ),
         )
         self.assertIs(mixed[0].state, PluginRuntimeLoadState.LOADED)
-        self.assertEqual(len(mixed[-1]), 1)
+        self.assertEqual(len(mixed[8]), 1)
 
         def register_non_agent(context: RuntimeRegistrationContext) -> None:
             context.provide_capability(
@@ -202,7 +202,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
             provides=(("browser.navigate", "low"),),
         )
         self.assertIs(non_agent[0].state, PluginRuntimeLoadState.LOADED)
-        self.assertEqual(non_agent[-1], ())
+        self.assertEqual(non_agent[8], ())
 
     def test_loading_rejects_low_risk_agent_provider(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:

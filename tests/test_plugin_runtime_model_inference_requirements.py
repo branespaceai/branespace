@@ -149,6 +149,8 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             hooks,
             hook_handlers,
             agent_requirements,
+            model_embedding_authorities,
+            model_embedding_target_resolvers,
         ) = loaded
 
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
@@ -156,6 +158,8 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(len(requirements), 1)
         self.assertEqual(requirements[0].provider_id, PROVIDER_ID)
         self.assertEqual(agent_requirements, ())
+        self.assertEqual(model_embedding_authorities, ())
+        self.assertEqual(model_embedding_target_resolvers, ())
 
         contribution = commands.RuntimeContribution(
             plugin_result=plugin_result,
