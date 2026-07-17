@@ -6,6 +6,10 @@ Date: 2026-06-29
 
 Accepted
 
+Amended by ADR-121 on 2026-07-17 to admit inert `settings_actions` and the
+namespaced `x-branespace-options` annotation without creating execution,
+selection, routing, or provider authority.
+
 ## Context
 
 Plugins compose through the kernel-mediated membrane in ADR-004. Shared names
@@ -68,9 +72,24 @@ The shared manifest vocabulary has these general families:
    - A stream is not durable truth and does not start processing by itself.
 
 7. **Settings schema**
-   - Describes the plugin-owned shape of settings.
-   - It is not a settings value, a secret schema, write authority, or an
+   - Describes the plugin-owned shape of stored settings.
+   - A field may carry `x-branespace-options` conforming to
+     `plugin.settings.capability_model_options.v1`. The annotation identifies
+     an exact capability compatibility filter and cardinality for
+     host-mediated options; it is not a stored value type, provider selection,
+     routing default, availability claim, or authority.
+   - The schema is not a settings value, secret schema, write authority, or an
      executable validator command.
+
+8. **Settings action**
+   - A `settings_actions` item conforming to `plugin.settings.action.v1`
+     describes one inert affordance beside plugin settings.
+   - It contains only a stable plugin-local action id, bounded presentation,
+     literal `plugin.settings` placement, and one exact ADR-117 operation
+     contract reference.
+   - It contains no callable, module, script, URL, route, command name, opaque
+     payload, provider/risk override, or authority. Only a separately admitted
+     host-owned typed command may interpret a recognized reference.
 
 Exact capability contract packages add steward-authored semantic profile,
 request schema, response schema, and content-digest identities under ADR-117.
@@ -86,6 +105,12 @@ decisions:
 
 Those fields follow this ADR's inert-source rule unless their governing ADR
 explicitly creates later activation or runtime behavior.
+
+ADR-121's first admitted settings action references
+`memory.revectorize.v1`. It creates no generic action dispatcher, action bus,
+plugin route, or provider callback. Discovery, activation, listing, selection,
+or clicking grants nothing; unsupported annotations, unknown fields, malformed
+contract references, and duplicate action ids fail closed.
 
 ## Naming And Stewardship
 
@@ -128,7 +153,8 @@ fit is honest:
 - derived view -> projection;
 - transient flow -> stream;
 - requested effect -> capability; and
-- plugin configuration shape -> settings schema.
+- plugin configuration shape -> settings schema; and
+- inert settings-adjacent typed-operation affordance -> settings action.
 
 An idea that does not fit must not be smuggled through settings, a fake
 capability, generic metadata, or a private runtime convention. The repository

@@ -68,6 +68,7 @@ CURRENT_ADR_NUMBERS = frozenset(
         "117",
         "118",
         "120",
+        "121",
     )
 )
 ADR_BASELINE_TAG = "adr-baseline-2026-07-12"
@@ -188,6 +189,145 @@ class ProjectMetadataTests(unittest.TestCase):
             "Shared application data must not be modeled through common plugin DDL",
             normalized_adr,
         )
+        self.assertIn("memory.provider_database.transaction.v1", normalized_adr)
+        self.assertIn(
+            "authoritative only inside the exact selected plugin's typed",
+            normalized_adr,
+        )
+        self.assertIn("must not share truth through common DDL", normalized_adr)
+
+    def test_accepted_memory_adr_closes_identity_and_amendment_gate(self) -> None:
+        path = (
+            PROJECT_ROOT
+            / "docs/adr/ADR-121-plugin-owned-memory-observation-recall-private-corpus-and-vector-space-boundary.md"
+        )
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertEqual(
+            adr_declared_amendment_targets(adr),
+            {"013", "040", "064", "071", "079", "081", "116"},
+        )
+        self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+        self.assertNotIn("Before acceptance", adr)
+        self.assertNotIn("Acceptance must atomically", adr)
+
+        required_identities = (
+            "ai.branespace.core.models",
+            "ai.branespace.core.memory",
+            "ai.branespace.core.settings",
+            "ai.branespace.core.agent_runtime",
+            "model.embed.v1",
+            "model.embed.semantics.v1",
+            "model.embed.request.v1",
+            "model.embed.response.v1",
+            "model.embed.vector_space.v1",
+            "memory.observe.v1",
+            "memory.observe.semantics.v1",
+            "memory.observe.request.v1",
+            "memory.observe.response.v1",
+            "memory.recall.v1",
+            "memory.recall.semantics.v1",
+            "memory.recall.request.v1",
+            "memory.recall.response.v1",
+            "memory.revectorize.v1",
+            "memory.revectorize.semantics.v1",
+            "memory.revectorize.request.v1",
+            "memory.revectorize.response.v1",
+            "model.provider_options.v1",
+            "memory.provider_database.transaction.v1",
+            "x-branespace-options",
+            "plugin.settings.capability_model_options.v1",
+            "plugin.settings.action.v1",
+            "model.embed.binding.v1",
+            "model.embed.authority_scope.v1",
+            "memory.observe.binding.v1",
+            "memory.observe.authority_scope.v1",
+            "memory.recall.binding.v1",
+            "memory.recall.authority_scope.v1",
+            "memory.revectorize.binding.v1",
+            "memory.revectorize.authority_scope.v1",
+            "agent.run.single_move.memory_aware.v1",
+            "agent.run.memory_aware.binding.v1",
+            "agent.run.memory_aware.runtime_requirement.v1",
+            "agent.run.memory_aware.authority_scope.v1",
+            "agent.run.memory_recall_provider",
+            "agent.run.memory_observe_provider",
+            "agent.run.memory_aware.job_metadata.v1",
+            "agent.run.memory_aware.move_metadata.v1",
+            "agent.run.memory_aware.model_inference_intent.v1",
+            "agent.run.memory_aware.failure_closure.v1",
+            "kernel.model_embedding.invoke",
+            "kernel.model_embedding.authority.grant",
+            "kernel.model_embedding.authority.revoke",
+            "kernel.memory_operations.authority.grant",
+            "kernel.memory_operations.authority.revoke",
+            "kernel.plugin_settings.replace",
+            "kernel.memory_revectorizations.start",
+            "kernel.memory_revectorizations.cancel",
+            "kernel.model.embedding",
+            "kernel.model.embedding.started",
+            "kernel.model.embedding.completed",
+            "kernel.model.embedding.failed",
+            "kernel.model.embedding.response_invalid",
+            "kernel.memory.operation",
+            "memory.revectorize.job_authorization.v1",
+            "memory.revectorize.job_metadata.v1",
+            "kernel.memory.operation.intent_recorded",
+            "kernel.memory.operation.outcome_recorded",
+            "kernel.agent.runtime",
+            "ai.branespace.provider.openai.embedding",
+            "ai.branespace.provider.ollama.embedding",
+            "kernel.agent.move.memory_selection.recorded",
+            "memory.revectorize.v1",
+            "kernel.job.created",
+            "kernel.job.state_changed",
+        )
+        for identity in required_identities:
+            self.assertIn(identity, adr)
+
+        self.assertIn("without changing their meanings", normalized_adr)
+        self.assertIn("content-blind idempotency", normalized_adr)
+        self.assertIn("analogous to ADR-115's dual-subject invariant", normalized_adr)
+        self.assertIn("not shared, portable, or editable branespace truth", normalized_adr)
+
+        reciprocal_identity_checks = {
+            "ADR-013-plugin-activation-orchestrates-plugin-owned-migrations.md": (
+                "memory.provider_database.transaction.v1",
+            ),
+            "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
+                "kernel.plugin_settings.replace",
+                "kernel.memory_revectorizations.start",
+                "kernel.memory_revectorizations.cancel",
+            ),
+            "ADR-064-plugin-contract-vocabulary-boundary.md": (
+                "plugin.settings.capability_model_options.v1",
+                "plugin.settings.action.v1",
+            ),
+            "ADR-071-model-inference-capability-and-provider-boundary.md": (
+                "model.embed.v1",
+                "model.provider_options.v1",
+            ),
+            "ADR-079-provider-model-scoped-invocation-authority-boundary.md": (
+                "model.embed.authority_scope.v1",
+                "kernel.model.embedding.response_invalid",
+            ),
+            "ADR-081-official-model-provider-runtime-boundary.md": (
+                "ai.branespace.provider.openai.embedding",
+                "ai.branespace.provider.ollama.embedding",
+            ),
+            "ADR-116-distinct-bounded-agent-run-capability-and-durable-single-move-boundary.md": (
+                "agent.run.single_move.memory_aware.v1",
+                "agent.run.memory_aware.runtime_requirement.v1",
+                "agent.run.memory_aware.authority_scope.v1",
+                "kernel.agent.move.memory_selection.recorded",
+            ),
+        }
+        for filename, identities in reciprocal_identity_checks.items():
+            reciprocal = (ADR_DIRECTORY / filename).read_text(encoding="utf-8")
+            for identity in identities:
+                self.assertIn(identity, reciprocal, filename)
 
     def test_adr_numbers_are_unique_and_match_titles(self) -> None:
         records = adr_records()
@@ -204,7 +344,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 121)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 122)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -214,7 +354,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `121`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `122`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)

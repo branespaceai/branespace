@@ -9,6 +9,10 @@ Accepted
 Amended in place on 2026-07-14 to admit the dedicated direct-operator
 `agent.run` HTTP command without widening generic capability invocation.
 
+Amended by ADR-121 on 2026-07-17 to exclude embedding and Memory operations
+from generic HTTP invocation and admit only dedicated host-owned settings,
+Memory-aware agent, and revectorization commands.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -107,16 +111,20 @@ id, and trace controls are host-owned.
 
 The generic HTTP command excludes:
 
-- `model.infer`, whose dedicated model authority and egress boundary is
-  governed by ADR-115; and
-- `agent.run`, whose dedicated durable command is governed by ADR-116.
+- `model.infer`, whose dedicated authority and egress boundary is governed by
+  ADR-079;
+- `model.embed`, whose distinct vector-space authority is governed by ADR-121;
+- `agent.run`, whose dedicated durable commands and profiles are governed by
+  ADR-116; and
+- `memory.observe`, `memory.recall`, and `memory.revectorize`, whose private
+  content, binding, disclosure, and lifecycle rules are governed by ADR-121.
 
-After authority and bounded syntax identify either excluded capability, the
+After authority and bounded syntax identify any excluded capability, the
 request is denied before home or database access, runtime loading, grant
 reads, handler lookup, idempotency reservation, event append, or lifecycle
-mutation. This generic route creates no model or agent HTTP surface. The
-2026-07-14 amendment adds the separate typed agent command below; generic HTTP
-capability invocation continues to reject `agent.run` and `model.infer`.
+mutation. This generic route creates no model, embedding, agent, Memory, or
+settings-action HTTP surface. Dedicated typed commands below do not change
+that exclusion.
 
 ### Direct-Operator Agent Run
 
@@ -182,6 +190,55 @@ This endpoint is not an arbitrary plugin endpoint dispatcher. Future shell
 ergonomics may expose one client facade or a host-owned catalog of typed
 surface operations, but the backend must retain contract-specific admission
 and may not accept a bare plugin id plus opaque payload as authority.
+
+### ADR-121 Plugin Settings And Memory Operations
+
+Authenticated HTTP may expose `kernel.plugin_settings.replace`, the
+`agent.run.single_move.memory_aware.v1` form of
+`kernel.agent_runs.invoke`, `kernel.memory_revectorizations.start`, and
+`kernel.memory_revectorizations.cancel`. Read-only provider options, settings,
+settings actions, Jobs, and
+action status remain queries, not provider invocation or action authority.
+There is no public raw `memory.observe` or `memory.recall` endpoint in this
+profile.
+
+`kernel.plugin_settings.replace` requires an exact active plugin/schema and an
+expected settings revision, recursively rejects raw secrets, validates one
+complete closed document, and commits the event/projection transactionally.
+A retry against the consumed revision conflicts without invoking a provider;
+the settings body is not added to the idempotency registry. Saving a model
+target grants no selection, connection, secret, invocation, or egress
+authority.
+
+The Memory-aware agent command uses an opaque caller-supplied non-content
+idempotency key that host code never derives from a goal. It uses no body
+digest. The first admitted attempt consumes the key in its command,
+authority-scope, and profile namespace. While its bounded record is retained,
+reuse never reinvokes a provider; after expiry, a new admitted attempt may
+execute. Changed non-content selectors may conflict, while content is neither
+persisted, hashed, nor compared. This is an exception to the model-only digest
+rule above.
+
+A `settings_actions` item referencing `memory.revectorize.v1` maps only to
+`kernel.memory_revectorizations.start`; it is not itself a command or grant.
+Start seals the exact Memory provider, corpus, generations, settings revision,
+embedding binding, idempotency, and corpus-wide egress decision before it
+creates a Job. It also records a revocable Job-specific authorization so the
+operation-specific runner may reconcile that exact work after restart. The
+host authors and atomically persists it with Job/start reservation; generic Job
+metadata cannot supply it. Startup requires one exact matching nonterminal Job
+and authorization. Missing, duplicate, mismatched, cancelled, or terminal
+evidence denies acquisition before another effect. Cancel follows ADR-121's
+cutover fence: a committed private promotion is reconciled as completion, not
+cancelled. The bearer is never stored.
+
+Revectorization uses the bounded registry only over non-content command and
+selection metadata. Duplicate or conflicting requests cannot redispatch the
+same Job. Every Memory-aware HTTP response uses `Cache-Control: no-store`;
+errors are sanitized, and durable/status data contain no prompt, Memory text,
+vector, score, item identity, provider body, or content digest. No generic plugin-action
+endpoint, plugin-chosen route, opaque payload dispatcher, or reusable
+background authority is admitted.
 
 ### Bounded Idempotency Registry
 

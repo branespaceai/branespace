@@ -6,6 +6,10 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-121 on 2026-07-17 to admit a bounded Memory-private corpus
+exception and an operation-scoped same-plugin database facet without creating
+shared plugin storage or a generic private-SQL service.
+
 ## Context
 
 Activation should be the single user operation that makes an admitted plugin
@@ -91,11 +95,34 @@ Source discovery and activation preflight remain inert. They may validate
 manifest shape and declared-file presence, but do not read migration SQL,
 create plugin databases, apply SQL, or record migration state.
 
-Plugin-owned tables are private implementation storage or caches. Shared chat,
-artifacts, memories, files, runs, and other semantic truth use kernel-mediated
-events, branes, relations, objects, and projections. Plugins must not share
-truth through common DDL, another plugin's database, or a second generic
-entity-attribute-value substrate.
+### ADR-121 Memory-Private Corpus Amendment
+
+The old rule treated every plugin-owned table as implementation storage or a
+cache and required every Memory fact to become Core-mediated shared truth.
+
+ADR-121 admits one bounded exception. Retained propositions, source metadata,
+embeddings, generations, dedupe evidence, and private checkpoints may be
+authoritative only inside the exact selected plugin's typed `memory.observe`,
+`memory.recall`, and `memory.revectorize` service. They are not shared,
+portable, or directly editable branespace truth. Another plugin may reach them
+only through an independently admitted typed Memory operation; publication
+into shared branespace truth is a separate future decision.
+
+For those operations only, application composition may supply
+`memory.provider_database.transaction.v1` for the exact same active
+plugin/artifact and migration-current private database. The host derives read,
+write, or maintenance mode from the bound operation. The facet ends with that
+operation and exposes no path, raw or retained connection, managed ledger,
+`ATTACH`, extension loading, unsafe pragma, or cross-plugin access. No facet
+transaction may span a model or network call.
+
+All other plugin-owned tables remain implementation storage or caches. Shared
+chat, artifacts, files, runs, explicitly published Memory, and other
+cross-plugin semantic truth use kernel-mediated events, branes, relations,
+objects, and projections. Plugins must not share truth through common DDL,
+another plugin's database, or a second generic entity-attribute-value
+substrate. The reason for this exception is that replaceable Memory needs to
+own its corpus while Core retains database custody and isolation.
 
 Shared application data must not be modeled through common plugin DDL.
 

@@ -2,12 +2,11 @@
 
 Date: 2026-07-16
 
-Status: Proposed normative companion to ADR-120
+Status: Rejected normative companion to ADR-120
 
-Authority: while ADR-120 is Proposed, this document is review material only.
-If ADR-120 becomes Accepted, this exact file supplies only the closed v1
-records, bounds, algorithms, failure semantics, and conformance requirements
-within that ADR's scope.
+Authority: ADR-120 and this document are retained as rejected historical review
+material. They grant no architecture or implementation authority. Any
+forward-looking acceptance condition in the body is no longer actionable.
 
 Governing decision: ADR-120.
 

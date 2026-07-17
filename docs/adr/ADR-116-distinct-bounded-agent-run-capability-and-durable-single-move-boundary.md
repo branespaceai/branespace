@@ -16,6 +16,10 @@ token/cost accounting, time policy, and termination policy belong to the
 agentic-engine plugin while preserving all accepted single-Move v1 semantics
 and Core-owned authority enforcement.
 
+Amended by ADR-121 on 2026-07-17 to admit the distinct
+`agent.run.single_move.memory_aware.v1` profile and exact Memory roles without
+reinterpreting the model-only profile.
+
 ADR-117 governs source capability-contract packages. ADR-118 governs
 activated runtime artifact identity and provider contract sidecars; it does
 not change `agent.run.binding.v1`.
@@ -35,8 +39,8 @@ ambient capability access to plugin code.
 
 ## Decision
 
-branespace accepts the distinct high-risk capability `agent.run`. Its only
-currently accepted execution profile is the stable compatibility identity
+branespace accepts the distinct high-risk capability `agent.run`. Its first
+accepted execution profile is the stable compatibility identity
 `agent.run.single_move.model_only.v1`.
 
 That profile is a bounded conformance proof. It creates one Job, one Run, one
@@ -322,18 +326,54 @@ Branespace contract explicitly promotes the boundary.
 
 ## Stewardship And Evolution
 
-The inert source plugin `ai.branespace.core.agent_runtime` stewards the v1
-agent identities, the direct-operator initiator and v2 provenance identities
-listed above, event types, and relation type. ADR-034 governs the shared trace
-event and its closed payload-version union. The steward has no runtime
-entrypoint and does not declare `provides: agent.run`; stewardship grants no
-authority or exclusive implementation right.
+The inert `ai.branespace.core.agent_runtime` source stewards the v1 identities;
+ADR-121's Memory-aware profile, roles, schemas, and
+`kernel.agent.move.memory_selection.recorded`; direct-operator/v2 provenance;
+and the event/relation types above. ADR-034
+governs the shared trace. The steward has no runtime entrypoint, does not
+declare `provides: agent.run`, and gains no authority or implementation monopoly.
 
 No exact ADR-117 `agent.run` package is inferred from that stewardship. The v1
 provider result and public response are distinct, and a general dynamic profile
 has not been accepted. A future package must describe its real provider
 membrane rather than freezing proof-specific assumptions as general agent
 semantics.
+
+## ADR-121 Memory-Aware Profile Amendment
+
+The old rule made `agent.run.single_move.model_only.v1` the only accepted profile.
+It remains a stable compatibility identity; `agent.run.binding.v1` and every
+model-only schema, callback, cardinality, and lifecycle rule remain unchanged.
+
+ADR-121 adds `agent.run.single_move.memory_aware.v1` with
+`agent.run.memory_aware.binding.v1`,
+`agent.run.memory_aware.runtime_requirement.v1`, and
+`agent.run.memory_aware.authority_scope.v1` seal one agent provider and final model
+plus ordered zero-or-more `agent.run.memory_recall_provider` and
+`agent.run.memory_observe_provider` roles. Every role records exact identities,
+policy, order, scope digest, and nested model bindings before Job creation;
+registry order, settings, provider code, or fallback cannot alter the plan.
+
+The agent may only seal base blocks, recall bound Memory, and invoke the final
+model from live opaque handles. It owns selection, order, framing, quotas,
+deduplication, and token/cost policy. Core rejects raw-text substitution,
+forged/stale handles, routing overrides, discovery, generic invocation,
+lifecycle mutation, database access, and retained callbacks. The final model
+receives ordinary `model.infer.v1` input and no Memory identity or callback.
+
+Admission is conjunctive: the outer agent operation authorizes the complete
+sealed flow; the agent provider independently holds exact final-model and
+Memory-provider authority; and each Memory provider independently holds its
+exact child inference/embedding authority. Core revalidates the relevant
+grant, artifact, recipient, and downstream flow before each disclosure or
+effect.
+
+The profile still creates one Job, Run, Move, and final model attempt. Recall
+and selection occur transiently inside the Move. After a known terminal
+outcome, the service attempts every observer over the original input; the agent
+cannot suppress/replace it, and observation creates no Move or state rewrite.
+No crash-durable pre-dispatch promise is made. This adds a Memory consumer
+without a Core Move ceiling or Core loop/token/cost/time/termination policy.
 
 ## Non-Goals
 

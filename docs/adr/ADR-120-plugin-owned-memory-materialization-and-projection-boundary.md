@@ -4,16 +4,18 @@ Date: 2026-07-16
 
 ## Status
 
-Proposed
+Rejected
 
 Normative companion: docs/superpowers/specs/2026-07-16-plugin-owned-memory-materialization-and-projection-contract.md
 
 Builds on ADR-002, ADR-004, ADR-010, ADR-013, ADR-016, ADR-023, ADR-034,
 ADR-040, ADR-064, ADR-065, ADR-079, ADR-097, ADR-117, and ADR-118.
 
-This proposal is review material only. It authorizes no production code,
-manifest, migration, runtime facet, provider, command, or external-plugin
-eligibility while it remains Proposed.
+Rejected on 2026-07-17. Its Core-canonical materialize/project premise was not
+adopted after the concrete product pressure became plugin-private observation,
+recall, embeddings, agent consumption, and vector-space migration. It never
+acquired implementation authority. ADR-121 is the separately reviewed Accepted
+alternative, not a supersession of this rejected proposal.
 
 ADR-013 remains the plugin-database migration authority; ADR-016/118 retain
 artifact custody. ADR-034/040 extension points permit this dedicated path and

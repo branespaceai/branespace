@@ -167,8 +167,8 @@ ADR-003 -> ADR-074 -> ADR-071 -> ADR-079 -> ADR-081
 conversation truth, context, binding, and provenance
 ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105
 
-composite providers and durable agent runs
-ADR-115 -> ADR-116
+composite providers, durable agent runs, and plugin-owned Memory
+ADR-115 -> ADR-116 -> ADR-121
 ```
 
 ADR-097 distinguishes installed multiplicity, durable binding profiles, and
@@ -183,16 +183,18 @@ decomposition, memory strategy, and computer-resource orchestration remain
 plugin behavior over independently bound contracts and kernel-owned durable
 authority primitives.
 
+ADR-121 admits plugin-private Memory observation/recall, a separate embedding
+contract, exact vector-space identity, revectorization, inert settings actions,
+and one distinct Memory-aware agent profile without creating a kernel Memory
+service or changing the model-only profile.
+
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
 themselves grant trust, authority, routing, semantic conformance, or binding.
 
 ## Proposed Decisions
 
-- ADR-120: Plugin-Owned Memory Materialization And Projection Boundary. It is
-  review material only and does not authorize a production Memory manifest,
-  runtime, database facet, migration, CLI command, or external-plugin
-  eligibility.
+None.
 
 Every Proposed ADR must appear here. A proposal must be added or removed in the
 same change that creates it or changes its status.
@@ -208,7 +210,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical specs and plans may retain old references that resolve through the
 map and baseline. Removed and allocated numbers are permanently reserved. The
-next eligible number is `121`.
+next eligible number is `122`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

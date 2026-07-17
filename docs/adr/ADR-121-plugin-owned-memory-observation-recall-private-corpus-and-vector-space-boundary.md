@@ -1,0 +1,400 @@
+# ADR-121: Plugin-Owned Memory Observation, Recall, Private Corpus, And Vector-Space Boundary
+
+Date: 2026-07-17
+
+## Status
+
+Accepted
+
+Accepted on 2026-07-17.
+
+Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-079, ADR-081, ADR-116
+
+Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
+ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-088, ADR-095, ADR-097, ADR-103,
+ADR-105, ADR-115, ADR-116, ADR-117, and ADR-118.
+
+The 2026-07-17 Memory design and plan under `docs/superpowers/` are
+non-authoritative inputs, not incorporated material.
+
+## Context
+
+A real external Memory plugin now requires recall into agent-owned selection,
+post-terminal retain/decline observation into a private embedded corpus, and
+explicit revectorization to a changed embedding target.
+
+Memory remains replaceable plugin behavior. Core owns generic validation,
+binding, authority, policy, lifecycle, Jobs, and metadata-only audit. Model
+providers remain Memory-blind; agent engines own context, cost, continuation,
+Move limits, and termination.
+
+The current Accepted corpus does not authorize that path:
+
+- ADR-013 limits plugin databases to implementation/cache state and requires
+  shared Memory truth to use Core-mediated structures;
+- ADR-071/079/081 govern text inference, its exact authority, and inference
+  providers, but not embeddings;
+- ADR-064 makes settings schemas inert and requires an Accepted decision for a
+  new first-class manifest family;
+- ADR-040 excludes only the currently named sensitive typed operations from
+  generic HTTP invocation; and
+- ADR-116 admits only `agent.run.single_move.model_only.v1`.
+
+ADR-120 proposed a different topology: explicit materialization into a
+Core-canonical Memory graph followed by private provider projection. It also
+excluded retrieval, models, agent integration, HTTP, rebuild, and recovery.
+That premise was not adopted and ADR-120 is Rejected rather than rewritten.
+
+The admission gate is met: real Memory/agent consumers force durable choices
+over private truth, cross-plugin contracts, disclosure, vector identity,
+migration, and agent/model ownership, with materially different alternatives.
+
+## Decision
+
+### Plugin-owned Memory operations
+
+branespace admits independently installable Memory providers through three
+typed high-risk contract families:
+
+```text
+memory.observe / memory.observe.v1
+memory.recall / memory.recall.v1
+memory.revectorize / memory.revectorize.v1
+```
+
+`memory.observe` has idempotent accepted private state, but uncertain
+outcomes may repeat nested model calls and cost. `memory.recall` is read-only
+only with respect to semantic Memory; query embedding may cause egress/cost.
+`memory.revectorize` is required for vector-backed providers that permit
+embedding-target changes, and optional for non-vector or immutable targets.
+
+A declined observation may retain content-free dedupe/outcome evidence, never
+the prompt, extraction output, or vector.
+
+The admitted original input is the only semantic observe/recall argument.
+Scope, causality, persistence policy, exact bindings, idempotency, recipient,
+downstream flow, deadlines, limits, and runtime facets are immutable
+host-authored mediation context. Plugins cannot supply or relax them.
+
+There is no ambient prompt subscription. Installation, enablement, activation,
+settings, catalog entries, and visible actions grant no participation, prompt
+access, routing, disclosure, or execution authority.
+
+### Explicit multiplicity and binding
+
+Zero, one, or many Memory plugins may be installed and active. Each owning
+operation seals the exact participant set, order, required/optional
+classification, contracts, artifacts, scopes, grants, and downstream flow
+before any Memory plugin receives content.
+
+The transport-neutral application service performs mechanical fan-out and
+attribution; it does not normalize scores or judge semantic usefulness.
+
+### Private corpus truth and custody
+
+A Memory plugin's retained propositions, source metadata, embeddings,
+generations, dedupe evidence, and private checkpoints may be authoritative
+only inside that exact plugin's typed Memory service. They are not shared,
+portable, or editable branespace truth and need not be published as branes.
+Another plugin can access Memory only through admitted typed contracts.
+
+The Memory plugin owns schema, SQL, retention, extraction, retrieval, ranking,
+generations, and private progress. The data layer owns SQLite custody and
+migration-ledger enforcement; application services own operation-scoped facets
+and callback lifetime; kernel services own generic policy/lifecycle and
+content-free outcome facts.
+
+The facet exposes no filesystem path, raw connection, Core/other-plugin data,
+retained transaction, attachment, extension, or migration control. A database
+transaction cannot span a model/network call.
+
+Disablement preserves the private database. This decision adds no uninstall
+operation. Any future successful uninstall must remove only that plugin's
+active-home private database, without claiming forensic erasure; export/import
+and portability require separate work.
+
+### Embedding provider boundary
+
+branespace admits `model.embed / model.embed.v1` as a high-risk sibling of
+`model.infer.v1`. Inference contracts and grants cannot authorize embedding.
+Provider plugins own vendor protocol translation, supported-model translation,
+batching, timeouts, and sanitized diagnostics.
+
+Retention inference and embedding are independently configured exact
+provider/model targets. Stored settings are desired configuration, not
+selection or authority. Dynamic model choices are inert host-mediated options,
+not a new JSON value type, a persistent global model registry, or a routing
+default.
+
+The contracts do not require every strategy to use embeddings. Vector-backed
+providers bind that dependency exactly and obey the rules below.
+
+### Vector-space invariant
+
+Every vector-backed corpus generation has one identity covering the exact
+provider, provider artifact, model, strongest honestly exposed revision or
+digest, dimensions, preprocessing, encoding, normalization, and distance
+semantics.
+
+Recall pins one exact active generation/fingerprint before query embedding and
+uses only it through return; reveal authority is revalidated before private text
+crosses to the agent. It never mixes spaces, silently substitutes a model,
+falls back to lexical retrieval, or asks Core to normalize provider scores.
+Retry may repeat an authorized query-embedding disclosure and cost.
+
+Local aliases resolve to actual digests. Cloud identities without exposed
+immutable weights remain honestly provider-managed. Declared drift fails
+closed.
+
+### Settings options and actions
+
+Plugin settings remain ordinary closed data validated against the exact active
+schema. Raw secret values remain forbidden; validated references follow
+ADR-003.
+
+`settings_actions` is admitted as an inert manifest contribution displayed
+beside plugin settings. A descriptor may identify presentation and one exact
+typed operation, but cannot carry a callable, URL, route, script, arbitrary
+command, risk override, provider override, or opaque executable payload.
+Discovery or activation grants no execution authority.
+
+Revectorization is a separately admitted typed operation, never a setting
+write. The desired embedding target in Core settings and the effective active
+generation in the Memory-private database remain distinct and inspectable.
+
+### Recall and agent consumption
+
+Recall is pull-based. A separately admitted Memory-aware agent profile seals
+every role before Job creation and does not reinterpret
+`agent.run.single_move.model_only.v1`.
+
+The agentic engine receives only narrow operation-scoped recall/selection
+mediation, never discovery, generic invocation, database access, routing
+override, or provider secrets. It owns selection, order, deduplication, layout,
+context/token policy, and final choice. Application services mediate the flow;
+kernel services enforce generic authority/binding and content-free lineage.
+
+The final provider receives ordinary `model.infer.v1` input with no Memory
+contract, callback, identity, score, or database handle. Recalled content
+remains attributed untrusted data and gains no instruction, tool, permission,
+or capability authority.
+
+`memory.observe` receives the original input after any post-admission terminal
+result and persistence admission. The agent cannot substitute generated text
+or suppress an exactly bound observer. Observation failure does not retract the
+input; no generic subscriber or pre-dispatch at-least-once promise is created.
+
+### Revectorization
+
+`memory.revectorize` uses one durable Core Job plus Memory-private progress.
+It seals the Memory corpus, current generation, desired target, settings
+revision, exact embedding binding, idempotency, and egress classification
+before work begins.
+
+The Memory plugin builds a shadow generation while recall continues to use the
+old active generation. It catches up concurrent observation and promotes only
+after complete current-revision coverage. Only the private active-generation
+switch is atomic; Core settings/Job state and the private database require
+idempotent reconciliation.
+
+The host authors one revocable Job authorization bound to that Job, corpus,
+target, settings revision, artifacts, and egress, and persists it atomically
+with Job creation/start reservation. It is not bearer data, a reusable grant,
+generic Job metadata, or ambient authority. Startup acquisition requires one
+matching nonterminal `memory.revectorize.v1` Job and authorization; missing,
+duplicate, mismatched, or terminal evidence fails closed. Cancellation or
+terminalization invalidates it before the next local/external child batch or
+cutover, where the exact child-model grant is also revalidated.
+
+Failure, cancellation, crash, or invalid output before private promotion leaves
+the old generation active. After promotion, private state is authoritative and
+Core reconciles rather than rolls back. Retries may repeat authorized embedding
+effects/cost; hard cancellation and exactly-once cost are not claimed.
+
+Cancellation and cutover share one operation-specific fence. Cutover rechecks
+that cancellation has not won before private promotion; cancellation may become
+terminal only after proving no promotion marker. A committed marker forces
+completion reconciliation, never cancellation. A crash after promotion leaves
+the Job/authorization nonterminal and reconcilable until Core records truth.
+
+Exact runtime, artifact, model, and egress authority is revalidated before
+every child-provider batch or disclosure, local or external, and before
+cutover. Revocation or drift blocks future effects but cannot undo completed
+provider calls.
+
+An already-active target is a zero-call no-op; only one build may exist per
+corpus, and settings-revision drift before promotion conflicts.
+
+Changing a setting, selecting a catalog entry, or holding an ordinary embedding
+grant is not authority to disclose an existing corpus. External
+revectorization requires explicit corpus-wide, target-specific egress
+admission conjunctive with every retained item's/source's sealed policy.
+Disallowed or unknown policy blocks the build; it cannot produce a partial
+cloud generation or override a prior local-only restriction.
+
+### Authority, effects, and durable content
+
+All four contract families derive high risk from their registered contracts,
+never from caller labels. Generic capability invocation excludes them; any
+public CLI/HTTP path is a dedicated typed command with its own admission and
+idempotency rules.
+
+Nested inference/embedding adopts a Memory-specific rule analogous to
+ADR-115's dual-subject invariant without changing ADR-115: the
+originating/direct operation authorizes the sealed flow and Memory
+independently holds exact child-model authority. Recall authority alone cannot
+forward private text; the exact Memory-to-agent-to-model/egress flow is
+separately admitted.
+
+Core records content-free pre-effect intent and honest terminal/unknown facts.
+Its durable state and diagnostics contain no prompt, Memory text, extraction
+output, vector, score/rank, private item or revision id, opaque recall handle,
+provider body, secret material, or ordinary content hash. Selection facts hold
+only bounded counts and plan/provider identities. Embeddings remain private.
+
+The Memory-aware HTTP operation uses content-blind idempotency with an opaque
+caller-supplied non-content key; host code never derives it from content. The first attempt consumes it within
+the command/authority/profile namespace. During bounded retention, reuse never
+invokes; after expiry, a new admitted attempt may execute. Core may compare
+non-content selectors but never hashes or compares content. ADR-040's
+model-only agent-run rule is unchanged.
+
+### Ownership and implementation boundary
+
+| Owner | Boundary |
+| --- | --- |
+| Kernel services | Generic vocabulary, registries, validation, policy, binding, grants, lifecycle, Jobs, and metadata-only audit |
+| Application services | Exact plans, operation facets, callback lifetime, fan-out, and coordination |
+| Data layer | SQLite custody and migration-ledger enforcement |
+| Memory provider plugins | Retention, extraction, private schema/SQL, retrieval, generations, and private progress |
+| Model provider plugins | Vendor protocols, batching, timeouts, and diagnostics |
+| Contract stewards | Identities, schemas, compatibility, and evolution, without monopoly or routing authority |
+| Agentic engine | Selection, continuation, Move/time/token/cost policy, and termination |
+| Settings/vault | Desired configuration and secret material respectively |
+
+This admits no kernel Memory/vector service, generic executable action
+dispatcher, generic private-SQL service, generic worker/scheduler/outbox
+platform, mutable context packet, or model router. One operation-specific
+runner may compose existing Jobs without changing them.
+
+## Accepted Public Identities
+
+`ai.branespace.core.models` stewards `model.embed` and provider options;
+`ai.branespace.core.memory` stewards Memory and its database facet;
+`ai.branespace.core.settings` stewards the settings annotation/action schemas;
+and `ai.branespace.core.agent_runtime` stewards the Memory-aware agent
+identities. Stewardship grants no monopoly, priority, authority, or data access.
+
+```text
+model.embed: model.embed.v1; model.embed.semantics.v1; model.embed.request.v1; model.embed.response.v1; model.embed.vector_space.v1
+memory.observe: memory.observe.v1; memory.observe.semantics.v1; memory.observe.request.v1; memory.observe.response.v1
+memory.recall: memory.recall.v1; memory.recall.semantics.v1; memory.recall.request.v1; memory.recall.response.v1
+memory.revectorize: memory.revectorize.v1; memory.revectorize.semantics.v1; memory.revectorize.request.v1; memory.revectorize.response.v1
+```
+
+The accepted facets and inert settings vocabulary are:
+
+```text
+provider-options facet      model.provider_options.v1
+private-database facet      memory.provider_database.transaction.v1
+settings annotation         x-branespace-options / plugin.settings.capability_model_options.v1
+settings-action schema      plugin.settings.action.v1
+```
+
+The exact binding and authority identities are:
+
+```text
+model.embed: model.embed.binding.v1; model.embed.authority_scope.v1
+memory.observe: memory.observe.binding.v1; memory.observe.authority_scope.v1
+memory.recall: memory.recall.binding.v1; memory.recall.authority_scope.v1
+memory.revectorize: memory.revectorize.binding.v1; memory.revectorize.authority_scope.v1
+agent: agent.run.single_move.memory_aware.v1; agent.run.memory_aware.binding.v1; agent.run.memory_aware.runtime_requirement.v1; agent.run.memory_aware.authority_scope.v1
+agent roles: agent.run.memory_recall_provider; agent.run.memory_observe_provider
+```
+
+`model.embed.binding.v1` seals one parent operation's exact provider, model,
+artifact, contract, and vector space; it grants no invocation authority.
+
+The profile adds `agent.run.memory_aware.job_metadata.v1`,
+`agent.run.memory_aware.move_metadata.v1`,
+`agent.run.memory_aware.model_inference_intent.v1`, and
+`agent.run.memory_aware.failure_closure.v1`; it reuses `agent.run.request.v1`,
+`agent.run.provider_result.v1`, `agent.run.response.v1`, Job type `agent.run.v1`,
+and Move type `agent.run.model_inference.v1` without changing their meanings.
+
+The accepted typed commands are:
+
+```text
+model: kernel.model_embedding.invoke; kernel.model_embedding.authority.grant; kernel.model_embedding.authority.revoke
+Memory authority: kernel.memory_operations.authority.grant; kernel.memory_operations.authority.revoke
+settings: kernel.plugin_settings.replace
+revectorization: kernel.memory_revectorizations.start; kernel.memory_revectorizations.cancel
+```
+
+The Memory-aware profile reuses `kernel.agent_runs.invoke` and its existing
+authority grant/revoke commands with the new profile-specific binding and
+scope. Raw observe/recall are not public HTTP commands.
+
+`kernel.memory_operations.authority.grant` and
+`kernel.memory_operations.authority.revoke` accept only the three named scope
+schemas. They derive exact binding/provider/runtime, recipient, flow, and
+digest fields host-side; no open operation name, raw scope, or override is
+accepted, and neither command invokes a provider.
+
+Embedding facts use source `kernel.model.embedding` and event types
+`kernel.model.embedding.started`, `kernel.model.embedding.completed`,
+`kernel.model.embedding.failed`, and `kernel.model.embedding.response_invalid`.
+Memory facts use source `kernel.memory.operation` and event types
+`kernel.memory.operation.intent_recorded` and
+`kernel.memory.operation.outcome_recorded`. Agent selection uses
+`kernel.agent.move.memory_selection.recorded` under source
+`kernel.agent.runtime`. Revectorization uses Job type
+`memory.revectorize.v1`, metadata `memory.revectorize.job_metadata.v1`, durable
+authorization `memory.revectorize.job_authorization.v1`, and existing
+`kernel.job.created` / `kernel.job.state_changed` facts.
+
+The first-party provider IDs are `ai.branespace.provider.openai.embedding` and
+`ai.branespace.provider.ollama.embedding`.
+
+## Alternatives Considered
+
+- **ADR-120's Core-canonical topology.** Rejected because the pressure is
+  private observe/recall and agent context, not mandatory publication. Private
+  truth sacrifices automatic portability and shared graph visibility.
+- **Ambient event subscription.** Rejected because activation cannot disclose
+  prompts; explicit plans sacrifice generic crash-durable pre-dispatch reaction.
+- **Memory mutates prompts or calls a concrete model provider.** Rejected
+  because agents own selection and providers remain replaceable/Memory-blind.
+- **Reuse `model.infer` for embeddings.** Rejected because vector output,
+  mathematical-space identity, provider mapping, and authority are distinct.
+- **Lexical fallback or in-place mixed re-embedding.** Rejected because either
+  changes retrieval semantics silently or exposes partial incomparable spaces.
+  Shadow generations cost temporary storage and may repeat provider work.
+- **Core Memory/vector service or generic executable
+  action-dispatcher/database/worker framework.**
+  Rejected because semantics/custody belong to replaceable plugins and one
+  consumer does not justify reusable kernel machinery.
+- **Defer.** Rejected because real Memory and agent consumers now supply
+  production pressure over an already proved binding/authority substrate.
+
+## Consequences
+
+A complete Memory PoC becomes possible without moving strategy, embeddings,
+context choice, or inference-cost policy into the kernel. Multiple independent
+Memory plugins remain legitimate and model providers remain neutral.
+
+Private custody intentionally couples retained Memory availability and
+portability to the selected plugin. Revectorization costs storage, compute,
+possible cloud egress, recovery logic, and potentially repeated provider calls.
+The first observation path is explicit post-terminal coordination rather than a
+generic durable reaction system.
+
+This adds no editing/forgetting/consolidation, public Memory branes,
+export/import, backup, forensic erasure, repository-wide uninstall, ANN,
+cross-provider score normalization, multi-node/remote sync, hostile-plugin
+containment, dynamic multi-Move production, computer integration, or GUI.
+
+Exact schema fields, digests, SQL, algorithms, routes, rollout, tests, and live
+gates remain in ADR-117 artifacts or non-authoritative implementation evidence.
+The reciprocal amendments and decision-register change are part of this same
+acceptance package.

@@ -6,6 +6,10 @@ Date: 2026-07-01
 
 Accepted
 
+Amended by ADR-121 on 2026-07-17 to admit the separate high-risk
+`model.embed.v1` contract and inert `model.provider_options.v1` runtime facet
+without changing `model.infer.v1`.
+
 ## Context
 
 Model inference is a shared effect used by conversation, agent, memory,
@@ -182,10 +186,47 @@ The model response may return validated output to the caller, but
 messages, memories, or artifacts. A consuming plugin may create those durable
 objects through its own accepted contracts and authority.
 
+## ADR-121 Embedding And Model-Options Amendment
+
+The old rule admitted only provider-neutral `model.infer.v1`, kept
+`model.infer.provider_metadata.v1` empty, and deferred model catalogs.
+ADR-121 adds this separate package:
+
+~~~text
+steward plugin: ai.branespace.core.models
+capability name: model.embed
+contract id: model.embed.v1
+semantic profile: model.embed.semantics.v1
+request schema: model.embed.request.v1
+response schema: model.embed.response.v1
+vector-space schema: model.embed.vector_space.v1
+~~~
+
+The package maps one bounded ordered text batch and exact model to corresponding
+vectors in one resolved vector space. The host validates order, cardinality,
+dimensions, finite non-zero values, model identity, and vector-space identity
+around provider execution. Exact closed field and encoding shapes belong to
+the ADR-117 package. `model.infer.v1`, its grants, provider identities, schemas,
+and facts remain unchanged and cannot authorize embedding.
+
+`model.provider_options.v1` is a host-only runtime facet returning bounded
+closed options for an exact active provider, owned by the publisher, and for
+capability `model.infer` or `model.embed`. Embedding options expose the
+strongest honestly resolvable `model.embed.vector_space.v1`; unresolved choices
+remain unavailable rather than being substituted.
+
+The facet is dynamic inspection, not provider metadata, a persistent global
+catalog, a user-invokable capability, or a router. Listing an option grants no
+selection, connection, secret, invocation, or egress authority. Stored
+settings remain ordinary exact provider/model objects. This amendment is
+needed because embeddings have different output, mathematical identity,
+validation, drift, and authority from text inference.
+
 ## Consequences
 
 Callers remain portable across providers, multiple providers remain
 installable at once, and provider details do not become kernel policy. The v1
 surface is intentionally text-only and non-streaming; multimodal blocks,
 streaming, tools, normalized usage, pricing, model catalogs, and provider
-defaults require later contract work.
+defaults require later contract work; ADR-121's bounded provider-options facet
+is not such a persistent/global catalog.

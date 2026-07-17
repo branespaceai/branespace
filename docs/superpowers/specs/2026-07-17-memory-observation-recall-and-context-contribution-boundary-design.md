@@ -2,7 +2,7 @@
 
 Date: 2026-07-17
 
-Status: proposed design exploration; not implementation authority
+Status: historical design exploration; not implementation authority
 
 Authority: this document is non-authoritative supporting work. It does not
 accept, amend, supersede, or reject an ADR; allocate a public identity; authorize
@@ -12,8 +12,14 @@ Direct governing ADRs: ADR-002, ADR-004, ADR-013, ADR-016, ADR-028, ADR-034,
 ADR-071, ADR-079, ADR-088, ADR-095, ADR-097, ADR-105, ADR-116, ADR-117,
 and ADR-118.
 
-ADR-120 remains Proposed while its premise is reconsidered. This document is
-not its normative companion and creates no precedence relationship with it.
+ADR-120 was still Proposed while this document reconsidered its premise; it has
+since been Rejected. This document is not its companion and creates no
+precedence relationship with it.
+
+Current supporting analysis: the later
+`2026-07-17-memory-observation-recall-embedding-and-revectorization-boundary-design.md`
+consolidates the subsequently reviewed full Memory scope. This record remains
+historical design evidence; neither document is ADR authority.
 
 ## 1. Outcome
 

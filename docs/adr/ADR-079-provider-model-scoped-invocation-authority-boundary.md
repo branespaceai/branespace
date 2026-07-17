@@ -6,6 +6,10 @@ Date: 2026-07-03
 
 Accepted
 
+Amended by ADR-121 on 2026-07-17 to add exact vector-space-scoped
+`model.embed` authority and separate metadata-only embedding facts without
+widening `model.infer` authority or facts.
+
 ## Context
 
 A generic permission keyed only by caller, capability, and risk is too broad
@@ -289,6 +293,53 @@ started event, terminal event, and capability trace for the captured child id.
 Missing, duplicate, malformed, contradictory, or commit-uncertain child facts
 prevent agent success. This strict child rule does not silently change
 ordinary standalone semantics.
+
+## ADR-121 Embedding Authority And Facts Amendment
+
+The old rule applied exact model authority and `kernel.model.invocation.*`
+facts only to `model.infer`. ADR-121 adds a sibling boundary. Every active
+`model.embed` provider contributes one
+`ModelEmbeddingProviderAuthorityDescriptor`; every embedding requires an exact
+`model.embed.authority_scope.v1` binding the exact provider/plugin/class,
+model, `model.embed.vector_space.v1` digest, egress class, and connection-type
+provenance.
+
+The canonical vector-space digest covers the exact active provider artifact,
+provider/model, strongest honest revision or digest, dimensions,
+query/document preprocessing identities, encoding, normalization, and distance
+semantics. Trusted grant/revoke operations derive it from the active runtime
+and exact target resolution; they accept no raw scope, digest, dimensions,
+revision, classification, or caller override.
+
+The scoped grant key uses capability `model.embed`. Neither a `model.infer`
+grant nor an unscoped or differently fingerprinted embedding grant matches it.
+Existing provider/egress classes and connection provenance retain their
+meanings.
+
+Embedding facts use source `kernel.model.embedding` and exact event types:
+
+~~~text
+kernel.model.embedding.started
+kernel.model.embedding.completed
+kernel.model.embedding.failed
+kernel.model.embedding.response_invalid
+~~~
+
+Started is appended after authority and request validation but before
+connection, secret, or provider effects. Started and terminal facts contain
+only command, caller, provider, model, contract, connection, classification,
+scope, and vector-space identities, with `payload_persisted: false` and
+`response_data_persisted: false`. They never contain text, vectors, provider
+bodies, headers, secrets, scores, or content hashes. Generic capability traces
+remain separate, and a crash may leave an honest incomplete attempt; no
+exactly-once provider cost is claimed.
+
+For nested Memory work, the outer operation authorizes the sealed downstream
+flow and the Memory plugin independently needs the matching child grant.
+Ordinary embedding authority does not authorize corpus-wide external
+revectorization. The reason for the separate scope and facts is that inference
+authority cannot cover a different disclosure, cost, output type, or
+mathematical space.
 
 ## Consequences
 

@@ -6,6 +6,10 @@ Date: 2026-07-04
 
 Accepted
 
+Amended by ADR-121 on 2026-07-17 to admit separate OpenAI and Ollama
+`model.embed` providers and bounded `model.provider_options.v1` contributions
+while preserving both accepted inference providers.
+
 ## Context
 
 The public `model.infer` contract, connection/vault boundary, exact model
@@ -194,6 +198,47 @@ authority rather than a permissive connection setting.
 Ollama model availability and daemon management remain external to
 branespace. The adapter does not pull, list, or start models.
 
+## ADR-121 Embedding Providers And Options Amendment
+
+The old rule registered only inference providers and prohibited the Ollama
+adapter from listing models. ADR-121 permits each first-party plugin to
+register a separate coherent `model.embed` provider; inference and embedding
+retain independent providers, handlers, sidecars, descriptors, and grants.
+
+~~~text
+OpenAI plugin:          ai.branespace.provider.openai
+embedding provider:    ai.branespace.provider.openai.embedding
+class / egress:        cloud_api / external_provider
+connection:            ai.branespace.provider.openai.connection.account
+required secret:       api_key
+
+Ollama plugin:          ai.branespace.provider.ollama
+embedding provider:    ai.branespace.provider.ollama.embedding
+class / egress:        local_runtime / local_process
+connection:            ai.branespace.provider.ollama.connection.runtime
+required secrets:      none
+~~~
+
+OpenAI uses its native embedding protocol, restores indexed results to input
+order, and reports `provider_managed` revision identity when no immutable
+model-weight revision is exposed. Ollama retains the loopback/proxy-bypass
+boundary, uses its native embedding protocol with the exact ordered batch,
+must not silently truncate input, applies no generation sampling settings, and
+reports the resolved local digest and dimensions.
+
+Each plugin may publish `model.provider_options.v1` only for providers it owns.
+OpenAI uses a bounded plugin-maintained compatible list. Ollama may use bounded
+provider-native loopback inspection to classify local availability and resolve
+embedding digest/dimensions. This narrowly replaces the no-list rule: Ollama
+still never pulls, installs, starts, deletes, or silently substitutes a model.
+
+Options are sanitized, non-secret, and inert. They do not invoke inference or
+embedding, activate or select providers, resolve secrets, or grant authority.
+The existing OpenAI `ai.branespace.provider.openai.default` and Ollama
+`ai.branespace.provider.ollama.local` inference identities remain unchanged.
+The amendment is required to provide real cloud/local embeddings and honest
+configuration choices without creating a kernel model router or catalog.
+
 ## Consequences
 
 Cloud and local model execution use one kernel contract without making either
@@ -201,4 +246,5 @@ provider protocol kernel policy. Adding providers means adding independent
 plugins with exact identity, authority, connection, and translation behavior.
 Streaming, tools, multimodal blocks, model catalogs, provider defaults,
 automatic retries, normalized usage/cost, and remote-runtime classifications
-remain separate decisions.
+remain separate decisions; ADR-121's bounded provider-options facet is not a
+persistent/global catalog.

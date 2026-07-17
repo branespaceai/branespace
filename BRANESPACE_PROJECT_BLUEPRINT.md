@@ -510,7 +510,7 @@ inbound event
 
 Workers emit observations, proposals, artifacts, validations, questions, hazards, or completions. The orchestrator decides which proposals become official next moves.
 
-Future agent-runtime profiles may compose multiple agents, models, tools,
+Agent-runtime profiles may compose multiple agents, models, tools,
 memory strategies, and computer resources only through finite typed roles with
 explicit operation bindings, authority, risk, lifetime, revocation, and causal
 provenance. Concrete memory strategies and computer-resource providers for
@@ -545,6 +545,12 @@ identity/provenance through branes, events, relations, capabilities, and
 policies. Replaceable memory plugins own extraction, retrieval, ranking,
 consolidation, decay, indexing, and context-contribution strategies. Multiple
 strategies may coexist under explicit multiplicity and binding rules.
+
+ADR-121 permits one plugin's retained Memory corpus and embeddings to be
+authoritative only inside that exact typed service. They are not automatically
+shared branespace truth; other plugins use explicit `memory.observe` and
+`memory.recall` contracts, and the agentic engine—not Core or the final model
+provider—chooses recalled contributions for context.
 
 Memory types:
 
@@ -745,10 +751,11 @@ project remains in Milestone 1 substrate dogfooding. Its cardinality is not the
 kernel's agent-runtime model. This sequencing exception does not start or
 complete Milestone 3 or admit tools, workers, leases, checkpoints,
 cancellation, recovery, or run-monitor UI. Agent-engine plugins own dynamic
-loops, decomposition, and move count. Future profiles may compose multi-agent,
-memory, tool, and computer-resource roles only through versioned typed bindings
-and plugin-provided implementations; concrete memory strategies and compute
-providers do not become kernel behavior.
+loops, decomposition, and move count. ADR-121 adds a distinct fixed
+Memory-aware profile without changing that model-only identity. Profiles may
+compose multi-agent, memory, tool, and computer-resource roles only through
+versioned typed bindings and plugin implementations; concrete strategies do
+not become kernel behavior.
 
 ### Milestone 4: Context Compiler + Memory
 
