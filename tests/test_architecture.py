@@ -10361,7 +10361,21 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
                                 ),
                             }
                         ],
-                    }
+                    },
+                    {
+                        "name": "model.embed",
+                        "risk_class": "high",
+                        "contract_references": [
+                            {
+                                "steward_plugin_id": "ai.branespace.core.models",
+                                "contract_id": "model.embed.v1",
+                                "contract_digest": (
+                                    "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfc"
+                                    "cf9ec02b948c89a9776a1cc33"
+                                ),
+                            }
+                        ],
+                    },
                 ],
                 "requires": [],
             },
@@ -10421,6 +10435,7 @@ class OllamaProviderArchitectureTests(unittest.TestCase):
     def test_ollama_runtime_identity_stays_out_of_kernel_data_http_and_shell(self) -> None:
         forbidden_terms = (
             "ai.branespace.provider.ollama.local",
+            "ai.branespace.provider.ollama.embedding",
             "ai.branespace.provider.ollama.connection.runtime",
         )
         scanned_roots = (

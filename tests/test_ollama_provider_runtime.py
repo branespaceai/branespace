@@ -26,6 +26,7 @@ from branespace.data_layer.sqlite.database.manager import connect_database, data
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     ModelInferenceRequest,
@@ -53,7 +54,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
         self.assertEqual(manifest["id"], OLLAMA_PLUGIN_ID)
-        self.assertEqual(manifest["version"], "0.1.4")
+        self.assertEqual(manifest["version"], "0.1.5")
         self.assertEqual(manifest["entrypoints"], {"python": "ollama_provider:register"})
         self.assertEqual(manifest["runtime_artifacts"], ["ollama_provider.py"])
         self.assertEqual(
@@ -73,7 +74,21 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                                 ),
                             }
                         ],
-                    }
+                    },
+                    {
+                        "name": MODEL_EMBED_CAPABILITY_NAME,
+                        "risk_class": "high",
+                        "contract_references": [
+                            {
+                                "steward_plugin_id": "ai.branespace.core.models",
+                                "contract_id": "model.embed.v1",
+                                "contract_digest": (
+                                    "sha256:1d47e3947e2c1b0e077af3d49fd68eb038c8cfc"
+                                    "cf9ec02b948c89a9776a1cc33"
+                                ),
+                            }
+                        ],
+                    },
                 ],
                 "requires": [],
             },
@@ -477,6 +492,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         module = load_ollama_provider_module()
         fake_http = RecordingOllamaHTTP(
             {
+                "model": "llama3.2:test",
                 "response": "local handler answer",
                 "done": True,
                 "done_reason": "stop",
@@ -515,8 +531,16 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 },
             },
         )
-        self.assertEqual(len(fake_http.calls), 1)
-        call = fake_http.calls[0]
+        self.assertEqual(
+            [(call["method"], call["url"]) for call in fake_http.calls],
+            [
+                ("GET", "http://localhost:11434/api/tags"),
+                ("POST", "http://localhost:11434/api/show"),
+                ("GET", "http://localhost:11434/api/tags"),
+                ("POST", "http://localhost:11434/api/generate"),
+            ],
+        )
+        call = fake_http.calls[-1]
         self.assertEqual(call["url"], "http://localhost:11434/api/generate")
         self.assertEqual(call["method"], "POST")
         self.assertEqual(call["timeout"], 30)
@@ -535,6 +559,142 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                 },
             },
         )
+
+    def test_ollama_handler_rejects_remote_model_before_disclosing_prompt(self) -> None:
+        module = load_ollama_provider_module()
+        prompt_sentinel = "prompt must not reach a remote Ollama model"
+        remote_sentinel = "https://remote.private.example/models/llama"
+        show_response = {
+            "capabilities": ["completion"],
+            "model_info": {},
+            "remote_host": remote_sentinel,
+        }
+        fake_http = RecordingOllamaHTTP(
+            {
+                "response": "must not be returned",
+                "done": True,
+                "done_reason": "stop",
+            },
+            show_response=show_response,
+        )
+
+        with (
+            patch(
+                "urllib.request.build_opener",
+                return_value=RecordingOllamaOpener(fake_http),
+            ),
+            self.assertRaises(module.OllamaProviderRuntimeError) as raised,
+        ):
+            module.handle_model_infer(
+                FakeModelInferRequest(
+                    model_request_payload(
+                        (prompt_sentinel,),
+                        model_id="llama3.2:test",
+                    )
+                ),
+                FakeOllamaContext(settings={}),
+            )
+
+        self.assertEqual(str(raised.exception), "provider model details were invalid")
+        self.assertNotIn(remote_sentinel, str(raised.exception))
+        self.assertEqual(
+            [call["method"] for call in fake_http.calls],
+            ["GET", "POST"],
+        )
+        self.assertNotIn(prompt_sentinel, json.dumps(fake_http.calls, sort_keys=True))
+
+    def test_ollama_handler_rejects_explicit_cloud_model_before_disclosing_prompt(
+        self,
+    ) -> None:
+        module = load_ollama_provider_module()
+        model_id = "gpt-oss:120b-cloud"
+        prompt_sentinel = "explicit cloud prompt must remain local"
+        fake_http = RecordingOllamaHTTP(
+            {
+                "model": model_id,
+                "response": "must not be returned",
+                "done": True,
+                "done_reason": "stop",
+            },
+            tags_response={
+                "models": [
+                    {
+                        "name": model_id,
+                        "model": model_id,
+                        "digest": "a" * 64,
+                    }
+                ]
+            },
+        )
+
+        with (
+            patch(
+                "urllib.request.build_opener",
+                return_value=RecordingOllamaOpener(fake_http),
+            ),
+            self.assertRaises(module.OllamaProviderRuntimeError) as raised,
+        ):
+            module.handle_model_infer(
+                FakeModelInferRequest(
+                    model_request_payload(
+                        (prompt_sentinel,),
+                        model_id=model_id,
+                    )
+                ),
+                FakeOllamaContext(settings={}),
+            )
+
+        self.assertEqual(str(raised.exception), "provider model is unavailable")
+        self.assertEqual([call["method"] for call in fake_http.calls], ["GET"])
+        self.assertNotIn(prompt_sentinel, json.dumps(fake_http.calls, sort_keys=True))
+
+    def test_ollama_handler_rejects_wrong_or_remote_generate_response(self) -> None:
+        module = load_ollama_provider_module()
+        prompt_sentinel = "local prompt response-validation sentinel"
+        remote_sentinel = "https://remote.private.example/models/llama"
+        cases = {
+            "wrong_model": {
+                "model": "other-model:latest",
+                "response": "wrong model response",
+                "done": True,
+                "done_reason": "stop",
+            },
+            "remote_marker": {
+                "model": "llama3.2:test",
+                "remote_host": remote_sentinel,
+                "response": "remote response",
+                "done": True,
+                "done_reason": "stop",
+            },
+        }
+
+        for name, provider_response in cases.items():
+            fake_http = RecordingOllamaHTTP(provider_response)
+            with (
+                self.subTest(name=name),
+                patch(
+                    "urllib.request.build_opener",
+                    return_value=RecordingOllamaOpener(fake_http),
+                ),
+                self.assertRaises(module.OllamaProviderRuntimeError) as raised,
+            ):
+                module.handle_model_infer(
+                    FakeModelInferRequest(
+                        model_request_payload(
+                            (prompt_sentinel,),
+                            model_id="llama3.2:test",
+                        )
+                    ),
+                    FakeOllamaContext(settings={}),
+                )
+
+            self.assertEqual(str(raised.exception), "provider response model was invalid")
+            self.assertNotIn(prompt_sentinel, str(raised.exception))
+            self.assertNotIn(remote_sentinel, str(raised.exception))
+            self.assertEqual(
+                [call["method"] for call in fake_http.calls],
+                ["GET", "POST", "GET", "POST"],
+            )
 
     def test_ollama_handler_invalid_json_failure_is_sanitized(self) -> None:
         module = load_ollama_provider_module()
@@ -565,7 +725,13 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         module = load_ollama_provider_module()
 
         payload = module._model_response_from_ollama_response(
-            {"response": "local answer", "done": True, "done_reason": "stop"}
+            {
+                "model": "llama3.2:test",
+                "response": "local answer",
+                "done": True,
+                "done_reason": "stop",
+            },
+            expected_model_id="llama3.2:test",
         )
 
         self.assertEqual(
@@ -589,17 +755,29 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
 
         provider_stopped = module._model_response_from_ollama_response(
             {
+                "model": "llama3.2:test",
                 "response": "provider stopped response",
                 "done": True,
                 "done_reason": "unload",
-            }
+            },
+            expected_model_id="llama3.2:test",
         )
         self.assertEqual(provider_stopped["stop_reason"], "provider_stopped")
 
         for response in (
-            {"response": "partial"},
-            {"response": "partial", "done": False, "done_reason": "stop"},
-            {"response": "partial", "done": 1, "done_reason": "stop"},
+            {"model": "llama3.2:test", "response": "partial"},
+            {
+                "model": "llama3.2:test",
+                "response": "partial",
+                "done": False,
+                "done_reason": "stop",
+            },
+            {
+                "model": "llama3.2:test",
+                "response": "partial",
+                "done": 1,
+                "done_reason": "stop",
+            },
         ):
             with (
                 self.subTest(response=response),
@@ -608,7 +786,10 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                     "provider response was not terminal",
                 ),
             ):
-                module._model_response_from_ollama_response(response)
+                module._model_response_from_ollama_response(
+                    response,
+                    expected_model_id="llama3.2:test",
+                )
 
         for done_reason in (None, "", " stop", "stop ", 3):
             with (
@@ -620,19 +801,31 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
             ):
                 module._model_response_from_ollama_response(
                     {
+                        "model": "llama3.2:test",
                         "response": "terminal",
                         "done": True,
                         "done_reason": done_reason,
-                    }
+                    },
+                    expected_model_id="llama3.2:test",
                 )
 
     def test_ollama_response_mapping_rejects_missing_or_empty_text(self) -> None:
         module = load_ollama_provider_module()
 
         for response in (
-            {"done": True, "done_reason": "stop"},
-            {"response": "", "done": True, "done_reason": "stop"},
-            {"response": 3, "done": True, "done_reason": "stop"},
+            {"model": "llama3.2:test", "done": True, "done_reason": "stop"},
+            {
+                "model": "llama3.2:test",
+                "response": "",
+                "done": True,
+                "done_reason": "stop",
+            },
+            {
+                "model": "llama3.2:test",
+                "response": 3,
+                "done": True,
+                "done_reason": "stop",
+            },
         ):
             with (
                 self.subTest(response=response),
@@ -641,13 +834,17 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
                     "provider response contained no output text",
                 ),
             ):
-                module._model_response_from_ollama_response(response)
+                module._model_response_from_ollama_response(
+                    response,
+                    expected_model_id="llama3.2:test",
+                )
 
     def test_local_model_caller_ollama_smoke_path_uses_connection_authority_and_events(
         self,
     ) -> None:
         fake_http = RecordingOllamaHTTP(
             {
+                "model": "llama3.2:test",
                 "response": "Ollama smoke response.",
                 "done": True,
                 "done_reason": "stop",
@@ -733,8 +930,8 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(result.selected_model_id, "llama3.2:test")
         self.assertEqual(result.text_outputs, ("Ollama smoke response.",))
 
-        self.assertEqual(len(fake_http.calls), 1)
-        call = fake_http.calls[0]
+        self.assertEqual(len(fake_http.calls), 4)
+        call = fake_http.calls[-1]
         self.assertEqual(call["url"], "http://localhost:11434/api/generate")
         self.assertEqual(call["timeout"], 30)
         self.assertEqual(call["headers"]["content-type"], "application/json")
@@ -905,7 +1102,14 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         )
 
     def test_ollama_malformed_provider_response_fails_with_sanitized_error(self) -> None:
-        fake_http = RecordingOllamaHTTP({"response": "", "done": True, "done_reason": "stop"})
+        fake_http = RecordingOllamaHTTP(
+            {
+                "model": "llama3.2:test",
+                "response": "",
+                "done": True,
+                "done_reason": "stop",
+            }
+        )
         original_build_opener = urllib.request.build_opener
         urllib.request.build_opener = lambda *handlers: RecordingOllamaOpener(fake_http)
         prompt_text = "malformed response prompt"
@@ -943,7 +1147,7 @@ class OllamaProviderRuntimeTests(unittest.TestCase):
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(result.invocation_reason, "provider handler raised an exception.")
         self.assertEqual(result.provider_error_reason, "provider handler raised an exception.")
-        self.assertEqual(len(fake_http.calls), 1)
+        self.assertEqual(len(fake_http.calls), 4)
         assert_invocation_result_does_not_contain(
             self,
             invocation_result=result,
@@ -1141,12 +1345,35 @@ class FakeOllamaContext:
 
 
 class RecordingOllamaHTTP:
-    def __init__(self, response: dict[str, object] | bytes) -> None:
+    def __init__(
+        self,
+        response: dict[str, object] | bytes,
+        *,
+        show_response: dict[str, object] | None = None,
+        tags_response: dict[str, object] | None = None,
+    ) -> None:
         self._response = response
+        self._show_response = show_response or {
+            "capabilities": ["completion"],
+            "model_info": {},
+        }
+        self._tags_response = (
+            tags_response
+            if tags_response is not None
+            else {
+                "models": [
+                    {
+                        "name": "llama3.2:test",
+                        "model": "llama3.2:test",
+                        "digest": "a" * 64,
+                    }
+                ]
+            }
+        )
         self.calls: list[Mapping[str, object]] = []
 
     def __call__(self, request, *, timeout: int):
-        body = json.loads(request.data.decode("utf-8"))
+        body = None if request.data is None else json.loads(request.data.decode("utf-8"))
         headers = {key.lower(): value for key, value in request.header_items()}
         self.calls.append(
             {
@@ -1157,10 +1384,15 @@ class RecordingOllamaHTTP:
                 "body": body,
             }
         )
-        if isinstance(self._response, bytes):
-            response_body = self._response
+        if request.full_url.endswith("/tags"):
+            response: dict[str, object] | bytes = self._tags_response
+        elif request.full_url.endswith("/show"):
+            response = self._show_response
         else:
-            response_body = json.dumps(self._response).encode("utf-8")
+            response = self._response
+        response_body = (
+            response if isinstance(response, bytes) else json.dumps(response).encode("utf-8")
+        )
         return FakeHTTPResponse(response_body)
 
 
