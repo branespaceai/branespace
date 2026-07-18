@@ -49,6 +49,20 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
             mounted.open_operation_scope()
         self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
 
+    def test_host_work_runs_only_while_the_scope_is_active(self) -> None:
+        mounted = mounted_runtime()
+        scope = mounted.open_operation_scope()
+        calls: list[str] = []
+
+        result = scope._run_while_active(lambda: calls.append("called") or "result")
+
+        self.assertEqual(result, "result")
+        self.assertEqual(calls, ["called"])
+        scope.revoke()
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+            scope._run_while_active(lambda: calls.append("called again"))
+        self.assertEqual(calls, ["called"])
+
     def test_concurrent_scope_open_and_stop_cannot_leave_an_active_scope(self) -> None:
         mounted = mounted_runtime()
         barrier = Barrier(2)

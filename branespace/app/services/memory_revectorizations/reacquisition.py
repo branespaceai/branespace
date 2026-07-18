@@ -14,7 +14,11 @@ from branespace.app.services.memory_operations.active_generation_pins import (
     _MemoryRevectorizationProviderContextPinEvidence,
     _read_memory_revectorization_provider_context_pin_evidence,
 )
+from branespace.app.services.memory_provider_databases.commands import (
+    MemoryProviderDatabaseOperation,
+)
 from branespace.app.services.memory_provider_databases.queries import (
+    MemoryProviderDatabaseFacetUnavailable,
     _CurrentMemoryProviderDatabaseEvidence,
     _prepare_memory_provider_database,
     _PreparedMemoryProviderDatabase,
@@ -159,25 +163,49 @@ class _MemoryRevectorizationHandlerCertificate:
         except Exception:
             raise _unavailable() from None
 
-    def _reacquire_for_invocation(self) -> ProviderHandlerReference:
-        """Recheck current custody and return only the originally sealed callable."""
+    def _invoke_certified(
+        self,
+        *,
+        database_operation: MemoryProviderDatabaseOperation,
+        request: object,
+        provider_context: object,
+    ) -> Any:
+        """Recertify and invoke once under the exact private-DB runtime fence."""
+
+        if type(database_operation) is not MemoryProviderDatabaseOperation:
+            raise _unavailable() from None
+        handler_started = False
+
+        def recertify_and_invoke() -> Any:
+            nonlocal handler_started
+            try:
+                _revalidate_prepared_memory_provider_database(self._prepared_database)
+                mounted_runtime = self._prepared_database._mounted_runtime
+                if type(mounted_runtime) is not MountedPluginRuntime:
+                    raise ValueError
+                current = _exact_memory_revectorization_handler(
+                    mounted_runtime.loading_result,
+                    provider_id=self.provider_id,
+                    provider_plugin_id=self.provider_plugin_id,
+                )
+                if current != self._handler or object.__getattribute__(
+                    current, "handler"
+                ) is not object.__getattribute__(self._handler, "handler"):
+                    raise ValueError
+                handler = object.__getattribute__(current, "handler")
+            except Exception:
+                raise _unavailable() from None
+            handler_started = True
+            return handler(request, provider_context)
 
         try:
-            _revalidate_prepared_memory_provider_database(self._prepared_database)
-            mounted_runtime = self._prepared_database._mounted_runtime
-            if type(mounted_runtime) is not MountedPluginRuntime:
-                raise ValueError
-            current = _exact_memory_revectorization_handler(
-                mounted_runtime.loading_result,
-                provider_id=self.provider_id,
-                provider_plugin_id=self.provider_plugin_id,
+            return database_operation._run_host_work_while_runtime_active(
+                prepared=self._prepared_database,
+                work=recertify_and_invoke,
             )
-            if current != self._handler or object.__getattribute__(
-                current, "handler"
-            ) is not object.__getattribute__(self._handler, "handler"):
-                raise ValueError
-            return current
-        except Exception:
+        except MemoryProviderDatabaseFacetUnavailable:
+            if handler_started:
+                raise
             raise _unavailable() from None
 
     def __repr__(self) -> str:

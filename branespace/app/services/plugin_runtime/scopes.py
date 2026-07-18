@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from threading import Event, RLock
-from typing import Self
+from typing import Any, Self
 
 PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON = "plugin runtime operation scope unavailable."
 
@@ -32,6 +32,20 @@ class PluginRuntimeOperationScope:
                 raise PluginRuntimeOperationScopeUnavailable(
                     PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON
                 ) from None
+
+    def _run_while_active(self, work: Callable[[], Any]) -> Any:
+        """Linearize one host-owned callback with runtime-scope revocation."""
+
+        if not callable(work):
+            raise PluginRuntimeOperationScopeUnavailable(
+                PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON
+            ) from None
+        with self._lock:
+            if not self._active:
+                raise PluginRuntimeOperationScopeUnavailable(
+                    PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON
+                ) from None
+            return work()
 
     def revoke(self) -> None:
         release: Callable[[PluginRuntimeOperationScope], None] | None

@@ -6,11 +6,15 @@ import unittest
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
+from threading import Barrier, Event, Thread
 from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory_operations.active_generation_pins as active_pins
 import branespace.app.services.memory_revectorizations.reacquisition as reacquisition
+from branespace.app.services.memory_provider_databases.commands import (
+    _open_memory_provider_database,
+)
 from branespace.app.services.memory_provider_databases.queries import (
     _resolve_current_memory_provider_database_evidence,
 )
@@ -28,7 +32,10 @@ from branespace.app.services.memory_revectorizations.reacquisition import (
     _MemoryRevectorizationReacquisitionUnavailable,
     _reacquire_memory_revectorization_provider_attempt,
 )
-from branespace.app.services.plugin_runtime import ProviderHandlerReference
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeOperationScope,
+    ProviderHandlerReference,
+)
 from branespace.app.services.plugin_settings import replace_plugin_settings
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -46,6 +53,7 @@ from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory_active_generation_pins import (
     MemoryRevectorizationProviderContextPinReadPurpose,
 )
+from branespace.kernel.domain.memory_operations import MemoryRevectorizeRequest
 from branespace.kernel.domain.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationState,
 )
@@ -101,8 +109,6 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
         self.assertIsNotNone(attempt.document_embedding_child)
         self.assertEqual(attempt.binding.digest, acquisition.binding.digest)
         self.assertEqual(attempt.authority_scope.digest, acquisition.authority_scope.digest)
-        handler = attempt.handler_certificate._reacquire_for_invocation()
-        self.assertEqual(handler.provider_id, MEMORY_PROVIDER_ID)
         pin = attempt._claim_active_generation_pin()
         self.assertEqual(pin._reveal_for_same_provider_context(), GENERATION_PIN)
         pin._revoke()
@@ -440,6 +446,157 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
 
         self.assertEqual(_pin_read_count(self.fixture), 1)
 
+    def test_certified_handler_invocation_uses_the_exact_open_database_operation(
+        self,
+    ) -> None:
+        acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        with self._patched_current_target():
+            attempt = self._reacquire(acquisition)
+        operation = _open_memory_provider_database(attempt.prepared_database)
+
+        with (
+            operation,
+            self.assertRaisesRegex(
+                AssertionError,
+                "^START admission must not invoke the Memory provider$",
+            ),
+        ):
+            attempt.handler_certificate._invoke_certified(
+                database_operation=operation,
+                request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
+                provider_context=operation.provider_context,
+            )
+
+        self.assertEqual(self._memory_handler_call_count(), 1)
+        attempt._revoke()
+
+    def test_certified_handler_invocation_rejects_another_prepared_database(self) -> None:
+        first_acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        with self._patched_current_target():
+            first = self._reacquire(first_acquisition)
+        second_acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        with self._patched_current_target():
+            second = self._reacquire(second_acquisition)
+        operation = _open_memory_provider_database(first.prepared_database)
+
+        with (
+            operation,
+            self.assertRaisesRegex(
+                _MemoryRevectorizationReacquisitionUnavailable,
+                "^Memory revectorization reacquisition unavailable\\.$",
+            ),
+        ):
+            second.handler_certificate._invoke_certified(
+                database_operation=operation,
+                request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
+                provider_context=operation.provider_context,
+            )
+
+        self.assertEqual(self._memory_handler_call_count(), 0)
+        first._revoke()
+        second._revoke()
+
+    def test_runtime_stop_before_certified_invocation_denies_the_handler(self) -> None:
+        acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        with self._patched_current_target():
+            attempt = self._reacquire(acquisition)
+        operation = _open_memory_provider_database(attempt.prepared_database)
+
+        with operation:
+            provider_context = operation.provider_context
+            asyncio.run(self.fixture.mounted_runtime.stop())
+            with self.assertRaisesRegex(
+                _MemoryRevectorizationReacquisitionUnavailable,
+                "^Memory revectorization reacquisition unavailable\\.$",
+            ):
+                attempt.handler_certificate._invoke_certified(
+                    database_operation=operation,
+                    request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
+                    provider_context=provider_context,
+                )
+
+        self.assertEqual(self._memory_handler_call_count(), 0)
+        attempt._revoke()
+
+    def test_runtime_stop_between_recertification_and_call_cannot_overtake_handler(
+        self,
+    ) -> None:
+        acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        with self._patched_current_target():
+            attempt = self._reacquire(acquisition)
+        operation = _open_memory_provider_database(attempt.prepared_database)
+        recertified = Barrier(2)
+        release_recertification = Barrier(2)
+        stop_reached_scope = Barrier(2)
+        first_scope_revoke = Event()
+        worker_errors: list[BaseException] = []
+        handler_counts_at_stop_return: list[int] = []
+        original_exact_handler = reacquisition._exact_memory_revectorization_handler
+        original_scope_revoke = PluginRuntimeOperationScope.revoke
+
+        def blocked_exact_handler(*args: Any, **kwargs: Any):
+            handler = original_exact_handler(*args, **kwargs)
+            recertified.wait()
+            release_recertification.wait()
+            return handler
+
+        def invoke_handler(provider_context: object) -> None:
+            try:
+                attempt.handler_certificate._invoke_certified(
+                    database_operation=operation,
+                    request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
+                    provider_context=provider_context,
+                )
+            except BaseException as exc:
+                worker_errors.append(exc)
+
+        with operation:
+            provider_context = operation.provider_context
+            with patch.object(
+                reacquisition,
+                "_exact_memory_revectorization_handler",
+                side_effect=blocked_exact_handler,
+            ):
+                worker = Thread(target=invoke_handler, args=(provider_context,))
+                worker.start()
+                recertified.wait()
+                scope = operation._runtime_scope
+                self.assertIs(type(scope), PluginRuntimeOperationScope)
+                assert scope is not None
+                scope_lock_was_free = scope._lock.acquire(blocking=False)
+                if scope_lock_was_free:
+                    scope._lock.release()
+
+                def observed_scope_revoke(
+                    candidate: PluginRuntimeOperationScope,
+                ) -> None:
+                    if candidate is scope and not first_scope_revoke.is_set():
+                        first_scope_revoke.set()
+                        stop_reached_scope.wait()
+                    original_scope_revoke(candidate)
+
+                def stop_runtime() -> None:
+                    asyncio.run(self.fixture.mounted_runtime.stop())
+                    handler_counts_at_stop_return.append(self._memory_handler_call_count())
+
+                with patch.object(
+                    PluginRuntimeOperationScope,
+                    "revoke",
+                    new=observed_scope_revoke,
+                ):
+                    stopper = Thread(target=stop_runtime)
+                    stopper.start()
+                    stop_reached_scope.wait()
+                    release_recertification.wait()
+                    worker.join()
+                    stopper.join()
+
+        self.assertFalse(scope_lock_was_free)
+        self.assertEqual(len(worker_errors), 1)
+        self.assertIs(type(worker_errors[0]), AssertionError)
+        self.assertEqual(handler_counts_at_stop_return, [1])
+        attempt._revoke()
+
     def test_handler_certificate_rejects_callable_drift_before_invocation(self) -> None:
         acquisition = self._acquire(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
         with self._patched_current_target():
@@ -467,11 +624,19 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
             provider_handlers=drifted_handlers,
         )
 
-        with self.assertRaisesRegex(
-            _MemoryRevectorizationReacquisitionUnavailable,
-            "^Memory revectorization reacquisition unavailable\\.$",
+        operation = _open_memory_provider_database(attempt.prepared_database)
+        with (
+            operation,
+            self.assertRaisesRegex(
+                _MemoryRevectorizationReacquisitionUnavailable,
+                "^Memory revectorization reacquisition unavailable\\.$",
+            ),
         ):
-            attempt.handler_certificate._reacquire_for_invocation()
+            attempt.handler_certificate._invoke_certified(
+                database_operation=operation,
+                request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
+                provider_context=operation.provider_context,
+            )
         attempt._revoke()
 
     def _acquire(
@@ -537,6 +702,11 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
             "^Memory revectorization reacquisition unavailable\\.$",
         ):
             self._reacquire(acquisition)
+
+    def _memory_handler_call_count(self) -> int:
+        if not self.fixture.memory_handler_log.exists():
+            return 0
+        return len(self.fixture.memory_handler_log.read_text(encoding="utf-8").splitlines())
 
     @contextmanager
     def _patched_current_target(

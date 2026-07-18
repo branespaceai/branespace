@@ -5,7 +5,10 @@ from collections.abc import Callable
 from threading import RLock
 from typing import Any, Self
 
-from branespace.app.services.plugin_runtime import PluginRuntimeOperationScope
+from branespace.app.services.plugin_runtime import (
+    PluginRuntimeOperationScope,
+    PluginRuntimeOperationScopeUnavailable,
+)
 from branespace.data_layer.sqlite.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
@@ -93,6 +96,49 @@ class MemoryProviderDatabaseOperation:
     def snapshot(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         with self._lock:
             return self._snapshot
+
+    def _run_host_work_while_runtime_active(
+        self,
+        *,
+        prepared: _PreparedMemoryProviderDatabase,
+        work: Callable[[], Any],
+    ) -> Any:
+        """Run one exact host callback under this operation's runtime fence."""
+
+        if (
+            type(prepared) is not _PreparedMemoryProviderDatabase
+            or not callable(work)
+            or _is_async_callable(work)
+        ):
+            raise MemoryProviderDatabaseFacetUnavailable(
+                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+            ) from None
+        with self._lock:
+            scope = self._runtime_scope
+            if (
+                not self._entered
+                or self._closed
+                or prepared is not self._prepared
+                or type(scope) is not PluginRuntimeOperationScope
+            ):
+                raise MemoryProviderDatabaseFacetUnavailable(
+                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+                ) from None
+            work_started = False
+
+            def guarded_work() -> Any:
+                nonlocal work_started
+                work_started = True
+                return work()
+
+            try:
+                return scope._run_while_active(guarded_work)
+            except PluginRuntimeOperationScopeUnavailable:
+                if work_started:
+                    raise
+                raise MemoryProviderDatabaseFacetUnavailable(
+                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+                ) from None
 
     def __enter__(self) -> Self:
         with self._lock:
