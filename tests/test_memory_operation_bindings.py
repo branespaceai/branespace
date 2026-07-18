@@ -23,6 +23,8 @@ from branespace.app.services.memory_operations.bindings import (
 )
 from branespace.app.services.memory_operations.dtos import (
     MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
+    MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID,
+    MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION,
     MEMORY_DOWNSTREAM_FLOW_PROFILE_SCHEMA_ID,
     MEMORY_LIMITS_PROFILE_SCHEMA_ID,
     MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
@@ -729,6 +731,154 @@ class MemoryOperationDependencyTests(unittest.TestCase):
         ):
             with self.subTest(schema_id=payload["schema_id"]):
                 self.assertEqual(_nested_field_names(payload) & forbidden_payload_fields, set())
+
+    def test_desired_embedding_settings_revision_uses_closed_v2_observe_shape(self) -> None:
+        arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)
+        owner = arguments["provider_activation"]
+        assert type(owner) is ActivatedPluginManifestDigest
+        document = MemoryDocumentEmbeddingDependency(_embedding_binding(owner))
+        revision = "settings:event-42"
+
+        dependency = MemoryDependencyProfile.for_observe(
+            "agent.memory_dependencies.first_generation.v1",
+            owner,
+            document_embedding=document,
+            desired_embedding_settings_revision=revision,
+        )
+
+        expected_payload = {
+            "schema_id": MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID,
+            "schema_version": MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION,
+            "dependency_id": "agent.memory_dependencies.first_generation.v1",
+            "memory_capability_name": MEMORY_OBSERVE_CAPABILITY_NAME,
+            "owner": {
+                "plugin_id": owner.plugin_id,
+                "activated_manifest_digest": owner.manifest_digest,
+                "runtime_artifact_revision": owner.runtime_artifact_revision,
+            },
+            "retention_inference": None,
+            "query_embedding": None,
+            "document_embedding": {
+                "schema_id": MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
+                "digest": document.digest,
+            },
+            "desired_embedding_settings_revision": revision,
+        }
+        self.assertEqual(dependency.payload, expected_payload)
+        self.assertEqual(dependency.digest, scoped_authority_scope_digest(expected_payload))
+        self.assertEqual(dependency.desired_embedding_settings_revision, revision)
+
+    def test_desired_embedding_settings_revision_changes_dependency_and_outer_binding(self) -> None:
+        arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)
+        owner = arguments["provider_activation"]
+        assert type(owner) is ActivatedPluginManifestDigest
+        document = MemoryDocumentEmbeddingDependency(_embedding_binding(owner))
+
+        first_dependency = MemoryDependencyProfile.for_observe(
+            "agent.memory_dependencies.first_generation.v1",
+            owner,
+            document_embedding=document,
+            desired_embedding_settings_revision="settings:event-1",
+        )
+        second_dependency = MemoryDependencyProfile.for_observe(
+            "agent.memory_dependencies.first_generation.v1",
+            owner,
+            document_embedding=document,
+            desired_embedding_settings_revision="settings:event-2",
+        )
+        first_binding = derive_memory_observe_binding(  # type: ignore[arg-type]
+            **(arguments | {"dependency": first_dependency})
+        )
+        second_binding = derive_memory_observe_binding(  # type: ignore[arg-type]
+            **(arguments | {"dependency": second_dependency})
+        )
+
+        self.assertNotEqual(first_dependency.digest, second_dependency.digest)
+        self.assertNotEqual(
+            first_binding.payload["dependency_digest"], second_binding.payload["dependency_digest"]
+        )
+        self.assertNotEqual(first_binding.digest, second_binding.digest)
+
+    def test_revision_free_observe_retains_v1_payload_and_digest_shape(self) -> None:
+        arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)
+        owner = arguments["provider_activation"]
+        assert type(owner) is ActivatedPluginManifestDigest
+        document = MemoryDocumentEmbeddingDependency(_embedding_binding(owner))
+
+        dependency = MemoryDependencyProfile.for_observe(
+            "agent.memory_dependencies.active_generation.v1",
+            owner,
+            document_embedding=document,
+        )
+        explicit_none = MemoryDependencyProfile.for_observe(
+            "agent.memory_dependencies.active_generation.v1",
+            owner,
+            document_embedding=document,
+            desired_embedding_settings_revision=None,
+        )
+
+        expected_payload = {
+            "schema_id": MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
+            "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
+            "dependency_id": "agent.memory_dependencies.active_generation.v1",
+            "memory_capability_name": MEMORY_OBSERVE_CAPABILITY_NAME,
+            "owner": {
+                "plugin_id": owner.plugin_id,
+                "activated_manifest_digest": owner.manifest_digest,
+                "runtime_artifact_revision": owner.runtime_artifact_revision,
+            },
+            "retention_inference": None,
+            "query_embedding": None,
+            "document_embedding": {
+                "schema_id": MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
+                "digest": document.digest,
+            },
+        }
+        self.assertEqual(dependency.payload, expected_payload)
+        self.assertEqual(dependency.digest, scoped_authority_scope_digest(expected_payload))
+        self.assertEqual(explicit_none.payload, dependency.payload)
+        self.assertEqual(explicit_none.digest, dependency.digest)
+
+    def test_desired_embedding_settings_revision_validation_is_operation_closed(self) -> None:
+        arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)
+        owner = arguments["provider_activation"]
+        assert type(owner) is ActivatedPluginManifestDigest
+        document = MemoryDocumentEmbeddingDependency(_embedding_binding(owner))
+
+        for invalid_revision in (
+            _StringSubclass("settings:event-1"),
+            "",
+            " padded",
+            "x" * 256,
+            "\ud800",
+        ):
+            with (
+                self.subTest(revision=repr(invalid_revision)),
+                self.assertRaises(MemoryOperationDependencyValidationError),
+            ):
+                MemoryDependencyProfile.for_observe(
+                    "agent.memory_dependencies.first_generation.v1",
+                    owner,
+                    document_embedding=document,
+                    desired_embedding_settings_revision=invalid_revision,
+                )
+
+        with self.assertRaises(MemoryOperationDependencyValidationError):
+            MemoryDependencyProfile.for_observe(
+                "agent.memory_dependencies.first_generation.v1",
+                owner,
+                desired_embedding_settings_revision="settings:event-1",
+            )
+        with self.assertRaises(MemoryOperationDependencyValidationError):
+            MemoryDependencyProfile._create(
+                dependency_id="agent.memory_dependencies.invalid_recall.v1",
+                memory_capability_name=MEMORY_RECALL_CAPABILITY_NAME,
+                owner_activation=owner,
+                retention_inference=None,
+                query_embedding=None,
+                document_embedding=document,
+                desired_embedding_settings_revision="settings:event-1",
+            )
 
     def test_all_none_dependencies_are_valid_but_matrix_and_owner_are_closed(self) -> None:
         observe_arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)

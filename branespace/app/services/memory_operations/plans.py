@@ -43,6 +43,14 @@ from branespace.app.services.plugin_runtime import (
     handler_ready_active_capabilities,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.plugin_settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+)
+from branespace.app.services.plugin_settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capability_contracts import (
     CapabilityContractReferenceDirection,
@@ -64,6 +72,7 @@ from branespace.kernel.domain.memory_operations import (
     MEMORY_RECALL_CONTRACT_ID,
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -71,6 +80,11 @@ from branespace.kernel.domain.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.plugin_settings import (
+    PluginSettingsSchemaArtifact,
+    PluginSettingsValidationError,
+    validate_plugin_settings_document,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -615,6 +629,30 @@ def _resolve_memory_runtime_evidence(
     source: _MemorySourceEvidence,
     caller_activation: ActivatedPluginManifestDigest | None,
 ) -> _MemoryRuntimeEvidence:
+    evidence = _resolve_memory_prebinding_runtime_evidence(
+        runtime_snapshot=runtime_snapshot,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        contract_identity=contract_identity,
+        provider_id=selection.provider_id,
+        source=source,
+        caller_activation=caller_activation,
+    )
+    if selection.dependency.owner_activation != evidence.provider_activation:
+        raise _plan_unavailable()
+    return evidence
+
+
+def _resolve_memory_prebinding_runtime_evidence(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    caller_plugin_id: str,
+    capability_name: str,
+    contract_identity: tuple[str, str, str],
+    provider_id: str,
+    source: _MemorySourceEvidence,
+    caller_activation: ActivatedPluginManifestDigest | None,
+) -> _MemoryRuntimeEvidence:
     current_caller = _validate_caller(
         runtime_snapshot=runtime_snapshot,
         caller_plugin_id=caller_plugin_id,
@@ -627,7 +665,7 @@ def _resolve_memory_runtime_evidence(
     provider = _exact_provider(
         runtime_snapshot=runtime_snapshot,
         capability_name=capability_name,
-        provider_id=selection.provider_id,
+        provider_id=provider_id,
     )
     handler = _exact_handler(runtime_snapshot=runtime_snapshot, provider=provider)
     if not handler.accepts_context:
@@ -661,8 +699,6 @@ def _resolve_memory_runtime_evidence(
         contract_identity=contract_identity,
     )
     _require_exact_contract_package(source=source, contract_identity=contract_identity)
-    if selection.dependency.owner_activation != provider_activation:
-        raise _plan_unavailable()
     return _MemoryRuntimeEvidence(
         caller_activation=current_caller,
         provider=provider,
@@ -671,6 +707,54 @@ def _resolve_memory_runtime_evidence(
         provider_load_result=load_result,
         handler=handler,
     )
+
+
+def _revalidate_memory_prebinding_runtime_evidence(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+) -> _MemoryRuntimeEvidence:
+    if (
+        type(evidence) is not _MemoryRuntimeEvidence
+        or type(evidence.caller_activation) is not ActivatedPluginManifestDigest
+        or type(evidence.provider) is not ActiveCapabilityProviderDescriptor
+        or type(evidence.provider_activation) is not ActivatedPluginManifestDigest
+        or type(evidence.provider_contract) is not ProviderContractSidecarResult
+        or type(evidence.provider_load_result) is not PluginRuntimeLoadResult
+        or type(evidence.handler) is not ProviderHandlerReference
+    ):
+        raise _plan_unavailable()
+    roots = _source_roots(plugin_source_roots)
+    source = _source_evidence(home=home, source_roots=roots)
+    current = _resolve_memory_prebinding_runtime_evidence(
+        runtime_snapshot=runtime_snapshot,
+        caller_plugin_id=evidence.caller_activation.plugin_id,
+        capability_name=evidence.provider.capability_name,
+        contract_identity=(
+            evidence.provider_contract.steward_plugin_id,
+            evidence.provider_contract.contract_id,
+            evidence.provider_contract.contract_digest,
+        ),
+        provider_id=evidence.provider.provider_id,
+        source=source,
+        caller_activation=evidence.caller_activation,
+    )
+    if (
+        current.caller_activation != evidence.caller_activation
+        or current.provider != evidence.provider
+        or current.provider_activation != evidence.provider_activation
+        or current.provider_contract != evidence.provider_contract
+        or current.provider_load_result != evidence.provider_load_result
+        or current.handler.provider_id != evidence.handler.provider_id
+        or current.handler.provider_plugin_id != evidence.handler.provider_plugin_id
+        or current.handler.capability_name != evidence.handler.capability_name
+        or current.handler.accepts_context is not evidence.handler.accepts_context
+        or current.handler.handler is not evidence.handler.handler
+    ):
+        raise _plan_unavailable()
+    return current
 
 
 def _validate_caller(
@@ -736,6 +820,13 @@ def _revalidate_dependencies(
             owner_activation=owner_activation,
             dependency=dependency.retention_inference,
         )
+    if dependency.desired_embedding_settings_revision is not None:
+        _revalidate_desired_embedding_settings(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            owner_activation=owner_activation,
+            dependency=dependency,
+        )
     for child in (dependency.query_embedding, dependency.document_embedding):
         if child is not None:
             _revalidate_embedding(
@@ -745,6 +836,63 @@ def _revalidate_dependencies(
                 owner_activation=owner_activation,
                 dependency=child,
             )
+
+
+def _revalidate_desired_embedding_settings(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    owner_activation: ActivatedPluginManifestDigest,
+    dependency: MemoryDependencyProfile,
+) -> None:
+    revision = dependency.desired_embedding_settings_revision
+    document_embedding = dependency.document_embedding
+    if type(revision) is not str or type(document_embedding) is not (
+        MemoryDocumentEmbeddingDependency
+    ):
+        raise _plan_unavailable()
+    artifact = resolve_activated_plugin_settings_schema(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        plugin_id=owner_activation.plugin_id,
+    )
+    inspection = get_plugin_settings(
+        home=home,
+        plugin_id=owner_activation.plugin_id,
+    )
+    if (
+        type(inspection) is not PluginSettingsInspectResult
+        or type(inspection.snapshot) is not PluginSettingsSnapshotResult
+    ):
+        raise _plan_unavailable()
+    snapshot = inspection.snapshot
+    if (
+        type(artifact) is not PluginSettingsSchemaArtifact
+        or artifact.plugin_id != owner_activation.plugin_id
+        or artifact.manifest_digest != owner_activation.manifest_digest
+        or snapshot.plugin_id != artifact.plugin_id
+        or snapshot.plugin_version != artifact.plugin_version
+        or snapshot.manifest_digest != artifact.manifest_digest
+        or type(snapshot.revision) is not str
+        or snapshot.revision != revision
+    ):
+        raise _plan_unavailable()
+    try:
+        document = validate_plugin_settings_document(snapshot.settings, artifact.schema)
+    except PluginSettingsValidationError:
+        raise _plan_unavailable() from None
+    selectors = tuple(
+        selector
+        for selector in document.model_selectors
+        if selector.capability_name == MODEL_EMBED_CAPABILITY_NAME
+    )
+    binding = document_embedding.binding
+    if (
+        len(selectors) != 1
+        or selectors[0].provider_id != binding.provider_id
+        or selectors[0].model_id != binding.model_id
+    ):
+        raise _plan_unavailable()
 
 
 def _revalidate_embedding(

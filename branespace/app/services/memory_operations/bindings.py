@@ -6,6 +6,8 @@ from typing import Any
 
 from branespace.app.services.memory_operations.dtos import (
     MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
+    MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID,
+    MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION,
     MEMORY_DOWNSTREAM_FLOW_PROFILE_SCHEMA_ID,
     MEMORY_LIMITS_PROFILE_SCHEMA_ID,
     MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
@@ -70,6 +72,10 @@ from branespace.kernel.domain.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.plugin_settings import (
+    PluginSettingsValidationError,
+    validate_plugin_settings_revision,
+)
 from branespace.kernel.domain.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
@@ -311,6 +317,7 @@ class MemoryDependencyProfile:
     retention_inference: MemoryRetentionInferenceDependency | None = field(repr=False)
     query_embedding: MemoryQueryEmbeddingDependency | None = field(repr=False)
     document_embedding: MemoryDocumentEmbeddingDependency | None = field(repr=False)
+    desired_embedding_settings_revision: str | None
     _payload: Mapping[str, Any] = field(repr=False, compare=False)
     _digest: str = field(repr=False, compare=False)
 
@@ -324,6 +331,7 @@ class MemoryDependencyProfile:
         owner_activation: ActivatedPluginManifestDigest,
         retention_inference: MemoryRetentionInferenceDependency | None = None,
         document_embedding: MemoryDocumentEmbeddingDependency | None = None,
+        desired_embedding_settings_revision: str | None = None,
     ) -> MemoryDependencyProfile:
         if cls is not MemoryDependencyProfile:
             raise MemoryOperationDependencyValidationError(
@@ -336,6 +344,7 @@ class MemoryDependencyProfile:
             retention_inference=retention_inference,
             query_embedding=None,
             document_embedding=document_embedding,
+            desired_embedding_settings_revision=desired_embedding_settings_revision,
         )
 
     @classmethod
@@ -356,6 +365,7 @@ class MemoryDependencyProfile:
             retention_inference=None,
             query_embedding=query_embedding,
             document_embedding=None,
+            desired_embedding_settings_revision=None,
         )
 
     @classmethod
@@ -368,6 +378,7 @@ class MemoryDependencyProfile:
         retention_inference: MemoryRetentionInferenceDependency | None,
         query_embedding: MemoryQueryEmbeddingDependency | None,
         document_embedding: MemoryDocumentEmbeddingDependency | None,
+        desired_embedding_settings_revision: str | None = None,
     ) -> MemoryDependencyProfile:
         if cls is not MemoryDependencyProfile:
             raise MemoryOperationDependencyValidationError(
@@ -376,6 +387,14 @@ class MemoryDependencyProfile:
         try:
             validate_memory_operation_profile_id("dependency_id", dependency_id)
         except MemoryOperationProfileValidationError:
+            raise MemoryOperationDependencyValidationError(
+                MEMORY_OPERATION_DEPENDENCY_INVALID_REASON
+            ) from None
+        try:
+            validated_settings_revision = validate_plugin_settings_revision(
+                desired_embedding_settings_revision
+            )
+        except PluginSettingsValidationError:
             raise MemoryOperationDependencyValidationError(
                 MEMORY_OPERATION_DEPENDENCY_INVALID_REASON
             ) from None
@@ -402,13 +421,25 @@ class MemoryDependencyProfile:
                 and type(document_embedding) is not MemoryDocumentEmbeddingDependency
             )
             or (
+                desired_embedding_settings_revision is not None
+                and (
+                    type(desired_embedding_settings_revision) is not str
+                    or validated_settings_revision is None
+                )
+            )
+            or (
                 memory_capability_name == MEMORY_OBSERVE_CAPABILITY_NAME
                 and query_embedding is not None
             )
             or (
                 memory_capability_name == MEMORY_RECALL_CAPABILITY_NAME
-                and (retention_inference is not None or document_embedding is not None)
+                and (
+                    retention_inference is not None
+                    or document_embedding is not None
+                    or desired_embedding_settings_revision is not None
+                )
             )
+            or (desired_embedding_settings_revision is not None and document_embedding is None)
             or memory_capability_name
             not in (MEMORY_OBSERVE_CAPABILITY_NAME, MEMORY_RECALL_CAPABILITY_NAME)
         ):
@@ -439,31 +470,45 @@ class MemoryDependencyProfile:
         object.__setattr__(instance, "retention_inference", retention_inference)
         object.__setattr__(instance, "query_embedding", query_embedding)
         object.__setattr__(instance, "document_embedding", document_embedding)
-        payload = freeze_json_like(
-            {
-                "schema_id": MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
-                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-                "dependency_id": dependency_id,
-                "memory_capability_name": memory_capability_name,
-                "owner": {
-                    "plugin_id": owner_activation.plugin_id,
-                    "activated_manifest_digest": owner_activation.manifest_digest,
-                    "runtime_artifact_revision": owner_activation.runtime_artifact_revision,
-                },
-                "retention_inference": _dependency_reference(
-                    MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID,
-                    retention_inference,
-                ),
-                "query_embedding": _dependency_reference(
-                    MEMORY_QUERY_EMBEDDING_DEPENDENCY_SCHEMA_ID,
-                    query_embedding,
-                ),
-                "document_embedding": _dependency_reference(
-                    MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
-                    document_embedding,
-                ),
-            }
+        object.__setattr__(
+            instance,
+            "desired_embedding_settings_revision",
+            validated_settings_revision,
         )
+        payload_data: dict[str, Any] = {
+            "schema_id": (
+                MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID
+                if validated_settings_revision is not None
+                else MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID
+            ),
+            "schema_version": (
+                MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION
+                if validated_settings_revision is not None
+                else MEMORY_OPERATION_PROFILE_SCHEMA_VERSION
+            ),
+            "dependency_id": dependency_id,
+            "memory_capability_name": memory_capability_name,
+            "owner": {
+                "plugin_id": owner_activation.plugin_id,
+                "activated_manifest_digest": owner_activation.manifest_digest,
+                "runtime_artifact_revision": owner_activation.runtime_artifact_revision,
+            },
+            "retention_inference": _dependency_reference(
+                MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID,
+                retention_inference,
+            ),
+            "query_embedding": _dependency_reference(
+                MEMORY_QUERY_EMBEDDING_DEPENDENCY_SCHEMA_ID,
+                query_embedding,
+            ),
+            "document_embedding": _dependency_reference(
+                MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
+                document_embedding,
+            ),
+        }
+        if validated_settings_revision is not None:
+            payload_data["desired_embedding_settings_revision"] = validated_settings_revision
+        payload = freeze_json_like(payload_data)
         object.__setattr__(instance, "_payload", payload)
         object.__setattr__(instance, "_digest", scoped_authority_scope_digest(payload))
         return instance
@@ -729,6 +774,98 @@ def _dependency_reference(schema_id: str, dependency: Any | None) -> Mapping[str
     if dependency is None:
         return None
     return {"schema_id": schema_id, "digest": dependency.digest}
+
+
+def _snapshot_memory_retention_inference_dependency(
+    dependency: MemoryRetentionInferenceDependency | None,
+) -> MemoryRetentionInferenceDependency | None:
+    """Rematerialize one complete retention dependency graph."""
+
+    if dependency is None:
+        return None
+    if type(dependency) is not MemoryRetentionInferenceDependency:
+        raise MemoryOperationDependencyValidationError(MEMORY_OPERATION_DEPENDENCY_INVALID_REASON)
+    try:
+        caller_activation = ActivatedPluginManifestDigest(
+            plugin_id=dependency.caller_activation.plugin_id,
+            manifest_digest=dependency.caller_activation.manifest_digest,
+            runtime_artifact_revision=(dependency.caller_activation.runtime_artifact_revision),
+        )
+        provider = ActiveCapabilityProviderDescriptor(
+            provider_id=dependency.provider.provider_id,
+            provider_plugin_id=dependency.provider.provider_plugin_id,
+            capability_name=dependency.provider.capability_name,
+            risk_class=dependency.provider.risk_class,
+        )
+        provider_activation = ActivatedPluginManifestDigest(
+            plugin_id=dependency.provider_activation.plugin_id,
+            manifest_digest=dependency.provider_activation.manifest_digest,
+            runtime_artifact_revision=(dependency.provider_activation.runtime_artifact_revision),
+        )
+        provider_contract = ProviderContractSidecarResult(
+            provider_id=dependency.provider_contract.provider_id,
+            provider_plugin_id=dependency.provider_contract.provider_plugin_id,
+            capability_name=dependency.provider_contract.capability_name,
+            activated_manifest_digest=(dependency.provider_contract.activated_manifest_digest),
+            runtime_artifact_revision=(dependency.provider_contract.runtime_artifact_revision),
+            steward_plugin_id=dependency.provider_contract.steward_plugin_id,
+            contract_id=dependency.provider_contract.contract_id,
+            contract_digest=dependency.provider_contract.contract_digest,
+        )
+        authority_scope = ModelInferenceAuthorityScope.from_payload(
+            dependency.authority_scope.payload
+        )
+        primary = _snapshot_model_inference_binding(dependency.binding_context.primary)
+        downstream = (
+            None
+            if dependency.binding_context.downstream is None
+            else _snapshot_model_inference_binding(dependency.binding_context.downstream)
+        )
+        binding_context = ModelInferenceProviderBindingContext(
+            state=dependency.binding_context.state,
+            downstream_required=dependency.binding_context.downstream_required,
+            execution_profile=dependency.binding_context.execution_profile,
+            binding_digest=dependency.binding_context.binding_digest,
+            primary=primary,
+            downstream=downstream,
+            bindings=tuple(
+                _snapshot_model_inference_binding(binding)
+                for binding in dependency.binding_context.bindings
+            ),
+        )
+        snapshot = MemoryRetentionInferenceDependency(
+            caller_activation=caller_activation,
+            provider=provider,
+            provider_activation=provider_activation,
+            provider_contract=provider_contract,
+            authority_scope=authority_scope,
+            binding_context=binding_context,
+        )
+    except Exception:
+        raise MemoryOperationDependencyValidationError(
+            MEMORY_OPERATION_DEPENDENCY_INVALID_REASON
+        ) from None
+    if (
+        snapshot != dependency
+        or snapshot.payload != dependency.payload
+        or snapshot.digest != dependency.digest
+    ):
+        raise MemoryOperationDependencyValidationError(MEMORY_OPERATION_DEPENDENCY_INVALID_REASON)
+    return snapshot
+
+
+def _snapshot_model_inference_binding(
+    binding: ModelInferenceProviderBindingContextBinding,
+) -> ModelInferenceProviderBindingContextBinding:
+    if type(binding) is not ModelInferenceProviderBindingContextBinding:
+        raise MemoryOperationDependencyValidationError(MEMORY_OPERATION_DEPENDENCY_INVALID_REASON)
+    return ModelInferenceProviderBindingContextBinding(
+        role=binding.role,
+        provider_id=binding.provider_id,
+        provider_plugin_id=binding.provider_plugin_id,
+        capability_name=binding.capability_name,
+        risk_class=binding.risk_class,
+    )
 
 
 def _has_exact_json_leaf_types(value: Any) -> bool:

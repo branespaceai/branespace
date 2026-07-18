@@ -35,6 +35,10 @@ from branespace.kernel.domain.capability_contracts import (
     parse_capability_contract_packages,
     parse_capability_contract_references,
 )
+from branespace.kernel.domain.memory_active_generation_pins import (
+    MemoryActiveGenerationPinDatabaseBinding,
+    seal_memory_active_generation_pin_database_binding,
+)
 from branespace.kernel.domain.memory_operations import (
     MemoryProviderDatabaseBinding,
     MemoryProviderDatabaseMigration,
@@ -58,6 +62,26 @@ class MemoryProviderDatabaseFacetUnavailable(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class _CurrentMemoryProviderDatabaseEvidence:
+    """Current provider, contract, artifact, activation, and migration identity."""
+
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    contract_steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+    plugin_version: str
+    activated_manifest_digest: str
+    runtime_artifact_revision: str
+    activation_event_id: str
+    migrations: tuple[MemoryProviderDatabaseMigration, ...]
+
+    def __repr__(self) -> str:
+        return "<current memory provider database evidence>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _PreparedMemoryProviderDatabase:
     """Internal host composition inputs for one exact Memory database facet."""
 
@@ -68,6 +92,19 @@ class _PreparedMemoryProviderDatabase:
 
     def __repr__(self) -> str:
         return "<prepared memory provider database>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PreparedMemoryActiveGenerationPinDatabase:
+    """Internal custody inputs for one exact preflight-purpose database read."""
+
+    binding: MemoryActiveGenerationPinDatabaseBinding
+    _app_home: Path = field(repr=False)
+    _plugin_source_roots: tuple[Path, ...] = field(repr=False)
+    _mounted_runtime: Any = field(repr=False)
+
+    def __repr__(self) -> str:
+        return "<prepared Memory active-generation pin database>"
 
 
 def _prepare_memory_provider_database(
@@ -146,6 +183,116 @@ def _revalidate_prepared_memory_provider_database(
         raise _facet_unavailable() from None
 
 
+def _prepare_memory_active_generation_pin_database(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    caller_plugin_id: str,
+    caller_activated_manifest_digest: str,
+    provider_id: str,
+    capability_name: str,
+    participant_ordinal: int,
+    participant_required: bool,
+    memory_scope_digest: str,
+    recipient_digest: str,
+    downstream_flow_digest: str,
+    policy_digest: str,
+    limits_digest: str,
+    operation_nonce: str,
+) -> _PreparedMemoryActiveGenerationPinDatabase:
+    """Resolve and seal one exact Memory preflight-purpose database binding."""
+
+    prepared: _PreparedMemoryActiveGenerationPinDatabase | None = None
+    try:
+        app_home = resolve_home(home)
+        source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
+        if type(mounted_runtime) is not MountedPluginRuntime:
+            raise ValueError
+        if not mounted_runtime._matches_host_identity(
+            app_home=app_home,
+            source_roots=source_roots,
+        ):
+            raise ValueError
+        evidence = _resolve_current_memory_provider_database_evidence(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_id=provider_id,
+            capability_name=capability_name,
+        )
+        binding = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
+            evidence=evidence,
+            caller_plugin_id=caller_plugin_id,
+            caller_activated_manifest_digest=caller_activated_manifest_digest,
+            participant_ordinal=participant_ordinal,
+            participant_required=participant_required,
+            memory_scope_digest=memory_scope_digest,
+            recipient_digest=recipient_digest,
+            downstream_flow_digest=downstream_flow_digest,
+            policy_digest=policy_digest,
+            limits_digest=limits_digest,
+            operation_nonce=operation_nonce,
+        )
+        prepared = _PreparedMemoryActiveGenerationPinDatabase(
+            binding=binding,
+            _app_home=app_home,
+            _plugin_source_roots=source_roots,
+            _mounted_runtime=mounted_runtime,
+        )
+    except Exception:
+        pass
+    if prepared is None:
+        raise _facet_unavailable() from None
+    return prepared
+
+
+def _revalidate_prepared_memory_active_generation_pin_database(
+    prepared: _PreparedMemoryActiveGenerationPinDatabase,
+) -> None:
+    """Re-resolve mutable provider DB evidence and require the exact pin seal."""
+
+    try:
+        if type(prepared) is not _PreparedMemoryActiveGenerationPinDatabase:
+            raise ValueError
+        if type(prepared._mounted_runtime) is not MountedPluginRuntime or not (
+            prepared._mounted_runtime._matches_host_identity(
+                app_home=prepared._app_home,
+                source_roots=prepared._plugin_source_roots,
+            )
+        ):
+            raise ValueError
+        binding = prepared.binding
+        evidence = _resolve_current_memory_provider_database_evidence(
+            app_home=prepared._app_home,
+            plugin_source_roots=prepared._plugin_source_roots,
+            mounted_runtime=prepared._mounted_runtime,
+            provider_id=binding.provider_id,
+            capability_name=binding.capability_name,
+        )
+        current = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
+            evidence=evidence,
+            caller_plugin_id=binding.caller_plugin_id,
+            caller_activated_manifest_digest=binding.caller_activated_manifest_digest,
+            participant_ordinal=binding.participant_ordinal,
+            participant_required=binding.participant_required,
+            memory_scope_digest=binding.memory_scope_digest,
+            recipient_digest=binding.recipient_digest,
+            downstream_flow_digest=binding.downstream_flow_digest,
+            policy_digest=binding.policy_digest,
+            limits_digest=binding.limits_digest,
+            operation_nonce=binding.operation_nonce,
+        )
+        if current != binding:
+            raise ValueError
+    except Exception:
+        valid = False
+    else:
+        valid = True
+    if not valid:
+        raise _facet_unavailable() from None
+
+
 def _resolve_current_memory_provider_database_binding(
     *,
     app_home: Path,
@@ -155,6 +302,39 @@ def _resolve_current_memory_provider_database_binding(
     capability_name: str,
     operation_binding_digest: str,
 ) -> MemoryProviderDatabaseBinding:
+    evidence = _resolve_current_memory_provider_database_evidence(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        provider_id=provider_id,
+        capability_name=capability_name,
+    )
+    return seal_memory_provider_database_binding(
+        provider_id=evidence.provider_id,
+        provider_plugin_id=evidence.provider_plugin_id,
+        capability_name=evidence.capability_name,
+        contract_steward_plugin_id=evidence.contract_steward_plugin_id,
+        contract_id=evidence.contract_id,
+        contract_digest=evidence.contract_digest,
+        plugin_version=evidence.plugin_version,
+        activated_manifest_digest=evidence.activated_manifest_digest,
+        runtime_artifact_revision=evidence.runtime_artifact_revision,
+        activation_event_id=evidence.activation_event_id,
+        operation_binding_digest=operation_binding_digest,
+        migrations=evidence.migrations,
+    )
+
+
+def _resolve_current_memory_provider_database_evidence(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    provider_id: str,
+    capability_name: str,
+) -> _CurrentMemoryProviderDatabaseEvidence:
+    """Resolve the one shared current identity used by both database seals."""
+
     if type(mounted_runtime) is not MountedPluginRuntime or not (
         mounted_runtime._matches_host_identity(
             app_home=app_home,
@@ -394,7 +574,7 @@ def _resolve_current_memory_provider_database_binding(
         plugin_root=Path(activated.manifest_path).parent,
         migration_paths=activated.manifest.migrations,
     )
-    return seal_memory_provider_database_binding(
+    return _CurrentMemoryProviderDatabaseEvidence(
         provider_id=provider.provider_id,
         provider_plugin_id=provider.provider_plugin_id,
         capability_name=provider.capability_name,
@@ -405,7 +585,6 @@ def _resolve_current_memory_provider_database_binding(
         activated_manifest_digest=activated.manifest_digest,
         runtime_artifact_revision=runtime_artifact_revision,
         activation_event_id=status.event_id,
-        operation_binding_digest=operation_binding_digest,
         migrations=tuple(
             MemoryProviderDatabaseMigration(
                 migration_path=migration.migration_path,
@@ -413,6 +592,49 @@ def _resolve_current_memory_provider_database_binding(
             )
             for migration in migrations
         ),
+    )
+
+
+def _seal_memory_active_generation_pin_database_binding_from_current_evidence(
+    *,
+    evidence: _CurrentMemoryProviderDatabaseEvidence,
+    caller_plugin_id: str,
+    caller_activated_manifest_digest: str,
+    participant_ordinal: int,
+    participant_required: bool,
+    memory_scope_digest: str,
+    recipient_digest: str,
+    downstream_flow_digest: str,
+    policy_digest: str,
+    limits_digest: str,
+    operation_nonce: str,
+) -> MemoryActiveGenerationPinDatabaseBinding:
+    """Seal one preflight-purpose binding from current provider DB evidence."""
+
+    if type(evidence) is not _CurrentMemoryProviderDatabaseEvidence:
+        raise ValueError
+    return seal_memory_active_generation_pin_database_binding(
+        caller_plugin_id=caller_plugin_id,
+        caller_activated_manifest_digest=caller_activated_manifest_digest,
+        provider_id=evidence.provider_id,
+        provider_plugin_id=evidence.provider_plugin_id,
+        capability_name=evidence.capability_name,
+        contract_steward_plugin_id=evidence.contract_steward_plugin_id,
+        contract_id=evidence.contract_id,
+        contract_digest=evidence.contract_digest,
+        plugin_version=evidence.plugin_version,
+        provider_activated_manifest_digest=evidence.activated_manifest_digest,
+        provider_runtime_artifact_revision=evidence.runtime_artifact_revision,
+        activation_event_id=evidence.activation_event_id,
+        participant_ordinal=participant_ordinal,
+        participant_required=participant_required,
+        memory_scope_digest=memory_scope_digest,
+        recipient_digest=recipient_digest,
+        downstream_flow_digest=downstream_flow_digest,
+        policy_digest=policy_digest,
+        limits_digest=limits_digest,
+        operation_nonce=operation_nonce,
+        migrations=evidence.migrations,
     )
 
 

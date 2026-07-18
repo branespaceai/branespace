@@ -4235,12 +4235,33 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_memory_provider_database_composition_is_confined_to_task_7_and_task_8_bridge(
+    def test_memory_active_generation_pin_resolver_reference_has_one_exact_coordinator(
+        self,
+    ) -> None:
+        allowed_prefix = ("app", "services", "plugin_runtime")
+        allowed_path = Path("app") / "services" / "memory_operations" / "active_generation_pins.py"
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:3] == allowed_prefix or relative_path == allowed_path:
+                continue
+            offenders.extend(
+                text_symbol_references(
+                    path,
+                    ("MemoryActiveGenerationPinResolverReference",),
+                )
+            )
+
+        self.assertEqual(offenders, [])
+
+    def test_memory_provider_database_composition_is_confined_to_exact_memory_bridges(
         self,
     ) -> None:
         allowed_prefix = ("app", "services", "memory_provider_databases")
         allowed_paths = {
             Path("app") / "services" / "memory_operations" / "database_facets.py",
+            Path("app") / "services" / "memory_operations" / "active_generation_pins.py",
         }
         internal_symbols = (
             "MemoryProviderDatabaseContext",
@@ -4249,8 +4270,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "MemoryProviderDatabaseSessionMode",
             "branespace.app.services.memory_provider_databases.dtos",
             "_PreparedMemoryProviderDatabase",
+            "_PreparedMemoryActiveGenerationPinDatabase",
             "_open_memory_provider_database",
+            "_prepare_memory_active_generation_pin_database",
             "_prepare_memory_provider_database",
+            "_read_prepared_memory_active_generation_pin_database",
         )
         offenders = []
 
@@ -4924,6 +4948,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "invocation_events.py",
             },
             Path("app/services/memory_operations"): {
+                "active_generation_pin_values.py",
+                "active_generation_pins.py",
                 "authority_commands.py",
                 "authority_checks.py",
                 "bindings.py",
@@ -4935,6 +4961,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "observe_invocations.py",
                 "plans.py",
                 "recall_invocations.py",
+            },
+            Path("app/services/memory_provider_databases"): {
+                "pin_reads.py",
             },
             Path("app/services/permissions"): {
                 "audit_queries.py",

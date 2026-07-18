@@ -10,7 +10,9 @@ MEMORY_DOWNSTREAM_FLOW_PROFILE_SCHEMA_ID = "memory.operation.downstream_flow_pro
 MEMORY_POLICY_PROFILE_SCHEMA_ID = "memory.operation.policy_profile.v1"
 MEMORY_LIMITS_PROFILE_SCHEMA_ID = "memory.operation.limits_profile.v1"
 MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID = "memory.operation.dependency_profile.v1"
+MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID = "memory.operation.dependency_profile.v2"
 MEMORY_OPERATION_PROFILE_SCHEMA_VERSION = 1
+MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION = 2
 
 _PROFILE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 _MAX_PROFILE_ID_UTF8_BYTES = 255

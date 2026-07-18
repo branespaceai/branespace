@@ -6,7 +6,9 @@ import tempfile
 import unittest
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
+from unittest import mock
 
+import branespace.app.services.memory_operations.plans as memory_operation_plans
 from branespace.app.runtime.plugin_runtime_artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
@@ -164,6 +166,152 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_rederive_recall_plan(fixture, recall_plan), recall_plan)
             self.assertEqual(_revalidate_observe_plan(fixture, observe_plan), observe_plan)
             self.assertEqual(_revalidate_recall_plan(fixture, recall_plan), recall_plan)
+            self.assertEqual(_total_calls(fixture), 0)
+
+    def test_prebinding_runtime_evidence_is_dependency_free_and_final_resolution_keeps_owner_gate(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(Path(tmpdir))
+            source = memory_operation_plans._source_evidence(
+                home=fixture.app_home,
+                source_roots=(fixture.source_root,),
+            )
+            provider_id = _provider_id(1, "observe")
+            contract_identity = (
+                MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+                MEMORY_OBSERVE_CONTRACT_ID,
+                MEMORY_OBSERVE_CONTRACT_DIGEST,
+            )
+
+            evidence = memory_operation_plans._resolve_memory_prebinding_runtime_evidence(
+                runtime_snapshot=fixture.runtime,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+                contract_identity=contract_identity,
+                provider_id=provider_id,
+                source=source,
+                caller_activation=None,
+            )
+
+            self.assertEqual(evidence.caller_activation, _activation(fixture, CALLER_PLUGIN_ID))
+            self.assertEqual(evidence.provider.provider_id, provider_id)
+            self.assertEqual(
+                evidence.provider_activation,
+                _activation(fixture, PROVIDER_ONE_PLUGIN_ID),
+            )
+            self.assertEqual(evidence.provider_contract.provider_id, provider_id)
+            self.assertEqual(evidence.provider_load_result.plugin_id, PROVIDER_ONE_PLUGIN_ID)
+            self.assertTrue(evidence.handler.accepts_context)
+            revalidated = memory_operation_plans._revalidate_memory_prebinding_runtime_evidence(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.source_root,),
+                runtime_snapshot=fixture.runtime,
+                evidence=evidence,
+            )
+            self.assertEqual(revalidated, evidence)
+            self.assertIs(revalidated.handler.handler, evidence.handler.handler)
+
+            foreign_dependency = MemoryDependencyProfile.for_observe(
+                "fixture.memory.dependencies.foreign_owner.v1",
+                _activation(fixture, PROVIDER_TWO_PLUGIN_ID),
+            )
+            foreign_selection = MemoryObserveParticipantSelection(
+                provider_id=provider_id,
+                participant_ordinal=0,
+                participant_required=True,
+                **_profiles(foreign_dependency),
+            )
+            with mock.patch.object(
+                memory_operation_plans,
+                "_resolve_memory_prebinding_runtime_evidence",
+                wraps=memory_operation_plans._resolve_memory_prebinding_runtime_evidence,
+            ) as prebinding_resolver:
+                _assert_unavailable(
+                    self,
+                    lambda: memory_operation_plans._resolve_memory_runtime_evidence(
+                        runtime_snapshot=fixture.runtime,
+                        caller_plugin_id=CALLER_PLUGIN_ID,
+                        capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+                        contract_identity=contract_identity,
+                        selection=foreign_selection,
+                        source=source,
+                        caller_activation=None,
+                    ),
+                )
+
+            prebinding_resolver.assert_called_once()
+            self.assertEqual(prebinding_resolver.call_args.kwargs["provider_id"], provider_id)
+            self.assertNotIn("selection", prebinding_resolver.call_args.kwargs)
+            self.assertEqual(_total_calls(fixture), 0)
+
+    def test_prebinding_runtime_evidence_revalidation_rejects_caller_and_handler_drift(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(Path(tmpdir))
+            source = memory_operation_plans._source_evidence(
+                home=fixture.app_home,
+                source_roots=(fixture.source_root,),
+            )
+            evidence = memory_operation_plans._resolve_memory_prebinding_runtime_evidence(
+                runtime_snapshot=fixture.runtime,
+                caller_plugin_id=CALLER_PLUGIN_ID,
+                capability_name=MEMORY_RECALL_CAPABILITY_NAME,
+                contract_identity=(
+                    MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+                    MEMORY_RECALL_CONTRACT_ID,
+                    MEMORY_RECALL_CONTRACT_DIGEST,
+                ),
+                provider_id=_provider_id(1, "recall"),
+                source=source,
+                caller_activation=None,
+            )
+
+            async def replacement_handler(request, context):
+                return {"schema_version": 1, "items": []}
+
+            caller_drift = replace(
+                fixture.runtime,
+                activated_manifest_digests=tuple(
+                    replace(item, manifest_digest="sha256:" + "f" * 64)
+                    if item == evidence.caller_activation
+                    else item
+                    for item in fixture.runtime.activated_manifest_digests
+                ),
+            )
+            handler_drift = replace(
+                fixture.runtime,
+                provider_handlers=tuple(
+                    ProviderHandlerReference(
+                        provider_id=item.provider_id,
+                        provider_plugin_id=item.provider_plugin_id,
+                        capability_name=item.capability_name,
+                        handler=replacement_handler,
+                    )
+                    if item.provider_id == evidence.provider.provider_id
+                    else item
+                    for item in fixture.runtime.provider_handlers
+                ),
+            )
+
+            for label, runtime in (
+                ("caller activation", caller_drift),
+                ("handler callable identity", handler_drift),
+            ):
+                with self.subTest(drift=label):
+                    _assert_unavailable(
+                        self,
+                        lambda runtime=runtime: (
+                            memory_operation_plans._revalidate_memory_prebinding_runtime_evidence(
+                                home=fixture.app_home,
+                                plugin_source_roots=(fixture.source_root,),
+                                runtime_snapshot=runtime,
+                                evidence=evidence,
+                            )
+                        ),
+                    )
+
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_plan_rejects_duplicate_over_limit_non_tuple_and_mixed_operation_selections(
