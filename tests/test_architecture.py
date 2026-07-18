@@ -4217,6 +4217,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             # ADR-121 prepares and revalidates the exact selected Memory handler here.
             Path("app") / "services" / "memory_operations" / "plans.py",
+            # ADR-121 reacquires the exact Job-bound Memory handler here.
+            Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
         }
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -4263,6 +4265,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "memory_operations" / "database_facets.py",
             Path("app") / "services" / "memory_operations" / "active_generation_pins.py",
             Path("app") / "services" / "memory_revectorizations" / "provider_context.py",
+            Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
         }
         internal_symbols = (
             "MemoryProviderDatabaseContext",
@@ -4321,6 +4324,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "plugin_runtime" / "mount.py",
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             Path("app") / "services" / "memory_operations" / "database_facets.py",
+            # ADR-121 validates the exact mounted host before reacquiring a context.
+            Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
         }
         offenders = []
 
@@ -4970,6 +4975,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "cancel_commands.py",
                 "cancel_dtos.py",
                 "provider_context.py",
+                "reacquisition.py",
+                "terminal_reconciliation.py",
             },
             Path("app/services/memory_provider_databases"): {
                 "pin_reads.py",

@@ -94,6 +94,7 @@ from branespace.app.services.plugin_settings.commands import (
 from branespace.kernel.domain.memory_active_generation_pins import (
     MemoryActiveGenerationPinDatabaseBinding,
     MemoryRevectorizationActiveGenerationPinDatabaseBinding,
+    MemoryRevectorizationProviderContextPinReadPurpose,
     MemoryRevectorizationStartPinReadPurpose,
 )
 from branespace.kernel.domain.memory_operations import (
@@ -284,6 +285,49 @@ class _MemoryRevectorizationStartSourceEvidence:
         return "<Memory revectorization START source evidence>"
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRevectorizationProviderContextPinEvidence:
+    """Sealed active result of one newly acquired provider-context pin read."""
+
+    provider: MemoryRevectorizationActiveGenerationPinDatabaseBinding
+    embedding_provider_id: str
+    embedding_model_id: str
+    vector_space_digest: str
+    _active_pin: _VolatileMemoryActiveGenerationPin = field(
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        try:
+            if (
+                type(self.provider) is not MemoryRevectorizationActiveGenerationPinDatabaseBinding
+                or type(self.provider.read_purpose)
+                is not MemoryRevectorizationProviderContextPinReadPurpose
+                or type(self.embedding_provider_id) is not str
+                or not self.embedding_provider_id
+                or type(self.embedding_model_id) is not str
+                or not self.embedding_model_id
+                or type(self.vector_space_digest) is not str
+                or not self.vector_space_digest.startswith("sha256:")
+                or len(self.vector_space_digest) != 71
+                or any(
+                    character not in "0123456789abcdef"
+                    for character in self.vector_space_digest[7:]
+                )
+                or type(self._active_pin) is not _VolatileMemoryActiveGenerationPin
+            ):
+                raise ValueError
+        except Exception:
+            raise _pin_unavailable() from None
+
+    def _revoke(self) -> None:
+        self._active_pin._revoke()
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization provider-context pin evidence>"
+
+
 def _read_memory_revectorization_start_source_evidence(
     *,
     home: Path | None,
@@ -365,6 +409,116 @@ def _read_memory_revectorization_start_source_evidence(
             _resolver_callable=object.__getattribute__(resolver, "resolver"),
             _mounted_runtime=mounted_runtime,
         )
+    except _MemoryActiveGenerationPinUnavailable:
+        raise
+    except Exception:
+        raise _pin_unavailable() from None
+    finally:
+        _revoke_resolved_pin_no_raise(resolved)
+
+
+def _read_memory_revectorization_provider_context_pin_evidence(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    provider_id: str,
+    memory_scope_id: str,
+    memory_scope_digest: str,
+    job_id: str,
+    job_authorization_digest: str,
+    acquisition_generation: int,
+) -> _MemoryRevectorizationProviderContextPinEvidence:
+    """Perform the one Job-fenced read and retain its volatile active pin."""
+
+    resolved: _ResolvedMemoryActiveGenerationPin | None = None
+    try:
+        roots = _source_roots(plugin_source_roots)
+        if type(mounted_runtime) is not MountedPluginRuntime:
+            raise _pin_unavailable()
+        runtime = mounted_runtime.loading_result
+        if type(runtime) is not PluginRuntimeLoadingResult:
+            raise _pin_unavailable()
+        read_purpose = MemoryRevectorizationProviderContextPinReadPurpose(
+            job_id=job_id,
+            job_authorization_digest=job_authorization_digest,
+            acquisition_generation=acquisition_generation,
+        )
+        operation_nonce = str(uuid4())
+        query = _MemoryActiveGenerationPinQuery(
+            memory_scope_id=memory_scope_id,
+            operation_nonce=operation_nonce,
+        )
+        prepared_database = _prepare_memory_revectorization_active_generation_pin_database(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            provider_id=provider_id,
+            memory_scope_digest=memory_scope_digest,
+            operation_nonce=query.operation_nonce,
+            read_purpose=read_purpose,
+        )
+        provider = prepared_database.binding
+        if (
+            type(provider) is not MemoryRevectorizationActiveGenerationPinDatabaseBinding
+            or provider.read_purpose != read_purpose
+            or provider.operation_nonce != query.operation_nonce
+            or provider.memory_scope_digest != memory_scope_digest
+        ):
+            raise _pin_unavailable()
+        resolver = _exact_pin_resolver_for_provider(
+            runtime,
+            provider_id=provider.provider_id,
+            provider_plugin_id=provider.provider_plugin_id,
+            capability_name=provider.capability_name,
+        )
+
+        def resolve_with_database(provider_database: Any) -> Any:
+            context = _MemoryActiveGenerationPinResolverContext(provider_database)
+            try:
+                return resolver.resolve(query, context)
+            finally:
+                context._revoke()
+
+        def revalidate() -> None:
+            current = _exact_pin_resolver_for_provider(
+                mounted_runtime.loading_result,
+                provider_id=provider.provider_id,
+                provider_plugin_id=provider.provider_plugin_id,
+                capability_name=provider.capability_name,
+            )
+            if (
+                object.__getattribute__(current, "resolver")
+                is not object.__getattribute__(resolver, "resolver")
+                or provider.read_purpose != read_purpose
+                or provider.operation_nonce != query.operation_nonce
+                or provider.memory_scope_digest != memory_scope_digest
+            ):
+                raise _pin_unavailable()
+
+        raw_result = _read_prepared_memory_active_generation_pin_database(
+            prepared=prepared_database,
+            work=resolve_with_database,
+            revalidate=revalidate,
+        )
+        resolved = _validate_pin_result(raw_result)
+        if (
+            resolved.state is not _MemoryActiveGenerationPinState.ACTIVE
+            or type(resolved.embedding_provider_id) is not str
+            or type(resolved.embedding_model_id) is not str
+            or type(resolved.vector_space_digest) is not str
+            or type(resolved._active_pin) is not _VolatileMemoryActiveGenerationPin
+        ):
+            raise _pin_unavailable()
+        evidence = _MemoryRevectorizationProviderContextPinEvidence(
+            provider=provider,
+            embedding_provider_id=resolved.embedding_provider_id,
+            embedding_model_id=resolved.embedding_model_id,
+            vector_space_digest=resolved.vector_space_digest,
+            _active_pin=resolved._active_pin,
+        )
+        resolved = None
+        return evidence
     except _MemoryActiveGenerationPinUnavailable:
         raise
     except Exception:
