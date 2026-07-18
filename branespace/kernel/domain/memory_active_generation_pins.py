@@ -84,6 +84,7 @@ class MemoryRevectorizationProviderContextPinReadPurpose:
 
     job_id: str
     job_authorization_digest: str
+    acquisition_generation: int
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -97,6 +98,13 @@ class MemoryRevectorizationProviderContextPinReadPurpose:
             _validate_revectorization_sha256(
                 "job_authorization_digest",
                 self.job_authorization_digest,
+            ),
+        )
+        object.__setattr__(
+            self,
+            "acquisition_generation",
+            _validate_revectorization_acquisition_generation(
+                self.acquisition_generation,
             ),
         )
 
@@ -734,7 +742,7 @@ def _memory_revectorization_active_generation_pin_database_binding_seal_digest_u
 
 def _revectorization_read_purpose_payload(
     purpose: MemoryRevectorizationActiveGenerationPinReadPurpose,
-) -> dict[str, str]:
+) -> dict[str, str | int]:
     exact = _snapshot_revectorization_read_purpose(purpose)
     if type(exact) is MemoryRevectorizationStartPinReadPurpose:
         return {"kind": "start"}
@@ -743,6 +751,7 @@ def _revectorization_read_purpose_payload(
             "kind": "provider_context_acquisition",
             "job_id": exact.job_id,
             "job_authorization_digest": exact.job_authorization_digest,
+            "acquisition_generation": exact.acquisition_generation,
         }
     raise MemoryRevectorizationActiveGenerationPinDatabaseBindingValidationError(
         "Memory revectorization active-generation pin read purpose is unsupported."
@@ -758,6 +767,7 @@ def _snapshot_revectorization_read_purpose(
         return MemoryRevectorizationProviderContextPinReadPurpose(
             job_id=value.job_id,
             job_authorization_digest=value.job_authorization_digest,
+            acquisition_generation=value.acquisition_generation,
         )
     raise MemoryRevectorizationActiveGenerationPinDatabaseBindingValidationError(
         "Memory revectorization active-generation pin read purpose is unsupported."
@@ -807,6 +817,14 @@ def _validate_revectorization_uuid(field_name: str, value: Any) -> str:
         value,
         error_type=(MemoryRevectorizationActiveGenerationPinDatabaseBindingValidationError),
     )
+
+
+def _validate_revectorization_acquisition_generation(value: Any) -> int:
+    if type(value) is not int or value < 0:
+        raise MemoryRevectorizationActiveGenerationPinDatabaseBindingValidationError(
+            "acquisition_generation must be a non-negative integer."
+        )
+    return value
 
 
 def _snapshot_migrations(value: Any) -> tuple[MemoryProviderDatabaseMigration, ...]:

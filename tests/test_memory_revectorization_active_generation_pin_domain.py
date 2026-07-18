@@ -38,10 +38,15 @@ _MEMORY_SCOPE_DIGEST = "sha256:" + ("3" * 64)
 _OPERATION_NONCE = "123e4567-e89b-42d3-a456-426614174001"
 _JOB_ID = "123e4567-e89b-42d3-a456-426614174002"
 _JOB_AUTHORIZATION_DIGEST = "sha256:" + ("4" * 64)
+_ACQUISITION_GENERATION = 7
 _MIGRATION_CHECKSUM = "5" * 64
 
 
 class _StringSubclass(str):
+    pass
+
+
+class _IntSubclass(int):
     pass
 
 
@@ -57,10 +62,12 @@ def _acquisition_purpose(
     *,
     job_id: str = _JOB_ID,
     job_authorization_digest: str = _JOB_AUTHORIZATION_DIGEST,
+    acquisition_generation: int = _ACQUISITION_GENERATION,
 ) -> MemoryRevectorizationProviderContextPinReadPurpose:
     return MemoryRevectorizationProviderContextPinReadPurpose(
         job_id=job_id,
         job_authorization_digest=job_authorization_digest,
+        acquisition_generation=acquisition_generation,
     )
 
 
@@ -141,6 +148,11 @@ class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
         )
         self.assertIsNot(acquisition.read_purpose, acquisition_purpose)
         self.assertEqual(acquisition.read_purpose, acquisition_purpose)
+        self.assertEqual(tuple(dataclasses.fields(start.read_purpose)), ())
+        self.assertEqual(
+            tuple(field.name for field in dataclasses.fields(acquisition.read_purpose)),
+            ("job_id", "job_authorization_digest", "acquisition_generation"),
+        )
 
         forbidden_fields = {
             "caller_plugin_id",
@@ -176,6 +188,7 @@ class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
             "<Memory revectorization provider-context pin-read purpose>",
         )
         self.assertNotIn(_JOB_ID, repr(binding.read_purpose))
+        self.assertNotIn(str(_ACQUISITION_GENERATION), repr(binding.read_purpose))
         self.assertFalse(
             any(
                 isinstance(getattr(binding, field.name), Path)
@@ -227,8 +240,15 @@ class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
         changed_authorization = _binding(
             read_purpose=_acquisition_purpose(job_authorization_digest="sha256:" + ("d" * 64))
         )
+        changed_acquisition_generation = _binding(
+            read_purpose=_acquisition_purpose(acquisition_generation=_ACQUISITION_GENERATION + 1)
+        )
         self.assertNotEqual(acquisition.seal_digest, changed_job.seal_digest)
         self.assertNotEqual(acquisition.seal_digest, changed_authorization.seal_digest)
+        self.assertNotEqual(
+            acquisition.seal_digest,
+            changed_acquisition_generation.seal_digest,
+        )
 
         kwargs = _binding_kwargs()
         migrations = (
@@ -348,6 +368,22 @@ class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
                     job_authorization_digest=authorization_digest,
                 )
 
+        for invalid_generation in (True, False, -1, 1.0, _IntSubclass(1)):
+            with (
+                self.subTest(acquisition_generation=invalid_generation),
+                self.assertRaises(
+                    MemoryRevectorizationActiveGenerationPinDatabaseBindingValidationError
+                ),
+            ):
+                _acquisition_purpose(
+                    acquisition_generation=invalid_generation,  # type: ignore[arg-type]
+                )
+
+        self.assertEqual(
+            _acquisition_purpose(acquisition_generation=0).acquisition_generation,
+            0,
+        )
+
     def test_structural_nested_or_seal_tampering_fails_revalidation(self) -> None:
         mutators = (
             lambda value: object.__setattr__(
@@ -369,6 +405,11 @@ class MemoryRevectorizationActiveGenerationPinDomainTests(unittest.TestCase):
                 value.read_purpose,
                 "job_id",
                 "123e4567-e89b-42d3-a456-426614174006",
+            ),
+            lambda value: object.__setattr__(
+                value.read_purpose,
+                "acquisition_generation",
+                _ACQUISITION_GENERATION + 1,
             ),
             lambda value: object.__setattr__(
                 value,

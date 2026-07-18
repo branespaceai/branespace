@@ -43,6 +43,7 @@ _MEMORY_SCOPE_DIGEST = "sha256:" + ("c" * 64)
 _OPERATION_NONCE = "30d195ae-dd59-4a6a-a3ae-a35bd1699617"
 _JOB_ID = "30d195ae-dd59-4a6a-a3ae-a35bd1699618"
 _JOB_AUTHORIZATION_DIGEST = "sha256:" + ("d" * 64)
+_ACQUISITION_GENERATION = 7
 _OPERATION_BINDING_DIGEST = "sha256:" + ("e" * 64)
 
 
@@ -124,6 +125,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
                 MemoryRevectorizationProviderContextPinReadPurpose(
                     job_id=_JOB_ID,
                     job_authorization_digest=_JOB_AUTHORIZATION_DIGEST,
+                    acquisition_generation=_ACQUISITION_GENERATION,
                 ),
             )
             retained_databases: list[Any] = []
@@ -188,6 +190,7 @@ class MemoryRevectorizationActiveGenerationPinDatabaseCustodyTests(unittest.Test
             purpose = MemoryRevectorizationProviderContextPinReadPurpose(
                 job_id=_JOB_ID,
                 job_authorization_digest=_JOB_AUTHORIZATION_DIGEST,
+                acquisition_generation=_ACQUISITION_GENERATION,
             )
             prepared = _prepare_revectorization_pin(
                 fixture,

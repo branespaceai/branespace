@@ -47,6 +47,7 @@ _MEMORY_SCOPE_DIGEST = "sha256:" + ("3" * 64)
 _OPERATION_NONCE = "123e4567-e89b-42d3-a456-426614174001"
 _JOB_ID = "123e4567-e89b-42d3-a456-426614174002"
 _JOB_AUTHORIZATION_DIGEST = "sha256:" + ("4" * 64)
+_ACQUISITION_GENERATION = 7
 
 
 class MemoryRevectorizationActiveGenerationPinDatabaseSQLiteTests(unittest.TestCase):
@@ -95,11 +96,13 @@ class MemoryRevectorizationActiveGenerationPinDatabaseSQLiteTests(unittest.TestC
         migration: PluginMigration,
         *,
         acquisition: bool = False,
+        acquisition_generation: int = _ACQUISITION_GENERATION,
     ):
         purpose = (
             MemoryRevectorizationProviderContextPinReadPurpose(
                 job_id=_JOB_ID,
                 job_authorization_digest=_JOB_AUTHORIZATION_DIGEST,
+                acquisition_generation=acquisition_generation,
             )
             if acquisition
             else MemoryRevectorizationStartPinReadPurpose()
@@ -243,8 +246,17 @@ class MemoryRevectorizationActiveGenerationPinDatabaseSQLiteTests(unittest.TestC
             app_home=self.home,
             binding=self._revectorization_binding(migration, acquisition=True),
         )
+        next_acquisition = seal_existing_memory_active_generation_pin_database(
+            app_home=self.home,
+            binding=self._revectorization_binding(
+                migration,
+                acquisition=True,
+                acquisition_generation=_ACQUISITION_GENERATION + 1,
+            ),
+        )
 
         self.assertNotEqual(start.seal_digest, acquisition.seal_digest)
+        self.assertNotEqual(acquisition.seal_digest, next_acquisition.seal_digest)
         object.__setattr__(
             acquisition.preflight_binding.read_purpose,
             "job_authorization_digest",
