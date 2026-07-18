@@ -696,14 +696,9 @@ def _classify_memory_observe_database_snapshot(
         MemoryProviderDatabaseOperationSnapshot.__post_init__(snapshot)
         for session in snapshot.sessions:
             MemoryProviderDatabaseSessionSnapshot.__post_init__(session)
-        if any(
-            session.mode is not MemoryProviderDatabaseSessionMode.WRITE
-            for session in snapshot.sessions
-        ):
-            raise ValueError
     except Exception:
         return _MemoryObserveDatabaseEvidence(
-            state=_MemoryObserveDatabaseEvidenceState.UNAVAILABLE,
+            state=_MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
         )
 
     outcomes = tuple(session.outcome for session in snapshot.sessions)
@@ -714,6 +709,16 @@ def _classify_memory_observe_database_snapshot(
     committed_count = sum(
         outcome is MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED for outcome in outcomes
     )
+    if any(
+        session.mode is not MemoryProviderDatabaseSessionMode.WRITE for session in snapshot.sessions
+    ):
+        return _MemoryObserveDatabaseEvidence(
+            state=(
+                _MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN
+                if committed_count > 0
+                else _MemoryObserveDatabaseEvidenceState.UNAVAILABLE
+            ),
+        )
     if committed_count == len(outcomes) and committed_count > 0:
         return _MemoryObserveDatabaseEvidence(
             state=_MemoryObserveDatabaseEvidenceState.READY,

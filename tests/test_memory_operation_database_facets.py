@@ -122,12 +122,61 @@ class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
                 )
                 self.assertIsNone(evidence.committed_session_count)
 
-    def test_observe_snapshot_classifier_fails_closed_without_a_proven_commit(
+    def test_observe_snapshot_classifier_preserves_effects_under_wrong_mode(
+        self,
+    ) -> None:
+        snapshots = (
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.READ,
+                        outcome=MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=True,
+            ),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.MAINTENANCE,
+                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+        )
+
+        for snapshot in snapshots:
+            with self.subTest(snapshot=repr(snapshot)):
+                evidence = _classify_memory_observe_database_snapshot(snapshot)
+
+                self.assertIs(
+                    evidence.state,
+                    _MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
+                )
+                self.assertIsNone(evidence.committed_session_count)
+
+    def test_observe_snapshot_classifier_treats_malformed_evidence_as_unknown(
+        self,
+    ) -> None:
+        for snapshot in (None, object()):
+            with self.subTest(snapshot=repr(snapshot)):
+                evidence = _classify_memory_observe_database_snapshot(snapshot)
+
+                self.assertIs(
+                    evidence.state,
+                    _MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
+                )
+                self.assertIsNone(evidence.committed_session_count)
+
+    def test_observe_snapshot_classifier_is_unavailable_for_exact_no_commit_evidence(
         self,
     ) -> None:
         snapshots: list[object] = [
-            None,
-            object(),
             MemoryProviderDatabaseOperationSnapshot(
                 sessions=(),
                 revoked=True,
@@ -150,6 +199,17 @@ class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
                         ordinal=1,
                         mode=MemoryProviderDatabaseSessionMode.READ,
                         outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.MAINTENANCE,
+                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
                     ),
                 ),
                 revoked=True,

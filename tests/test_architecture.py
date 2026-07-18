@@ -4930,6 +4930,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "database_facets.py",
                 "execution_profiles.py",
                 "invocation_events.py",
+                "observe_invocations.py",
                 "plans.py",
                 "recall_invocations.py",
             },

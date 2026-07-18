@@ -15,6 +15,7 @@ MEMORY_OPERATION_AUTHORITY_CHECKS_PATH = MEMORY_OPERATION_APP_ROOT / "authority_
 MEMORY_OPERATION_DATABASE_FACETS_PATH = MEMORY_OPERATION_APP_ROOT / "database_facets.py"
 MEMORY_OPERATION_EXECUTION_PROFILES_PATH = MEMORY_OPERATION_APP_ROOT / "execution_profiles.py"
 MEMORY_OPERATION_INVOCATION_EVENTS_PATH = MEMORY_OPERATION_APP_ROOT / "invocation_events.py"
+MEMORY_OBSERVE_INVOCATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "observe_invocations.py"
 MEMORY_RECALL_INVOCATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "recall_invocations.py"
 
 _MEMORY_AUTHORITY_MODULE = "branespace.kernel.domain.memory_operation_authority"
@@ -1295,6 +1296,269 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
             and node.func.attr == "handler"
             and isinstance(node.func.value, ast.Attribute)
             and node.func.value.attr == "handler"
+        ]
+        self.assertEqual(len(handler_calls), 1)
+        handler_call = handler_calls[0]
+        self.assertEqual(
+            ast.unparse(handler_call.func),
+            "provider_participant.handler.handler",
+        )
+        self.assertEqual(
+            tuple(ast.unparse(argument) for argument in handler_call.args),
+            ("request", "provider_context"),
+        )
+        self.assertEqual(handler_call.keywords, [])
+
+    def test_observe_invocation_is_one_private_non_routing_execution_seam(self) -> None:
+        source = MEMORY_OBSERVE_INVOCATIONS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        package_source = (MEMORY_OPERATION_APP_ROOT / "__init__.py").read_text(encoding="utf-8")
+
+        self.assertIn("__all__: tuple[str, ...] = ()", source)
+        self.assertNotIn("observe_invocations", package_source)
+        self.assertNotIn("_invoke_memory_observe_participant", package_source)
+        self.assertEqual(
+            tuple(
+                node.name
+                for node in tree.body
+                if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+                and not node.name.startswith("_")
+            ),
+            (),
+        )
+
+        entrypoints = tuple(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and node.name.startswith("_invoke_")
+        )
+        self.assertEqual(
+            tuple(entrypoint.name for entrypoint in entrypoints),
+            ("_invoke_memory_observe_participant",),
+        )
+        entrypoint = entrypoints[0]
+        expected_parameters = (
+            "app_home",
+            "plugin_source_roots",
+            "mounted_runtime",
+            "participant",
+            "text_inputs",
+            "observation_id",
+            "operation_id",
+            "parent_operation_id",
+            "command_origin",
+            "vault",
+            "revalidate_outer_flow",
+        )
+        self.assertEqual(entrypoint.args.posonlyargs, [])
+        self.assertEqual(entrypoint.args.args, [])
+        self.assertIsNone(entrypoint.args.vararg)
+        self.assertIsNone(entrypoint.args.kwarg)
+        self.assertEqual(
+            tuple(argument.arg for argument in entrypoint.args.kwonlyargs),
+            expected_parameters,
+        )
+        self.assertEqual(entrypoint.args.kw_defaults, [None] * len(expected_parameters))
+        self.assertIsNotNone(entrypoint.returns)
+        assert entrypoint.returns is not None
+        self.assertEqual(
+            ast.unparse(entrypoint.returns),
+            "_MemoryObserveParticipantInvocationResult",
+        )
+
+        context_class = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "_MemoryObserveProviderContext"
+        )
+        context_properties = tuple(
+            node.name
+            for node in context_class.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+            and any(
+                isinstance(decorator, ast.Name) and decorator.id == "property"
+                for decorator in node.decorator_list
+            )
+        )
+        self.assertEqual(
+            context_properties,
+            (
+                "memory_scope_id",
+                "causal_exclusion_id",
+                "observation_id",
+                "operation_binding_digest",
+                "provider_database",
+                "infer_retention",
+                "embed_documents",
+            ),
+        )
+        self.assertEqual(
+            tuple(
+                node.name
+                for node in context_class.body
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and not node.name.startswith("_")
+            ),
+            context_properties,
+        )
+        forbidden_exposed_names = frozenset(
+            {
+                "capability",
+                "connection",
+                "connection_id",
+                "connection_override",
+                "invoke",
+                "model",
+                "model_id",
+                "model_override",
+                "options",
+                "path",
+                "provider_id",
+                "provider_override",
+                "route",
+                "routing",
+                "secret",
+                "secret_ref",
+                "target",
+            }
+        )
+        self.assertTrue(forbidden_exposed_names.isdisjoint(context_properties))
+
+        result_class = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef)
+            and node.name == "_MemoryObserveParticipantInvocationResult"
+        )
+        self.assertEqual(
+            _dataclass_options(result_class),
+            {"frozen": True, "slots": True, "repr": False},
+        )
+        response_field = next(
+            node
+            for node in result_class.body
+            if isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "response"
+        )
+        self.assertIsInstance(response_field.value, ast.Call)
+        assert isinstance(response_field.value, ast.Call)
+        self.assertIsInstance(response_field.value.func, ast.Name)
+        assert isinstance(response_field.value.func, ast.Name)
+        self.assertEqual(response_field.value.func.id, "field")
+        response_field_options = {
+            keyword.arg: ast.literal_eval(keyword.value)
+            for keyword in response_field.value.keywords
+            if keyword.arg is not None
+        }
+        self.assertIs(response_field_options.get("repr"), False)
+
+    def test_observe_invocation_has_no_public_or_generic_invocation_path(self) -> None:
+        source = MEMORY_OBSERVE_INVOCATIONS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        forbidden_import_prefixes = (
+            "branespace.app.cli",
+            "branespace.app.server",
+            "branespace.app.services.capability_admissions",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.capability_routes",
+            "branespace.app.services.runtime_connection_context",
+            "branespace.data_layer",
+            "branespace.kernel.domain.capability_routing",
+            "branespace.kernel.services.capabilities.routing",
+            "branespace.surfaces",
+            "fastapi",
+            "sqlalchemy",
+            "sqlite3",
+            "starlette",
+            "uvicorn",
+        )
+        forbidden_calls = frozenset(
+            {
+                "cursor",
+                "execute",
+                "executemany",
+                "executescript",
+                "invoke_capability_provider",
+                "invoke_capability_provider_with_trace",
+                "invoke_prepared_capability_provider",
+                "invoke_provider_handler",
+            }
+        )
+        forbidden_symbols = frozenset(
+            {
+                "ProviderInvocationContext",
+                "invoke_capability_provider",
+                "invoke_capability_provider_with_trace",
+                "invoke_prepared_capability_provider",
+                "invoke_provider_handler",
+            }
+        )
+        offenders = []
+        for node in ast.walk(tree):
+            imported_names: tuple[str, ...] = ()
+            if isinstance(node, ast.Import):
+                imported_names = tuple(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_names = (node.module,)
+            for imported_name in imported_names:
+                if imported_name.startswith(forbidden_import_prefixes):
+                    offenders.append(f"imports {imported_name} on line {node.lineno}")
+            if isinstance(node, ast.Name) and node.id in forbidden_symbols:
+                offenders.append(f"references {node.id} on line {node.lineno}")
+            if isinstance(node, ast.Attribute) and node.attr in forbidden_symbols:
+                offenders.append(f"references {node.attr} on line {node.lineno}")
+            if not isinstance(node, ast.Call):
+                continue
+            callee_name = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else None
+            )
+            if callee_name in forbidden_calls:
+                offenders.append(f"calls {callee_name} on line {node.lineno}")
+        self.assertEqual(offenders, [])
+
+        forbidden_references = (
+            "branespace.app.services.memory_operations.observe_invocations",
+            "_invoke_memory_observe_participant",
+        )
+        public_or_generic_roots = (
+            PACKAGE_ROOT / "app" / "cli",
+            PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "app" / "services" / "capability_admissions",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocation_envelopes",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocation_preflights",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocation_traces",
+            PACKAGE_ROOT / "app" / "services" / "capability_invocations",
+            PACKAGE_ROOT / "app" / "services" / "capability_routes",
+            PACKAGE_ROOT / "app" / "services" / "local_http_capability_invocations",
+            PACKAGE_ROOT / "surfaces" / "http",
+        )
+        exposed = []
+        for root in public_or_generic_roots:
+            if not root.exists():
+                continue
+            for path in _python_source_files(root):
+                candidate = path.read_text(encoding="utf-8")
+                for reference in forbidden_references:
+                    if reference in candidate:
+                        exposed.append(f"{_display_path(path)} references {reference}")
+        self.assertEqual(exposed, [])
+
+    def test_observe_invocation_calls_one_exact_memory_handler_directly(self) -> None:
+        tree = ast.parse(MEMORY_OBSERVE_INVOCATIONS_PATH.read_text(encoding="utf-8"))
+        handler_calls = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and (
+                (isinstance(node.func, ast.Name) and node.func.id == "handler")
+                or (isinstance(node.func, ast.Attribute) and node.func.attr == "handler")
+            )
         ]
         self.assertEqual(len(handler_calls), 1)
         handler_call = handler_calls[0]
