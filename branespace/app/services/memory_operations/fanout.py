@@ -10,6 +10,9 @@ from uuid import UUID, uuid4
 from branespace.app.services.memory_operations.execution_profiles import (
     _resolve_memory_observe_execution_profile,
 )
+from branespace.app.services.memory_operations.observations import (
+    _SealedMemoryObserveEnvelope,
+)
 from branespace.app.services.memory_operations.observe_invocations import (
     _invoke_memory_observe_participant,
     _MemoryObserveParticipantInvocationResult,
@@ -408,12 +411,11 @@ def _invoke_memory_recall_plan(
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             plan=plan,
-            text_inputs=text_inputs,
-            parent_operation_id=parent_operation_id,
-            observation_id=None,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
         )
+        if type(text_inputs) is not tuple or not _is_canonical_uuid(parent_operation_id):
+            raise ValueError
     except Exception:
         return _recall_result("unavailable", lanes=(), items=())
     if not plan.participants:
@@ -503,9 +505,7 @@ def _invoke_memory_observe_plan(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     plan: PreparedMemoryObservePlan,
-    text_inputs: tuple[str, ...],
-    observation_id: str,
-    parent_operation_id: str,
+    envelope: _SealedMemoryObserveEnvelope,
     command_origin: str,
     vault: SecretVault | None,
     revalidate_outer_flow: Callable[[], str | None],
@@ -518,12 +518,12 @@ def _invoke_memory_observe_plan(
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             plan=plan,
-            text_inputs=text_inputs,
-            parent_operation_id=parent_operation_id,
-            observation_id=observation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
         )
+        if type(envelope) is not _SealedMemoryObserveEnvelope:
+            raise ValueError
+        envelope.__post_init__()
     except Exception:
         return _observe_result("unavailable", lanes=())
     if not plan.participants:
@@ -565,10 +565,8 @@ def _invoke_memory_observe_plan(
                 plugin_source_roots=source_roots,
                 mounted_runtime=mounted_runtime,
                 participant=participant,
-                text_inputs=text_inputs,
-                observation_id=observation_id,
+                envelope=envelope,
                 operation_id=operation_id,
-                parent_operation_id=parent_operation_id,
                 command_origin=command_origin,
                 vault=vault,
                 revalidate_outer_flow=gate,
@@ -612,9 +610,6 @@ def _validate_structural_inputs(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-    text_inputs: tuple[str, ...],
-    parent_operation_id: str,
-    observation_id: str | None,
     command_origin: str,
     revalidate_outer_flow: Callable[[], str | None],
 ) -> tuple[Path, tuple[Path, ...]]:
@@ -626,20 +621,14 @@ def _validate_structural_inputs(
         or any(not isinstance(root, Path) or not root.is_dir() for root in plugin_source_roots)
         or type(mounted_runtime) is not MountedPluginRuntime
         or type(plan) not in {PreparedMemoryRecallPlan, PreparedMemoryObservePlan}
-        or type(text_inputs) is not tuple
-        or not _is_canonical_uuid(parent_operation_id)
         or type(command_origin) is not str
         or command_origin not in _COMMAND_ORIGINS
         or not callable(revalidate_outer_flow)
     ):
         raise ValueError
     if type(plan) is PreparedMemoryRecallPlan:
-        if observation_id is not None:
-            raise ValueError
         PreparedMemoryRecallPlan.__post_init__(plan)
     else:
-        if not _is_canonical_uuid(observation_id):
-            raise ValueError
         PreparedMemoryObservePlan.__post_init__(plan)
     return resolved_home, tuple(Path(root) for root in plugin_source_roots)
 

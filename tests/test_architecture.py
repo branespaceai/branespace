@@ -4931,6 +4931,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "execution_profiles.py",
                 "fanout.py",
                 "invocation_events.py",
+                "observations.py",
                 "observe_invocations.py",
                 "plans.py",
                 "recall_invocations.py",

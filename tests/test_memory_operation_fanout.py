@@ -24,6 +24,10 @@ from branespace.app.services.memory_operations.fanout import (
     _MemoryObserveFanoutResult,
     _MemoryRecallFanoutResult,
 )
+from branespace.app.services.memory_operations.observations import (
+    _seal_memory_observe_envelope,
+    _SealedMemoryObserveEnvelope,
+)
 from branespace.app.services.memory_operations.observe_invocations import (
     _MemoryObserveParticipantInvocationResult,
 )
@@ -183,7 +187,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 (lane_ids[0], lane_ids[0], lane_ids[1]),
             )
 
-    def test_observe_lanes_share_observation_and_parent_but_have_unique_ids(self) -> None:
+    def test_observe_lanes_reuse_one_sealed_envelope_but_have_unique_ids(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
             plan = _observe_plan(
@@ -191,8 +195,11 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 _observe_selection(fixture, provider_number=1, ordinal=9),
                 _observe_selection(fixture, provider_number=2, ordinal=3, required=False),
             )
-            observation_id = str(uuid4())
-            parent_operation_id = str(uuid4())
+            causal_exclusion_id = str(uuid4())
+            envelope = _seal_memory_observe_envelope(
+                text_inputs=(_PROMPT_SENTINEL,),
+                causal_exclusion_id=causal_exclusion_id,
+            )
             calls: list[dict[str, object]] = []
             queued = [
                 _observe_lane_result("succeeded", disposition="retained"),
@@ -211,8 +218,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 result = _invoke_observe(
                     fixture,
                     plan=plan,
-                    observation_id=observation_id,
-                    parent_operation_id=parent_operation_id,
+                    envelope=envelope,
                 )
 
             self.assertEqual(result.fanout_state, "completed")
@@ -223,10 +229,13 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             )
             lane_ids = tuple(call["operation_id"] for call in calls)
             _assert_canonical_unique_ids(self, lane_ids)
-            self.assertEqual(tuple(call["observation_id"] for call in calls), (observation_id,) * 2)
-            self.assertEqual(
-                tuple(call["parent_operation_id"] for call in calls), (parent_operation_id,) * 2
-            )
+            self.assertTrue(all(call["envelope"] is envelope for call in calls))
+            self.assertEqual(envelope.causal_exclusion_id, causal_exclusion_id)
+            self.assertEqual(envelope.request.text_inputs, (_PROMPT_SENTINEL,))
+            for call in calls:
+                self.assertTrue(
+                    {"text_inputs", "observation_id", "parent_operation_id"}.isdisjoint(call)
+                )
             self.assertEqual(tuple(lane.lane_operation_id for lane in result.lanes), lane_ids)
 
     def test_no_persistence_observe_skips_outer_plan_and_active_surfaces(self) -> None:
@@ -779,18 +788,20 @@ def _invoke_observe(
     fixture: _Fixture,
     *,
     plan: PreparedMemoryObservePlan,
-    observation_id: str | None = None,
-    parent_operation_id: str | None = None,
+    envelope: _SealedMemoryObserveEnvelope | None = None,
     revalidate_outer_flow=lambda: None,
 ):
+    if envelope is None:
+        envelope = _seal_memory_observe_envelope(
+            text_inputs=(_PROMPT_SENTINEL,),
+            causal_exclusion_id=str(uuid4()),
+        )
     return _invoke_memory_observe_plan(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         plan=plan,
-        text_inputs=(_PROMPT_SENTINEL,),
-        observation_id=str(uuid4()) if observation_id is None else observation_id,
-        parent_operation_id=(str(uuid4()) if parent_operation_id is None else parent_operation_id),
+        envelope=envelope,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
         revalidate_outer_flow=revalidate_outer_flow,
@@ -879,24 +890,32 @@ def _drifted_runtime_for_participant(fixture: _Fixture, participant):
 
 class MemoryOperationFanoutArchitectureTests(unittest.TestCase):
     def test_private_entrypoints_keep_exact_keyword_only_signatures(self) -> None:
-        expected_shared = (
+        expected_prefix = (
             "app_home",
             "plugin_source_roots",
             "mounted_runtime",
             "plan",
-            "text_inputs",
         )
-        expected_tail = (
+        expected_common_tail = (
             "parent_operation_id",
             "command_origin",
             "vault",
             "revalidate_outer_flow",
         )
         for entrypoint, expected_names in (
-            (_invoke_memory_recall_plan, (*expected_shared, *expected_tail)),
+            (
+                _invoke_memory_recall_plan,
+                (*expected_prefix, "text_inputs", *expected_common_tail),
+            ),
             (
                 _invoke_memory_observe_plan,
-                (*expected_shared, "observation_id", *expected_tail),
+                (
+                    *expected_prefix,
+                    "envelope",
+                    "command_origin",
+                    "vault",
+                    "revalidate_outer_flow",
+                ),
             ),
         ):
             with self.subTest(entrypoint=entrypoint.__name__):

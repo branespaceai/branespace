@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.memory_operations import observe_invocations
+from branespace.app.services.memory_operations import observations, observe_invocations
 from branespace.app.services.memory_operations.authority_commands import (
     grant_memory_observe_authority,
     revoke_memory_observe_authority,
@@ -26,6 +26,10 @@ from branespace.app.services.memory_operations.dtos import (
     MemoryPolicyProfile,
     MemoryRecipientProfile,
     MemoryScopeProfile,
+)
+from branespace.app.services.memory_operations.observations import (
+    _seal_memory_observe_envelope,
+    _SealedMemoryObserveEnvelope,
 )
 from branespace.app.services.memory_operations.observe_invocations import (
     _invoke_memory_observe_participant,
@@ -171,6 +175,10 @@ class MemoryObserveInvocationTests(unittest.TestCase):
                 persistence_admitted=False,
                 grant_authorities=False,
             )
+            envelope = _seal_memory_observe_envelope(
+                text_inputs=(_PROMPT_SENTINEL,),
+                causal_exclusion_id=str(uuid4()),
+            )
             outer_calls = 0
 
             def outer_revalidation() -> None:
@@ -189,14 +197,15 @@ class MemoryObserveInvocationTests(unittest.TestCase):
                     wraps=observe_invocations._record_memory_operation_intent,
                 ) as record_intent,
                 patch.object(
-                    observe_invocations.MemoryObserveRequest,
+                    observations.MemoryObserveRequest,
                     "from_payload",
-                    wraps=observe_invocations.MemoryObserveRequest.from_payload,
+                    wraps=observations.MemoryObserveRequest.from_payload,
                 ) as validate_request,
             ):
                 result = _invoke(
                     fixture,
                     mode="must_not_run",
+                    envelope=envelope,
                     revalidate_outer_flow=outer_revalidation,
                 )
 
@@ -465,19 +474,15 @@ class MemoryObserveInvocationTests(unittest.TestCase):
                 if hasattr(builtins, fixture.retained_callbacks_key):
                     delattr(builtins, fixture.retained_callbacks_key)
 
-    def test_noncanonical_observation_id_is_rejected_before_intent_or_provider(self) -> None:
+    def test_noncanonical_causal_id_cannot_be_sealed_before_intent_or_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            noncanonical_observation_id = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
+            with self.assertRaisesRegex(ValueError, "Memory Observe envelope unavailable"):
+                _seal_memory_observe_envelope(
+                    text_inputs=(_PROMPT_SENTINEL,),
+                    causal_exclusion_id="AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+                )
 
-            result = _invoke(
-                fixture,
-                mode="must_not_run",
-                observation_id=noncanonical_observation_id,
-            )
-
-            self.assertEqual(result.invocation_state, "unavailable")
-            self.assertIsNone(result.response)
             self.assertEqual(_memory_events(fixture), ())
             self.assertEqual(_memory_provider_calls(fixture), ())
             self.assertEqual(_inference_calls(fixture), ())
@@ -619,16 +624,18 @@ class MemoryObserveInvocationTests(unittest.TestCase):
     def test_plugin_owned_child_arguments_and_context_identities_are_exact(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
-            observation_id = str(uuid4())
             operation_id = str(uuid4())
-            parent_operation_id = str(uuid4())
+            causal_exclusion_id = str(uuid4())
+            envelope = _seal_memory_observe_envelope(
+                text_inputs=(_PROMPT_SENTINEL,),
+                causal_exclusion_id=causal_exclusion_id,
+            )
 
             result = _invoke(
                 fixture,
                 mode="retained_commit",
-                observation_id=observation_id,
+                envelope=envelope,
                 operation_id=operation_id,
-                parent_operation_id=parent_operation_id,
             )
 
             self.assertEqual(result.invocation_state, "succeeded")
@@ -657,14 +664,15 @@ class MemoryObserveInvocationTests(unittest.TestCase):
             )
             provider_call = _memory_provider_calls(fixture)[0]
             self.assertEqual(provider_call["request_type"], "MemoryObserveRequest")
+            self.assertEqual(provider_call["request_object_id"], id(envelope.request))
             self.assertEqual(provider_call["memory_scope_id"], "fixture.memory.scope.personal.v1")
-            self.assertEqual(provider_call["causal_exclusion_id"], parent_operation_id)
-            self.assertEqual(provider_call["observation_id"], observation_id)
+            self.assertEqual(provider_call["causal_exclusion_id"], causal_exclusion_id)
+            self.assertEqual(provider_call["observation_id"], envelope.observation_id)
             self.assertEqual(
                 provider_call["operation_binding_digest"],
                 fixture.participant.binding.digest,
             )
-            self.assertNotEqual(observation_id, operation_id)
+            self.assertNotEqual(envelope.observation_id, operation_id)
 
     def test_each_child_is_at_most_once_and_a_caught_second_attempt_stays_sticky(
         self,
@@ -978,21 +986,23 @@ def _invoke(
     fixture: _Fixture,
     *,
     mode: str,
-    observation_id: str | None = None,
+    envelope: _SealedMemoryObserveEnvelope | None = None,
     operation_id: str | None = None,
-    parent_operation_id: str | None = None,
     revalidate_outer_flow=lambda: None,
 ):
     fixture.mode_path.write_text(mode + "\n", encoding="utf-8")
+    if envelope is None:
+        envelope = _seal_memory_observe_envelope(
+            text_inputs=(_PROMPT_SENTINEL,),
+            causal_exclusion_id=str(uuid4()),
+        )
     return _invoke_memory_observe_participant(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         participant=fixture.participant,
-        text_inputs=(_PROMPT_SENTINEL,),
-        observation_id=str(uuid4()) if observation_id is None else observation_id,
+        envelope=envelope,
         operation_id=str(uuid4()) if operation_id is None else operation_id,
-        parent_operation_id=(str(uuid4()) if parent_operation_id is None else parent_operation_id),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
         revalidate_outer_flow=revalidate_outer_flow,
@@ -1168,6 +1178,7 @@ def handle_observe(request, context):
     append_log({{
         "mode": mode,
         "request_type": type(request).__name__,
+        "request_object_id": id(request),
         "memory_scope_id": context.memory_scope_id,
         "causal_exclusion_id": context.causal_exclusion_id,
         "observation_id": context.observation_id,

@@ -15,6 +15,7 @@ MEMORY_OPERATION_AUTHORITY_CHECKS_PATH = MEMORY_OPERATION_APP_ROOT / "authority_
 MEMORY_OPERATION_DATABASE_FACETS_PATH = MEMORY_OPERATION_APP_ROOT / "database_facets.py"
 MEMORY_OPERATION_EXECUTION_PROFILES_PATH = MEMORY_OPERATION_APP_ROOT / "execution_profiles.py"
 MEMORY_OPERATION_INVOCATION_EVENTS_PATH = MEMORY_OPERATION_APP_ROOT / "invocation_events.py"
+MEMORY_OPERATION_OBSERVATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "observations.py"
 MEMORY_OBSERVE_INVOCATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "observe_invocations.py"
 MEMORY_RECALL_INVOCATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "recall_invocations.py"
 
@@ -1314,6 +1315,84 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(handler_call.keywords, [])
 
+    def test_observe_envelope_is_one_private_init_disabled_host_seal(self) -> None:
+        source = MEMORY_OPERATION_OBSERVATIONS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        package_source = (MEMORY_OPERATION_APP_ROOT / "__init__.py").read_text(encoding="utf-8")
+
+        self.assertIn("__all__: tuple[str, ...] = ()", source)
+        self.assertNotIn("observations", package_source)
+        self.assertNotIn("_SealedMemoryObserveEnvelope", package_source)
+        self.assertNotIn("_seal_memory_observe_envelope", package_source)
+        self.assertEqual(
+            tuple(
+                node.name
+                for node in tree.body
+                if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+                and not node.name.startswith("_")
+            ),
+            (),
+        )
+
+        envelope_class = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.ClassDef) and node.name == "_SealedMemoryObserveEnvelope"
+        )
+        self.assertEqual(
+            _dataclass_options(envelope_class),
+            {"frozen": True, "slots": True, "repr": False, "init": False},
+        )
+        self.assertEqual(
+            tuple(
+                (statement.target.id, ast.unparse(statement.annotation))
+                for statement in envelope_class.body
+                if isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name)
+            ),
+            (
+                ("request", "MemoryObserveRequest"),
+                ("observation_id", "str"),
+                ("causal_exclusion_id", "str"),
+            ),
+        )
+        constructor = next(
+            node
+            for node in envelope_class.body
+            if isinstance(node, ast.FunctionDef) and node.name == "__init__"
+        )
+        self.assertEqual(tuple(argument.arg for argument in constructor.args.args), ("self",))
+        self.assertEqual(constructor.args.kwonlyargs, [])
+        self.assertIsNone(constructor.args.vararg)
+        self.assertIsNone(constructor.args.kwarg)
+
+        factory = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_seal_memory_observe_envelope"
+        )
+        self.assertEqual(factory.args.posonlyargs, [])
+        self.assertEqual(factory.args.args, [])
+        self.assertEqual(
+            tuple(argument.arg for argument in factory.args.kwonlyargs),
+            ("text_inputs", "causal_exclusion_id"),
+        )
+        self.assertEqual(factory.args.kw_defaults, [None, None])
+        self.assertIsNone(factory.args.vararg)
+        self.assertIsNone(factory.args.kwarg)
+        self.assertIsNotNone(factory.returns)
+        assert factory.returns is not None
+        self.assertEqual(ast.unparse(factory.returns), "_SealedMemoryObserveEnvelope")
+        self.assertEqual(
+            sum(
+                1
+                for node in ast.walk(factory)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "uuid4"
+            ),
+            1,
+        )
+
     def test_observe_invocation_is_one_private_non_routing_execution_seam(self) -> None:
         source = MEMORY_OBSERVE_INVOCATIONS_PATH.read_text(encoding="utf-8")
         tree = ast.parse(source)
@@ -1348,10 +1427,8 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
             "plugin_source_roots",
             "mounted_runtime",
             "participant",
-            "text_inputs",
-            "observation_id",
+            "envelope",
             "operation_id",
-            "parent_operation_id",
             "command_origin",
             "vault",
             "revalidate_outer_flow",

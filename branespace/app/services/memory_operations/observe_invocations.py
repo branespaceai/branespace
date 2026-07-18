@@ -35,6 +35,9 @@ from branespace.app.services.memory_operations.invocation_events import (
     _record_memory_operation_intent,
     _record_memory_operation_outcome,
 )
+from branespace.app.services.memory_operations.observations import (
+    _SealedMemoryObserveEnvelope,
+)
 from branespace.app.services.memory_operations.plans import (
     PreparedMemoryObserveParticipant,
     rederive_prepared_memory_observe_participant,
@@ -67,8 +70,6 @@ from branespace.kernel.domain.memory_operation_invocations import (
     MEMORY_OPERATION_REVALIDATION_UNAVAILABLE_REASON,
 )
 from branespace.kernel.domain.memory_operations import (
-    MEMORY_OPERATION_SCHEMA_VERSION,
-    MemoryObserveRequest,
     MemoryObserveResponse,
 )
 from branespace.kernel.domain.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
@@ -790,10 +791,8 @@ def _invoke_memory_observe_participant(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryObserveParticipant,
-    text_inputs: tuple[str, ...],
-    observation_id: str,
+    envelope: _SealedMemoryObserveEnvelope,
     operation_id: str,
-    parent_operation_id: str,
     command_origin: str,
     vault: SecretVault | None,
     revalidate_outer_flow: Callable[[], str | None],
@@ -806,10 +805,8 @@ def _invoke_memory_observe_participant(
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             participant=participant,
-            text_inputs=text_inputs,
-            observation_id=observation_id,
+            envelope=envelope,
             operation_id=operation_id,
-            parent_operation_id=parent_operation_id,
             command_origin=command_origin,
             revalidate_outer_flow=revalidate_outer_flow,
         )
@@ -824,7 +821,7 @@ def _invoke_memory_observe_participant(
             _record_memory_observe_persistence_denied_outcome(
                 app_home=resolved_home,
                 operation_id=operation_id,
-                parent_operation_id=parent_operation_id,
+                parent_operation_id=envelope.causal_exclusion_id,
                 participant=participant,
             )
         except TransactionOutcomeUnknownError:
@@ -868,10 +865,7 @@ def _invoke_memory_observe_participant(
     except Exception:
         return _result("unavailable")
 
-    try:
-        request = _host_authored_request(text_inputs)
-    except Exception:
-        return _result("request_invalid")
+    request = envelope.request
     try:
         retention_inference_child = _retention_inference_child(current_participant)
         document_embedding_child = _document_embedding_child(current_participant)
@@ -882,7 +876,7 @@ def _invoke_memory_observe_participant(
         intent = _record_memory_operation_intent(
             app_home=resolved_home,
             operation_id=operation_id,
-            parent_operation_id=parent_operation_id,
+            parent_operation_id=envelope.causal_exclusion_id,
             participant=current_participant,
         )
     except TransactionOutcomeUnknownError:
@@ -936,8 +930,8 @@ def _invoke_memory_observe_participant(
         provider_context = _MemoryObserveProviderContext(
             controller=controller,
             memory_scope_id=provider_participant.selection.memory_scope.memory_scope_id,
-            causal_exclusion_id=parent_operation_id,
-            observation_id=observation_id,
+            causal_exclusion_id=envelope.causal_exclusion_id,
+            observation_id=envelope.observation_id,
             operation_binding_digest=provider_participant.binding.digest,
         )
         handler_failed = False
@@ -1026,10 +1020,8 @@ def _validate_structural_inputs(
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
     participant: PreparedMemoryObserveParticipant,
-    text_inputs: tuple[str, ...],
-    observation_id: str,
+    envelope: _SealedMemoryObserveEnvelope,
     operation_id: str,
-    parent_operation_id: str,
     command_origin: str,
     revalidate_outer_flow: Callable[[], str | None],
 ) -> tuple[Path, tuple[Path, ...]]:
@@ -1041,15 +1033,15 @@ def _validate_structural_inputs(
         or any(not isinstance(root, Path) or not root.is_dir() for root in plugin_source_roots)
         or type(mounted_runtime) is not MountedPluginRuntime
         or type(participant) is not PreparedMemoryObserveParticipant
-        or type(text_inputs) is not tuple
+        or type(envelope) is not _SealedMemoryObserveEnvelope
         or type(command_origin) is not str
         or command_origin not in _COMMAND_ORIGINS
         or not callable(revalidate_outer_flow)
     ):
         raise ValueError
-    for value in (observation_id, operation_id, parent_operation_id):
-        if type(value) is not str or str(UUID(value)) != value:
-            raise ValueError
+    envelope.__post_init__()
+    if type(operation_id) is not str or str(UUID(operation_id)) != operation_id:
+        raise ValueError
     return resolved_home, tuple(Path(root) for root in plugin_source_roots)
 
 
@@ -1105,17 +1097,6 @@ def _inspect_outer_revalidation(
     if type(state) is str and state == _OUTER_AUTHORITY_DENIED:
         return _CurrentMemoryObserveState.DENIED
     return _CurrentMemoryObserveState.UNAVAILABLE
-
-
-def _host_authored_request(text_inputs: tuple[str, ...]) -> MemoryObserveRequest:
-    if type(text_inputs) is not tuple:
-        raise ValueError
-    return MemoryObserveRequest.from_payload(
-        {
-            "schema_version": MEMORY_OPERATION_SCHEMA_VERSION,
-            "input": [{"type": "text", "text": text} for text in text_inputs],
-        }
-    )
 
 
 def _retention_inference_child(
