@@ -4926,6 +4926,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority_checks.py",
                 "bindings.py",
                 "database_facets.py",
+                "execution_profiles.py",
                 "invocation_events.py",
                 "plans.py",
             },

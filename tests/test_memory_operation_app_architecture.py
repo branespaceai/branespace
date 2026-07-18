@@ -13,6 +13,7 @@ MEMORY_OPERATION_PLANS_PATH = MEMORY_OPERATION_APP_ROOT / "plans.py"
 MEMORY_OPERATION_AUTHORITY_COMMANDS_PATH = MEMORY_OPERATION_APP_ROOT / "authority_commands.py"
 MEMORY_OPERATION_AUTHORITY_CHECKS_PATH = MEMORY_OPERATION_APP_ROOT / "authority_checks.py"
 MEMORY_OPERATION_DATABASE_FACETS_PATH = MEMORY_OPERATION_APP_ROOT / "database_facets.py"
+MEMORY_OPERATION_EXECUTION_PROFILES_PATH = MEMORY_OPERATION_APP_ROOT / "execution_profiles.py"
 MEMORY_OPERATION_INVOCATION_EVENTS_PATH = MEMORY_OPERATION_APP_ROOT / "invocation_events.py"
 
 _MEMORY_AUTHORITY_MODULE = "branespace.kernel.domain.memory_operation_authority"
@@ -477,6 +478,87 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
                 self.assertIsNotNone(function.returns)
                 assert function.returns is not None
                 self.assertEqual(ast.unparse(function.returns), expected_return)
+
+    def test_execution_profile_resolution_stays_private_typed_and_effect_free(self) -> None:
+        source = MEMORY_OPERATION_EXECUTION_PROFILES_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        functions = {
+            node.name: node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        }
+        expected = {
+            "_resolve_memory_observe_execution_profile": (
+                "PreparedMemoryObserveParticipant",
+                "_MemoryObserveExecutionProfile",
+            ),
+            "_resolve_memory_recall_execution_profile": (
+                "PreparedMemoryRecallParticipant",
+                "_MemoryRecallExecutionProfile",
+            ),
+        }
+        for function_name, (participant_type, return_type) in expected.items():
+            with self.subTest(function_name=function_name):
+                function = functions.get(function_name)
+                self.assertIsNotNone(function)
+                assert function is not None
+                self.assertEqual(function.args.posonlyargs, [])
+                self.assertEqual(function.args.args, [])
+                self.assertIsNone(function.args.vararg)
+                self.assertIsNone(function.args.kwarg)
+                self.assertEqual(
+                    tuple(
+                        (argument.arg, ast.unparse(argument.annotation))
+                        for argument in function.args.kwonlyargs
+                    ),
+                    (("participant", participant_type),),
+                )
+                self.assertEqual(function.args.kw_defaults, [None])
+                self.assertIsNotNone(function.returns)
+                assert function.returns is not None
+                self.assertEqual(ast.unparse(function.returns), return_type)
+
+        all_assignment = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "__all__"
+        )
+        self.assertEqual(ast.literal_eval(all_assignment.value), ())
+        self.assertFalse(
+            any(
+                isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and not node.name.startswith("_")
+                for node in tree.body
+            )
+        )
+
+        forbidden_import_prefixes = (
+            "asyncio",
+            "branespace.app.cli",
+            "branespace.app.server",
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.memory_provider_databases",
+            "branespace.app.services.plugin_runtime",
+            "branespace.app.services.runtime_connection_context",
+            "branespace.data_layer",
+            "branespace.surfaces",
+            "sqlite3",
+            "threading",
+            "time",
+        )
+        offenders = []
+        for node in ast.walk(tree):
+            imported_names: tuple[str, ...] = ()
+            if isinstance(node, ast.Import):
+                imported_names = tuple(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_names = (node.module,)
+            for imported_name in imported_names:
+                if imported_name.startswith(forbidden_import_prefixes):
+                    offenders.append(imported_name)
+        self.assertEqual(offenders, [])
 
     def test_stable_profile_dtos_are_closed_content_free_value_objects(self) -> None:
         tree = ast.parse(MEMORY_OPERATION_DTOS_PATH.read_text(encoding="utf-8"))
