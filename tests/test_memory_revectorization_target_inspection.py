@@ -10,10 +10,12 @@ from branespace.app.services.connections.contract_resolution import (
     ConnectionContractResolutionError,
     ResolvedConnectionType,
 )
-from branespace.app.services.memory_revectorizations.target_inspection import (
+from branespace.app.services.memory_revectorizations.dtos import (
     _EligibleMemoryRevectorizationEmbeddingTarget,
-    _inspect_memory_revectorization_target_eligibility,
     _MemoryRevectorizationTargetInspectionUnavailable,
+)
+from branespace.app.services.memory_revectorizations.queries import (
+    _inspect_memory_revectorization_target_eligibility,
 )
 from branespace.app.services.plugin_runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
@@ -113,7 +115,7 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.memory_revectorizations.target_inspection."
+                "branespace.app.services.memory_revectorizations.queries."
                 "resolve_activated_connection_type"
             ) as resolve_connection_type:
                 for index, (invalid_runtime, provider_id) in enumerate(
@@ -165,7 +167,7 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
                     with (
                         patch(
                             "branespace.app.services.memory_revectorizations."
-                            "target_inspection.resolve_activated_connection_type",
+                            "queries.resolve_activated_connection_type",
                             **patch_kwargs,
                         ) as resolve_connection_type,
                         self.assertRaises(_MemoryRevectorizationTargetInspectionUnavailable),
@@ -206,7 +208,7 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
                 },
             )
             with patch(
-                "branespace.app.services.memory_revectorizations.target_inspection."
+                "branespace.app.services.memory_revectorizations.queries."
                 "resolve_activated_connection_type"
             ) as resolve_connection_type:
                 for index, invalid in enumerate(invalid_calls):
