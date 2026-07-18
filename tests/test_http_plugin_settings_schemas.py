@@ -63,6 +63,8 @@ class HttpPluginSettingsSchemaSurfaceTests(unittest.TestCase):
                             },
                         },
                     ],
+                    "settings_action_count": 0,
+                    "settings_actions": [],
                 },
             )
             self.assertFalse(app_home.exists())

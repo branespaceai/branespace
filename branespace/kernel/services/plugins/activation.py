@@ -285,6 +285,21 @@ def manifest_contract_payload(manifest: PluginManifest) -> Mapping[str, Any]:
         "migrations": list(manifest.migrations),
         "settings_schema": to_json_compatible(manifest.settings_schema),
     }
+    if manifest.settings_actions:
+        payload["settings_actions"] = [
+            {
+                "id": action.id,
+                "label": action.label,
+                "description": action.description,
+                "placement": action.placement,
+                "operation_contract_reference": (
+                    capability_contract_reference_manifest_value(
+                        action.operation_contract_reference
+                    )
+                ),
+            }
+            for action in manifest.settings_actions
+        ]
     if manifest.runtime_artifacts:
         payload["runtime_artifacts"] = list(manifest.runtime_artifacts)
     if manifest.metadata_facet_schemas:

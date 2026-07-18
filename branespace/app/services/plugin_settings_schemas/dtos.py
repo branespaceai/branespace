@@ -24,6 +24,25 @@ class PluginSettingsSchemaResult:
 
 
 @dataclass(frozen=True)
+class PluginSettingsActionOperationContractReferenceResult:
+    steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+
+
+@dataclass(frozen=True)
+class PluginSettingsActionResult:
+    schema_id: str
+    plugin_id: str
+    id: str
+    label: str
+    description: str
+    placement: str
+    operation_contract_reference: PluginSettingsActionOperationContractReferenceResult
+    host_command_name: str | None
+
+
+@dataclass(frozen=True)
 class PluginSettingsSchemaCatalogResult:
     source_roots: tuple[Path, ...]
     source_discovered_count: int
@@ -33,3 +52,5 @@ class PluginSettingsSchemaCatalogResult:
     source_conflicts: tuple[PluginSettingsSchemaSourceConflictResult, ...]
     declared_count: int
     schemas: tuple[PluginSettingsSchemaResult, ...]
+    settings_action_count: int
+    settings_actions: tuple[PluginSettingsActionResult, ...]

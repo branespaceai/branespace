@@ -18,6 +18,11 @@ from branespace.kernel.domain.commands import (
     CommandDescriptor,
     CommandRequest,
 )
+from branespace.kernel.domain.memory_operations import (
+    MEMORY_OBSERVE_CAPABILITY_NAME,
+    MEMORY_RECALL_CAPABILITY_NAME,
+    MEMORY_REVECTORIZE_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import PermissionRequest
@@ -37,6 +42,15 @@ GENERIC_AGENT_RUN_UNSUPPORTED_REASON = (
 )
 GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
     "model.embed is not available through generic capability invocation."
+)
+_GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
+    (
+        AGENT_RUN_CAPABILITY_NAME,
+        MODEL_EMBED_CAPABILITY_NAME,
+        MEMORY_OBSERVE_CAPABILITY_NAME,
+        MEMORY_RECALL_CAPABILITY_NAME,
+        MEMORY_REVECTORIZE_CAPABILITY_NAME,
+    )
 )
 
 CAPABILITY_INVOCATION_COMMAND_POLICY = CommandPolicy(
@@ -59,6 +73,17 @@ def decide_capability_invocation_command(
             origin=command_origin,
         )
     )
+
+
+def generic_capability_invocation_unsupported_reason(
+    capability_name: object,
+) -> str | None:
+    if (
+        isinstance(capability_name, str)
+        and capability_name in _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS
+    ):
+        return f"{capability_name} is not available through generic capability invocation."
+    return None
 
 
 def inspect_capability_invocation_preflight(
@@ -85,21 +110,12 @@ def inspect_capability_invocation_preflight(
             requested_provider_id=provider_id,
         )
 
-    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
+    if unsupported_reason is not None:
         return command_denied_result(
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
-            command_reason=GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            requested_provider_id=provider_id,
-        )
-
-    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
-        return command_denied_result(
-            command_name=command_decision.command_name,
-            command_origin=command_decision.origin,
-            command_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
+            command_reason=unsupported_reason,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,

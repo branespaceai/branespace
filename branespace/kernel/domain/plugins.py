@@ -16,6 +16,7 @@ from branespace.kernel.domain.capability_contracts import (
     CapabilityContractReference,
     RequiredCapabilityContractRequirement,
     capability_contract_reference_count,
+    is_capability_contract_unpadded,
     parse_capability_contract_packages,
     parse_capability_contract_references,
     parse_required_capability_contract_requirements,
@@ -50,7 +51,12 @@ REQUIRED_MANIFEST_FIELDS = frozenset(
     }
 )
 OPTIONAL_MANIFEST_FIELDS = frozenset(
-    {"metadata_facet_schemas", "connection_types", "runtime_artifacts"}
+    {
+        "metadata_facet_schemas",
+        "connection_types",
+        "runtime_artifacts",
+        "settings_actions",
+    }
 )
 MANIFEST_FIELDS = REQUIRED_MANIFEST_FIELDS | OPTIONAL_MANIFEST_FIELDS
 CAPABILITY_FIELDS = frozenset({"contracts", "provides", "requires", "contract_requirements"})
@@ -71,7 +77,14 @@ CONNECTION_TYPE_FIELDS = frozenset(
     }
 )
 CONNECTION_SECRET_REQUIREMENT_FIELDS = frozenset({"kind", "required", "display_name"})
+PLUGIN_SETTINGS_ACTION_FIELDS = frozenset(
+    {"id", "label", "description", "placement", "operation_contract_reference"}
+)
 SUPPORTED_METADATA_FACET_SUBJECT_TYPES = frozenset({"provider"})
+PLUGIN_SETTINGS_ACTION_PLACEMENT = "plugin.settings"
+MAX_PLUGIN_SETTINGS_ACTIONS = 32
+MAX_PLUGIN_SETTINGS_ACTION_LABEL_BYTES = 128
+MAX_PLUGIN_SETTINGS_ACTION_DESCRIPTION_BYTES = 1_024
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 PLUGIN_EVENT_SOURCE = "kernel.plugins"
@@ -386,6 +399,67 @@ class PluginConnectionType:
 
 
 @dataclass(frozen=True)
+class PluginSettingsAction:
+    id: str
+    label: str
+    description: str
+    placement: str
+    operation_contract_reference: CapabilityContractReference
+
+    @classmethod
+    def from_value(cls, value: Any) -> PluginSettingsAction:
+        if not isinstance(value, Mapping):
+            raise PluginManifestValidationError("settings_actions items must be objects.")
+
+        keys = set(value.keys())
+        missing_fields = PLUGIN_SETTINGS_ACTION_FIELDS - keys
+        if missing_fields:
+            raise PluginManifestValidationError(
+                f"settings_actions item is missing fields: {format_field_names(missing_fields)}."
+            )
+
+        unknown_fields = keys - PLUGIN_SETTINGS_ACTION_FIELDS
+        if unknown_fields:
+            raise PluginManifestValidationError(
+                "settings_actions item contains unknown fields: "
+                f"{format_field_names(unknown_fields)}."
+            )
+
+        placement = value["placement"]
+        if not isinstance(placement, str) or str.__str__(placement) != (
+            PLUGIN_SETTINGS_ACTION_PLACEMENT
+        ):
+            raise PluginManifestValidationError(
+                "settings_actions.placement must be plugin.settings."
+            )
+
+        try:
+            operation_contract_reference = parse_capability_contract_references(
+                (value["operation_contract_reference"],),
+                field_name="settings_actions.operation_contract_reference",
+                require_non_empty=True,
+            )[0]
+        except CapabilityContractDeclarationValidationError as exc:
+            raise PluginManifestValidationError(str(exc)) from exc
+
+        return cls(
+            id=validate_plugin_settings_action_id(value["id"]),
+            label=validate_plugin_settings_action_text(
+                "settings_actions.label",
+                value["label"],
+                maximum_utf8_bytes=MAX_PLUGIN_SETTINGS_ACTION_LABEL_BYTES,
+            ),
+            description=validate_plugin_settings_action_text(
+                "settings_actions.description",
+                value["description"],
+                maximum_utf8_bytes=MAX_PLUGIN_SETTINGS_ACTION_DESCRIPTION_BYTES,
+            ),
+            placement=PLUGIN_SETTINGS_ACTION_PLACEMENT,
+            operation_contract_reference=operation_contract_reference,
+        )
+
+
+@dataclass(frozen=True)
 class PluginManifest:
     id: str
     name: str
@@ -400,6 +474,7 @@ class PluginManifest:
     streams: tuple[str, ...]
     migrations: tuple[str, ...]
     settings_schema: Mapping[str, Any]
+    settings_actions: tuple[PluginSettingsAction, ...]
     runtime_artifacts: tuple[str, ...]
     metadata_facet_schemas: tuple[PluginMetadataFacetSchema, ...]
     connection_types: tuple[PluginConnectionType, ...]
@@ -456,6 +531,7 @@ class PluginManifest:
             streams=validate_identifier_sequence("streams", value["streams"]),
             migrations=validate_migrations(value["migrations"]),
             settings_schema=validate_settings_schema(value["settings_schema"]),
+            settings_actions=validate_plugin_settings_actions(value.get("settings_actions", ())),
             runtime_artifacts=validate_manifest_runtime_artifacts(
                 value.get("runtime_artifacts", ())
             ),
@@ -635,6 +711,58 @@ def validate_settings_schema(value: Any) -> Mapping[str, Any]:
     except JsonValueValidationError as exc:
         raise PluginManifestValidationError("settings_schema must be a JSON object.") from exc
     return freeze_json_like(value)
+
+
+def validate_plugin_settings_actions(value: Any) -> tuple[PluginSettingsAction, ...]:
+    if isinstance(value, str) or not isinstance(value, Sequence):
+        raise PluginManifestValidationError("settings_actions must be a list.")
+    if len(value) > MAX_PLUGIN_SETTINGS_ACTIONS:
+        raise PluginManifestValidationError(
+            f"settings_actions must not contain more than {MAX_PLUGIN_SETTINGS_ACTIONS} items."
+        )
+
+    actions = tuple(PluginSettingsAction.from_value(item) for item in value)
+    duplicate_ids = duplicate_values([action.id for action in actions])
+    if duplicate_ids:
+        raise PluginManifestValidationError(
+            f"settings_actions must not contain duplicate ids: {format_field_names(duplicate_ids)}."
+        )
+    return actions
+
+
+def validate_plugin_settings_action_id(value: Any) -> str:
+    action_id = validate_identifier("settings_actions.id", value)
+    snapshot = action_id if type(action_id) is str else str.__str__(action_id)
+    if len(snapshot.encode("utf-8")) > MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES:
+        raise PluginManifestValidationError(
+            "settings_actions.id must not exceed "
+            f"{MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES} UTF-8 bytes."
+        )
+    return snapshot
+
+
+def validate_plugin_settings_action_text(
+    field_name: str,
+    value: Any,
+    *,
+    maximum_utf8_bytes: int,
+) -> str:
+    if not isinstance(value, str):
+        raise PluginManifestValidationError(f"{field_name} must be a string.")
+    snapshot = value if type(value) is str else str.__str__(value)
+    if not snapshot or not is_capability_contract_unpadded(snapshot):
+        raise PluginManifestValidationError(f"{field_name} must not be empty or padded.")
+    try:
+        encoded = snapshot.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise PluginManifestValidationError(
+            f"{field_name} must contain only Unicode scalar values."
+        ) from exc
+    if len(encoded) > maximum_utf8_bytes:
+        raise PluginManifestValidationError(
+            f"{field_name} must not exceed {maximum_utf8_bytes} UTF-8 bytes."
+        )
+    return snapshot
 
 
 def validate_metadata_facet_schemas(value: Any) -> tuple[PluginMetadataFacetSchema, ...]:

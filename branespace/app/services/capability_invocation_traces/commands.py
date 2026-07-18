@@ -5,13 +5,15 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.capability_invocation_preflights import (
+    generic_capability_invocation_unsupported_reason,
+)
 from branespace.app.services.capability_invocations import (
     CapabilityProviderInvocationResult,
     invoke_capability_provider,
 )
 from branespace.app.services.capability_invocations.queries import (
-    generic_agent_run_denied_invocation_result,
-    generic_model_embedding_denied_invocation_result,
+    generic_capability_denied_invocation_result,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -25,7 +27,15 @@ from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     capability_invocation_trace_payload,
 )
+from branespace.kernel.domain.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+)
 from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.memory_operations import (
+    MEMORY_OBSERVE_CAPABILITY_NAME,
+    MEMORY_RECALL_CAPABILITY_NAME,
+    MEMORY_REVECTORIZE_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.ports.secrets import SecretVault
 
@@ -40,6 +50,14 @@ from .dtos import (
 )
 
 UNTRACEABLE_INVOCATION_STATES = frozenset({"command_denied", "payload_invalid"})
+_DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
+    (
+        AGENT_RUN_CAPABILITY_NAME,
+        MEMORY_OBSERVE_CAPABILITY_NAME,
+        MEMORY_RECALL_CAPABILITY_NAME,
+        MEMORY_REVECTORIZE_CAPABILITY_NAME,
+    )
+)
 
 
 def invoke_capability_provider_with_trace(
@@ -53,23 +71,10 @@ def invoke_capability_provider_with_trace(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
 ) -> CapabilityProviderTracedInvocationResult:
-    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
-        denied = generic_model_embedding_denied_invocation_result(
+    if generic_capability_invocation_unsupported_reason(capability_name) is not None:
+        denied = generic_capability_denied_invocation_result(
             caller_plugin_id=caller_plugin_id,
-            command_origin=command_origin,
-            requested_provider_id=provider_id,
-        )
-        return CapabilityProviderTracedInvocationResult(
-            invocation_result=denied,
-            trace_state=TRACE_SKIPPED_STATE,
-            trace_reason=TRACE_SKIPPED_REASON,
-            trace_event_id=None,
-            trace_event_sequence=None,
-        )
-
-    if capability_name == AGENT_RUN_CAPABILITY_NAME:
-        denied = generic_agent_run_denied_invocation_result(
-            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
             command_origin=command_origin,
             requested_provider_id=provider_id,
         )
@@ -98,9 +103,11 @@ def invoke_capability_provider_with_trace(
 def trace_capability_provider_invocation_result(
     invocation_result: CapabilityProviderInvocationResult,
 ) -> CapabilityProviderTracedInvocationResult:
-    if invocation_result.capability_name == AGENT_RUN_CAPABILITY_NAME:
-        denied = generic_agent_run_denied_invocation_result(
+    unsupported_capability_name = _dedicated_non_generic_trace_capability_name(invocation_result)
+    if unsupported_capability_name is not None:
+        denied = generic_capability_denied_invocation_result(
             caller_plugin_id=invocation_result.caller_plugin_id,
+            capability_name=unsupported_capability_name,
             command_origin=invocation_result.command_origin,
             requested_provider_id=invocation_result.requested_provider_id,
             preparation=invocation_result.preparation,
@@ -143,7 +150,7 @@ def trace_capability_provider_invocation_result(
 
 
 def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
-    if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
+    if _dedicated_non_generic_trace_capability_name(result) is not None:
         return False
     # The typed embedding service only attaches a request envelope after exact
     # caller/provider/model authority has been established. Early routing and
@@ -168,8 +175,9 @@ def is_trace_eligible(result: CapabilityProviderInvocationResult) -> bool:
 
 
 def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
-    if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
-        raise ValueError("agent.run requires its dedicated atomic trace path.")
+    unsupported_capability_name = _dedicated_non_generic_trace_capability_name(result)
+    if unsupported_capability_name is not None:
+        raise ValueError(f"{unsupported_capability_name} requires its dedicated atomic trace path.")
     if result.app_home is None:
         raise ValueError("trace-eligible invocation result must include app_home.")
 
@@ -183,8 +191,9 @@ def record_trace_event(result: CapabilityProviderInvocationResult) -> Event:
 
 
 def trace_payload_from_result(result: CapabilityProviderInvocationResult) -> dict[str, Any]:
-    if result.capability_name == AGENT_RUN_CAPABILITY_NAME:
-        raise ValueError("agent.run requires its dedicated atomic trace path.")
+    unsupported_capability_name = _dedicated_non_generic_trace_capability_name(result)
+    if unsupported_capability_name is not None:
+        raise ValueError(f"{unsupported_capability_name} requires its dedicated atomic trace path.")
     request_envelope = result.request_envelope
     selected_metadata = _selected_metadata(result)
     return dict(
@@ -246,3 +255,24 @@ def _optional_attribute(source: Any, name: str) -> Any:
     if source is None:
         return None
     return getattr(source, name, None)
+
+
+def _dedicated_non_generic_trace_capability_name(
+    result: CapabilityProviderInvocationResult,
+) -> str | None:
+    candidates = [
+        result.capability_name,
+        getattr(result.preparation, "capability_name", None),
+    ]
+    request_envelope = result.request_envelope
+    if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        candidates.extend(
+            (
+                request_envelope.capability_name,
+                request_envelope.selected_capability_name,
+            )
+        )
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate in _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES:
+            return candidate
+    return None

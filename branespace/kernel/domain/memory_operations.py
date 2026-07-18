@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from typing import Any
 
 from branespace.kernel.domain.json_values import (
@@ -28,6 +29,10 @@ MEMORY_RECALL_REQUIRED_RISK_CLASS = RiskClass.HIGH
 
 MEMORY_REVECTORIZE_CAPABILITY_NAME = "memory.revectorize"
 MEMORY_REVECTORIZE_CONTRACT_ID = "memory.revectorize.v1"
+MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.memory"
+MEMORY_REVECTORIZE_CONTRACT_DIGEST = (
+    "sha256:10a230850fc18d55f2ffb085134d9ab51ffb21d8e0de3ed01b110a7fa92dbbb9"
+)
 MEMORY_REVECTORIZE_SEMANTIC_PROFILE_ID = "memory.revectorize.semantics.v1"
 MEMORY_REVECTORIZE_REQUEST_SCHEMA_ID = "memory.revectorize.request.v1"
 MEMORY_REVECTORIZE_RESPONSE_SCHEMA_ID = "memory.revectorize.response.v1"
@@ -54,6 +59,12 @@ _REVECTORIZE_OUTCOMES = frozenset(("activated", "already_active"))
 
 class MemoryOperationContractValidationError(ValueError):
     """Raised when a Memory operation payload violates its closed v1 contract."""
+
+
+class MemorySettingsActionHostCommandName(StrEnum):
+    """Host-owned commands that may be projected from recognized Memory actions."""
+
+    START_REVECTORIZATION = "kernel.memory_revectorizations.start"
 
 
 @dataclass(frozen=True, repr=False)

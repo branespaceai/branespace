@@ -23,6 +23,25 @@ class PluginSettingsSchemaProjection:
 
 
 @dataclass(frozen=True)
+class PluginSettingsActionOperationContractReferenceProjection:
+    steward_plugin_id: str
+    contract_id: str
+    contract_digest: str
+
+
+@dataclass(frozen=True)
+class PluginSettingsActionProjection:
+    schema_id: str
+    plugin_id: str
+    id: str
+    label: str
+    description: str
+    placement: str
+    operation_contract_reference: PluginSettingsActionOperationContractReferenceProjection
+    host_command_name: str | None
+
+
+@dataclass(frozen=True)
 class PluginSettingsSchemaCatalogProjection:
     source_roots: tuple[str, ...]
     source_discovered_count: int
@@ -32,6 +51,8 @@ class PluginSettingsSchemaCatalogProjection:
     source_conflicts: tuple[PluginSettingsSchemaSourceConflictProjection, ...]
     declared_count: int
     schemas: tuple[PluginSettingsSchemaProjection, ...]
+    settings_action_count: int
+    settings_actions: tuple[PluginSettingsActionProjection, ...]
 
 
 class PluginSettingsSchemaCatalogReader(Protocol):

@@ -1,4 +1,6 @@
 from branespace.app.services.plugin_settings_schemas.dtos import (
+    PluginSettingsActionOperationContractReferenceResult,
+    PluginSettingsActionResult,
     PluginSettingsSchemaCatalogResult,
     PluginSettingsSchemaResult,
     PluginSettingsSchemaSourceConflictResult,
@@ -9,6 +11,8 @@ from branespace.app.services.plugin_settings_schemas.queries import (
 )
 
 __all__ = [
+    "PluginSettingsActionOperationContractReferenceResult",
+    "PluginSettingsActionResult",
     "PluginSettingsSchemaCatalogResult",
     "PluginSettingsSchemaResult",
     "PluginSettingsSchemaSourceConflictResult",

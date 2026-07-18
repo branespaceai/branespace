@@ -250,6 +250,66 @@ class PluginActivationTests(unittest.TestCase):
             event_record.payload["manifest_digest"], manifest_contract_digest(manifest)
         )
 
+    def test_settings_action_is_inert_and_descriptor_tampering_stales_activation(self) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture",
+            settings_actions=(valid_settings_action(),),
+        )
+        lifecycle = lifecycle_record(
+            "ai.branespace.fixture",
+            state=PluginLifecycleState.ENABLED,
+        )
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            read_lifecycle_records=lambda: (lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+            read_existing_activation_events=lambda: (),
+            actor_id="user",
+        )
+
+        self.assertTrue(result.activated)
+        self.assertEqual(len(events.events), 1)
+        self.assertEqual(events.events[0].event_type, PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE)
+        self.assertEqual(
+            set(events.events[0].payload),
+            {"plugin_id", "name", "version", "manifest_path", "manifest_digest"},
+        )
+        statuses = activation_statuses_from_events(events.events)
+        self.assertTrue(
+            plugin_is_currently_activated(
+                lifecycle_record=lifecycle,
+                manifest_path=candidate.manifest_path,
+                manifest=manifest,
+                statuses=statuses,
+            )
+        )
+
+        changed_action = {
+            **valid_settings_action(),
+            "description": "Changed after activation.",
+        }
+        changed_manifest = plugin_manifest(
+            "ai.branespace.fixture",
+            settings_actions=(changed_action,),
+        )
+        self.assertFalse(
+            plugin_is_currently_activated(
+                lifecycle_record=lifecycle,
+                manifest_path=candidate.manifest_path,
+                manifest=changed_manifest,
+                statuses=statuses,
+            )
+        )
+
     def test_activate_same_manifest_is_idempotent_without_duplicate_event(self) -> None:
         manifest = plugin_manifest("ai.branespace.fixture")
         lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
@@ -590,6 +650,7 @@ def plugin_manifest(
     migrations: tuple[str, ...] = (),
     metadata_facet_schemas: tuple[dict[str, object], ...] = (),
     connection_types: tuple[dict[str, object], ...] = (),
+    settings_actions: tuple[dict[str, object], ...] = (),
 ) -> PluginManifest:
     data: dict[str, object] = {
         "id": plugin_id,
@@ -615,7 +676,23 @@ def plugin_manifest(
         data["metadata_facet_schemas"] = list(metadata_facet_schemas)
     if connection_types:
         data["connection_types"] = list(connection_types)
+    if settings_actions:
+        data["settings_actions"] = list(settings_actions)
     return PluginManifest.from_mapping(data)
+
+
+def valid_settings_action() -> dict[str, object]:
+    return {
+        "id": "revectorize",
+        "label": "Revectorize memories",
+        "description": "Rebuild memories using the configured embedding target.",
+        "placement": "plugin.settings",
+        "operation_contract_reference": {
+            "steward_plugin_id": "ai.branespace.core.memory",
+            "contract_id": "memory.revectorize.v1",
+            "contract_digest": "sha256:" + ("a" * 64),
+        },
+    }
 
 
 def valid_metadata_facet_schema() -> dict[str, object]:

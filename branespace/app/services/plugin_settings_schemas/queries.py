@@ -5,6 +5,7 @@ from pathlib import Path
 
 from branespace.app.runtime.plugin_sources import discover_source_plugins
 from branespace.kernel.services.plugins.settings_schema_catalog import (
+    DeclaredPluginSettingsAction,
     DeclaredPluginSettingsSchema,
     DeclaredPluginSettingsSchemaCatalog,
 )
@@ -14,6 +15,8 @@ from branespace.kernel.services.plugins.source_catalog import (
 )
 
 from .dtos import (
+    PluginSettingsActionOperationContractReferenceResult,
+    PluginSettingsActionResult,
     PluginSettingsSchemaCatalogResult,
     PluginSettingsSchemaResult,
     PluginSettingsSchemaSourceConflictResult,
@@ -40,6 +43,10 @@ def list_plugin_settings_schemas(
         source_conflicts=source_conflict_results(discovery.conflicts),
         declared_count=catalog.count(),
         schemas=tuple(plugin_settings_schema_result(schema) for schema in catalog.schemas()),
+        settings_action_count=catalog.action_count(),
+        settings_actions=tuple(
+            plugin_settings_action_result(action) for action in catalog.actions()
+        ),
     )
 
 
@@ -49,6 +56,25 @@ def plugin_settings_schema_result(
     return PluginSettingsSchemaResult(
         plugin_id=schema.plugin_id,
         schema=schema.schema,
+    )
+
+
+def plugin_settings_action_result(
+    action: DeclaredPluginSettingsAction,
+) -> PluginSettingsActionResult:
+    return PluginSettingsActionResult(
+        schema_id=action.schema_id,
+        plugin_id=action.plugin_id,
+        id=action.id,
+        label=action.label,
+        description=action.description,
+        placement=action.placement,
+        operation_contract_reference=PluginSettingsActionOperationContractReferenceResult(
+            steward_plugin_id=action.steward_plugin_id,
+            contract_id=action.contract_id,
+            contract_digest=action.contract_digest,
+        ),
+        host_command_name=action.host_command_name,
     )
 
 

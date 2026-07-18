@@ -7368,10 +7368,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     ) -> None:
         catalog_paths = (
             PACKAGE_ROOT / "app" / "services" / "plugin_settings_schemas" / "queries.py",
+            PACKAGE_ROOT / "app" / "server" / "plugin_settings_schemas.py",
             PACKAGE_ROOT / "kernel" / "services" / "plugins" / "settings_schema_catalog.py",
+            PACKAGE_ROOT / "surfaces" / "http" / "routes" / "plugin_settings_schemas.py",
         )
         forbidden_imports = (
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.command_idempotency",
+            "branespace.app.services.plugin_runtime",
             "branespace.data_layer",
+            "branespace.kernel.services.capabilities.registry",
+            "branespace.kernel.services.jobs",
+            "branespace.kernel.services.permissions",
             "branespace.kernel.services.settings",
             "importlib",
             "runpy",
@@ -7379,12 +7387,21 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "subprocess",
         )
         forbidden_symbols = (
+            "CommandPolicy",
+            "EventAppender",
+            "JobService",
+            "PermissionGrant",
             "SettingService",
             "SQLiteSettingStore",
             "__import__",
             "compile",
+            "dispatch_action",
             "eval",
             "exec",
+            "invoke_capability_provider",
+            "load_plugin_runtime_providers",
+            "register_provider",
+            "reserve_command_idempotency",
         )
 
         offenders = []

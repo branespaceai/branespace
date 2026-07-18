@@ -173,6 +173,10 @@ from branespace.app.services.plugin_settings import (
     list_plugin_settings,
     replace_plugin_settings,
 )
+from branespace.app.services.plugin_settings_schemas import (
+    PluginSettingsSchemaCatalogResult,
+    list_plugin_settings_schemas,
+)
 from branespace.app.services.plugins import (
     PluginActivationCommandError,
     PluginActivationCommandResult,
@@ -401,6 +405,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local actor id recording who replaced the settings.",
     )
     plugin_settings_replace_parser.set_defaults(func=run_plugin_settings_replace)
+
+    plugin_settings_schemas_parser = plugin_settings_subcommands.add_parser(
+        "schemas",
+        help="List source-declared plugin settings schemas and inert actions.",
+    )
+    add_plugin_source_roots_argument(plugin_settings_schemas_parser)
+    plugin_settings_schemas_parser.set_defaults(func=run_plugin_settings_schemas)
 
     secrets_parser = subcommands.add_parser(
         "secrets",
@@ -2278,6 +2289,14 @@ def run_plugin_settings_replace(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_plugin_settings_schemas(args: argparse.Namespace) -> int:
+    result = list_plugin_settings_schemas(
+        plugin_source_roots=plugin_source_roots_from_args(args),
+    )
+    print_plugin_settings_schema_catalog_result(result)
+    return 0
+
+
 def run_secrets_store(args: argparse.Namespace) -> int:
     try:
         result = store_secret(
@@ -4082,6 +4101,67 @@ def print_plugin_settings_list_result(result: PluginSettingsListResult) -> None:
                 "returned_count": result.returned_count,
                 "snapshots": [
                     plugin_settings_snapshot_to_json(snapshot) for snapshot in result.snapshots
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_plugin_settings_schema_catalog_result(
+    result: PluginSettingsSchemaCatalogResult,
+) -> None:
+    print(
+        json.dumps(
+            {
+                "source_roots": [str(root) for root in result.source_roots],
+                "source_discovered_count": result.source_discovered_count,
+                "source_error_count": result.source_error_count,
+                "source_conflict_count": result.source_conflict_count,
+                "source_errors": [
+                    {
+                        "manifest_path": error.manifest_path,
+                        "message": error.message,
+                    }
+                    for error in result.source_errors
+                ],
+                "source_conflicts": [
+                    {
+                        "canonical_id": conflict.canonical_id,
+                        "manifest_paths": list(conflict.manifest_paths),
+                    }
+                    for conflict in result.source_conflicts
+                ],
+                "declared_count": result.declared_count,
+                "schemas": [
+                    {
+                        "plugin_id": schema.plugin_id,
+                        "schema": to_json_compatible(schema.schema),
+                    }
+                    for schema in result.schemas
+                ],
+                "settings_action_count": result.settings_action_count,
+                "settings_actions": [
+                    {
+                        "schema_id": action.schema_id,
+                        "plugin_id": action.plugin_id,
+                        "id": action.id,
+                        "label": action.label,
+                        "description": action.description,
+                        "placement": action.placement,
+                        "operation_contract_reference": {
+                            "steward_plugin_id": (
+                                action.operation_contract_reference.steward_plugin_id
+                            ),
+                            "contract_id": action.operation_contract_reference.contract_id,
+                            "contract_digest": (
+                                action.operation_contract_reference.contract_digest
+                            ),
+                        },
+                        "host_command_name": action.host_command_name,
+                    }
+                    for action in result.settings_actions
                 ],
             },
             sort_keys=True,

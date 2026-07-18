@@ -10,9 +10,8 @@ from branespace.app.services.capability_invocation_envelopes import (
 )
 from branespace.app.services.capability_invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
-    GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
-    GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
     decide_capability_invocation_command,
+    generic_capability_invocation_unsupported_reason,
 )
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
@@ -74,16 +73,10 @@ def invoke_capability_provider(
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
 ) -> CapabilityProviderInvocationResult:
-    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
-        return generic_model_embedding_denied_invocation_result(
+    if generic_capability_invocation_unsupported_reason(capability_name) is not None:
+        return generic_capability_denied_invocation_result(
             caller_plugin_id=caller_plugin_id,
-            command_origin=command_origin,
-            requested_provider_id=provider_id,
-        )
-
-    if capability_name == AGENT_RUN_CAPABILITY_NAME:
-        return generic_agent_run_denied_invocation_result(
-            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
             command_origin=command_origin,
             requested_provider_id=provider_id,
         )
@@ -195,24 +188,18 @@ def _prepare_untyped_capability_provider_invocation(
 def invoke_prepared_capability_provider(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> CapabilityProviderInvocationResult:
-    if prepared_has_capability_name(prepared, MODEL_EMBED_CAPABILITY_NAME):
+    unsupported_capability_name = prepared_unsupported_capability_name(prepared)
+    if unsupported_capability_name is not None:
         preparation = prepared.preparation
-        return generic_model_embedding_denied_invocation_result(
+        return generic_capability_denied_invocation_result(
             caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=unsupported_capability_name,
             command_origin=preparation.command_origin,
             requested_provider_id=preparation.requested_provider_id,
             preparation=preparation,
         )
 
     capability_name = prepared_capability_name(prepared)
-    if capability_name == AGENT_RUN_CAPABILITY_NAME:
-        preparation = prepared.preparation
-        return generic_agent_run_denied_invocation_result(
-            caller_plugin_id=preparation.caller_plugin_id,
-            command_origin=preparation.command_origin,
-            requested_provider_id=preparation.requested_provider_id,
-            preparation=preparation,
-        )
 
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
         from branespace.app.services.model_inference import (
@@ -231,25 +218,12 @@ def generic_agent_run_denied_invocation_result(
     requested_provider_id: str | None,
     preparation: Any | None = None,
 ) -> CapabilityProviderInvocationResult:
-    decision = decide_capability_invocation_command(command_origin=command_origin)
-    reason = GENERIC_AGENT_RUN_UNSUPPORTED_REASON if decision.allowed else decision.reason
-    return CapabilityProviderInvocationResult(
-        app_home=None,
-        command_name=CAPABILITY_INVOCATION_COMMAND,
-        command_origin=decision.origin,
-        command_allowed=False,
-        command_reason=reason,
+    return generic_capability_denied_invocation_result(
         caller_plugin_id=caller_plugin_id,
         capability_name=AGENT_RUN_CAPABILITY_NAME,
+        command_origin=command_origin,
         requested_provider_id=requested_provider_id,
-        invocation_state="command_denied",
-        invocation_reason=reason,
         preparation=preparation,
-        request_envelope=None,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
     )
 
 
@@ -260,8 +234,28 @@ def generic_model_embedding_denied_invocation_result(
     requested_provider_id: str | None,
     preparation: Any | None = None,
 ) -> CapabilityProviderInvocationResult:
+    return generic_capability_denied_invocation_result(
+        caller_plugin_id=caller_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        command_origin=command_origin,
+        requested_provider_id=requested_provider_id,
+        preparation=preparation,
+    )
+
+
+def generic_capability_denied_invocation_result(
+    *,
+    caller_plugin_id: str,
+    capability_name: str,
+    command_origin: str,
+    requested_provider_id: str | None,
+    preparation: Any | None = None,
+) -> CapabilityProviderInvocationResult:
     decision = decide_capability_invocation_command(command_origin=command_origin)
-    reason = GENERIC_MODEL_EMBED_UNSUPPORTED_REASON if decision.allowed else decision.reason
+    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
+    if unsupported_reason is None:
+        raise ValueError("capability is not excluded from generic invocation.")
+    reason = unsupported_reason if decision.allowed else decision.reason
     return CapabilityProviderInvocationResult(
         app_home=None,
         command_name=CAPABILITY_INVOCATION_COMMAND,
@@ -269,7 +263,7 @@ def generic_model_embedding_denied_invocation_result(
         command_allowed=False,
         command_reason=reason,
         caller_plugin_id=caller_plugin_id,
-        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        capability_name=capability_name,
         requested_provider_id=requested_provider_id,
         invocation_state="command_denied",
         invocation_reason=reason,
@@ -290,16 +284,11 @@ def _invoke_untyped_prepared_capability_provider(
     pre_handler_check: Callable[[], str | None] | None = None,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
-    if prepared_has_capability_name(prepared, MODEL_EMBED_CAPABILITY_NAME):
-        return generic_model_embedding_denied_invocation_result(
+    unsupported_capability_name = prepared_unsupported_capability_name(prepared)
+    if unsupported_capability_name is not None:
+        return generic_capability_denied_invocation_result(
             caller_plugin_id=preparation.caller_plugin_id,
-            command_origin=preparation.command_origin,
-            requested_provider_id=preparation.requested_provider_id,
-            preparation=preparation,
-        )
-    if prepared_capability_name(prepared) == AGENT_RUN_CAPABILITY_NAME:
-        return generic_agent_run_denied_invocation_result(
-            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=unsupported_capability_name,
             command_origin=preparation.command_origin,
             requested_provider_id=preparation.requested_provider_id,
             preparation=preparation,
@@ -378,6 +367,27 @@ def prepared_capability_name(prepared: PreparedCapabilityProviderInvocation) -> 
     if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
         return request_envelope.selected_capability_name
     return getattr(prepared.preparation, "capability_name", None)
+
+
+def prepared_unsupported_capability_name(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> str | None:
+    request_envelope = prepared.request_envelope
+    candidates = [getattr(prepared.preparation, "capability_name", None)]
+    if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
+        candidates.extend(
+            (
+                request_envelope.capability_name,
+                request_envelope.selected_capability_name,
+            )
+        )
+    for candidate in candidates:
+        if (
+            isinstance(candidate, str)
+            and generic_capability_invocation_unsupported_reason(candidate) is not None
+        ):
+            return candidate
+    return None
 
 
 def prepared_has_capability_name(
@@ -547,24 +557,15 @@ def invoke_provider_handler(
     enforce_bound_connection_type: bool = False,
     bound_connection_type_id: str | None = None,
 ) -> CapabilityProviderInvocationResult:
-    if (
-        request_envelope.capability_name == MODEL_EMBED_CAPABILITY_NAME
-        or request_envelope.selected_capability_name == MODEL_EMBED_CAPABILITY_NAME
-        or getattr(handler_ref, "capability_name", None) == MODEL_EMBED_CAPABILITY_NAME
-    ):
-        return generic_model_embedding_denied_invocation_result(
+    unsupported_capability_name = first_unsupported_capability_name(
+        request_envelope.capability_name,
+        request_envelope.selected_capability_name,
+        getattr(handler_ref, "capability_name", None),
+    )
+    if unsupported_capability_name is not None:
+        return generic_capability_denied_invocation_result(
             caller_plugin_id=request_envelope.caller_plugin_id,
-            command_origin=request_envelope.command_origin,
-            requested_provider_id=request_envelope.requested_provider_id,
-            preparation=preparation,
-        )
-    if (
-        request_envelope.capability_name == AGENT_RUN_CAPABILITY_NAME
-        or request_envelope.selected_capability_name == AGENT_RUN_CAPABILITY_NAME
-        or getattr(handler_ref, "capability_name", None) == AGENT_RUN_CAPABILITY_NAME
-    ):
-        return generic_agent_run_denied_invocation_result(
-            caller_plugin_id=request_envelope.caller_plugin_id,
+            capability_name=unsupported_capability_name,
             command_origin=request_envelope.command_origin,
             requested_provider_id=request_envelope.requested_provider_id,
             preparation=preparation,
@@ -580,6 +581,16 @@ def invoke_provider_handler(
         enforce_bound_connection_type=enforce_bound_connection_type,
         bound_connection_type_id=bound_connection_type_id,
     )
+
+
+def first_unsupported_capability_name(*candidates: object) -> str | None:
+    for candidate in candidates:
+        if (
+            isinstance(candidate, str)
+            and generic_capability_invocation_unsupported_reason(candidate) is not None
+        ):
+            return candidate
+    return None
 
 
 def _invoke_provider_handler_membrane(

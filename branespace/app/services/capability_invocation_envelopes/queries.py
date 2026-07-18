@@ -6,20 +6,17 @@ from typing import Any
 from uuid import uuid4
 
 from branespace.app.services.capability_invocation_preflights import (
-    GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
-    GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
     CapabilityInvocationPreflightInspectionResult,
     decide_capability_invocation_command,
+    generic_capability_invocation_unsupported_reason,
     inspect_capability_invocation_preflight,
 )
-from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationValidationError,
     freeze_invocation_json_object,
 )
 from branespace.kernel.domain.capability_routing import CapabilityRouteRequest
-from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.permissions import PermissionRequest
 
 from .dtos import CapabilityInvocationEnvelopePreparationResult
@@ -57,35 +54,19 @@ def prepare_capability_invocation_envelope(
             request_envelope=None,
         )
 
-    if capability_name == AGENT_RUN_CAPABILITY_NAME:
+    unsupported_reason = generic_capability_invocation_unsupported_reason(capability_name)
+    if unsupported_reason is not None:
         return CapabilityInvocationEnvelopePreparationResult(
             app_home=None,
             command_name=command_decision.command_name,
             command_origin=command_decision.origin,
             command_allowed=False,
-            command_reason=GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
+            command_reason=unsupported_reason,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
             requested_provider_id=provider_id,
             preparation_state="command_denied",
-            preparation_reason=GENERIC_AGENT_RUN_UNSUPPORTED_REASON,
-            payload_error=None,
-            preflight=None,
-            request_envelope=None,
-        )
-
-    if capability_name == MODEL_EMBED_CAPABILITY_NAME:
-        return CapabilityInvocationEnvelopePreparationResult(
-            app_home=None,
-            command_name=command_decision.command_name,
-            command_origin=command_decision.origin,
-            command_allowed=False,
-            command_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            requested_provider_id=provider_id,
-            preparation_state="command_denied",
-            preparation_reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
+            preparation_reason=unsupported_reason,
             payload_error=None,
             preflight=None,
             request_envelope=None,

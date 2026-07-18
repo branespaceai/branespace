@@ -8,6 +8,8 @@ from branespace.app.services.plugin_settings_schemas import (
     list_plugin_settings_schemas,
 )
 from branespace.surfaces.http.contracts.plugin_settings_schemas import (
+    PluginSettingsActionOperationContractReferenceProjection,
+    PluginSettingsActionProjection,
     PluginSettingsSchemaCatalogProjection,
     PluginSettingsSchemaProjection,
     PluginSettingsSchemaSourceConflictProjection,
@@ -58,5 +60,25 @@ def plugin_settings_schema_catalog_projection_from_result(
                 schema=schema.schema,
             )
             for schema in result.schemas
+        ),
+        settings_action_count=result.settings_action_count,
+        settings_actions=tuple(
+            PluginSettingsActionProjection(
+                schema_id=action.schema_id,
+                plugin_id=action.plugin_id,
+                id=action.id,
+                label=action.label,
+                description=action.description,
+                placement=action.placement,
+                operation_contract_reference=(
+                    PluginSettingsActionOperationContractReferenceProjection(
+                        steward_plugin_id=(action.operation_contract_reference.steward_plugin_id),
+                        contract_id=action.operation_contract_reference.contract_id,
+                        contract_digest=action.operation_contract_reference.contract_digest,
+                    )
+                ),
+                host_command_name=action.host_command_name,
+            )
+            for action in result.settings_actions
         ),
     )
