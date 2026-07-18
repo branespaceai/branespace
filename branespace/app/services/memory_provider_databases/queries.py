@@ -37,9 +37,13 @@ from branespace.kernel.domain.capability_contracts import (
 )
 from branespace.kernel.domain.memory_active_generation_pins import (
     MemoryActiveGenerationPinDatabaseBinding,
+    MemoryRevectorizationActiveGenerationPinDatabaseBinding,
+    MemoryRevectorizationActiveGenerationPinReadPurpose,
     seal_memory_active_generation_pin_database_binding,
+    seal_memory_revectorization_active_generation_pin_database_binding,
 )
 from branespace.kernel.domain.memory_operations import (
+    MEMORY_REVECTORIZE_CAPABILITY_NAME,
     MemoryProviderDatabaseBinding,
     MemoryProviderDatabaseMigration,
     memory_provider_database_mode_for_contract,
@@ -55,6 +59,11 @@ from branespace.kernel.services.plugins.activated_contracts import (
 )
 
 MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON = "memory provider database facet unavailable."
+
+_MemoryActiveGenerationPinDatabaseBinding = (
+    MemoryActiveGenerationPinDatabaseBinding
+    | MemoryRevectorizationActiveGenerationPinDatabaseBinding
+)
 
 
 class MemoryProviderDatabaseFacetUnavailable(RuntimeError):
@@ -98,7 +107,7 @@ class _PreparedMemoryProviderDatabase:
 class _PreparedMemoryActiveGenerationPinDatabase:
     """Internal custody inputs for one exact preflight-purpose database read."""
 
-    binding: MemoryActiveGenerationPinDatabaseBinding
+    binding: _MemoryActiveGenerationPinDatabaseBinding
     _app_home: Path = field(repr=False)
     _plugin_source_roots: tuple[Path, ...] = field(repr=False)
     _mounted_runtime: Any = field(repr=False)
@@ -247,6 +256,55 @@ def _prepare_memory_active_generation_pin_database(
     return prepared
 
 
+def _prepare_memory_revectorization_active_generation_pin_database(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    provider_id: str,
+    memory_scope_digest: str,
+    operation_nonce: str,
+    read_purpose: MemoryRevectorizationActiveGenerationPinReadPurpose,
+) -> _PreparedMemoryActiveGenerationPinDatabase:
+    """Resolve and seal one exact revectorization active-generation DB read."""
+
+    prepared: _PreparedMemoryActiveGenerationPinDatabase | None = None
+    try:
+        app_home = resolve_home(home)
+        source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
+        if type(mounted_runtime) is not MountedPluginRuntime:
+            raise ValueError
+        if not mounted_runtime._matches_host_identity(
+            app_home=app_home,
+            source_roots=source_roots,
+        ):
+            raise ValueError
+        evidence = _resolve_current_memory_provider_database_evidence(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_id=provider_id,
+            capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
+        )
+        binding = _seal_memory_revectorization_active_generation_pin_database_binding_from_current_evidence(
+            evidence=evidence,
+            memory_scope_digest=memory_scope_digest,
+            operation_nonce=operation_nonce,
+            read_purpose=read_purpose,
+        )
+        prepared = _PreparedMemoryActiveGenerationPinDatabase(
+            binding=binding,
+            _app_home=app_home,
+            _plugin_source_roots=source_roots,
+            _mounted_runtime=mounted_runtime,
+        )
+    except Exception:
+        pass
+    if prepared is None:
+        raise _facet_unavailable() from None
+    return prepared
+
+
 def _revalidate_prepared_memory_active_generation_pin_database(
     prepared: _PreparedMemoryActiveGenerationPinDatabase,
 ) -> None:
@@ -270,19 +328,31 @@ def _revalidate_prepared_memory_active_generation_pin_database(
             provider_id=binding.provider_id,
             capability_name=binding.capability_name,
         )
-        current = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
-            evidence=evidence,
-            caller_plugin_id=binding.caller_plugin_id,
-            caller_activated_manifest_digest=binding.caller_activated_manifest_digest,
-            participant_ordinal=binding.participant_ordinal,
-            participant_required=binding.participant_required,
-            memory_scope_digest=binding.memory_scope_digest,
-            recipient_digest=binding.recipient_digest,
-            downstream_flow_digest=binding.downstream_flow_digest,
-            policy_digest=binding.policy_digest,
-            limits_digest=binding.limits_digest,
-            operation_nonce=binding.operation_nonce,
-        )
+        if type(binding) is MemoryActiveGenerationPinDatabaseBinding:
+            current: _MemoryActiveGenerationPinDatabaseBinding = (
+                _seal_memory_active_generation_pin_database_binding_from_current_evidence(
+                    evidence=evidence,
+                    caller_plugin_id=binding.caller_plugin_id,
+                    caller_activated_manifest_digest=(binding.caller_activated_manifest_digest),
+                    participant_ordinal=binding.participant_ordinal,
+                    participant_required=binding.participant_required,
+                    memory_scope_digest=binding.memory_scope_digest,
+                    recipient_digest=binding.recipient_digest,
+                    downstream_flow_digest=binding.downstream_flow_digest,
+                    policy_digest=binding.policy_digest,
+                    limits_digest=binding.limits_digest,
+                    operation_nonce=binding.operation_nonce,
+                )
+            )
+        elif type(binding) is MemoryRevectorizationActiveGenerationPinDatabaseBinding:
+            current = _seal_memory_revectorization_active_generation_pin_database_binding_from_current_evidence(
+                evidence=evidence,
+                memory_scope_digest=binding.memory_scope_digest,
+                operation_nonce=binding.operation_nonce,
+                read_purpose=binding.read_purpose,
+            )
+        else:
+            raise ValueError
         if current != binding:
             raise ValueError
     except Exception:
@@ -634,6 +704,38 @@ def _seal_memory_active_generation_pin_database_binding_from_current_evidence(
         policy_digest=policy_digest,
         limits_digest=limits_digest,
         operation_nonce=operation_nonce,
+        migrations=evidence.migrations,
+    )
+
+
+def _seal_memory_revectorization_active_generation_pin_database_binding_from_current_evidence(
+    *,
+    evidence: _CurrentMemoryProviderDatabaseEvidence,
+    memory_scope_digest: str,
+    operation_nonce: str,
+    read_purpose: MemoryRevectorizationActiveGenerationPinReadPurpose,
+) -> MemoryRevectorizationActiveGenerationPinDatabaseBinding:
+    """Seal one revectorization pin-read binding from current DB evidence."""
+
+    if (
+        type(evidence) is not _CurrentMemoryProviderDatabaseEvidence
+        or evidence.capability_name != MEMORY_REVECTORIZE_CAPABILITY_NAME
+    ):
+        raise ValueError
+    return seal_memory_revectorization_active_generation_pin_database_binding(
+        provider_id=evidence.provider_id,
+        provider_plugin_id=evidence.provider_plugin_id,
+        capability_name=evidence.capability_name,
+        contract_steward_plugin_id=evidence.contract_steward_plugin_id,
+        contract_id=evidence.contract_id,
+        contract_digest=evidence.contract_digest,
+        plugin_version=evidence.plugin_version,
+        provider_activated_manifest_digest=evidence.activated_manifest_digest,
+        provider_runtime_artifact_revision=evidence.runtime_artifact_revision,
+        activation_event_id=evidence.activation_event_id,
+        memory_scope_digest=memory_scope_digest,
+        operation_nonce=operation_nonce,
+        read_purpose=read_purpose,
         migrations=evidence.migrations,
     )
 
