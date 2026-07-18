@@ -12,7 +12,7 @@ from uuid import UUID
 
 from branespace.app.services.memory_operations.authority_checks import (
     _inspect_current_memory_recall_authority,
-    _MemoryRecallAuthorityInspectionState,
+    _MemoryOperationAuthorityInspectionState,
 )
 from branespace.app.services.memory_operations.bindings import (
     MemoryQueryEmbeddingDependency,
@@ -512,10 +512,10 @@ class _MemoryRecallContextController:
             app_home=self._app_home,
             participant=current.participant,
         )
-        if final_grant is not _MemoryRecallAuthorityInspectionState.READY:
+        if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
             return (
                 _OUTER_AUTHORITY_DENIED
-                if final_grant is _MemoryRecallAuthorityInspectionState.DENIED
+                if final_grant is _MemoryOperationAuthorityInspectionState.DENIED
                 else "unavailable"
             )
         with self._lock:
@@ -813,9 +813,9 @@ def _inspect_current_participant(
         app_home=app_home,
         participant=current,
     )
-    if grant_state is _MemoryRecallAuthorityInspectionState.DENIED:
+    if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.DENIED)
-    if grant_state is not _MemoryRecallAuthorityInspectionState.READY:
+    if grant_state is not _MemoryOperationAuthorityInspectionState.READY:
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.UNAVAILABLE)
     return _CurrentMemoryRecallParticipant(
         _CurrentMemoryRecallState.READY,
@@ -898,9 +898,9 @@ def _pre_handler_gate(
         app_home=app_home,
         participant=current.participant,
     )
-    if final_grant is _MemoryRecallAuthorityInspectionState.DENIED:
+    if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
         return "authority_denied"
-    if final_grant is not _MemoryRecallAuthorityInspectionState.READY:
+    if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
         return "unavailable"
     return None
 
@@ -945,9 +945,9 @@ def _final_reveal_state(
             app_home=app_home,
             participant=current.participant,
         )
-        if final_grant is _MemoryRecallAuthorityInspectionState.DENIED:
+        if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
             return "reveal_denied"
-        if final_grant is not _MemoryRecallAuthorityInspectionState.READY:
+        if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
             return "unavailable"
         try:
             reveal_scope.ensure_active()

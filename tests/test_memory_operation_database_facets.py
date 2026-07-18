@@ -20,7 +20,9 @@ from branespace.app.services.memory_operations.authority_commands import (
 )
 from branespace.app.services.memory_operations.database_facets import (
     _MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
+    _classify_memory_observe_database_snapshot,
     _classify_memory_recall_database_snapshot,
+    _MemoryObserveDatabaseEvidenceState,
     _MemoryOperationDatabaseFacetUnavailable,
     _MemoryRecallDatabaseEvidenceState,
     _open_memory_operation_database_facet,
@@ -63,6 +65,108 @@ from tests.test_capability_admission_inspection import (
 
 
 class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
+    def test_observe_snapshot_classifier_accepts_only_exact_known_commits(self) -> None:
+        for count in (1, 2):
+            with self.subTest(count=count):
+                snapshot = MemoryProviderDatabaseOperationSnapshot(
+                    sessions=tuple(
+                        MemoryProviderDatabaseSessionSnapshot(
+                            ordinal=ordinal,
+                            mode=MemoryProviderDatabaseSessionMode.WRITE,
+                            outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                        )
+                        for ordinal in range(1, count + 1)
+                    ),
+                    revoked=True,
+                    outcome_unknown=False,
+                )
+
+                evidence = _classify_memory_observe_database_snapshot(snapshot)
+
+                self.assertIs(evidence.state, _MemoryObserveDatabaseEvidenceState.READY)
+                self.assertEqual(evidence.committed_session_count, count)
+                self.assertNotIn("known_committed", repr(evidence))
+
+    def test_observe_snapshot_classifier_preserves_unknown_and_partial_commits(
+        self,
+    ) -> None:
+        outcome_sets = (
+            (MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,),
+            (
+                MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
+            ),
+        )
+        for outcomes in outcome_sets:
+            with self.subTest(outcomes=outcomes):
+                snapshot = MemoryProviderDatabaseOperationSnapshot(
+                    sessions=tuple(
+                        MemoryProviderDatabaseSessionSnapshot(
+                            ordinal=ordinal,
+                            mode=MemoryProviderDatabaseSessionMode.WRITE,
+                            outcome=outcome,
+                        )
+                        for ordinal, outcome in enumerate(outcomes, start=1)
+                    ),
+                    revoked=True,
+                    outcome_unknown=(
+                        MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN in outcomes
+                    ),
+                )
+
+                evidence = _classify_memory_observe_database_snapshot(snapshot)
+
+                self.assertIs(
+                    evidence.state,
+                    _MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
+                )
+                self.assertIsNone(evidence.committed_session_count)
+
+    def test_observe_snapshot_classifier_fails_closed_without_a_proven_commit(
+        self,
+    ) -> None:
+        snapshots: list[object] = [
+            None,
+            object(),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.WRITE,
+                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.READ,
+                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+        ]
+
+        for snapshot in snapshots:
+            with self.subTest(snapshot=repr(snapshot)):
+                evidence = _classify_memory_observe_database_snapshot(snapshot)
+
+                self.assertIs(
+                    evidence.state,
+                    _MemoryObserveDatabaseEvidenceState.UNAVAILABLE,
+                )
+                self.assertIsNone(evidence.committed_session_count)
+
     def test_recall_snapshot_classifier_accepts_only_exact_known_reads(self) -> None:
         for count in (0, 2):
             with self.subTest(count=count):

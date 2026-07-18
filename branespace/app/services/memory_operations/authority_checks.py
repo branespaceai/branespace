@@ -49,8 +49,8 @@ class _MemoryOperationAuthorityUnavailable(RuntimeError):
     """Fixed private denial for an absent or non-exact Memory authority grant."""
 
 
-class _MemoryRecallAuthorityInspectionState(_StrEnum):
-    """Closed private result for one exact recall-authority snapshot read."""
+class _MemoryOperationAuthorityInspectionState(_StrEnum):
+    """Closed private result for one exact Memory-authority snapshot read."""
 
     READY = "ready"
     DENIED = "denied"
@@ -63,6 +63,24 @@ def _require_current_memory_observe_authority(
     participant: _PreparedMemoryObserveParticipant,
 ) -> None:
     """Require one current, exact, active HIGH observe grant."""
+
+    try:
+        state = _inspect_current_memory_observe_authority(
+            app_home=app_home,
+            participant=participant,
+        )
+        if state is not _MemoryOperationAuthorityInspectionState.READY:
+            raise ValueError
+    except Exception:
+        raise _memory_authority_unavailable() from None
+
+
+def _inspect_current_memory_observe_authority(
+    *,
+    app_home: _Path,
+    participant: _PreparedMemoryObserveParticipant,
+) -> _MemoryOperationAuthorityInspectionState:
+    """Inspect one exact observe grant without collapsing denial into read failure."""
 
     try:
         if type(participant) is not _PreparedMemoryObserveParticipant:
@@ -84,13 +102,13 @@ def _require_current_memory_observe_authority(
             authority_scope_schema_id=scope.schema_id,
             authority_scope_digest=scope.digest,
         )
-        _require_exact_memory_authority(
+        return _inspect_exact_memory_authority(
             app_home=app_home,
             expected=expected,
             scope=scope.payload,
         )
     except Exception:
-        raise _memory_authority_unavailable() from None
+        return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
 
 
 def _require_current_memory_recall_authority(
@@ -105,7 +123,7 @@ def _require_current_memory_recall_authority(
             app_home=app_home,
             participant=participant,
         )
-        if state is not _MemoryRecallAuthorityInspectionState.READY:
+        if state is not _MemoryOperationAuthorityInspectionState.READY:
             raise ValueError
     except Exception:
         raise _memory_authority_unavailable() from None
@@ -115,7 +133,7 @@ def _inspect_current_memory_recall_authority(
     *,
     app_home: _Path,
     participant: _PreparedMemoryRecallParticipant,
-) -> _MemoryRecallAuthorityInspectionState:
+) -> _MemoryOperationAuthorityInspectionState:
     """Inspect one exact recall grant without collapsing denial into read failure."""
 
     try:
@@ -138,40 +156,21 @@ def _inspect_current_memory_recall_authority(
             authority_scope_schema_id=scope.schema_id,
             authority_scope_digest=scope.digest,
         )
-        records = _read_scoped_permission_grant_snapshot(
-            _database_path(app_home),
-            grants=(expected,),
+        return _inspect_exact_memory_authority(
+            app_home=app_home,
+            expected=expected,
+            scope=scope.payload,
         )
-        if type(records) is not tuple or len(records) != 1:
-            raise ValueError
-        record = records[0]
-        if record is None:
-            return _MemoryRecallAuthorityInspectionState.DENIED
-        if (
-            type(record) is not _ScopedPermissionGrantRecord
-            or record.caller_plugin_id != expected.caller_plugin_id
-            or record.capability_name != expected.capability_name
-            or record.risk_class is not _RiskClass.HIGH
-            or record.authority_scope_schema_id != expected.authority_scope_schema_id
-            or record.authority_scope_digest != expected.authority_scope_digest
-            or record.authority_scope != scope.payload
-        ):
-            raise ValueError
-        if record.status is _ScopedPermissionGrantStatus.ACTIVE:
-            return _MemoryRecallAuthorityInspectionState.READY
-        if record.status is _ScopedPermissionGrantStatus.REVOKED:
-            return _MemoryRecallAuthorityInspectionState.DENIED
-        raise ValueError
     except Exception:
-        return _MemoryRecallAuthorityInspectionState.UNAVAILABLE
+        return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
 
 
-def _require_exact_memory_authority(
+def _inspect_exact_memory_authority(
     *,
     app_home: _Path,
     expected: _ScopedPermissionGrant,
     scope: object,
-) -> None:
+) -> _MemoryOperationAuthorityInspectionState:
     records = _read_scoped_permission_grant_snapshot(
         _database_path(app_home),
         grants=(expected,),
@@ -179,6 +178,8 @@ def _require_exact_memory_authority(
     if type(records) is not tuple or len(records) != 1:
         raise ValueError
     record = records[0]
+    if record is None:
+        return _MemoryOperationAuthorityInspectionState.DENIED
     if (
         type(record) is not _ScopedPermissionGrantRecord
         or record.caller_plugin_id != expected.caller_plugin_id
@@ -187,9 +188,13 @@ def _require_exact_memory_authority(
         or record.authority_scope_schema_id != expected.authority_scope_schema_id
         or record.authority_scope_digest != expected.authority_scope_digest
         or record.authority_scope != scope
-        or record.status is not _ScopedPermissionGrantStatus.ACTIVE
     ):
         raise ValueError
+    if record.status is _ScopedPermissionGrantStatus.ACTIVE:
+        return _MemoryOperationAuthorityInspectionState.READY
+    if record.status is _ScopedPermissionGrantStatus.REVOKED:
+        return _MemoryOperationAuthorityInspectionState.DENIED
+    raise ValueError
 
 
 def _memory_authority_unavailable() -> _MemoryOperationAuthorityUnavailable:

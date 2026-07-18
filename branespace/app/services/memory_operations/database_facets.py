@@ -83,6 +83,42 @@ class _MemoryRecallDatabaseEvidence:
         return "<Memory recall database evidence>"
 
 
+class _MemoryObserveDatabaseEvidenceState(StrEnum):
+    """Closed observe interpretation of one frozen private-database operation."""
+
+    READY = "ready"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryObserveDatabaseEvidence:
+    """Content-free observe evidence with a count only for proven commits."""
+
+    state: _MemoryObserveDatabaseEvidenceState
+    committed_session_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.state) is not _MemoryObserveDatabaseEvidenceState
+            or (
+                self.state is _MemoryObserveDatabaseEvidenceState.READY
+                and (
+                    type(self.committed_session_count) is not int
+                    or self.committed_session_count < 1
+                )
+            )
+            or (
+                self.state is not _MemoryObserveDatabaseEvidenceState.READY
+                and self.committed_session_count is not None
+            )
+        ):
+            raise ValueError(_MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<Memory observe database evidence>"
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _PreparedMemoryOperationDatabaseFacet:
     """Ephemeral, host-only bridge from one current Memory binding to Task 7."""
@@ -646,6 +682,49 @@ def _classify_memory_recall_database_snapshot(
         )
     return _MemoryRecallDatabaseEvidence(
         state=_MemoryRecallDatabaseEvidenceState.UNAVAILABLE,
+    )
+
+
+def _classify_memory_observe_database_snapshot(
+    snapshot: object,
+) -> _MemoryObserveDatabaseEvidence:
+    """Collapse the Task 7 snapshot into observe-only, metadata-only evidence."""
+
+    try:
+        if type(snapshot) is not MemoryProviderDatabaseOperationSnapshot:
+            raise ValueError
+        MemoryProviderDatabaseOperationSnapshot.__post_init__(snapshot)
+        for session in snapshot.sessions:
+            MemoryProviderDatabaseSessionSnapshot.__post_init__(session)
+        if any(
+            session.mode is not MemoryProviderDatabaseSessionMode.WRITE
+            for session in snapshot.sessions
+        ):
+            raise ValueError
+    except Exception:
+        return _MemoryObserveDatabaseEvidence(
+            state=_MemoryObserveDatabaseEvidenceState.UNAVAILABLE,
+        )
+
+    outcomes = tuple(session.outcome for session in snapshot.sessions)
+    if any(outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN for outcome in outcomes):
+        return _MemoryObserveDatabaseEvidence(
+            state=_MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
+        )
+    committed_count = sum(
+        outcome is MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED for outcome in outcomes
+    )
+    if committed_count == len(outcomes) and committed_count > 0:
+        return _MemoryObserveDatabaseEvidence(
+            state=_MemoryObserveDatabaseEvidenceState.READY,
+            committed_session_count=committed_count,
+        )
+    if committed_count > 0:
+        return _MemoryObserveDatabaseEvidence(
+            state=_MemoryObserveDatabaseEvidenceState.OUTCOME_UNKNOWN,
+        )
+    return _MemoryObserveDatabaseEvidence(
+        state=_MemoryObserveDatabaseEvidenceState.UNAVAILABLE,
     )
 
 
