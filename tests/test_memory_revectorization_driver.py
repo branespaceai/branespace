@@ -89,11 +89,21 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 
     def test_startup_recovery_uses_one_bounded_snapshot(self) -> None:
         jobs = tuple(self._create_live_job(index=index)[0] for index in range(65))
-        runner = _RecordingRunner(
-            lambda **_kwargs: _runner_result(
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
-            )
-        )
+
+        def acquire_then_unavailable(**kwargs: Any) -> _MemoryRevectorizationRunnerResult:
+            with closing(connect_existing_database(database_path(self.home))) as connection:
+                store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+                record = store.get(kwargs["job_id"])
+                assert record is not None
+                store.acquire(
+                    job_id=record.job_id,
+                    authorization_digest=record.authorization_digest,
+                    expected_state=record.state,
+                    now=NOW,
+                )
+            return _runner_result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
+
+        runner = _RecordingRunner(acquire_then_unavailable)
         driver = self._driver(runner)
 
         result = driver.recover_startup()
@@ -105,12 +115,18 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         expected_ids = tuple(sorted((job.id for job in jobs), key=self._job_ordering_key)[:64])
         self.assertEqual(tuple(job_id for job_id, _lane in runner.calls), expected_ids)
 
+        omitted_id = next(job.id for job in jobs if job.id not in expected_ids)
+        runner.calls.clear()
+        rotated = driver.recover_startup(limit=1)
+        self.assertEqual(rotated.candidate_count, 1)
+        self.assertEqual(runner.calls[0][0], omitted_id)
+
         rejected = driver.recover_startup(limit=65)
         self.assertIs(
             rejected.state,
             _MemoryRevectorizationStartupRecoveryState.UNAVAILABLE,
         )
-        self.assertEqual(len(runner.calls), 64)
+        self.assertEqual(len(runner.calls), 1)
 
     def test_startup_recovery_derives_only_the_three_typed_live_lanes(self) -> None:
         active, _, _ = self._create_live_job(index=1)
@@ -255,6 +271,20 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertIs(second.state, _MemoryRevectorizationJobDriveState.TERMINAL)
         self.assertEqual(second.runner_attempt_count, 0)
         self.assertEqual(len(runner.calls), 1)
+
+    def test_live_unavailable_rereads_a_concurrently_committed_terminal(self) -> None:
+        job, authorization, parts = self._create_live_job(index=1)
+
+        def behavior(**_kwargs: Any) -> _MemoryRevectorizationRunnerResult:
+            self._complete_through_unreported_cutover(job, authorization, parts)
+            return _runner_result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
+
+        runner = _RecordingRunner(behavior)
+        result = self._driver(runner).wake_job(job_id=job.id)
+
+        self.assertIs(result.state, _MemoryRevectorizationJobDriveState.TERMINAL)
+        self.assertIs(result.terminal_job_state, JobState.COMPLETED)
+        self.assertEqual(result.runner_attempt_count, 1)
 
     def test_cancel_terminal_result_requires_the_cancel_reconciliation_lane(self) -> None:
         job, authorization, _ = self._create_live_job(index=1)
@@ -407,6 +437,14 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             self.assertNotIn(str(self.home), rendered)
             self.assertNotIn(str(self.source_root), rendered)
             self.assertNotIn(job.id, rendered)
+
+        with self.assertRaisesRegex(ValueError, "driver is unavailable"):
+            _MemoryRevectorizationDriver(
+                app_home=self.home,
+                plugin_source_roots=(self.source_root / "foreign",),
+                mounted_runtime=self.mounted_runtime,
+                _runner=runner,
+            )
 
     def test_driver_surface_has_no_polling_thread_or_scheduler_controls(self) -> None:
         self.assertEqual(

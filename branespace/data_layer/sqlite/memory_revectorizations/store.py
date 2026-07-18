@@ -209,7 +209,11 @@ class SQLiteMemoryRevectorizeJobAuthorizationStore:
                 ON authorizations.job_id = jobs.id
             WHERE jobs.job_type = ?
                 AND jobs.state IN (?, ?)
-            ORDER BY jobs.created_at, jobs.id
+            ORDER BY
+                authorizations.last_acquired_at IS NOT NULL,
+                authorizations.last_acquired_at,
+                jobs.created_at,
+                jobs.id
             LIMIT ?
             """,
             (
@@ -225,11 +229,17 @@ class SQLiteMemoryRevectorizeJobAuthorizationStore:
             )
 
         records: list[MemoryRevectorizeLiveJobAuthorizationRecord] = []
-        previous_ordering_key: tuple[str, str] | None = None
+        previous_ordering_key: tuple[int, str, str, str] | None = None
         seen_job_ids: set[str] = set()
         for row in rows:
             record = _live_record_from_row(row)
-            ordering_key = (record.job.created_at, record.job.id)
+            last_acquired_at = record.authorization_record.last_acquired_at
+            ordering_key = (
+                int(last_acquired_at is not None),
+                "" if last_acquired_at is None else last_acquired_at,
+                record.job.created_at,
+                record.job.id,
+            )
             if record.job.id in seen_job_ids or (
                 previous_ordering_key is not None and ordering_key <= previous_ordering_key
             ):

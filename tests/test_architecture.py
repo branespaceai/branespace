@@ -4330,6 +4330,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "memory_revectorizations" / "context_checkpoints.py",
             # ADR-121 validates the exact mounted host before reacquiring a context.
             Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
+            # ADR-121 validates one operation-specific recovery driver's host once.
+            Path("app") / "services" / "memory_revectorizations" / "driver.py",
             # ADR-121 validates the host before one synchronous Job attempt.
             Path("app") / "services" / "memory_revectorizations" / "runner.py",
         }

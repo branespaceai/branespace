@@ -306,6 +306,15 @@ class _MemoryRevectorizationDriver:
                 )
 
             if result.state is _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE:
+                reread = _read_memory_revectorization_core_decision(
+                    app_home=self._app_home,
+                    job_id=exact_job_id,
+                )
+                if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    return _terminal_drive_result(
+                        runner_attempt_count=attempts,
+                        terminal_job_state=reread.terminal_job_state,
+                    )
                 return _drive_result(
                     _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
                     runner_attempt_count=attempts,
@@ -551,7 +560,14 @@ def _require_driver_host(
         roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
     except Exception:
         raise ValueError("Memory revectorization driver is unavailable.") from None
-    if not roots or type(mounted_runtime) is not MountedPluginRuntime:
+    if (
+        not roots
+        or type(mounted_runtime) is not MountedPluginRuntime
+        or not mounted_runtime._matches_host_identity(
+            app_home=home,
+            source_roots=roots,
+        )
+    ):
         raise ValueError("Memory revectorization driver is unavailable.")
     return home, roots
 
