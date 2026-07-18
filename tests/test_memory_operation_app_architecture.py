@@ -48,6 +48,11 @@ _RAW_MEMORY_BINDING_INPUT_NAMES = frozenset(
 _OUTPUT_ONLY_MEMORY_APP_CLASS_NAMES = frozenset(
     {
         "MemoryOperationAuthorityCommandResult",
+        "_MemoryObserveFanoutLaneResult",
+        "_MemoryObserveFanoutResult",
+        "_MemoryRecallAttributedItem",
+        "_MemoryRecallFanoutLaneResult",
+        "_MemoryRecallFanoutResult",
     }
 )
 _OPEN_BAG_FIELD_NAMES = frozenset(
