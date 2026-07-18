@@ -23,6 +23,9 @@ from branespace.app.services.model_embedding.bound_invocations import (
 )
 from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.kernel.domain.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+)
 from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -34,6 +37,10 @@ from branespace.kernel.domain.model_embedding import (
 )
 from branespace.kernel.domain.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
+)
+from branespace.kernel.domain.model_embedding_invocations import (
+    MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+    MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from tests.model_embedding_provider_fixture import (
@@ -157,6 +164,20 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     if event.event_type
                     in (MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_COMPLETED_EVENT_TYPE)
                 )
+                trace_events = tuple(
+                    event
+                    for event in all_events(fixture)
+                    if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                )
+                self.assertEqual(len(trace_events), 1)
+                self.assertEqual(
+                    {
+                        embedding_events[0].payload["invocation_id"],
+                        embedding_events[1].payload["invocation_id"],
+                        trace_events[0].payload["invocation_id"],
+                    },
+                    {embedding_events[0].payload["invocation_id"]},
+                )
                 self.assertEqual(embedding_events[0].payload["command_origin"], command_origin)
                 for event in embedding_events:
                     self.assertFalse(event.payload["payload_persisted"])
@@ -199,6 +220,32 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "succeeded")
             assert result.response is not None
             self.assertEqual(result.response.float_vectors, ((1.0, 8.0, 2.0, 1.0),))
+
+    def test_generic_trace_failure_does_not_suppress_valid_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            with patch.object(
+                bound_invocations,
+                "trace_capability_provider_invocation_result",
+                side_effect=RuntimeError("injected trace failure"),
+            ) as trace:
+                result = _invoke(
+                    fixture,
+                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
+                    text_inputs=("private",),
+                )
+
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertIsNotNone(result.response)
+            self.assertEqual(fixture.provider_call_count, 1)
+            trace.assert_called_once()
+            self.assertFalse(
+                any(
+                    event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                    for event in all_events(fixture)
+                )
+            )
 
     def test_missing_exact_grant_denies_before_request_validation_or_disclosure(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -433,6 +480,16 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     MODEL_EMBEDDING_FAILED_EVENT_TYPE,
                 ),
             )
+            trace = tuple(
+                event
+                for event in all_events(fixture)
+                if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+            )[-1]
+            self.assertEqual(trace.payload["invocation_state"], "provider_failed")
+            self.assertEqual(
+                trace.payload["invocation_reason"],
+                MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            )
 
     def test_unexpected_typed_sink_exception_is_sanitized_outcome_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -463,6 +520,111 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                     MODEL_EMBEDDING_FAILED_EVENT_TYPE,
                 ),
             )
+            self.assertFalse(
+                any(
+                    event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                    for event in all_events(fixture)
+                )
+            )
+
+    def test_typed_sink_pre_effect_denial_is_not_labeled_provider_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
+            runtime = load_plugin_runtime_providers(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+            )
+            request = bound_invocations._host_authored_request(
+                child=child,
+                text_inputs=("must not reach handler",),
+            )
+            prepared = bound_invocations._prepared_child_invocation(
+                app_home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+                runtime=runtime,
+                child=child,
+                request=request,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=None,
+            )
+            denied = bound_invocations._invoke_typed_model_embedding_provider(
+                prepared,
+                expected_command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
+
+            with patch.object(
+                bound_invocations,
+                "_invoke_typed_model_embedding_provider",
+                return_value=denied,
+            ):
+                result = _invoke(
+                    fixture,
+                    child=child,
+                    text_inputs=("private",),
+                )
+
+            self.assertEqual(result.invocation_state, "unavailable")
+            self.assertEqual(result.invocation_reason, _BOUND_EMBEDDING_UNAVAILABLE_REASON)
+            self.assertIsNone(result.response)
+            self.assertEqual(fixture.provider_call_count, 0)
+            self.assertEqual(
+                embedding_event_types(fixture),
+                (
+                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
+                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
+                ),
+            )
+            terminal = tuple(
+                event
+                for event in all_events(fixture)
+                if event.event_type == MODEL_EMBEDDING_FAILED_EVENT_TYPE
+            )[-1]
+            self.assertEqual(
+                terminal.payload["terminal_reason"],
+                MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+            )
+            self.assertIsNone(terminal.payload["provider_error_type"])
+            self.assertIsNone(terminal.payload["provider_error_reason"])
+            trace = tuple(
+                event
+                for event in all_events(fixture)
+                if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+            )[-1]
+            self.assertEqual(trace.payload["invocation_state"], "unavailable")
+            self.assertIsNone(trace.payload["provider_error_type"])
+            self.assertIsNone(trace.payload["provider_error_reason"])
+
+    def test_typed_sink_contract_anomaly_is_not_labeled_provider_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = build_model_embedding_fixture(Path(tmpdir))
+            grant_embedding_authority(fixture)
+            with patch.object(
+                bound_invocations,
+                "_invoke_typed_model_embedding_provider",
+                return_value=object(),
+            ):
+                result = _invoke(
+                    fixture,
+                    child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
+                    text_inputs=("private",),
+                )
+
+            self.assertEqual(result.invocation_state, "unavailable")
+            self.assertIsNone(result.response)
+            self.assertEqual(fixture.provider_call_count, 0)
+            terminal = tuple(
+                event
+                for event in all_events(fixture)
+                if event.event_type == MODEL_EMBEDDING_FAILED_EVENT_TYPE
+            )[-1]
+            self.assertEqual(
+                terminal.payload["terminal_reason"],
+                MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+            )
+            self.assertIsNone(terminal.payload["provider_error_type"])
+            self.assertIsNone(terminal.payload["provider_error_reason"])
 
     def test_started_or_terminal_fact_uncertainty_suppresses_provider_or_response(self) -> None:
         cases = ("started", "terminal")
