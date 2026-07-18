@@ -4967,6 +4967,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/memory_revectorizations"): {
                 "acquisition.py",
+                "cancel_commands.py",
+                "cancel_dtos.py",
                 "provider_context.py",
             },
             Path("app/services/memory_provider_databases"): {
