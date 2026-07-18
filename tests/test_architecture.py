@@ -4923,8 +4923,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/memory_operations"): {
                 "authority_commands.py",
+                "authority_checks.py",
                 "bindings.py",
                 "database_facets.py",
+                "invocation_events.py",
                 "plans.py",
             },
             Path("app/services/permissions"): {

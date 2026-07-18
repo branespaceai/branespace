@@ -6,6 +6,10 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Self
 
+from branespace.app.services.memory_operations.authority_checks import (
+    _require_current_memory_observe_authority,
+    _require_current_memory_recall_authority,
+)
 from branespace.app.services.memory_operations.plans import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryRecallParticipant,
@@ -146,9 +150,17 @@ class _MemoryOperationDatabaseFacetOperation:
         task_7_operation: MemoryProviderDatabaseOperation | None = None
         try:
             current = _revalidate_database_facet_participant(self._prepared)
+            _require_current_database_facet_authority(
+                prepared=self._prepared,
+                participant=current,
+            )
             task_7_operation = _open_memory_provider_database(self._prepared._provider_database)
             task_7_operation.__enter__()
             current = _revalidate_database_facet_participant(self._prepared)
+            _require_current_database_facet_authority(
+                prepared=self._prepared,
+                participant=current,
+            )
             task_7_context = task_7_operation.provider_context
             context: _MemoryOperationDatabaseContext
 
@@ -240,6 +252,10 @@ class _MemoryOperationDatabaseFacetOperation:
                 raise _database_facet_unavailable() from None
         try:
             current = _revalidate_database_facet_participant(self._prepared)
+            _require_current_database_facet_authority(
+                prepared=self._prepared,
+                participant=current,
+            )
         except Exception:
             self._interrupt_no_raise()
             raise _database_facet_unavailable() from None
@@ -489,6 +505,25 @@ def _validate_database_facet_link(
         or database_binding.operation_binding_digest != memory_binding.digest
         or database_binding.mode is not mode
     ):
+        raise ValueError
+
+
+def _require_current_database_facet_authority(
+    *,
+    prepared: _PreparedMemoryOperationDatabaseFacet,
+    participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+) -> None:
+    if type(participant) is PreparedMemoryObserveParticipant:
+        _require_current_memory_observe_authority(
+            app_home=prepared._app_home,
+            participant=participant,
+        )
+    elif type(participant) is PreparedMemoryRecallParticipant:
+        _require_current_memory_recall_authority(
+            app_home=prepared._app_home,
+            participant=participant,
+        )
+    else:
         raise ValueError
 
 

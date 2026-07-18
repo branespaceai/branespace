@@ -13,6 +13,11 @@ from branespace.app.runtime.plugin_runtime_artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.services.memory_operations import database_facets
+from branespace.app.services.memory_operations.authority_commands import (
+    grant_memory_observe_authority,
+    grant_memory_recall_authority,
+    revoke_memory_observe_authority,
+)
 from branespace.app.services.memory_operations.database_facets import (
     _MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
     _MemoryOperationDatabaseFacetUnavailable,
@@ -20,6 +25,10 @@ from branespace.app.services.memory_operations.database_facets import (
     _prepare_memory_observe_database_facet,
     _prepare_memory_recall_database_facet,
     _PreparedMemoryOperationDatabaseFacet,
+)
+from branespace.app.services.memory_operations.plans import (
+    PreparedMemoryObserveParticipant,
+    PreparedMemoryRecallParticipant,
 )
 from branespace.app.services.memory_provider_databases.commands import (
     MemoryProviderDatabaseContext,
@@ -217,6 +226,109 @@ class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
                     )
                 )
             self.assertEqual(row, (1,))
+            self.assertEqual(plan_fixtures._total_calls(fixture), 0)
+
+    def test_authority_is_checked_before_task_7_open_after_enter_and_each_transaction(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_database_fixture(Path(tmpdir))
+            prepared = _prepare_observe_facet(
+                fixture,
+                _mount(fixture),
+                _observe_participant(fixture),
+            )
+            events: list[str] = []
+            original_authority = database_facets._require_current_memory_observe_authority
+            original_open = database_facets._open_memory_provider_database
+            original_enter = MemoryProviderDatabaseOperation.__enter__
+
+            def require_authority(**kwargs):
+                self.assertEqual(kwargs["app_home"], prepared._app_home)
+                events.append("authority")
+                return original_authority(**kwargs)
+
+            def open_task_7(task_7_prepared):
+                events.append("task7.open")
+                return original_open(task_7_prepared)
+
+            def enter_task_7(task_7_operation):
+                events.append("task7.enter")
+                return original_enter(task_7_operation)
+
+            with (
+                patch.object(
+                    database_facets,
+                    "_require_current_memory_observe_authority",
+                    side_effect=require_authority,
+                ),
+                patch.object(
+                    database_facets,
+                    "_open_memory_provider_database",
+                    side_effect=open_task_7,
+                ),
+                patch.object(
+                    MemoryProviderDatabaseOperation,
+                    "__enter__",
+                    new=enter_task_7,
+                ),
+                _open_memory_operation_database_facet(prepared) as operation,
+            ):
+                context = operation.provider_context
+                context.with_transaction(lambda _database: None)
+                context.with_transaction(lambda _database: None)
+
+            self.assertEqual(
+                events,
+                [
+                    "authority",
+                    "task7.open",
+                    "task7.enter",
+                    "authority",
+                    "authority",
+                    "authority",
+                ],
+            )
+            self.assertEqual(plan_fixtures._total_calls(fixture), 0)
+
+    def test_revoked_authority_fails_before_task_7_open_and_blocks_next_transaction(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_database_fixture(Path(tmpdir))
+            participant = _observe_participant(fixture)
+            prepared = _prepare_observe_facet(fixture, _mount(fixture), participant)
+            _revoke_exact_observe_authority(fixture, participant)
+
+            with patch.object(
+                database_facets,
+                "_open_memory_provider_database",
+                wraps=database_facets._open_memory_provider_database,
+            ) as open_task_7:
+                _assert_bridge_unavailable(
+                    self,
+                    _open_memory_operation_database_facet(prepared).__enter__,
+                )
+            open_task_7.assert_not_called()
+
+            _grant_exact_authority(fixture, participant)
+            operation = _open_memory_operation_database_facet(prepared)
+            operation.__enter__()
+            context = operation.provider_context
+            _revoke_exact_observe_authority(fixture, participant)
+            work_called = False
+
+            def work(_database) -> None:
+                nonlocal work_called
+                work_called = True
+
+            _assert_bridge_unavailable(
+                self,
+                lambda: context.with_transaction(work),
+            )
+            self.assertFalse(work_called)
+            self.assertIsNotNone(operation.snapshot)
+            _assert_bridge_unavailable(self, lambda: operation.provider_context)
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
     def test_each_memory_participant_reaches_only_its_own_private_database(self) -> None:
@@ -1086,6 +1198,7 @@ def _recall_participant(fixture: plan_fixtures._Fixture):
 
 
 def _prepare_observe_facet(fixture, mounted, participant):
+    _grant_exact_authority(fixture, participant)
     return _prepare_memory_observe_database_facet(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
@@ -1095,11 +1208,38 @@ def _prepare_observe_facet(fixture, mounted, participant):
 
 
 def _prepare_recall_facet(fixture, mounted, participant):
+    _grant_exact_authority(fixture, participant)
     return _prepare_memory_recall_database_facet(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=mounted,
         participant=participant,
+    )
+
+
+def _grant_exact_authority(fixture, participant) -> None:
+    arguments = {
+        "home": fixture.app_home,
+        "caller_plugin_id": participant.binding.caller_plugin_id,
+        "selection": participant.selection,
+        "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+        "plugin_source_roots": (fixture.source_root,),
+    }
+    if type(participant) is PreparedMemoryObserveParticipant:
+        grant_memory_observe_authority(**arguments)
+    elif type(participant) is PreparedMemoryRecallParticipant:
+        grant_memory_recall_authority(**arguments)
+    else:
+        raise TypeError("unsupported Memory participant fixture")
+
+
+def _revoke_exact_observe_authority(fixture, participant) -> None:
+    revoke_memory_observe_authority(
+        home=fixture.app_home,
+        caller_plugin_id=participant.binding.caller_plugin_id,
+        selection=participant.selection,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        plugin_source_roots=(fixture.source_root,),
     )
 
 
