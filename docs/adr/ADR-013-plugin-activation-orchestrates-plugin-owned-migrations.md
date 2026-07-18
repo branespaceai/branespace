@@ -7,8 +7,9 @@ Date: 2026-06-18
 Accepted
 
 Amended by ADR-121 on 2026-07-17 to admit a bounded Memory-private corpus
-exception and an operation-scoped same-plugin database facet without creating
-shared plugin storage or a generic private-SQL service.
+exception, an operation-scoped same-plugin database facet, and one
+pre-final-binding active-generation read without creating shared plugin storage
+or a generic private-SQL service.
 
 ## Context
 
@@ -115,6 +116,16 @@ write, or maintenance mode from the bound operation. The facet ends with that
 operation and exposes no path, raw or retained connection, managed ledger,
 `ATTACH`, extension loading, unsafe pragma, or cross-plugin access. No facet
 transaction may span a model or network call.
+
+ADR-121 additionally admits one narrower pre-final-binding exception under
+`memory.active_generation_pin.v1`. Before any original-input disclosure or
+child-model call, the exact selected Memory provider may perform one known,
+read-only transaction against its own migration-current database solely to
+return `empty` or a volatile active-generation target pin. It receives no raw
+path/connection or generic SQL service, may not write or retain the transaction,
+and the exception ends before the bound Memory operation begins. The read is
+sealed by a distinct exact operation-preflight-purpose identity; it is never a
+placeholder or fabricated final Memory operation binding.
 
 All other plugin-owned tables remain implementation storage or caches. Shared
 chat, artifacts, files, runs, explicitly published Memory, and other

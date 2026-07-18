@@ -6,9 +6,10 @@ Date: 2026-06-29
 
 Accepted
 
-Amended by ADR-121 on 2026-07-17 to admit inert `settings_actions` and the
-namespaced `x-branespace-options` annotation without creating execution,
-selection, routing, or provider authority.
+Amended by ADR-121 on 2026-07-17 to admit inert `settings_actions`, the
+namespaced `x-branespace-options` annotation, and the narrowly governed
+`memory.active_generation_pin.v1` runtime facet without creating generic
+execution, metadata inspection, selection, routing, or provider authority.
 
 ## Context
 
@@ -105,6 +106,11 @@ decisions:
 
 Those fields follow this ADR's inert-source rule unless their governing ADR
 explicitly creates later activation or runtime behavior.
+
+ADR-121 separately governs the Memory-specific
+`memory.active_generation_pin.v1` runtime facet. It is registered only by an
+active exact Memory provider and is not a manifest extension family, generic
+metadata hook, capability, setting, route, or grant.
 
 ADR-121's first admitted settings action references
 `memory.revectorize.v1`. It creates no generic action dispatcher, action bus,

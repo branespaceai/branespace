@@ -185,11 +185,12 @@ authority primitives.
 
 ADR-121 admits plugin-private Memory observation/recall, a separate embedding
 contract, exact vector-space identity, revectorization, inert settings actions,
-one distinct Memory-aware agent profile, and a typed provider-owned
-content-free model target/options query over exact non-secret connection
-settings without creating a kernel Memory service, widening the
-secret-capable provider invocation context, or changing the model-only
-profile.
+one distinct Memory-aware agent profile, a typed provider-owned content-free
+model target/options query over exact non-secret connection settings, and one
+Memory-specific read-only active-generation pin facet before final binding
+without creating a kernel Memory service, generic metadata/private-SQL
+inspection, widening the secret-capable provider invocation context, or
+changing the model-only profile.
 
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by

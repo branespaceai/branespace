@@ -8,6 +8,13 @@ Accepted
 
 Accepted on 2026-07-17.
 
+In-place amendment on 2026-07-17: the old rule required normal observe and
+recall to use the plugin-private effective active generation but did not admit
+the pre-final-binding read needed to discover that target. The new rule admits
+one Memory-specific, content-free, read-only active-generation pin facet. The
+reason is to break that binding cycle without exposing Memory content, teaching
+Core a plugin schema, or creating generic metadata/private-SQL inspection.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
@@ -48,6 +55,12 @@ That premise was not adopted and ADR-120 is Rejected rather than rewritten.
 The admission gate is met: real Memory/agent consumers force durable choices
 over private truth, cross-plugin contracts, disclosure, vector identity,
 migration, and agent/model ownership, with materially different alternatives.
+
+Architecture review on 2026-07-17: this anchor intentionally remains above 400
+lines because one coherent Memory decision must keep its private-corpus,
+embedding, revectorization, and agent-flow trust boundaries together;
+deliberate review found no exhaustive schema, algorithm, test, or rollout
+detail to extract.
 
 ## Decision
 
@@ -107,6 +120,70 @@ content-free outcome facts.
 The facet exposes no filesystem path, raw connection, Core/other-plugin data,
 retained transaction, attachment, extension, or migration control. A database
 transaction cannot span a model/network call.
+
+### Content-free active-generation pin facet
+
+For a vector-backed `memory.observe.v1` or `memory.recall.v1` provider, the
+host may retain one exact provider-owned runtime resolver under
+`memory.active_generation_pin.v1`. This host-only facet exists solely to break
+the cycle in which the plugin-private active generation determines the exact
+`model.embed.v1` binding while ordinary private-database access requires the
+final Memory binding.
+
+After exact caller, Memory provider, plugin/artifact, contract sidecar, scope,
+recipient, downstream flow, policy, limits, and resolver selection, but before
+original-input disclosure, final Memory binding or grant, or any child-model
+call, the application service may invoke the resolver once. It receives only
+the host-authored Memory scope, one operation nonce, and a one-shot read-only
+transaction surface for that exact provider plugin's migration-current private
+database. This pre-binding exception admits exactly one known read and ends
+before the semantic Memory operation.
+
+The resolver receives no settings, prompt, Memory item or text, vector,
+filesystem path, raw or retained connection, secret, vault, connection
+context, model callback, route, provider override, or authority token. It may
+perform no write, model or network effect, durable Core fact, retry, or retained
+transaction.
+
+The closed result is `empty` or `active`. `active` supplies one bounded opaque
+operation-scoped generation pin plus the exact stored embedding provider id,
+model id, `model.embed.vector_space.v1` schema id, and vector-space digest. The
+opaque pin is returned only to the same exact Memory provider during the
+ensuing operation. It is repr-hidden, non-authorizing, volatile, excluded from
+binding/fact/diagnostic payloads, and invalid after the ensuing semantic Memory
+provider context closes. The resolver context and database read close before
+handoff; only the validated opaque value survives into that semantic context.
+Core does not interpret it or any plugin schema.
+
+The operation-preflight read uses its own exact host seal over caller, Memory
+provider, plugin/artifact, contract sidecar, scope, profiles, limits,
+migrations, and operation nonce. It is never represented as, or substituted
+for, a fabricated final Memory operation binding or grant.
+
+For an `active` result, the host application service independently resolves the
+returned provider/model through `model.provider_options.v1`, requires exact
+vector-space equality, derives child authority, and only then seals the final
+Memory dependency and binding. The resolver's database read and context are
+closed before provider-options or other model metadata inspection begins. The
+semantic handler rechecks the opaque pin and stored active generation before
+query embedding, document embedding, reveal, or commit.
+
+For an `empty` recall, the application service may seal a dependency-free final
+Memory binding and grant and record metadata-only intent/outcome, but it does
+not disclose the original input, invoke the semantic handler, or perform an
+embedding. Empty observe may bind the exact desired settings snapshot and
+atomically establish the first active generation. Once an active generation
+exists, ordinary observe and recall bind that effective generation rather than
+the desired setting. Any invalid or unavailable pin evidence fails closed
+before prompt disclosure or model invocation. A database, custody,
+migration-ledger, or read failure is `unavailable`; it can never be interpreted
+as `empty`.
+
+This facet is not a capability invocation, generic metadata or private-SQL
+inspection facility, router, persistent catalog/projection, setting, or grant.
+It does not restrict the resulting exact embedding target to a local model;
+downstream connection, egress, and model authority remain independently sealed
+under `model.embed.v1`.
 
 Disablement preserves the private database. This decision adds no uninstall
 operation. Any future successful uninstall must remove only that plugin's
@@ -318,7 +395,8 @@ runner may compose existing Jobs without changing them.
 ## Accepted Public Identities
 
 `ai.branespace.core.models` stewards `model.embed` and provider options;
-`ai.branespace.core.memory` stewards Memory and its database facet;
+`ai.branespace.core.memory` stewards Memory, its database facet, and the
+active-generation pin facet;
 `ai.branespace.core.settings` stewards the settings annotation/action schemas;
 and `ai.branespace.core.agent_runtime` stewards the Memory-aware agent
 identities. Stewardship grants no monopoly, priority, authority, or data access.
@@ -334,6 +412,7 @@ The accepted facets and inert settings vocabulary are:
 
 ```text
 provider-options facet      model.provider_options.v1
+active-generation pin facet memory.active_generation_pin.v1
 private-database facet      memory.provider_database.transaction.v1
 settings annotation         x-branespace-options / plugin.settings.capability_model_options.v1
 settings-action schema      plugin.settings.action.v1
