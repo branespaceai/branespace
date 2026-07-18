@@ -4963,6 +4963,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "plans.py",
                 "recall_invocations.py",
             },
+            Path("app/services/memory_revectorizations"): {
+                "acquisition.py",
+            },
             Path("app/services/memory_provider_databases"): {
                 "pin_reads.py",
             },
