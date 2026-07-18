@@ -38,6 +38,16 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.capability_contracts import CapabilityContractReferenceDirection
+from branespace.kernel.domain.memory_operations import (
+    MEMORY_OBSERVE_CAPABILITY_NAME,
+    MEMORY_OBSERVE_CONTRACT_DIGEST,
+    MEMORY_OBSERVE_CONTRACT_ID,
+    MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+    MEMORY_RECALL_CAPABILITY_NAME,
+    MEMORY_RECALL_CONTRACT_DIGEST,
+    MEMORY_RECALL_CONTRACT_ID,
+    MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+)
 from branespace.kernel.domain.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_CONTRACT_DIGEST,
@@ -87,6 +97,7 @@ from .dtos import (
     ActiveProviderInspectionResult,
     AppLifecycleHookDescriptor,
     AppLifecycleHookInspectionResult,
+    MemoryActiveGenerationPinResolverReference,
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelInferenceProviderAuthorityDescriptor,
     ModelProviderOptionsResolverReference,
@@ -106,6 +117,21 @@ _PLUGIN_RUNTIME_IMPORT_LOCK = threading.RLock()
 RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
 RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
 _MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST = "sha256:" + "0" * 64
+_MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
+    (MEMORY_OBSERVE_CAPABILITY_NAME, MEMORY_RECALL_CAPABILITY_NAME)
+)
+_MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS = {
+    MEMORY_OBSERVE_CAPABILITY_NAME: (
+        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+        MEMORY_OBSERVE_CONTRACT_ID,
+        MEMORY_OBSERVE_CONTRACT_DIGEST,
+    ),
+    MEMORY_RECALL_CAPABILITY_NAME: (
+        MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+        MEMORY_RECALL_CONTRACT_ID,
+        MEMORY_RECALL_CONTRACT_DIGEST,
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -134,6 +160,12 @@ class RuntimeRegistrationContext:
     _model_provider_option_resolvers: list[ModelProviderOptionsResolverReference] = field(
         default_factory=list,
         init=False,
+    )
+    _memory_active_generation_pin_resolvers: list[MemoryActiveGenerationPinResolverReference] = (
+        field(
+            default_factory=list,
+            init=False,
+        )
     )
     _model_inference_downstream_requirements: list[
         ModelInferenceDownstreamProviderRequirementDescriptor
@@ -183,6 +215,12 @@ class RuntimeRegistrationContext:
         self,
     ) -> tuple[ModelProviderOptionsResolverReference, ...]:
         return tuple(self._model_provider_option_resolvers)
+
+    @property
+    def memory_active_generation_pin_resolvers(
+        self,
+    ) -> tuple[MemoryActiveGenerationPinResolverReference, ...]:
+        return tuple(self._memory_active_generation_pin_resolvers)
 
     @property
     def model_inference_downstream_requirements(
@@ -384,6 +422,76 @@ class RuntimeRegistrationContext:
         except (TypeError, ValueError) as exc:
             raise CapabilityRegistrationError(str(exc)) from exc
         self._model_provider_option_resolvers.append(reference)
+
+    def declare_memory_active_generation_pin_resolver(
+        self,
+        *,
+        provider_id: str,
+        resolver: Callable[[Any, Any], Any],
+    ) -> None:
+        try:
+            normalized_provider_id = require_non_empty("provider_id", provider_id)
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "Memory active-generation pin provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name not in _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES:
+            raise CapabilityRegistrationError(
+                "Memory active-generation pin provider must provide memory.observe or "
+                "memory.recall."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            raise CapabilityRegistrationError(
+                "Memory active-generation pin provider must be registered at high risk."
+            )
+        matching_handlers = tuple(
+            handler
+            for handler in self._provider_handlers
+            if (
+                handler.provider_id,
+                handler.provider_plugin_id,
+                handler.capability_name,
+            )
+            == (
+                provider.provider_id,
+                provider.provider_plugin_id,
+                provider.capability_name,
+            )
+        )
+        if len(matching_handlers) != 1:
+            raise CapabilityRegistrationError(
+                "Memory active-generation pin provider must register exactly one handler."
+            )
+        if not matching_handlers[0].accepts_context:
+            raise CapabilityRegistrationError(
+                "Memory active-generation pin provider handler must accept context."
+            )
+        if any(
+            reference.provider_id == normalized_provider_id
+            for reference in self._memory_active_generation_pin_resolvers
+        ):
+            raise CapabilityRegistrationError(
+                "Memory active-generation pin resolver is already declared."
+            )
+        try:
+            reference = MemoryActiveGenerationPinResolverReference(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                capability_name=provider.capability_name,
+                resolver=resolver,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._memory_active_generation_pin_resolvers.append(reference)
 
     def declare_provider_contract(
         self,
@@ -616,6 +724,9 @@ class RuntimeContribution:
     agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
     model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
     model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
+    memory_active_generation_pin_resolvers: tuple[
+        MemoryActiveGenerationPinResolverReference, ...
+    ] = ()
 
 
 def active_plugin_descriptor_from_activated_manifest(
@@ -647,6 +758,9 @@ class PluginRuntimeLoadingResult:
     source_conflict_count: int = 0
     lifecycle_error: str | None = None
     activation_error: str | None = None
+    memory_active_generation_pin_resolvers: tuple[
+        MemoryActiveGenerationPinResolverReference, ...
+    ] = ()
 
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:
@@ -959,6 +1073,7 @@ def load_plugin_runtime_providers(
             agent_run_model_requirements,
             model_embedding_authorities,
             model_provider_option_resolvers,
+            memory_active_generation_pin_resolvers,
         ) = load_runtime_contribution(
             activated,
             app_home=app_home,
@@ -982,6 +1097,7 @@ def load_plugin_runtime_providers(
                     agent_run_model_requirements=agent_run_model_requirements,
                     model_embedding_authorities=model_embedding_authorities,
                     model_provider_option_resolvers=model_provider_option_resolvers,
+                    memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                 )
             )
 
@@ -997,6 +1113,7 @@ def load_plugin_runtime_providers(
         provider_contract_sidecars,
         model_embedding_authorities,
         model_provider_option_resolvers,
+        memory_active_generation_pin_resolvers,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -1032,6 +1149,7 @@ def load_plugin_runtime_providers(
         source_conflict_count=len(discovery.conflicts),
         lifecycle_error=lifecycle_error,
         activation_error=activation_error,
+        memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
     )
 
 
@@ -1341,6 +1459,25 @@ def retained_model_provider_options_resolver_with_runtime_import_scope(
     return resolve
 
 
+def retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
+    resolver: Callable[[Any, Any], Any],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Callable[[Any, Any], Any]:
+    @wraps(resolver)
+    def resolve(query: Any, context: Any) -> Any:
+        with runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+        ):
+            return resolver(query, context)
+
+    return resolve
+
+
 def run_runtime_entrypoint(
     entrypoint: str,
     *,
@@ -1476,6 +1613,9 @@ def runtime_handler_origin_error(
     provider_handlers: Iterable[ProviderHandlerReference],
     lifecycle_handlers: Iterable[AppLifecycleHookHandlerReference],
     model_provider_option_resolvers: Iterable[ModelProviderOptionsResolverReference] = (),
+    memory_active_generation_pin_resolvers: Iterable[
+        MemoryActiveGenerationPinResolverReference
+    ] = (),
     provenance: _RuntimeArtifactImportProvenance,
 ) -> str | None:
     try:
@@ -1496,6 +1636,12 @@ def runtime_handler_origin_error(
                 resolver_ref.resolver,
                 provenance=provenance,
                 handler_kind="model provider options resolver",
+            )
+        for resolver_ref in memory_active_generation_pin_resolvers:
+            _require_handler_origin(
+                resolver_ref.resolver,
+                provenance=provenance,
+                handler_kind="Memory active-generation pin resolver",
             )
     except RuntimeProviderValidationError as exc:
         return str(exc)
@@ -1595,6 +1741,7 @@ def publish_runtime_contributions(
     tuple[ProviderContractSidecarResult, ...],
     tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
     tuple[ModelProviderOptionsResolverReference, ...],
+    tuple[MemoryActiveGenerationPinResolverReference, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -1690,6 +1837,11 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for resolver in contribution.model_provider_option_resolvers
     )
+    memory_active_generation_pin_resolvers = tuple(
+        resolver
+        for contribution in eligible_contributions
+        for resolver in contribution.memory_active_generation_pin_resolvers
+    )
 
     if not provider_validation_failures:
         return (
@@ -1704,6 +1856,7 @@ def publish_runtime_contributions(
             provider_contract_sidecars,
             model_embedding_authorities,
             model_provider_option_resolvers,
+            memory_active_generation_pin_resolvers,
         )
 
     return (
@@ -1723,6 +1876,7 @@ def publish_runtime_contributions(
         provider_contract_sidecars,
         model_embedding_authorities,
         model_provider_option_resolvers,
+        memory_active_generation_pin_resolvers,
     )
 
 
@@ -1957,6 +2111,93 @@ def validate_model_embedding_runtime_contract(
     return None
 
 
+def validate_memory_active_generation_pin_runtime_contract(
+    activated: ActivatedPluginManifest,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    resolvers: Iterable[MemoryActiveGenerationPinResolverReference],
+    sidecars: Iterable[ProviderContractSidecarResult],
+) -> str | None:
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        if (
+            provider.provider_plugin_id == activated.plugin_id
+            and provider.capability_name in _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES
+        ):
+            providers_by_id.setdefault(provider.provider_id, []).append(provider)
+
+    resolver_items = tuple(resolvers)
+    if not resolver_items:
+        return None
+    if not activated.manifest.runtime_artifacts:
+        return "Memory active-generation pin resolvers require a declared runtime artifact set"
+    if activated.runtime_artifact_revision is None:
+        return (
+            "Memory active-generation pin resolvers require an activated runtime artifact revision"
+        )
+
+    sidecars = tuple(sidecars)
+    seen_provider_ids: set[str] = set()
+    for resolver in resolver_items:
+        if type(resolver) is not MemoryActiveGenerationPinResolverReference:
+            return "Memory active-generation pin resolver runtime evidence is malformed"
+        matching_providers = providers_by_id.get(resolver.provider_id, ())
+        if len(matching_providers) != 1:
+            return (
+                "Memory active-generation pin resolver requires exactly one Memory provider: "
+                f"{resolver.provider_id}."
+            )
+        provider = matching_providers[0]
+        if (
+            resolver.provider_plugin_id != activated.plugin_id
+            or resolver.capability_name != provider.capability_name
+        ):
+            return (
+                "Memory active-generation pin resolver does not match its exact provider: "
+                f"{resolver.provider_id}."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            return (
+                "Memory active-generation pin provider must be registered at high risk: "
+                f"{resolver.provider_id}."
+            )
+        if resolver.provider_id in seen_provider_ids:
+            return (
+                "Memory active-generation pin resolver must be unique per provider: "
+                f"{resolver.provider_id}."
+            )
+        seen_provider_ids.add(resolver.provider_id)
+        contract_identity = _MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS[provider.capability_name]
+        matching_sidecars = tuple(
+            sidecar
+            for sidecar in sidecars
+            if sidecar.provider_id == provider.provider_id
+            and sidecar.provider_plugin_id == activated.plugin_id
+            and sidecar.capability_name == provider.capability_name
+            and (
+                sidecar.steward_plugin_id,
+                sidecar.contract_id,
+                sidecar.contract_digest,
+            )
+            == contract_identity
+        )
+        if len(matching_sidecars) != 1:
+            return (
+                "Memory active-generation pin resolver requires exactly one exact Memory "
+                f"contract sidecar: {resolver.provider_id}."
+            )
+        sidecar = matching_sidecars[0]
+        if (
+            sidecar.activated_manifest_digest != activated.manifest_digest
+            or sidecar.runtime_artifact_revision != activated.runtime_artifact_revision
+        ):
+            return (
+                "Memory active-generation pin resolver contract sidecar does not match the "
+                f"activated runtime artifact: {resolver.provider_id}."
+            )
+    return None
+
+
 def validate_provider_contract_claim_sources(
     activated: ActivatedPluginManifest,
     *,
@@ -2075,6 +2316,132 @@ def typed_provider_handlers_from_context(
         except (AttributeError, TypeError, ValueError) as exc:
             return (), f"invalid provider handler at index {index}: {exc}"
     return tuple(handlers), None
+
+
+def typed_memory_active_generation_pin_resolvers_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+) -> tuple[tuple[MemoryActiveGenerationPinResolverReference, ...], str | None]:
+    try:
+        staged_resolvers = context.memory_active_generation_pin_resolvers
+    except Exception:
+        return (), "Memory active-generation pin resolver declarations could not be read"
+
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        if (
+            provider.provider_plugin_id == context.plugin_id
+            and provider.capability_name in _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES
+        ):
+            providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
+    for handler in handlers:
+        if (
+            handler.provider_plugin_id == context.plugin_id
+            and handler.capability_name in _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES
+        ):
+            handlers_by_id.setdefault(handler.provider_id, []).append(handler)
+
+    resolvers: list[MemoryActiveGenerationPinResolverReference] = []
+    seen_provider_ids: set[str] = set()
+    for index, staged_resolver in enumerate(staged_resolvers):
+        if type(staged_resolver) is not MemoryActiveGenerationPinResolverReference:
+            return (
+                (),
+                (
+                    "malformed Memory active-generation pin resolver at index "
+                    f"{index}: expected MemoryActiveGenerationPinResolverReference, "
+                    f"got {type(staged_resolver).__name__}"
+                ),
+            )
+        try:
+            resolver = MemoryActiveGenerationPinResolverReference(
+                provider_id=object.__getattribute__(staged_resolver, "provider_id"),
+                provider_plugin_id=object.__getattribute__(
+                    staged_resolver,
+                    "provider_plugin_id",
+                ),
+                capability_name=object.__getattribute__(
+                    staged_resolver,
+                    "capability_name",
+                ),
+                resolver=object.__getattribute__(staged_resolver, "resolver"),
+            )
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (
+                (),
+                f"invalid Memory active-generation pin resolver at index {index}: {exc}",
+            )
+        if (
+            resolver.provider_id != object.__getattribute__(staged_resolver, "provider_id")
+            or resolver.provider_plugin_id
+            != object.__getattribute__(staged_resolver, "provider_plugin_id")
+            or resolver.capability_name
+            != object.__getattribute__(staged_resolver, "capability_name")
+            or resolver.resolver is not object.__getattribute__(staged_resolver, "resolver")
+        ):
+            return (), f"invalid Memory active-generation pin resolver at index {index}."
+        if resolver.provider_plugin_id != context.plugin_id:
+            return (
+                (),
+                "Memory active-generation pin resolver plugin id does not match loaded plugin",
+            )
+        matching_providers = providers_by_id.get(resolver.provider_id, ())
+        if len(matching_providers) != 1:
+            return (
+                (),
+                (
+                    "Memory active-generation pin resolver has no unique matching Memory "
+                    f"provider: {resolver.provider_id}."
+                ),
+            )
+        provider = matching_providers[0]
+        if resolver.capability_name != provider.capability_name:
+            return (
+                (),
+                (
+                    "Memory active-generation pin resolver capability does not match provider: "
+                    f"{resolver.provider_id}."
+                ),
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            return (
+                (),
+                (
+                    "Memory active-generation pin provider must be registered at high risk: "
+                    f"{resolver.provider_id}."
+                ),
+            )
+        matching_handlers = handlers_by_id.get(resolver.provider_id, ())
+        if len(matching_handlers) != 1:
+            return (
+                (),
+                (
+                    "Memory active-generation pin provider has no unique matching handler: "
+                    f"{resolver.provider_id}."
+                ),
+            )
+        if not matching_handlers[0].accepts_context:
+            return (
+                (),
+                (
+                    "Memory active-generation pin provider handler must accept context: "
+                    f"{resolver.provider_id}."
+                ),
+            )
+        if resolver.provider_id in seen_provider_ids:
+            return (
+                (),
+                (
+                    "Memory active-generation pin resolver is already declared: "
+                    f"{resolver.provider_id}."
+                ),
+            )
+        seen_provider_ids.add(resolver.provider_id)
+        resolvers.append(resolver)
+    return tuple(resolvers), None
 
 
 def typed_provider_contract_claims_from_context(
@@ -2851,6 +3218,7 @@ def load_runtime_contribution(
     tuple[AgentRunModelRequirementDescriptor, ...],
     tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
     tuple[ModelProviderOptionsResolverReference, ...],
+    tuple[MemoryActiveGenerationPinResolverReference, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -2861,6 +3229,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -2907,6 +3276,7 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
             )
         runtime_manifest_path = str(staged.root_path / "plugin.json")
 
@@ -2943,6 +3313,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except RuntimeRegistrationValidationError:
         return (
@@ -2952,6 +3323,7 @@ def load_runtime_contribution(
                 detail="python runtime registration failed validation.",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -2979,6 +3351,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except RuntimeProviderValidationError as exc:
         return (
@@ -2988,6 +3361,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3020,6 +3394,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except Exception:
         return (
@@ -3029,6 +3404,7 @@ def load_runtime_contribution(
                 detail="python runtime entrypoint failed.",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3074,6 +3450,7 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
             )
 
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
@@ -3094,6 +3471,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
@@ -3104,6 +3482,35 @@ def load_runtime_contribution(
                 detail=staged_handler_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    (
+        memory_active_generation_pin_resolvers,
+        staged_memory_pin_resolver_error,
+    ) = typed_memory_active_generation_pin_resolvers_from_context(
+        context,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+    )
+    if staged_memory_pin_resolver_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_memory_pin_resolver_error,
+            ),
+            None,
+            (),
             (),
             (),
             (),
@@ -3141,6 +3548,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     (
@@ -3168,6 +3576,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     handler_origin_error = None
     if activated.runtime_artifact_revision is not None:
@@ -3178,6 +3587,7 @@ def load_runtime_contribution(
                 provider_handlers=provider_handlers,
                 lifecycle_handlers=app_lifecycle_hook_handlers,
                 model_provider_option_resolvers=model_provider_option_resolvers,
+                memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                 provenance=runtime_import_provenance,
             )
     if handler_origin_error is not None:
@@ -3188,6 +3598,7 @@ def load_runtime_contribution(
                 detail=handler_origin_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3236,6 +3647,18 @@ def load_runtime_contribution(
         )
         for resolver in model_provider_option_resolvers
     )
+    memory_active_generation_pin_resolvers = tuple(
+        replace(
+            resolver,
+            resolver=retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
+                resolver.resolver,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
+        for resolver in memory_active_generation_pin_resolvers
+    )
 
     provider_contract_claims, staged_contract_claim_error = (
         typed_provider_contract_claims_from_context(context)
@@ -3248,6 +3671,7 @@ def load_runtime_contribution(
                 detail=staged_contract_claim_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3283,6 +3707,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     model_inference_authorities, staged_authority_error = (
@@ -3299,6 +3724,7 @@ def load_runtime_contribution(
                 detail=staged_authority_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3326,6 +3752,7 @@ def load_runtime_contribution(
                 detail=staged_downstream_requirement_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3378,6 +3805,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     provider_contract_sidecars, sidecar_error = provider_contract_sidecars_for(
@@ -3394,6 +3822,7 @@ def load_runtime_contribution(
                 detail=sidecar_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3420,6 +3849,33 @@ def load_runtime_contribution(
                 detail=model_embedding_contract_error,
             ),
             None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+        )
+
+    memory_pin_contract_error = validate_memory_active_generation_pin_runtime_contract(
+        activated,
+        providers=provider_descriptors,
+        resolvers=memory_active_generation_pin_resolvers,
+        sidecars=provider_contract_sidecars,
+    )
+    if memory_pin_contract_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=memory_pin_contract_error,
+            ),
+            None,
+            (),
             (),
             (),
             (),
@@ -3456,4 +3912,5 @@ def load_runtime_contribution(
         agent_run_model_requirements,
         model_embedding_authorities,
         model_provider_option_resolvers,
+        memory_active_generation_pin_resolvers,
     )

@@ -200,6 +200,41 @@ class ModelProviderOptionsResolverReference:
         return self.resolver(query, context)
 
 
+MemoryActiveGenerationPinResolver = Callable[[Any, Any], Any]
+
+
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
+class MemoryActiveGenerationPinResolverReference:
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str
+    resolver: MemoryActiveGenerationPinResolver = field(repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "provider_id",
+            require_non_empty("provider_id", self.provider_id),
+        )
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "capability_name",
+            require_non_empty("capability_name", self.capability_name),
+        )
+        validate_memory_active_generation_pin_resolver(self.resolver)
+
+    def resolve(self, query: Any, context: Any) -> Any:
+        return self.resolver(query, context)
+
+    def __repr__(self) -> str:
+        return "<Memory active-generation pin reference>"
+
+
 @dataclass(frozen=True)
 class AppLifecycleHookInspectionResult:
     hook_id: str
@@ -361,6 +396,35 @@ def validate_model_provider_options_resolver(
         for parameter in parameters
     ):
         raise TypeError("model provider options resolver must accept exactly query and context.")
+
+
+def validate_memory_active_generation_pin_resolver(
+    resolver: MemoryActiveGenerationPinResolver,
+) -> None:
+    if not callable(resolver):
+        raise TypeError("Memory active-generation pin resolver must be callable.")
+    declared_call = inspect.getattr_static(type(resolver), "__call__", None)
+    if inspect.iscoroutinefunction(resolver) or inspect.iscoroutinefunction(declared_call):
+        raise TypeError("Memory active-generation pin resolver must be synchronous.")
+    try:
+        signature = inspect.signature(resolver)
+    except (TypeError, ValueError) as exc:
+        raise TypeError(
+            "Memory active-generation pin resolver signature must be inspectable."
+        ) from exc
+    parameters = tuple(signature.parameters.values())
+    if len(parameters) != 2 or any(
+        parameter.kind
+        not in {
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        }
+        or parameter.default is not inspect.Parameter.empty
+        for parameter in parameters
+    ):
+        raise TypeError(
+            "Memory active-generation pin resolver must accept exactly query and context."
+        )
 
 
 def provider_handler_accepts_context(handler: ProviderHandler) -> bool:

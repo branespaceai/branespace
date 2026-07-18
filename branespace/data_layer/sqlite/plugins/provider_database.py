@@ -27,8 +27,13 @@ from branespace.data_layer.sqlite.plugins.migrations import (
     applied_plugin_migrations,
     plugin_database_path,
 )
+from branespace.kernel.domain.memory_active_generation_pins import (
+    MemoryActiveGenerationPinDatabaseBinding,
+    revalidate_memory_active_generation_pin_database_binding,
+)
 from branespace.kernel.domain.memory_operations import (
     MemoryProviderDatabaseBinding,
+    MemoryProviderDatabaseMigration,
     MemoryProviderDatabaseMode,
     revalidate_memory_provider_database_binding,
 )
@@ -125,6 +130,22 @@ class SQLiteMemoryProviderDatabaseBinding:
     seal_digest: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class SQLiteMemoryActiveGenerationPinDatabaseBinding:
+    """Host-only binding for one verified active-generation preflight read."""
+
+    preflight_binding: MemoryActiveGenerationPinDatabaseBinding
+    app_home: Path = field(repr=False)
+    database_path: Path = field(repr=False)
+    database_identity: _SQLiteDatabaseFileIdentity = field(repr=False)
+    seal_digest: str = field(repr=False)
+
+
+_SQLiteMemoryDatabaseBinding = (
+    SQLiteMemoryProviderDatabaseBinding | SQLiteMemoryActiveGenerationPinDatabaseBinding
+)
+
+
 class _KnownDatabaseFailure(RuntimeError):
     """Internal failure for which no provider write committed."""
 
@@ -196,6 +217,52 @@ def seal_existing_memory_provider_database(
     raise _database_unavailable() from None
 
 
+def seal_existing_memory_active_generation_pin_database(
+    *,
+    app_home: Path,
+    binding: MemoryActiveGenerationPinDatabaseBinding,
+) -> SQLiteMemoryActiveGenerationPinDatabaseBinding:
+    """Verify and bind the existing own-plugin DB for one preflight read."""
+
+    try:
+        if type(binding) is not MemoryActiveGenerationPinDatabaseBinding:
+            raise _KnownDatabaseFailure
+        revalidate_memory_active_generation_pin_database_binding(binding)
+        normalized_home = _normalize_existing_home(app_home)
+        database_file = plugin_database_path(
+            normalized_home,
+            plugin_id=binding.provider_plugin_id,
+        )
+        if database_file != database_file.resolve(strict=True):
+            raise _KnownDatabaseFailure
+        identity = _read_database_file_identity(database_file)
+        unsealed = SQLiteMemoryActiveGenerationPinDatabaseBinding(
+            preflight_binding=binding,
+            app_home=normalized_home,
+            database_path=database_file,
+            database_identity=identity,
+            seal_digest="sha256:" + ("0" * 64),
+        )
+        sealed = SQLiteMemoryActiveGenerationPinDatabaseBinding(
+            preflight_binding=binding,
+            app_home=normalized_home,
+            database_path=database_file,
+            database_identity=identity,
+            seal_digest=_sqlite_binding_digest(unsealed),
+        )
+        _revalidate_sqlite_binding(sealed, allow_rollback_journal=False)
+        connection = _open_unmanaged_existing_database(
+            sealed,
+            mode=MemoryProviderDatabaseMode.READ,
+        )
+        connection.close()
+    except Exception:
+        pass
+    else:
+        return sealed
+    raise _database_unavailable() from None
+
+
 class SQLiteMemoryProviderDatabaseController:
     """Host controller for sequential, fresh, operation-scoped transactions."""
 
@@ -221,7 +288,7 @@ class SQLiteMemoryProviderDatabaseController:
     def __init__(
         self,
         *,
-        binding: SQLiteMemoryProviderDatabaseBinding,
+        binding: _SQLiteMemoryDatabaseBinding,
         cancelled: Callable[[], bool] | None = None,
         revalidate: Callable[[], None] | None = None,
         deadline_seconds: float = _DEFAULT_DEADLINE_SECONDS,
@@ -334,7 +401,7 @@ class SQLiteMemoryProviderDatabaseController:
             if self._in_flight and self._in_flight_ordinal is not None:
                 provisional = (
                     MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK
-                    if self._binding.operation_binding.mode is MemoryProviderDatabaseMode.READ
+                    if _sqlite_binding_mode(self._binding) is MemoryProviderDatabaseMode.READ
                     else MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
                 )
                 self._append_session_locked(self._in_flight_ordinal, provisional)
@@ -353,7 +420,7 @@ class SQLiteMemoryProviderDatabaseController:
 
     @property
     def mode(self) -> MemoryProviderDatabaseMode:
-        return self._binding.operation_binding.mode
+        return _sqlite_binding_mode(self._binding)
 
     def _require_live(self) -> None:
         with self._lock:
@@ -458,7 +525,7 @@ class SQLiteMemoryProviderDatabaseController:
         self._sessions.append(
             MemoryProviderDatabaseSessionSnapshot(
                 ordinal=ordinal,
-                mode=self._binding.operation_binding.mode,
+                mode=_sqlite_binding_mode(self._binding),
                 outcome=outcome,
             )
         )
@@ -1070,7 +1137,7 @@ def _open_managed_existing_database(
 
 
 def _open_unmanaged_existing_database(
-    binding: SQLiteMemoryProviderDatabaseBinding,
+    binding: _SQLiteMemoryDatabaseBinding,
     *,
     mode: MemoryProviderDatabaseMode,
 ) -> sqlite3.Connection:
@@ -1152,7 +1219,7 @@ def _configure_connection_limits(connection: sqlite3.Connection) -> None:
 def _revalidate_open_database(
     connection: sqlite3.Connection,
     *,
-    binding: SQLiteMemoryProviderDatabaseBinding,
+    binding: _SQLiteMemoryDatabaseBinding,
     mode: MemoryProviderDatabaseMode,
     allow_rollback_journal: bool,
 ) -> None:
@@ -1191,9 +1258,10 @@ def _revalidate_open_database(
 def _validate_migration_ledger(
     connection: sqlite3.Connection,
     *,
-    binding: SQLiteMemoryProviderDatabaseBinding,
+    binding: _SQLiteMemoryDatabaseBinding,
 ) -> None:
-    expected_migrations = binding.operation_binding.migrations
+    expected_migrations = _sqlite_binding_migrations(binding)
+    provider_plugin_id = _sqlite_binding_provider_plugin_id(binding)
     applied = applied_plugin_migrations(connection)
     if len(applied) != len(expected_migrations):
         raise _KnownDatabaseFailure
@@ -1207,24 +1275,27 @@ def _validate_migration_ledger(
             or actual.migration_path != expected.migration_path
             or actual.name != PurePosixPath(expected.migration_path).stem
             or actual.checksum != expected.checksum
-            or actual.plugin_id != binding.operation_binding.provider_plugin_id
+            or actual.plugin_id != provider_plugin_id
         ):
             raise _KnownDatabaseFailure
 
 
 def _revalidate_sqlite_binding(
-    binding: SQLiteMemoryProviderDatabaseBinding,
+    binding: _SQLiteMemoryDatabaseBinding,
     *,
     allow_rollback_journal: bool,
 ) -> None:
-    if type(binding) is not SQLiteMemoryProviderDatabaseBinding:
+    if type(binding) is SQLiteMemoryProviderDatabaseBinding:
+        revalidate_memory_provider_database_binding(binding.operation_binding)
+    elif type(binding) is SQLiteMemoryActiveGenerationPinDatabaseBinding:
+        revalidate_memory_active_generation_pin_database_binding(binding.preflight_binding)
+    else:
         raise _KnownDatabaseFailure
-    revalidate_memory_provider_database_binding(binding.operation_binding)
     if _sqlite_binding_digest(binding) != binding.seal_digest:
         raise _KnownDatabaseFailure
     expected_path = plugin_database_path(
         binding.app_home,
-        plugin_id=binding.operation_binding.provider_plugin_id,
+        plugin_id=_sqlite_binding_provider_plugin_id(binding),
     )
     if expected_path != binding.database_path:
         raise _KnownDatabaseFailure
@@ -1235,7 +1306,7 @@ def _revalidate_sqlite_binding(
 
 
 def _revalidate_database_path(
-    binding: SQLiteMemoryProviderDatabaseBinding,
+    binding: _SQLiteMemoryDatabaseBinding,
     *,
     allow_rollback_journal: bool,
 ) -> None:
@@ -1293,16 +1364,52 @@ def _read_database_file_identity(path: Path) -> _SQLiteDatabaseFileIdentity:
     return _SQLiteDatabaseFileIdentity(metadata.st_dev, metadata.st_ino)
 
 
-def _sqlite_binding_digest(binding: SQLiteMemoryProviderDatabaseBinding) -> str:
+def _sqlite_binding_digest(binding: _SQLiteMemoryDatabaseBinding) -> str:
     payload = {
         "app_home": str(binding.app_home),
         "database_path": str(binding.database_path),
         "device": binding.database_identity.device,
         "inode": binding.database_identity.inode,
-        "operation_binding_seal": binding.operation_binding.seal_digest,
     }
+    if type(binding) is SQLiteMemoryProviderDatabaseBinding:
+        payload["operation_binding_seal"] = binding.operation_binding.seal_digest
+    elif type(binding) is SQLiteMemoryActiveGenerationPinDatabaseBinding:
+        payload["binding_purpose"] = "memory.active_generation_pin.v1"
+        payload["preflight_binding_seal"] = binding.preflight_binding.seal_digest
+    else:
+        raise _KnownDatabaseFailure
     encoded = json.dumps(payload, allow_nan=False, separators=(",", ":"), sort_keys=True)
     return "sha256:" + hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _sqlite_binding_mode(
+    binding: _SQLiteMemoryDatabaseBinding,
+) -> MemoryProviderDatabaseMode:
+    if type(binding) is SQLiteMemoryProviderDatabaseBinding:
+        return binding.operation_binding.mode
+    if type(binding) is SQLiteMemoryActiveGenerationPinDatabaseBinding:
+        return MemoryProviderDatabaseMode.READ
+    raise _KnownDatabaseFailure
+
+
+def _sqlite_binding_provider_plugin_id(
+    binding: _SQLiteMemoryDatabaseBinding,
+) -> str:
+    if type(binding) is SQLiteMemoryProviderDatabaseBinding:
+        return binding.operation_binding.provider_plugin_id
+    if type(binding) is SQLiteMemoryActiveGenerationPinDatabaseBinding:
+        return binding.preflight_binding.provider_plugin_id
+    raise _KnownDatabaseFailure
+
+
+def _sqlite_binding_migrations(
+    binding: _SQLiteMemoryDatabaseBinding,
+) -> tuple[MemoryProviderDatabaseMigration, ...]:
+    if type(binding) is SQLiteMemoryProviderDatabaseBinding:
+        return binding.operation_binding.migrations
+    if type(binding) is SQLiteMemoryActiveGenerationPinDatabaseBinding:
+        return binding.preflight_binding.migrations
+    raise _KnownDatabaseFailure
 
 
 def _rollback_write_or_raise_unknown(

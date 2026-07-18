@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any
-from uuid import UUID
 
+from branespace.kernel.domain import _memory_provider_database_validation as _database_validation
 from branespace.kernel.domain.capability_contracts import (
     CANONICAL_JSON_PROTOCOL,
     canonical_json_bytes,
@@ -77,11 +75,6 @@ _RECALL_ITEM_FIELDS = frozenset(("text",))
 _REVECTORIZE_REQUEST_FIELDS = frozenset(("schema_version",))
 _REVECTORIZE_RESPONSE_FIELDS = frozenset(("schema_version", "outcome"))
 _REVECTORIZE_OUTCOMES = frozenset(("activated", "already_active"))
-_IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
-_VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
-_SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
-_MIGRATION_CHECKSUM_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-_MAX_IDENTIFIER_UTF8_BYTES = 255
 
 
 class MemoryOperationContractValidationError(ValueError):
@@ -447,105 +440,60 @@ def _memory_provider_database_binding_seal_digest_unchecked(
 def _snapshot_memory_provider_database_migrations(
     value: Any,
 ) -> tuple[MemoryProviderDatabaseMigration, ...]:
-    if type(value) is not tuple or not value:
-        raise MemoryProviderDatabaseBindingValidationError("migrations must be a non-empty tuple.")
-    migrations: list[MemoryProviderDatabaseMigration] = []
-    seen_paths: set[str] = set()
-    for migration in value:
-        if type(migration) is not MemoryProviderDatabaseMigration:
-            raise MemoryProviderDatabaseBindingValidationError(
-                "migrations must contain MemoryProviderDatabaseMigration values."
-            )
-        migration_path = _validate_memory_provider_database_migration_path(migration.migration_path)
-        checksum = _validate_memory_provider_database_migration_checksum(migration.checksum)
-        if migration_path in seen_paths:
-            raise MemoryProviderDatabaseBindingValidationError("migration paths must be unique.")
-        seen_paths.add(migration_path)
-        migrations.append(
-            MemoryProviderDatabaseMigration(
-                migration_path=migration_path,
-                checksum=checksum,
-            )
-        )
-    return tuple(migrations)
+    normalized = _database_validation.normalize_memory_provider_database_migrations(
+        value,
+        migration_type=MemoryProviderDatabaseMigration,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
+    return tuple(
+        MemoryProviderDatabaseMigration(migration_path=path, checksum=checksum)
+        for path, checksum in normalized
+    )
 
 
 def _validate_memory_provider_database_identifier(field_name: str, value: Any) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise MemoryProviderDatabaseBindingValidationError(
-            f"{field_name} must be a canonical string."
-        )
-    if (
-        len(value.encode("utf-8")) > _MAX_IDENTIFIER_UTF8_BYTES
-        or _IDENTIFIER_PATTERN.fullmatch(value) is None
-    ):
-        raise MemoryProviderDatabaseBindingValidationError(
-            f"{field_name} must be a lowercase dotted identifier."
-        )
-    return value
+    return _database_validation.validate_memory_provider_database_identifier(
+        field_name,
+        value,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
 
 
 def _validate_memory_provider_database_version(value: Any) -> str:
-    if type(value) is not str or _VERSION_PATTERN.fullmatch(value) is None:
-        raise MemoryProviderDatabaseBindingValidationError(
-            "plugin_version must use numeric x.y.z format."
-        )
-    return value
+    return _database_validation.validate_memory_provider_database_version(
+        value,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
 
 
 def _validate_memory_provider_database_sha256(field_name: str, value: Any) -> str:
-    if type(value) is not str or _SHA256_DIGEST_PATTERN.fullmatch(value) is None:
-        raise MemoryProviderDatabaseBindingValidationError(
-            f"{field_name} must be a canonical SHA-256 digest."
-        )
-    return value
+    return _database_validation.validate_memory_provider_database_sha256(
+        field_name,
+        value,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
 
 
 def _validate_memory_provider_database_event_id(value: Any) -> str:
-    if type(value) is not str:
-        raise MemoryProviderDatabaseBindingValidationError(
-            "activation_event_id must be a canonical UUID."
-        )
-    try:
-        parsed = UUID(value)
-    except (AttributeError, ValueError) as exc:
-        raise MemoryProviderDatabaseBindingValidationError(
-            "activation_event_id must be a canonical UUID."
-        ) from exc
-    if str(parsed) != value:
-        raise MemoryProviderDatabaseBindingValidationError(
-            "activation_event_id must be a canonical UUID."
-        )
-    return value
+    return _database_validation.validate_memory_provider_database_uuid(
+        "activation_event_id",
+        value,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
 
 
 def _validate_memory_provider_database_migration_path(value: Any) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise MemoryProviderDatabaseBindingValidationError(
-            "migration_path must be a canonical relative .sql path."
-        )
-    if (
-        "\\" in value
-        or "\x00" in value
-        or any(0xD800 <= ord(character) <= 0xDFFF for character in value)
-    ):
-        raise MemoryProviderDatabaseBindingValidationError(
-            "migration_path must be a canonical relative .sql path."
-        )
-    path = PurePosixPath(value)
-    if path.is_absolute() or ".." in path.parts or path.suffix != ".sql" or str(path) != value:
-        raise MemoryProviderDatabaseBindingValidationError(
-            "migration_path must be a canonical relative .sql path."
-        )
-    return value
+    return _database_validation.validate_memory_provider_database_migration_path(
+        value,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
 
 
 def _validate_memory_provider_database_migration_checksum(value: Any) -> str:
-    if type(value) is not str or _MIGRATION_CHECKSUM_PATTERN.fullmatch(value) is None:
-        raise MemoryProviderDatabaseBindingValidationError(
-            "migration checksum must be 64 lowercase hexadecimal characters."
-        )
-    return value
+    return _database_validation.validate_memory_provider_database_migration_checksum(
+        value,
+        error_type=MemoryProviderDatabaseBindingValidationError,
+    )
 
 
 @dataclass(frozen=True, repr=False)

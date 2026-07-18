@@ -187,6 +187,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             agent_requirements,
             model_embedding_authorities,
             model_provider_option_resolvers,
+            memory_active_generation_pin_resolvers,
         ) = loaded
 
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
@@ -196,6 +197,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(agent_requirements, ())
         self.assertEqual(model_embedding_authorities, ())
         self.assertEqual(model_provider_option_resolvers, ())
+        self.assertEqual(memory_active_generation_pin_resolvers, ())
 
         contribution = commands.RuntimeContribution(
             plugin_result=plugin_result,
@@ -216,6 +218,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(published[4], requirements)
         self.assertEqual(published[9], model_embedding_authorities)
         self.assertEqual(published[10], model_provider_option_resolvers)
+        self.assertEqual(published[11], memory_active_generation_pin_resolvers)
         loading_result = commands.PluginRuntimeLoadingResult(
             plugin_results=tuple(published[0]),
             active_capabilities=published[1],
@@ -226,6 +229,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             app_lifecycle_hook_handlers=published[6],
             model_embedding_authorities=published[9],
             model_provider_option_resolvers=published[10],
+            memory_active_generation_pin_resolvers=published[11],
         )
         self.assertEqual(
             loading_result.model_inference_downstream_requirements,
