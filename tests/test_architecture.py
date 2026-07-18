@@ -4262,6 +4262,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_paths = {
             Path("app") / "services" / "memory_operations" / "database_facets.py",
             Path("app") / "services" / "memory_operations" / "active_generation_pins.py",
+            Path("app") / "services" / "memory_revectorizations" / "provider_context.py",
         }
         internal_symbols = (
             "MemoryProviderDatabaseContext",
@@ -4966,6 +4967,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/memory_revectorizations"): {
                 "acquisition.py",
+                "provider_context.py",
             },
             Path("app/services/memory_provider_databases"): {
                 "pin_reads.py",
