@@ -107,6 +107,32 @@ class _MemoryObservePrebindingSelection:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRecallPrebindingPlan:
+    caller_plugin_id: str
+    selections: tuple[_MemoryRecallPrebindingSelection, ...]
+
+    def __post_init__(self) -> None:
+        _validate_prebinding_plan(
+            caller_plugin_id=self.caller_plugin_id,
+            selections=self.selections,
+            selection_type=_MemoryRecallPrebindingSelection,
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryObservePrebindingPlan:
+    caller_plugin_id: str
+    selections: tuple[_MemoryObservePrebindingSelection, ...]
+
+    def __post_init__(self) -> None:
+        _validate_prebinding_plan(
+            caller_plugin_id=self.caller_plugin_id,
+            selections=self.selections,
+            selection_type=_MemoryObservePrebindingSelection,
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _MemoryActiveGenerationPinQuery:
     memory_scope_id: str
     operation_nonce: str
@@ -161,6 +187,12 @@ class _VolatileMemoryActiveGenerationPin:
                 raise _pin_unavailable() from None
             return self.__value
 
+    def _matches_for_same_provider_context(self, value: Any) -> bool:
+        with self.__lock:
+            if self.__revoked:
+                raise _pin_unavailable() from None
+            return type(value) is str and value == self.__value
+
     def _revoke(self) -> None:
         with self.__lock:
             self.__revoked = True
@@ -168,6 +200,80 @@ class _VolatileMemoryActiveGenerationPin:
 
     def __repr__(self) -> str:
         return "<volatile Memory active-generation pin>"
+
+
+class _VolatileMemorySemanticInvocationClaim:
+    """One-shot, repr-hidden claim joining preflight to one semantic invocation."""
+
+    __slots__ = ("__lock", "__owner", "__state")
+
+    def __init__(self) -> None:
+        self.__lock = RLock()
+        self.__owner: (
+            tuple[
+                object,
+                str,
+                _MemoryActiveGenerationPinState | None,
+                object | None,
+            ]
+            | None
+        ) = None
+        self.__state = "ready"
+
+    def _bind_materialized_wrapper(
+        self,
+        *,
+        participant: object,
+        operation_nonce: str,
+        pin_state: _MemoryActiveGenerationPinState,
+        active_pin: object | None,
+    ) -> None:
+        with self.__lock:
+            candidate = (participant, operation_nonce, pin_state, active_pin)
+            owner = self.__owner
+            if owner is None:
+                self.__owner = candidate
+                return
+            if (
+                owner[0] is not participant
+                or owner[1] != operation_nonce
+                or owner[2] is not pin_state
+                or owner[3] is not active_pin
+            ):
+                raise _pin_unavailable() from None
+
+    def _bind_certified_unpinned_wrapper(
+        self,
+        *,
+        participant: object,
+        operation_nonce: str,
+    ) -> None:
+        with self.__lock:
+            candidate = (participant, operation_nonce, None, None)
+            owner = self.__owner
+            if owner is None:
+                self.__owner = candidate
+                return
+            if (
+                owner[0] is not participant
+                or owner[1] != operation_nonce
+                or owner[2] is not None
+                or owner[3] is not None
+            ):
+                raise _pin_unavailable() from None
+
+    def _claim_for_semantic_invocation(self) -> None:
+        with self.__lock:
+            if self.__state != "ready":
+                raise _pin_unavailable() from None
+            self.__state = "claimed"
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            self.__state = "revoked"
+
+    def __repr__(self) -> str:
+        return "<volatile Memory semantic-invocation claim>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -221,6 +327,11 @@ class _MaterializedMemoryRecallParticipant:
         repr=False,
         compare=False,
     )
+    _claim: _VolatileMemorySemanticInvocationClaim = field(
+        default_factory=_VolatileMemorySemanticInvocationClaim,
+        repr=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         _validate_materialized_wrapper(
@@ -229,6 +340,7 @@ class _MaterializedMemoryRecallParticipant:
             operation_nonce=self.operation_nonce,
             pin_state=self.pin_state,
             active_pin=self._active_pin,
+            claim=self._claim,
         )
 
 
@@ -241,6 +353,11 @@ class _MaterializedMemoryObserveParticipant:
         repr=False,
         compare=False,
     )
+    _claim: _VolatileMemorySemanticInvocationClaim = field(
+        default_factory=_VolatileMemorySemanticInvocationClaim,
+        repr=False,
+        compare=False,
+    )
 
     def __post_init__(self) -> None:
         _validate_materialized_wrapper(
@@ -249,6 +366,49 @@ class _MaterializedMemoryObserveParticipant:
             operation_nonce=self.operation_nonce,
             pin_state=self.pin_state,
             active_pin=self._active_pin,
+            claim=self._claim,
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CertifiedUnpinnedMemoryRecallParticipant:
+    """One-shot host proof that this Recall lane has no generation resolver."""
+
+    participant: PreparedMemoryRecallParticipant
+    operation_nonce: str
+    _claim: _VolatileMemorySemanticInvocationClaim = field(
+        default_factory=_VolatileMemorySemanticInvocationClaim,
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        _validate_certified_unpinned_wrapper(
+            participant=self.participant,
+            participant_type=PreparedMemoryRecallParticipant,
+            operation_nonce=self.operation_nonce,
+            claim=self._claim,
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CertifiedUnpinnedMemoryObserveParticipant:
+    """One-shot host proof that this Observe lane needs no generation pin."""
+
+    participant: PreparedMemoryObserveParticipant
+    operation_nonce: str
+    _claim: _VolatileMemorySemanticInvocationClaim = field(
+        default_factory=_VolatileMemorySemanticInvocationClaim,
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        _validate_certified_unpinned_wrapper(
+            participant=self.participant,
+            participant_type=PreparedMemoryObserveParticipant,
+            operation_nonce=self.operation_nonce,
+            claim=self._claim,
         )
 
 
@@ -350,6 +510,30 @@ def _validate_prebinding_selection(
         raise _pin_unavailable()
 
 
+def _validate_prebinding_plan(
+    *,
+    caller_plugin_id: str,
+    selections: tuple[_MemoryRecallPrebindingSelection, ...]
+    | tuple[_MemoryObservePrebindingSelection, ...],
+    selection_type: type[_MemoryRecallPrebindingSelection]
+    | type[_MemoryObservePrebindingSelection],
+) -> None:
+    try:
+        validate_memory_operation_profile_id("caller_plugin_id", caller_plugin_id)
+    except MemoryOperationProfileValidationError:
+        raise _pin_unavailable() from None
+    if (
+        type(selections) is not tuple
+        or len(selections) > MEMORY_OPERATION_MAX_PARTICIPANTS
+        or any(type(selection) is not selection_type for selection in selections)
+    ):
+        raise _pin_unavailable()
+    provider_ids = tuple(selection.provider_id for selection in selections)
+    ordinals = tuple(selection.participant_ordinal for selection in selections)
+    if len(provider_ids) != len(set(provider_ids)) or len(ordinals) != len(set(ordinals)):
+        raise _pin_unavailable()
+
+
 def _snapshot_prebinding_selection(
     selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
 ) -> _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection:
@@ -405,9 +589,12 @@ def _validate_materialized_wrapper(
     operation_nonce: str,
     pin_state: _MemoryActiveGenerationPinState,
     active_pin: _VolatileMemoryActiveGenerationPin | None,
+    claim: _VolatileMemorySemanticInvocationClaim,
 ) -> None:
-    if type(participant) is not participant_type or type(pin_state) is not (
-        _MemoryActiveGenerationPinState
+    if (
+        type(participant) is not participant_type
+        or type(pin_state) is not (_MemoryActiveGenerationPinState)
+        or type(claim) is not _VolatileMemorySemanticInvocationClaim
     ):
         raise _pin_unavailable()
     _validate_operation_nonce(operation_nonce)
@@ -415,6 +602,12 @@ def _validate_materialized_wrapper(
         type(active_pin) is _VolatileMemoryActiveGenerationPin
     ):
         raise _pin_unavailable()
+    claim._bind_materialized_wrapper(
+        participant=participant,
+        operation_nonce=operation_nonce,
+        pin_state=pin_state,
+        active_pin=active_pin,
+    )
     if type(participant) is PreparedMemoryRecallParticipant and (
         (pin_state is _MemoryActiveGenerationPinState.ACTIVE)
         is not (participant.selection.dependency.query_embedding is not None)
@@ -440,6 +633,37 @@ def _validate_materialized_wrapper(
     if type(revision) is not str or dependency.payload["schema_id"] != (
         MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID
     ):
+        raise _pin_unavailable()
+
+
+def _validate_certified_unpinned_wrapper(
+    *,
+    participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
+    participant_type: type[PreparedMemoryRecallParticipant]
+    | type[PreparedMemoryObserveParticipant],
+    operation_nonce: str,
+    claim: _VolatileMemorySemanticInvocationClaim,
+) -> None:
+    if type(participant) is not participant_type or type(claim) is not (
+        _VolatileMemorySemanticInvocationClaim
+    ):
+        raise _pin_unavailable()
+    _validate_operation_nonce(operation_nonce)
+    claim._bind_certified_unpinned_wrapper(
+        participant=participant,
+        operation_nonce=operation_nonce,
+    )
+    dependency = participant.selection.dependency
+    if (
+        dependency.desired_embedding_settings_revision is not None
+        or dependency.payload["schema_id"] != MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID
+    ):
+        raise _pin_unavailable()
+    if type(participant) is PreparedMemoryRecallParticipant:
+        if dependency.query_embedding is not None:
+            raise _pin_unavailable()
+        return
+    if dependency.document_embedding is not None:
         raise _pin_unavailable()
 
 

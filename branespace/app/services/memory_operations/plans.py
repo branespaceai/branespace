@@ -1487,14 +1487,42 @@ def _prepared_participant_matches(
     current: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
 ) -> bool:
-    return current == prepared
+    if type(current) is not type(prepared) or current != prepared:
+        return False
+    try:
+        current_handler = current.handler
+        prepared_handler = prepared.handler
+        return (
+            type(current_handler) is ProviderHandlerReference
+            and type(prepared_handler) is ProviderHandlerReference
+            and current_handler.provider_id == prepared_handler.provider_id
+            and current_handler.provider_plugin_id == prepared_handler.provider_plugin_id
+            and current_handler.capability_name == prepared_handler.capability_name
+            and current_handler.accepts_context is prepared_handler.accepts_context
+            and current_handler.handler is prepared_handler.handler
+        )
+    except Exception:
+        return False
 
 
 def _prepared_plan_matches(
     current: PreparedMemoryObservePlan | PreparedMemoryRecallPlan,
     prepared: PreparedMemoryObservePlan | PreparedMemoryRecallPlan,
 ) -> bool:
-    return current == prepared
+    if (
+        type(current) is not type(prepared)
+        or current.caller_activation != prepared.caller_activation
+        or len(current.participants) != len(prepared.participants)
+    ):
+        return False
+    return all(
+        _prepared_participant_matches(current_participant, prepared_participant)
+        for current_participant, prepared_participant in zip(
+            current.participants,
+            prepared.participants,
+            strict=True,
+        )
+    )
 
 
 def _observe_contract_identity() -> tuple[str, str, str]:

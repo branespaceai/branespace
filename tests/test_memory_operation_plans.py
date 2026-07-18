@@ -444,15 +444,16 @@ class MemoryOperationPlanTests(unittest.TestCase):
             rederived = _rederive_observe(replace(fixture, runtime=handler_drift), prepared)
             self.assertEqual(rederived.binding, prepared.binding)
             self.assertNotEqual(rederived.handler, prepared.handler)
-            current = _revalidate_observe(
-                replace(fixture, runtime=handler_drift),
-                prepared,
+            _assert_unavailable(
+                self,
+                lambda: _revalidate_observe(
+                    replace(fixture, runtime=handler_drift),
+                    prepared,
+                ),
             )
-            self.assertEqual(current.handler, rederived.handler)
-            self.assertNotEqual(current.handler, prepared.handler)
             self.assertEqual(_total_calls(fixture), 0)
 
-    def test_revalidation_discards_a_substituted_prepared_handler(self) -> None:
+    def test_revalidation_rejects_a_substituted_prepared_handler(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))
             prepared = _prepare_observe_participant(
@@ -472,12 +473,11 @@ class MemoryOperationPlanTests(unittest.TestCase):
                     handler=substituted_handler,
                 ),
             )
-            current = _revalidate_observe(fixture, forged)
-
             self.assertNotEqual(forged.handler, prepared.handler)
-            self.assertEqual(current.handler, prepared.handler)
-            self.assertNotEqual(current.handler, forged.handler)
-            self.assertEqual(current.binding, prepared.binding)
+            _assert_unavailable(
+                self,
+                lambda: _revalidate_observe(fixture, forged),
+            )
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_stale_embedding_child_is_rejected_while_model_free_profiles_remain_valid(self) -> None:

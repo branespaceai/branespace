@@ -5,8 +5,12 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
+from branespace.app.services.memory_operations.active_generation_pins import (
+    _AdmittedMemoryObservePlan,
+    _AdmittedMemoryRecallPlan,
+)
 from branespace.app.services.memory_operations.execution_profiles import (
     _resolve_memory_observe_execution_profile,
 )
@@ -396,7 +400,7 @@ def _invoke_memory_recall_plan(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
-    plan: PreparedMemoryRecallPlan,
+    plan: _AdmittedMemoryRecallPlan,
     text_inputs: tuple[str, ...],
     parent_operation_id: str,
     command_origin: str,
@@ -405,98 +409,111 @@ def _invoke_memory_recall_plan(
 ) -> _MemoryRecallFanoutResult:
     """Invoke one exact ordered recall plan without selecting or ranking content."""
 
+    cleanup_plan = plan if type(plan) is _AdmittedMemoryRecallPlan else None
     try:
-        resolved_home, source_roots = _validate_structural_inputs(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            mounted_runtime=mounted_runtime,
-            plan=plan,
-            command_origin=command_origin,
-            revalidate_outer_flow=revalidate_outer_flow,
-        )
-        if type(text_inputs) is not tuple or not _is_canonical_uuid(parent_operation_id):
-            raise ValueError
-    except Exception:
-        return _recall_result("unavailable", lanes=(), items=())
-    if not plan.participants:
-        return _recall_result("succeeded", lanes=(), items=())
-
-    gate = _MemoryPlanFlowGate(
-        app_home=resolved_home,
-        plugin_source_roots=source_roots,
-        mounted_runtime=mounted_runtime,
-        plan=plan,
-        outer_revalidation=revalidate_outer_flow,
-    )
-    lanes: list[_MemoryRecallFanoutLaneResult] = []
-    items: list[_MemoryRecallAttributedItem] = []
-    operation_ids: set[str] = set()
-
-    for index, participant in enumerate(plan.participants):
-        gate_state = gate()
-        if gate_state is not None:
-            _append_unattempted_recall_lanes(lanes, plan.participants[index:])
-            return _recall_result(gate_state, lanes=tuple(lanes), items=())
         try:
-            operation_id = _new_operation_id(operation_ids)
-        except Exception:
-            _append_unattempted_recall_lanes(lanes, plan.participants[index:])
-            return _recall_result("unavailable", lanes=tuple(lanes), items=())
-
-        try:
-            result = _invoke_memory_recall_participant(
-                app_home=resolved_home,
-                plugin_source_roots=source_roots,
+            if cleanup_plan is None:
+                raise ValueError
+            cleanup_plan._claim_for_fanout()
+            resolved_home, source_roots, final_plan = _validate_structural_inputs(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
                 mounted_runtime=mounted_runtime,
-                participant=participant,
-                text_inputs=text_inputs,
-                operation_id=operation_id,
-                parent_operation_id=parent_operation_id,
+                plan=plan,
                 command_origin=command_origin,
-                vault=vault,
-                revalidate_outer_flow=gate,
+                revalidate_outer_flow=revalidate_outer_flow,
             )
-            invocation_state, text_items = _validated_recall_invocation_result(result)
+            if type(text_inputs) is not tuple or not _is_canonical_uuid(parent_operation_id):
+                raise ValueError
         except Exception:
-            invocation_state, text_items = "unavailable", ()
+            return _recall_result("unavailable", lanes=(), items=())
+        if not final_plan.participants:
+            return _recall_result("succeeded", lanes=(), items=())
 
-        lane = _recall_attempted_lane(
-            participant=participant,
-            operation_id=operation_id,
-            invocation_state=invocation_state,
-            text_items=text_items,
+        gate = _MemoryPlanFlowGate(
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            plan=final_plan,
+            outer_revalidation=revalidate_outer_flow,
         )
-        lanes.append(lane)
+        lanes: list[_MemoryRecallFanoutLaneResult] = []
+        items: list[_MemoryRecallAttributedItem] = []
 
-        if invocation_state == "succeeded":
+        for index, admitted_lane in enumerate(plan.lanes):
+            participant = admitted_lane.participant
+            operation_id = admitted_lane.operation_nonce
             gate_state = gate()
             if gate_state is not None:
-                _append_unattempted_recall_lanes(lanes, plan.participants[index + 1 :])
+                _append_unattempted_recall_lanes(lanes, final_plan.participants[index:])
                 return _recall_result(gate_state, lanes=tuple(lanes), items=())
-            items.extend(
-                _attributed_recall_items(
-                    participant=participant,
+
+            try:
+                result = _invoke_memory_recall_participant(
+                    app_home=resolved_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    participant=admitted_lane,
+                    text_inputs=text_inputs,
                     operation_id=operation_id,
-                    text_items=text_items,
+                    parent_operation_id=parent_operation_id,
+                    command_origin=command_origin,
+                    vault=vault,
+                    revalidate_outer_flow=gate,
                 )
-            )
-            continue
+                invocation_state, text_items = _validated_recall_invocation_result(result)
+            except Exception:
+                invocation_state, text_items = "unavailable", ()
 
-        if gate.failure_state is not None:
-            _append_unattempted_recall_lanes(lanes, plan.participants[index + 1 :])
-            return _recall_result(gate.failure_state, lanes=tuple(lanes), items=())
-        if participant.selection.participant_required:
-            _append_unattempted_recall_lanes(lanes, plan.participants[index + 1 :])
-            return _recall_result(
-                _required_recall_failure_state(invocation_state),
-                lanes=tuple(lanes),
-                items=(),
+            lane = _recall_attempted_lane(
+                participant=participant,
+                operation_id=operation_id,
+                invocation_state=invocation_state,
+                text_items=text_items,
             )
+            lanes.append(lane)
 
-    gate_state = gate()
-    if gate_state is not None:
-        return _recall_result(gate_state, lanes=tuple(lanes), items=())
-    return _recall_result("succeeded", lanes=tuple(lanes), items=tuple(items))
+            if invocation_state == "succeeded":
+                gate_state = gate()
+                if gate_state is not None:
+                    _append_unattempted_recall_lanes(
+                        lanes,
+                        final_plan.participants[index + 1 :],
+                    )
+                    return _recall_result(gate_state, lanes=tuple(lanes), items=())
+                items.extend(
+                    _attributed_recall_items(
+                        participant=participant,
+                        operation_id=operation_id,
+                        text_items=text_items,
+                    )
+                )
+                continue
+
+            if gate.failure_state is not None:
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _recall_result(gate.failure_state, lanes=tuple(lanes), items=())
+            if participant.selection.participant_required:
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _recall_result(
+                    _required_recall_failure_state(invocation_state),
+                    lanes=tuple(lanes),
+                    items=(),
+                )
+
+        gate_state = gate()
+        if gate_state is not None:
+            return _recall_result(gate_state, lanes=tuple(lanes), items=())
+        return _recall_result("succeeded", lanes=tuple(lanes), items=tuple(items))
+    finally:
+        if cleanup_plan is not None:
+            cleanup_plan._revoke()
 
 
 def _invoke_memory_observe_plan(
@@ -504,7 +521,7 @@ def _invoke_memory_observe_plan(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
-    plan: PreparedMemoryObservePlan,
+    plan: _AdmittedMemoryObservePlan,
     envelope: _SealedMemoryObserveEnvelope,
     command_origin: str,
     vault: SecretVault | None,
@@ -512,96 +529,103 @@ def _invoke_memory_observe_plan(
 ) -> _MemoryObserveFanoutResult:
     """Attempt every exact observer unless the owning plan or flow is revoked."""
 
+    cleanup_plan = plan if type(plan) is _AdmittedMemoryObservePlan else None
     try:
-        resolved_home, source_roots = _validate_structural_inputs(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
+        try:
+            if cleanup_plan is None:
+                raise ValueError
+            cleanup_plan._claim_for_fanout()
+            resolved_home, source_roots, final_plan = _validate_structural_inputs(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+                plan=plan,
+                command_origin=command_origin,
+                revalidate_outer_flow=revalidate_outer_flow,
+            )
+            if type(envelope) is not _SealedMemoryObserveEnvelope:
+                raise ValueError
+            envelope.__post_init__()
+        except Exception:
+            return _observe_result("unavailable", lanes=())
+        if not final_plan.participants:
+            return _observe_result("completed", lanes=())
+
+        gate = _MemoryPlanFlowGate(
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
-            plan=plan,
-            command_origin=command_origin,
-            revalidate_outer_flow=revalidate_outer_flow,
+            plan=final_plan,
+            outer_revalidation=revalidate_outer_flow,
         )
-        if type(envelope) is not _SealedMemoryObserveEnvelope:
-            raise ValueError
-        envelope.__post_init__()
-    except Exception:
-        return _observe_result("unavailable", lanes=())
-    if not plan.participants:
-        return _observe_result("completed", lanes=())
+        lanes: list[_MemoryObserveFanoutLaneResult] = []
+        outcome_unknown = False
 
-    gate = _MemoryPlanFlowGate(
-        app_home=resolved_home,
-        plugin_source_roots=source_roots,
-        mounted_runtime=mounted_runtime,
-        plan=plan,
-        outer_revalidation=revalidate_outer_flow,
-    )
-    lanes: list[_MemoryObserveFanoutLaneResult] = []
-    operation_ids: set[str] = set()
-    outcome_unknown = False
+        for index, admitted_lane in enumerate(plan.lanes):
+            participant = admitted_lane.participant
+            operation_id = admitted_lane.operation_nonce
+            persistence_denied = _observe_participant_omits_persistence(participant)
+            if not persistence_denied:
+                gate_state = gate()
+                if gate_state is not None:
+                    _append_unattempted_observe_lanes(
+                        lanes,
+                        final_plan.participants[index:],
+                    )
+                    return _observe_result(
+                        "outcome_unknown" if outcome_unknown else gate_state,
+                        lanes=tuple(lanes),
+                    )
 
-    for index, participant in enumerate(plan.participants):
-        persistence_denied = _observe_participant_omits_persistence(participant)
-        if not persistence_denied:
-            gate_state = gate()
-            if gate_state is not None:
-                _append_unattempted_observe_lanes(lanes, plan.participants[index:])
+            try:
+                result = _invoke_memory_observe_participant(
+                    app_home=resolved_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    participant=admitted_lane,
+                    envelope=envelope,
+                    operation_id=operation_id,
+                    command_origin=command_origin,
+                    vault=vault,
+                    revalidate_outer_flow=gate,
+                )
+                invocation_state, disposition = _validated_observe_invocation_result(result)
+            except Exception:
+                invocation_state, disposition = (
+                    ("unavailable", None) if persistence_denied else ("outcome_unknown", None)
+                )
+            if persistence_denied and invocation_state not in {
+                "persistence_denied",
+                "outcome_unknown",
+                "unavailable",
+            }:
+                invocation_state, disposition = "unavailable", None
+
+            lane = _observe_attempted_lane(
+                participant=participant,
+                operation_id=operation_id,
+                invocation_state=invocation_state,
+                disposition=disposition,
+            )
+            lanes.append(lane)
+            outcome_unknown = outcome_unknown or invocation_state == "outcome_unknown"
+            if gate.failure_state is not None:
+                _append_unattempted_observe_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
                 return _observe_result(
-                    "outcome_unknown" if outcome_unknown else gate_state,
+                    "outcome_unknown" if outcome_unknown else gate.failure_state,
                     lanes=tuple(lanes),
                 )
-        try:
-            operation_id = _new_operation_id(operation_ids)
-        except Exception:
-            _append_unattempted_observe_lanes(lanes, plan.participants[index:])
-            return _observe_result(
-                "outcome_unknown" if outcome_unknown else "unavailable",
-                lanes=tuple(lanes),
-            )
 
-        try:
-            result = _invoke_memory_observe_participant(
-                app_home=resolved_home,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                participant=participant,
-                envelope=envelope,
-                operation_id=operation_id,
-                command_origin=command_origin,
-                vault=vault,
-                revalidate_outer_flow=gate,
-            )
-            invocation_state, disposition = _validated_observe_invocation_result(result)
-        except Exception:
-            invocation_state, disposition = (
-                ("unavailable", None) if persistence_denied else ("outcome_unknown", None)
-            )
-        if persistence_denied and invocation_state not in {
-            "persistence_denied",
-            "outcome_unknown",
-            "unavailable",
-        }:
-            invocation_state, disposition = "unavailable", None
-
-        lane = _observe_attempted_lane(
-            participant=participant,
-            operation_id=operation_id,
-            invocation_state=invocation_state,
-            disposition=disposition,
+        return _observe_result(
+            "outcome_unknown" if outcome_unknown else "completed",
+            lanes=tuple(lanes),
         )
-        lanes.append(lane)
-        outcome_unknown = outcome_unknown or invocation_state == "outcome_unknown"
-        if gate.failure_state is not None:
-            _append_unattempted_observe_lanes(lanes, plan.participants[index + 1 :])
-            return _observe_result(
-                "outcome_unknown" if outcome_unknown else gate.failure_state,
-                lanes=tuple(lanes),
-            )
-
-    return _observe_result(
-        "outcome_unknown" if outcome_unknown else "completed",
-        lanes=tuple(lanes),
-    )
+    finally:
+        if cleanup_plan is not None:
+            cleanup_plan._revoke()
 
 
 def _validate_structural_inputs(
@@ -609,10 +633,10 @@ def _validate_structural_inputs(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
-    plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    plan: _AdmittedMemoryRecallPlan | _AdmittedMemoryObservePlan,
     command_origin: str,
     revalidate_outer_flow: Callable[[], str | None],
-) -> tuple[Path, tuple[Path, ...]]:
+) -> tuple[Path, tuple[Path, ...], PreparedMemoryRecallPlan | PreparedMemoryObservePlan]:
     if not isinstance(app_home, Path):
         raise ValueError
     resolved_home = resolve_home(app_home)
@@ -620,17 +644,19 @@ def _validate_structural_inputs(
         type(plugin_source_roots) is not tuple
         or any(not isinstance(root, Path) or not root.is_dir() for root in plugin_source_roots)
         or type(mounted_runtime) is not MountedPluginRuntime
-        or type(plan) not in {PreparedMemoryRecallPlan, PreparedMemoryObservePlan}
+        or type(plan) not in {_AdmittedMemoryRecallPlan, _AdmittedMemoryObservePlan}
         or type(command_origin) is not str
         or command_origin not in _COMMAND_ORIGINS
         or not callable(revalidate_outer_flow)
     ):
         raise ValueError
-    if type(plan) is PreparedMemoryRecallPlan:
-        PreparedMemoryRecallPlan.__post_init__(plan)
+    plan.__post_init__()
+    final_plan = plan.plan
+    if type(plan) is _AdmittedMemoryRecallPlan:
+        PreparedMemoryRecallPlan.__post_init__(final_plan)
     else:
-        PreparedMemoryObservePlan.__post_init__(plan)
-    return resolved_home, tuple(Path(root) for root in plugin_source_roots)
+        PreparedMemoryObservePlan.__post_init__(final_plan)
+    return resolved_home, tuple(Path(root) for root in plugin_source_roots), final_plan
 
 
 def _validated_recall_invocation_result(
@@ -785,14 +811,6 @@ def _required_recall_failure_state(invocation_state: str) -> str:
     if invocation_state == "unavailable":
         return "unavailable"
     return "failed"
-
-
-def _new_operation_id(existing: set[str]) -> str:
-    operation_id = str(uuid4())
-    if not _is_canonical_uuid(operation_id) or operation_id in existing:
-        raise ValueError
-    existing.add(operation_id)
-    return operation_id
 
 
 def _recall_items_match_lanes(

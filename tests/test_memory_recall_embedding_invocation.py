@@ -35,8 +35,8 @@ from branespace.app.services.memory_operations.plans import (
     prepare_memory_recall_participant,
 )
 from branespace.app.services.memory_operations.recall_invocations import (
-    _invoke_memory_recall_participant,
     _MemoryRecallContextUnavailable,
+    _run_memory_recall_participant,
 )
 from branespace.app.services.memory_provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
@@ -626,11 +626,13 @@ def _invoke(
     revalidate_outer_flow=lambda: None,
 ):
     fixture.mode_path.write_text(mode + "\n", encoding="utf-8")
-    return _invoke_memory_recall_participant(
+    return _run_memory_recall_participant(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         participant=fixture.participant,
+        active_generation_pin=None,
+        empty_materialized=False,
         text_inputs=(_PROMPT,),
         operation_id=str(uuid4()),
         parent_operation_id=str(uuid4()),

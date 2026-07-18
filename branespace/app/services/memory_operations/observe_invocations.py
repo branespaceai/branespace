@@ -10,6 +10,13 @@ from threading import RLock, get_ident
 from typing import Any
 from uuid import UUID
 
+from branespace.app.services.memory_operations.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryObserveParticipant,
+    _MaterializedMemoryObserveParticipant,
+    _MemoryActiveGenerationPinState,
+    _VolatileMemoryActiveGenerationPin,
+    _VolatileMemorySemanticInvocationClaim,
+)
 from branespace.app.services.memory_operations.authority_checks import (
     _inspect_current_memory_observe_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -72,7 +79,10 @@ from branespace.kernel.domain.memory_operation_invocations import (
 from branespace.kernel.domain.memory_operations import (
     MemoryObserveResponse,
 )
-from branespace.kernel.domain.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
+from branespace.kernel.domain.model_embedding import (
+    MODEL_EMBED_DOCUMENT_PURPOSE,
+    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+)
 from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
@@ -155,6 +165,9 @@ class _MemoryObserveContextSnapshot:
     failure_state: str | None
     retention_inference_attempt_count: int
     document_embedding_attempt_count: int
+    embedding_generation_state: str | None
+    document_embedding_succeeded: bool
+    generation_confirmed_after_embedding: bool
 
     def __post_init__(self) -> None:
         if (
@@ -164,12 +177,76 @@ class _MemoryObserveContextSnapshot:
             or not 0 <= self.retention_inference_attempt_count <= 2
             or type(self.document_embedding_attempt_count) is not int
             or not 0 <= self.document_embedding_attempt_count <= 2
+            or self.embedding_generation_state not in (None, "active", "empty")
+            or type(self.document_embedding_succeeded) is not bool
+            or type(self.generation_confirmed_after_embedding) is not bool
+            or (
+                self.embedding_generation_state is None
+                and (self.document_embedding_succeeded or self.generation_confirmed_after_embedding)
+            )
+            or (self.generation_confirmed_after_embedding and not self.document_embedding_succeeded)
         ):
             raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
 
 
 class _MemoryObserveContextUnavailable(RuntimeError):
     """Fixed provider-visible denial for an invalid or revoked observe callback."""
+
+
+class _MemoryObserveEmbeddingGeneration:
+    """Revocable same-provider confirmation surface for one generation pin."""
+
+    __slots__ = ("__controller",)
+
+    def __init__(self, controller: _MemoryObserveContextController) -> None:
+        self.__controller = controller
+
+    @property
+    def state(self) -> str:
+        return self.__controller._embedding_generation_state()
+
+    @property
+    def desired_embedding_settings_revision(self) -> str | None:
+        return self.__controller._desired_embedding_settings_revision()
+
+    def confirm_current(
+        self,
+        *,
+        generation_pin: object,
+        embedding_provider_id: object,
+        embedding_model_id: object,
+        vector_space_schema_id: object,
+        vector_space_digest: object,
+    ) -> None:
+        self.__controller._confirm_current_embedding_generation(
+            generation_pin=generation_pin,
+            embedding_provider_id=embedding_provider_id,
+            embedding_model_id=embedding_model_id,
+            vector_space_schema_id=vector_space_schema_id,
+            vector_space_digest=vector_space_digest,
+        )
+
+    def confirm_established(
+        self,
+        *,
+        generation_pin: str,
+        embedding_provider_id: str,
+        embedding_model_id: str,
+        vector_space_schema_id: str,
+        vector_space_digest: str,
+        desired_embedding_settings_revision: str,
+    ) -> None:
+        self.__controller._confirm_established_embedding_generation(
+            generation_pin=generation_pin,
+            embedding_provider_id=embedding_provider_id,
+            embedding_model_id=embedding_model_id,
+            vector_space_schema_id=vector_space_schema_id,
+            vector_space_digest=vector_space_digest,
+            desired_embedding_settings_revision=desired_embedding_settings_revision,
+        )
+
+    def __repr__(self) -> str:
+        return "<Memory observe embedding generation>"
 
 
 class _MemoryObserveProviderDatabase:
@@ -223,6 +300,7 @@ class _MemoryObserveProviderContext:
     __slots__ = (
         "__causal_exclusion_id",
         "__embed_documents",
+        "__embedding_generation",
         "__infer_retention",
         "__memory_scope_id",
         "__observation_id",
@@ -246,6 +324,7 @@ class _MemoryObserveProviderContext:
         self.__provider_database = _MemoryObserveProviderDatabase(controller)
         self.__infer_retention = _MemoryObserveInferRetention(controller)
         self.__embed_documents = _MemoryObserveEmbedDocuments(controller)
+        self.__embedding_generation = _MemoryObserveEmbeddingGeneration(controller)
 
     @property
     def memory_scope_id(self) -> str:
@@ -275,6 +354,10 @@ class _MemoryObserveProviderContext:
     def embed_documents(self) -> _MemoryObserveEmbedDocuments:
         return self.__embed_documents
 
+    @property
+    def embedding_generation(self) -> _MemoryObserveEmbeddingGeneration:
+        return self.__embedding_generation
+
     def __repr__(self) -> str:
         return "<Memory observe provider context>"
 
@@ -287,10 +370,17 @@ class _MemoryObserveContextController:
         "_app_home",
         "_command_origin",
         "_database_in_flight",
+        "_database_generation_confirmation",
+        "_database_generation_establishment",
         "_database_operation",
         "_document_embedding_attempt_count",
         "_document_embedding_child",
         "_document_embedding_in_flight",
+        "_document_embedding_succeeded",
+        "_embedding_generation_enforced",
+        "_embedding_generation_pin_state",
+        "_generation_confirmation_available",
+        "_generation_confirmed_after_embedding",
         "_failure_state",
         "_fatal_base_exception",
         "_lock",
@@ -300,6 +390,8 @@ class _MemoryObserveContextController:
         "_participant",
         "_plugin_source_roots",
         "_provider_database",
+        "_active_generation_pin",
+        "_desired_embedding_revision",
         "_retention_inference_attempt_count",
         "_retention_inference_child",
         "_retention_inference_in_flight",
@@ -319,6 +411,8 @@ class _MemoryObserveContextController:
         provider_database: _MemoryOperationDatabaseContext,
         retention_inference_child: _PresealedModelInferenceChild | None,
         document_embedding_child: _PresealedModelEmbeddingChild | None,
+        embedding_generation_pin_state: _MemoryActiveGenerationPinState | None,
+        active_generation_pin: _VolatileMemoryActiveGenerationPin | None,
         command_origin: str,
         vault: SecretVault | None,
         outer_revalidation: Callable[[], str | None],
@@ -327,10 +421,17 @@ class _MemoryObserveContextController:
         self._app_home = app_home
         self._command_origin = command_origin
         self._database_in_flight = False
+        self._database_generation_confirmation = False
+        self._database_generation_establishment = False
         self._database_operation = database_operation
         self._document_embedding_attempt_count = 0
         self._document_embedding_child = document_embedding_child
         self._document_embedding_in_flight = False
+        self._document_embedding_succeeded = False
+        self._embedding_generation_enforced = embedding_generation_pin_state is not None
+        self._embedding_generation_pin_state = embedding_generation_pin_state
+        self._generation_confirmation_available = False
+        self._generation_confirmed_after_embedding = False
         self._failure_state: str | None = None
         self._fatal_base_exception: BaseException | None = None
         self._lock = RLock()
@@ -340,11 +441,21 @@ class _MemoryObserveContextController:
         self._participant = participant
         self._plugin_source_roots = plugin_source_roots
         self._provider_database = provider_database
+        self._active_generation_pin = active_generation_pin
+        self._desired_embedding_revision = (
+            participant.selection.dependency.desired_embedding_settings_revision
+        )
         self._retention_inference_attempt_count = 0
         self._retention_inference_child = retention_inference_child
         self._retention_inference_in_flight = False
-        self._runtime_scope: PluginRuntimeOperationScope = mounted_runtime.open_operation_scope()
-        self._runtime_scope.ensure_active()
+        self._validate_embedding_generation_inputs()
+        runtime_scope = mounted_runtime.open_operation_scope()
+        try:
+            runtime_scope.ensure_active()
+        except BaseException:
+            runtime_scope.revoke()
+            raise
+        self._runtime_scope: PluginRuntimeOperationScope = runtime_scope
         self._snapshot: _MemoryObserveContextSnapshot | None = None
         self._vault = vault
 
@@ -353,21 +464,218 @@ class _MemoryObserveContextController:
         with self._lock:
             return self._fatal_base_exception
 
+    def _validate_embedding_generation_inputs(self) -> None:
+        state = self._embedding_generation_pin_state
+        active_pin = self._active_generation_pin
+        revision = self._desired_embedding_revision
+        if not self._embedding_generation_enforced:
+            if state is not None or active_pin is not None:
+                raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
+            return
+        if self._document_embedding_child is None or type(state) is not (
+            _MemoryActiveGenerationPinState
+        ):
+            raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
+        if state is _MemoryActiveGenerationPinState.ACTIVE:
+            if type(active_pin) is not _VolatileMemoryActiveGenerationPin or revision is not None:
+                raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
+            return
+        if active_pin is not None or type(revision) is not str:
+            raise ValueError(_OBSERVE_CONTEXT_UNAVAILABLE_REASON)
+
+    def _embedding_generation_state(self) -> str:
+        with self._lock:
+            self._require_embedding_generation_access_locked(database_required=False)
+            state = self._embedding_generation_pin_state
+            if type(state) is not _MemoryActiveGenerationPinState:
+                self._mark_failure_locked("unavailable")
+                raise _context_unavailable() from None
+            return state.value
+
+    def _desired_embedding_settings_revision(self) -> str | None:
+        with self._lock:
+            self._require_embedding_generation_access_locked(database_required=False)
+            return self._desired_embedding_revision
+
+    def _confirm_current_embedding_generation(
+        self,
+        *,
+        generation_pin: object,
+        embedding_provider_id: object,
+        embedding_model_id: object,
+        vector_space_schema_id: object,
+        vector_space_digest: object,
+    ) -> None:
+        with self._lock:
+            self._require_embedding_generation_access_locked(database_required=True)
+            state = self._embedding_generation_pin_state
+            if (
+                state
+                not in (
+                    _MemoryActiveGenerationPinState.ACTIVE,
+                    _MemoryActiveGenerationPinState.EMPTY,
+                )
+                or self._database_generation_confirmation
+                or self._database_generation_establishment
+                or (
+                    state is _MemoryActiveGenerationPinState.EMPTY
+                    and self._document_embedding_succeeded
+                )
+            ):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            supplied = (
+                generation_pin,
+                embedding_provider_id,
+                embedding_model_id,
+                vector_space_schema_id,
+                vector_space_digest,
+            )
+            if state is _MemoryActiveGenerationPinState.EMPTY:
+                if all(value is None for value in supplied):
+                    self._database_generation_confirmation = True
+                    return
+                if all(type(value) is str for value in supplied):
+                    self._mark_failure_locked("unavailable")
+                else:
+                    self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            if any(type(value) is not str for value in supplied):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            if not self._embedding_target_matches_locked(
+                embedding_provider_id=embedding_provider_id,
+                embedding_model_id=embedding_model_id,
+                vector_space_schema_id=vector_space_schema_id,
+                vector_space_digest=vector_space_digest,
+            ):
+                self._mark_failure_locked("unavailable")
+                raise _context_unavailable() from None
+            active_pin = self._active_generation_pin
+            try:
+                pin_matches = (
+                    type(active_pin) is _VolatileMemoryActiveGenerationPin
+                    and active_pin._matches_for_same_provider_context(generation_pin)
+                )
+            except Exception:
+                self._mark_failure_locked("unavailable")
+                raise _context_unavailable() from None
+            if not pin_matches:
+                self._mark_failure_locked("unavailable")
+                raise _context_unavailable() from None
+            self._database_generation_confirmation = True
+
+    def _confirm_established_embedding_generation(
+        self,
+        *,
+        generation_pin: str,
+        embedding_provider_id: str,
+        embedding_model_id: str,
+        vector_space_schema_id: str,
+        vector_space_digest: str,
+        desired_embedding_settings_revision: str,
+    ) -> None:
+        with self._lock:
+            self._require_embedding_generation_access_locked(database_required=True)
+            if (
+                self._embedding_generation_pin_state is not _MemoryActiveGenerationPinState.EMPTY
+                or not self._document_embedding_succeeded
+                or self._database_generation_confirmation
+                or self._database_generation_establishment
+                or not _is_valid_opaque_generation_pin(generation_pin)
+                or type(desired_embedding_settings_revision) is not str
+                or desired_embedding_settings_revision != self._desired_embedding_revision
+                or not self._embedding_target_matches_locked(
+                    embedding_provider_id=embedding_provider_id,
+                    embedding_model_id=embedding_model_id,
+                    vector_space_schema_id=vector_space_schema_id,
+                    vector_space_digest=vector_space_digest,
+                )
+            ):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            self._database_generation_establishment = True
+
+    def _require_embedding_generation_access_locked(
+        self,
+        *,
+        database_required: bool,
+    ) -> None:
+        if not self._active:
+            raise _context_unavailable() from None
+        if (
+            get_ident() != self._owner_thread_id
+            or self._failure_state is not None
+            or not self._embedding_generation_enforced
+            or (database_required and not self._database_in_flight)
+        ):
+            self._mark_failure_locked("provider_failed")
+            raise _context_unavailable() from None
+
+    def _embedding_target_matches_locked(
+        self,
+        *,
+        embedding_provider_id: object,
+        embedding_model_id: object,
+        vector_space_schema_id: object,
+        vector_space_digest: object,
+    ) -> bool:
+        child = self._document_embedding_child
+        if child is None:
+            return False
+        binding = child.binding
+        return (
+            type(embedding_provider_id) is str
+            and embedding_provider_id == binding.provider_id
+            and type(embedding_model_id) is str
+            and embedding_model_id == binding.model_id
+            and type(vector_space_schema_id) is str
+            and vector_space_schema_id == MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID
+            and type(vector_space_digest) is str
+            and vector_space_digest == binding.vector_space_digest
+        )
+
     def freeze(self) -> _MemoryObserveContextSnapshot:
         with self._lock:
             try:
                 self._runtime_scope.ensure_active()
             except Exception:
                 self._mark_failure_locked("unavailable")
+            if (
+                self._embedding_generation_enforced
+                and self._embedding_generation_pin_state is _MemoryActiveGenerationPinState.ACTIVE
+                and self._document_embedding_succeeded
+                and not self._generation_confirmed_after_embedding
+            ):
+                self._mark_failure_locked("provider_failed")
             self._active = False
             if self._snapshot is None:
                 self._snapshot = _MemoryObserveContextSnapshot(
                     failure_state=self._failure_state,
                     retention_inference_attempt_count=(self._retention_inference_attempt_count),
                     document_embedding_attempt_count=(self._document_embedding_attempt_count),
+                    embedding_generation_state=(
+                        self._embedding_generation_pin_state.value
+                        if self._embedding_generation_enforced
+                        and type(self._embedding_generation_pin_state)
+                        is _MemoryActiveGenerationPinState
+                        else None
+                    ),
+                    document_embedding_succeeded=(
+                        self._document_embedding_succeeded
+                        if self._embedding_generation_enforced
+                        else False
+                    ),
+                    generation_confirmed_after_embedding=(
+                        self._generation_confirmed_after_embedding
+                        if self._embedding_generation_enforced
+                        else False
+                    ),
                 )
             snapshot = self._snapshot
         self._runtime_scope.revoke()
+        if type(self._active_generation_pin) is _VolatileMemoryActiveGenerationPin:
+            self._active_generation_pin._revoke()
         return snapshot
 
     def interrupt(self) -> None:
@@ -376,6 +684,8 @@ class _MemoryObserveContextController:
             if self._failure_state is None:
                 self._failure_state = "provider_failed"
         self._runtime_scope.revoke()
+        if type(self._active_generation_pin) is _VolatileMemoryActiveGenerationPin:
+            self._active_generation_pin._revoke()
 
     def _with_transaction(
         self,
@@ -404,11 +714,15 @@ class _MemoryObserveContextController:
                 raise _context_unavailable() from None
             work = args[0]
             self._database_in_flight = True
+            self._database_generation_confirmation = False
+            self._database_generation_establishment = False
 
         provider_work_failed = False
+        transaction_confirmed = False
+        transaction_established = False
 
         def guarded_work(database: Any) -> Any:
-            nonlocal provider_work_failed
+            nonlocal provider_work_failed, transaction_confirmed, transaction_established
             try:
                 result = work(database)
             except Exception:
@@ -426,6 +740,30 @@ class _MemoryObserveContextController:
                 if self._failure_state is not None or not self._active:
                     provider_work_failed = True
                     raise _context_unavailable() from None
+                if self._embedding_generation_enforced:
+                    if (
+                        self._embedding_generation_pin_state
+                        is _MemoryActiveGenerationPinState.ACTIVE
+                        and not self._database_generation_confirmation
+                    ) or (
+                        self._embedding_generation_pin_state
+                        is _MemoryActiveGenerationPinState.EMPTY
+                        and (
+                            (
+                                self._document_embedding_succeeded
+                                and not self._database_generation_establishment
+                            )
+                            or (
+                                not self._document_embedding_succeeded
+                                and not self._database_generation_confirmation
+                            )
+                        )
+                    ):
+                        provider_work_failed = True
+                        self._mark_failure_locked("provider_failed")
+                        raise _context_unavailable() from None
+                    transaction_confirmed = self._database_generation_confirmation
+                    transaction_established = self._database_generation_establishment
             return result
 
         try:
@@ -434,7 +772,24 @@ class _MemoryObserveContextController:
                 with self._lock:
                     self._mark_failure_locked(gate_state)
                 raise _context_unavailable() from None
-            return self._provider_database.with_transaction(guarded_work)
+            result = self._provider_database.with_transaction(guarded_work)
+            with self._lock:
+                if self._embedding_generation_enforced and transaction_confirmed:
+                    self._generation_confirmation_available = True
+                    if (
+                        self._embedding_generation_pin_state
+                        is _MemoryActiveGenerationPinState.ACTIVE
+                        and self._document_embedding_succeeded
+                    ):
+                        self._generation_confirmed_after_embedding = True
+                elif (
+                    self._embedding_generation_enforced
+                    and self._embedding_generation_pin_state
+                    is _MemoryActiveGenerationPinState.EMPTY
+                    and transaction_established
+                ):
+                    self._generation_confirmed_after_embedding = True
+            return result
         except _MemoryObserveContextUnavailable:
             raise
         except Exception:
@@ -456,6 +811,8 @@ class _MemoryObserveContextController:
         finally:
             with self._lock:
                 self._database_in_flight = False
+                self._database_generation_confirmation = False
+                self._database_generation_establishment = False
 
     def _infer_retention(
         self,
@@ -487,6 +844,8 @@ class _MemoryObserveContextController:
                 raise _context_unavailable() from None
             text_inputs = kwargs["text_inputs"]
             max_output_tokens = kwargs.get("max_output_tokens")
+            if self._embedding_generation_enforced:
+                self._generation_confirmation_available = False
             self._retention_inference_in_flight = True
 
         try:
@@ -538,10 +897,16 @@ class _MemoryObserveContextController:
                 or self._retention_inference_in_flight
                 or self._document_embedding_in_flight
                 or self._document_embedding_child is None
+                or (
+                    self._embedding_generation_enforced
+                    and not self._generation_confirmation_available
+                )
             ):
                 self._mark_failure_locked("provider_failed")
                 raise _context_unavailable() from None
             text_inputs = kwargs["text_inputs"]
+            if self._embedding_generation_enforced:
+                self._generation_confirmation_available = False
             self._document_embedding_in_flight = True
 
         try:
@@ -562,10 +927,17 @@ class _MemoryObserveContextController:
             with self._lock:
                 self._document_embedding_in_flight = False
 
-        return self._require_successful_child_result(
+        response = self._require_successful_child_result(
             result,
             expected_type=_BoundModelEmbeddingInvocationResult,
         )
+        with self._lock:
+            if self._failure_state is not None or not self._active:
+                raise _context_unavailable() from None
+            if self._embedding_generation_enforced:
+                self._document_embedding_succeeded = True
+                self._generation_confirmed_after_embedding = False
+        return response
 
     def _require_successful_child_result(
         self,
@@ -658,7 +1030,10 @@ class _MemoryObserveContextController:
             operation_participant = self._database_operation.participant
         except Exception:
             return "unavailable"
-        if operation_participant != current.participant:
+        if not _same_prepared_observe_participant(
+            operation_participant,
+            current.participant,
+        ):
             return _OUTER_AUTHORITY_DENIED
 
         outer_state = _inspect_outer_revalidation(self._outer_revalidation)
@@ -684,7 +1059,10 @@ class _MemoryObserveContextController:
             operation_participant = self._database_operation.participant
         except Exception:
             return "unavailable"
-        if operation_participant != current.participant:
+        if not _same_prepared_observe_participant(
+            operation_participant,
+            current.participant,
+        ):
             return _OUTER_AUTHORITY_DENIED
         try:
             self._runtime_scope.ensure_active()
@@ -790,7 +1168,7 @@ def _invoke_memory_observe_participant(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
-    participant: PreparedMemoryObserveParticipant,
+    participant: _MaterializedMemoryObserveParticipant | _CertifiedUnpinnedMemoryObserveParticipant,
     envelope: _SealedMemoryObserveEnvelope,
     operation_id: str,
     command_origin: str,
@@ -798,6 +1176,63 @@ def _invoke_memory_observe_participant(
     revalidate_outer_flow: Callable[[], str | None],
 ) -> _MemoryObserveParticipantInvocationResult:
     """Run one exact observe lane without exposing routing or private storage."""
+
+    materialized = (
+        participant if type(participant) is _MaterializedMemoryObserveParticipant else None
+    )
+    certified_unpinned = (
+        participant if type(participant) is _CertifiedUnpinnedMemoryObserveParticipant else None
+    )
+    exact_participant: PreparedMemoryObserveParticipant | None = None
+    try:
+        if certified_unpinned is not None:
+            certified_unpinned.__post_init__()
+            if certified_unpinned.operation_nonce != operation_id:
+                return _result("unavailable")
+            certified_unpinned._claim._claim_for_semantic_invocation()
+            exact_participant = certified_unpinned.participant
+        elif materialized is not None:
+            materialized.__post_init__()
+            if materialized.operation_nonce != operation_id:
+                return _result("unavailable")
+            materialized._claim._claim_for_semantic_invocation()
+            exact_participant = materialized.participant
+        else:
+            return _result("unavailable")
+        return _run_memory_observe_participant(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=exact_participant,
+            materialized=materialized,
+            envelope=envelope,
+            operation_id=operation_id,
+            command_origin=command_origin,
+            vault=vault,
+            revalidate_outer_flow=revalidate_outer_flow,
+        )
+    except Exception:
+        return _result("unavailable")
+    finally:
+        _revoke_admitted_observe_no_raise(
+            materialized if materialized is not None else certified_unpinned
+        )
+
+
+def _run_memory_observe_participant(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    participant: PreparedMemoryObserveParticipant,
+    materialized: _MaterializedMemoryObserveParticipant | None,
+    envelope: _SealedMemoryObserveEnvelope,
+    operation_id: str,
+    command_origin: str,
+    vault: SecretVault | None,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> _MemoryObserveParticipantInvocationResult:
+    """Execute one claimed materialized lane or the retained legacy proof lane."""
 
     try:
         resolved_home, source_roots = _validate_structural_inputs(
@@ -923,6 +1358,10 @@ def _invoke_memory_observe_participant(
             provider_database=operation.provider_context,
             retention_inference_child=retention_inference_child,
             document_embedding_child=document_embedding_child,
+            embedding_generation_pin_state=(
+                materialized.pin_state if materialized is not None else None
+            ),
+            active_generation_pin=(materialized._active_pin if materialized is not None else None),
             command_origin=command_origin,
             vault=vault,
             outer_revalidation=revalidate_outer_flow,
@@ -957,6 +1396,11 @@ def _invoke_memory_observe_participant(
                 failure_state="provider_failed",
                 retention_inference_attempt_count=0,
                 document_embedding_attempt_count=0,
+                embedding_generation_state=(
+                    materialized.pin_state.value if materialized is not None else None
+                ),
+                document_embedding_succeeded=False,
+                generation_confirmed_after_embedding=False,
             )
             with suppress(BaseException):
                 controller.interrupt()
@@ -996,6 +1440,13 @@ def _invoke_memory_observe_participant(
                     else "response_invalid"
                 ),
             )
+        generation_state = _embedding_generation_completion_state(
+            response=response,
+            context_snapshot=context_snapshot,
+            database_state=database_evidence.state,
+        )
+        if generation_state is not None:
+            return _record_terminal_result(intent=intent, state=generation_state)
         if database_evidence.state is not _MemoryObserveDatabaseEvidenceState.READY:
             return _record_terminal_result(intent=intent, state="response_invalid")
         return _record_terminal_result(
@@ -1066,7 +1517,7 @@ def _inspect_current_participant(
             raise ValueError
     except Exception:
         return _CurrentMemoryObserveParticipant(_CurrentMemoryObserveState.UNAVAILABLE)
-    if current != participant:
+    if not _same_prepared_observe_participant(current, participant):
         return _CurrentMemoryObserveParticipant(_CurrentMemoryObserveState.DENIED)
     grant_state = _inspect_current_memory_observe_authority(
         app_home=app_home,
@@ -1080,6 +1531,30 @@ def _inspect_current_participant(
         _CurrentMemoryObserveState.READY,
         participant=current,
     )
+
+
+def _same_prepared_observe_participant(
+    left: object,
+    right: object,
+) -> bool:
+    if (
+        type(left) is not PreparedMemoryObserveParticipant
+        or type(right) is not PreparedMemoryObserveParticipant
+        or left != right
+    ):
+        return False
+    try:
+        left_handler = left.handler
+        right_handler = right.handler
+        return (
+            left_handler.provider_id == right_handler.provider_id
+            and left_handler.provider_plugin_id == right_handler.provider_plugin_id
+            and left_handler.capability_name == right_handler.capability_name
+            and left_handler.accepts_context is right_handler.accepts_context
+            and left_handler.handler is right_handler.handler
+        )
+    except Exception:
+        return False
 
 
 def _inspect_outer_revalidation(
@@ -1143,7 +1618,7 @@ def _pre_handler_gate(
 ) -> str | None:
     if type(operation_participant) is not PreparedMemoryObserveParticipant:
         return "unavailable"
-    if operation_participant != participant:
+    if not _same_prepared_observe_participant(operation_participant, participant):
         return "authority_denied"
     current = _inspect_current_participant(
         app_home=app_home,
@@ -1170,7 +1645,10 @@ def _pre_handler_gate(
         return "authority_denied"
     if current.state is not _CurrentMemoryObserveState.READY:
         return "unavailable"
-    if current.participant != operation_participant or current.participant != participant:
+    if not _same_prepared_observe_participant(
+        current.participant,
+        operation_participant,
+    ) or not _same_prepared_observe_participant(current.participant, participant):
         return "authority_denied"
     final_grant = _inspect_current_memory_observe_authority(
         app_home=app_home,
@@ -1223,6 +1701,29 @@ def _provider_attempt_state(
         return context_snapshot.failure_state
     if handler_failed or escaped:
         return "provider_failed"
+    return None
+
+
+def _embedding_generation_completion_state(
+    *,
+    response: MemoryObserveResponse,
+    context_snapshot: _MemoryObserveContextSnapshot,
+    database_state: _MemoryObserveDatabaseEvidenceState,
+) -> str | None:
+    if (
+        context_snapshot.embedding_generation_state is not None
+        and response.disposition == "retained"
+        and (
+            context_snapshot.document_embedding_attempt_count != 1
+            or not context_snapshot.document_embedding_succeeded
+            or not context_snapshot.generation_confirmed_after_embedding
+        )
+    ):
+        return (
+            "outcome_unknown"
+            if database_state is _MemoryObserveDatabaseEvidenceState.READY
+            else "provider_failed"
+        )
     return None
 
 
@@ -1307,6 +1808,41 @@ def _close_escaped_callable_result(result: object) -> None:
     if inspect.iscoroutine(result) or inspect.isgenerator(result):
         with suppress(Exception):
             result.close()
+
+
+def _is_valid_opaque_generation_pin(value: object) -> bool:
+    if type(value) is not str or not value or value.strip() != value:
+        return False
+    try:
+        return len(value.encode("utf-8")) <= 1_024
+    except UnicodeEncodeError:
+        return False
+
+
+def _revoke_admitted_observe_no_raise(
+    admitted: _MaterializedMemoryObserveParticipant
+    | _CertifiedUnpinnedMemoryObserveParticipant
+    | None,
+) -> None:
+    if type(admitted) not in (
+        _MaterializedMemoryObserveParticipant,
+        _CertifiedUnpinnedMemoryObserveParticipant,
+    ):
+        return
+    try:
+        active_pin = object.__getattribute__(admitted, "_active_pin")
+    except BaseException:
+        active_pin = None
+    if type(active_pin) is _VolatileMemoryActiveGenerationPin:
+        with suppress(BaseException):
+            active_pin._revoke()
+    try:
+        claim = object.__getattribute__(admitted, "_claim")
+    except BaseException:
+        claim = None
+    if type(claim) is _VolatileMemorySemanticInvocationClaim:
+        with suppress(BaseException):
+            claim._revoke()
 
 
 def _freeze_database_after_gate(operation: _MemoryOperationDatabaseFacetOperation) -> None:

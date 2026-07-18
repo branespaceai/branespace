@@ -419,7 +419,7 @@ class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
             _assert_exact_link(self, recall, MemoryProviderDatabaseMode.READ)
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 
-    def test_bridge_uses_the_current_participant_handler_not_a_supplied_replacement(
+    def test_bridge_rejects_a_supplied_handler_replacement(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -444,10 +444,8 @@ class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
             )
             self.assertIs(supplied.handler.handler, replacement_handler)
 
-            prepared = _prepare_observe_facet(fixture, mounted, supplied)
-
-            self.assertIsNot(prepared._participant.handler.handler, replacement_handler)
-            self.assertIs(prepared._participant.handler.handler, current.handler.handler)
+            with self.assertRaises(_MemoryOperationDatabaseFacetUnavailable):
+                _prepare_observe_facet(fixture, mounted, supplied)
             self.assertFalse(replacement_called)
             self.assertEqual(plan_fixtures._total_calls(fixture), 0)
 

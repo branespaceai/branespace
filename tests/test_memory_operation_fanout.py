@@ -14,6 +14,15 @@ from branespace.app.services.memory_operations import (
     observe_invocations,
     recall_invocations,
 )
+from branespace.app.services.memory_operations.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryObserveParticipant,
+    _CertifiedUnpinnedMemoryRecallParticipant,
+)
+from branespace.app.services.memory_operations.active_generation_pins import (
+    _AdmittedMemoryObservePlan,
+    _AdmittedMemoryRecallPlan,
+    _VolatileMemoryPlanAdmissionClaim,
+)
 from branespace.app.services.memory_operations.dtos import (
     MemoryLimitsProfile,
     MemoryPolicyProfile,
@@ -179,7 +188,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 (parent_operation_id, parent_operation_id),
             )
             self.assertEqual(
-                tuple(call["participant"] for call in calls),
+                tuple(call["participant"].participant for call in calls),
                 plan.participants,
             )
             self.assertEqual(
@@ -771,11 +780,22 @@ def _invoke_recall(
     parent_operation_id: str | None = None,
     revalidate_outer_flow=lambda: None,
 ):
+    admitted = _AdmittedMemoryRecallPlan(
+        plan=plan,
+        lanes=tuple(
+            _CertifiedUnpinnedMemoryRecallParticipant(
+                participant=participant,
+                operation_nonce=str(uuid4()),
+            )
+            for participant in plan.participants
+        ),
+        _claim=_VolatileMemoryPlanAdmissionClaim(),
+    )
     return _invoke_memory_recall_plan(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
-        plan=plan,
+        plan=admitted,
         text_inputs=(_PROMPT_SENTINEL,),
         parent_operation_id=(str(uuid4()) if parent_operation_id is None else parent_operation_id),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -796,11 +816,22 @@ def _invoke_observe(
             text_inputs=(_PROMPT_SENTINEL,),
             causal_exclusion_id=str(uuid4()),
         )
+    admitted = _AdmittedMemoryObservePlan(
+        plan=plan,
+        lanes=tuple(
+            _CertifiedUnpinnedMemoryObserveParticipant(
+                participant=participant,
+                operation_nonce=str(uuid4()),
+            )
+            for participant in plan.participants
+        ),
+        _claim=_VolatileMemoryPlanAdmissionClaim(),
+    )
     return _invoke_memory_observe_plan(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
-        plan=plan,
+        plan=admitted,
         envelope=envelope,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,

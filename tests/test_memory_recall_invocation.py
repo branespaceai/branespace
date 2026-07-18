@@ -11,6 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.services.memory_operations.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryRecallParticipant,
+)
 from branespace.app.services.memory_operations.authority_commands import (
     grant_memory_recall_authority,
 )
@@ -488,7 +491,10 @@ def _invoke(fixture: _Fixture, *, mode: str):
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
-        participant=fixture.participant,
+        participant=_CertifiedUnpinnedMemoryRecallParticipant(
+            participant=fixture.participant,
+            operation_nonce=_OPERATION_ID,
+        ),
         text_inputs=(_PROMPT_SENTINEL,),
         operation_id=_OPERATION_ID,
         parent_operation_id=_PARENT_OPERATION_ID,

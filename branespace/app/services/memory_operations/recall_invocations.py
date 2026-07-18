@@ -10,6 +10,13 @@ from threading import RLock, get_ident
 from typing import Any
 from uuid import UUID
 
+from branespace.app.services.memory_operations.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryRecallParticipant,
+    _MaterializedMemoryRecallParticipant,
+    _MemoryActiveGenerationPinState,
+    _VolatileMemoryActiveGenerationPin,
+    _VolatileMemorySemanticInvocationClaim,
+)
 from branespace.app.services.memory_operations.authority_checks import (
     _inspect_current_memory_recall_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -64,7 +71,10 @@ from branespace.kernel.domain.memory_operations import (
     MemoryRecallRequest,
     MemoryRecallResponse,
 )
-from branespace.kernel.domain.model_embedding import MODEL_EMBED_QUERY_PURPOSE
+from branespace.kernel.domain.model_embedding import (
+    MODEL_EMBED_QUERY_PURPOSE,
+    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+)
 from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
@@ -146,6 +156,7 @@ class _MemoryRecallParticipantInvocationResult:
 class _MemoryRecallContextSnapshot:
     failure_state: str | None
     embedding_attempt_count: int
+    active_generation_confirmed: bool = True
 
     def __post_init__(self) -> None:
         if (
@@ -154,6 +165,7 @@ class _MemoryRecallContextSnapshot:
             or type(self.embedding_attempt_count) is not int
             or self.embedding_attempt_count < 0
             or self.embedding_attempt_count > 2
+            or type(self.active_generation_confirmed) is not bool
         ):
             raise ValueError(_RECALL_CONTEXT_UNAVAILABLE_REASON)
 
@@ -192,11 +204,50 @@ class _MemoryRecallEmbedQuery:
         return "<Memory recall query embedding callback>"
 
 
+class _MemoryRecallEmbeddingGeneration:
+    """Revocable proof surface for the provider's own active generation row."""
+
+    __slots__ = ("__controller",)
+
+    def __init__(self, controller: _MemoryRecallContextController) -> None:
+        self.__controller = controller
+
+    @property
+    def state(self) -> str:
+        return self.__controller._active_generation_state()
+
+    @property
+    def desired_embedding_settings_revision(self) -> None:
+        self.__controller._active_generation_state()
+        return None
+
+    def confirm_current(
+        self,
+        *,
+        generation_pin: object,
+        embedding_provider_id: object,
+        embedding_model_id: object,
+        vector_space_schema_id: object,
+        vector_space_digest: object,
+    ) -> None:
+        self.__controller._confirm_active_generation(
+            generation_pin=generation_pin,
+            embedding_provider_id=embedding_provider_id,
+            embedding_model_id=embedding_model_id,
+            vector_space_schema_id=vector_space_schema_id,
+            vector_space_digest=vector_space_digest,
+        )
+
+    def __repr__(self) -> str:
+        return "<Memory recall embedding-generation proof>"
+
+
 class _MemoryRecallProviderContext:
     """Narrow Memory-only provider context; no generic provider facilities."""
 
     __slots__ = (
         "__causal_exclusion_id",
+        "__embedding_generation",
         "__embed_query",
         "__memory_scope_id",
         "__provider_database",
@@ -213,6 +264,7 @@ class _MemoryRecallProviderContext:
         self.__causal_exclusion_id = causal_exclusion_id
         self.__provider_database = _MemoryRecallProviderDatabase(controller)
         self.__embed_query = _MemoryRecallEmbedQuery(controller)
+        self.__embedding_generation = _MemoryRecallEmbeddingGeneration(controller)
 
     @property
     def memory_scope_id(self) -> str:
@@ -230,6 +282,10 @@ class _MemoryRecallProviderContext:
     def embed_query(self) -> _MemoryRecallEmbedQuery:
         return self.__embed_query
 
+    @property
+    def embedding_generation(self) -> _MemoryRecallEmbeddingGeneration:
+        return self.__embedding_generation
+
     def __repr__(self) -> str:
         return "<Memory recall provider context>"
 
@@ -239,6 +295,10 @@ class _MemoryRecallContextController:
 
     __slots__ = (
         "_active",
+        "_active_generation_confirmation_in_transaction",
+        "_active_generation_confirmed_since_embedding",
+        "_active_generation_confirmation_bound_to_embedding",
+        "_active_generation_pin",
         "_app_home",
         "_child",
         "_command_origin",
@@ -269,12 +329,17 @@ class _MemoryRecallContextController:
         participant: PreparedMemoryRecallParticipant,
         provider_database: _MemoryOperationDatabaseContext,
         child: _PresealedModelEmbeddingChild | None,
+        active_generation_pin: _VolatileMemoryActiveGenerationPin | None,
         text_inputs: tuple[str, ...],
         command_origin: str,
         vault: SecretVault | None,
         outer_revalidation: Callable[[], str | None],
     ) -> None:
         self._active = True
+        self._active_generation_confirmation_in_transaction = False
+        self._active_generation_confirmed_since_embedding = False
+        self._active_generation_confirmation_bound_to_embedding = False
+        self._active_generation_pin = active_generation_pin
         self._app_home = app_home
         self._child = child
         self._command_origin = command_origin
@@ -290,8 +355,13 @@ class _MemoryRecallContextController:
         self._participant = participant
         self._plugin_source_roots = plugin_source_roots
         self._provider_database = provider_database
-        self._runtime_scope: PluginRuntimeOperationScope = mounted_runtime.open_operation_scope()
-        self._runtime_scope.ensure_active()
+        runtime_scope = mounted_runtime.open_operation_scope()
+        try:
+            runtime_scope.ensure_active()
+        except BaseException:
+            runtime_scope.revoke()
+            raise
+        self._runtime_scope: PluginRuntimeOperationScope = runtime_scope
         self._snapshot: _MemoryRecallContextSnapshot | None = None
         self._text_inputs = text_inputs
         self._vault = vault
@@ -307,14 +377,25 @@ class _MemoryRecallContextController:
                 self._runtime_scope.ensure_active()
             except Exception:
                 self._mark_failure_locked("unavailable")
+            if self._active_generation_pin is not None and (
+                self._embedding_attempt_count != 1
+                or not self._active_generation_confirmed_since_embedding
+            ):
+                self._mark_failure_locked("provider_failed")
             self._active = False
             if self._snapshot is None:
                 self._snapshot = _MemoryRecallContextSnapshot(
                     failure_state=self._failure_state,
                     embedding_attempt_count=self._embedding_attempt_count,
+                    active_generation_confirmed=(
+                        self._active_generation_pin is None
+                        or self._active_generation_confirmed_since_embedding
+                    ),
                 )
             snapshot = self._snapshot
         self._runtime_scope.revoke()
+        if type(self._active_generation_pin) is _VolatileMemoryActiveGenerationPin:
+            self._active_generation_pin._revoke()
         return snapshot
 
     def interrupt(self) -> None:
@@ -323,6 +404,8 @@ class _MemoryRecallContextController:
             if self._failure_state is None:
                 self._failure_state = "provider_failed"
         self._runtime_scope.revoke()
+        if type(self._active_generation_pin) is _VolatileMemoryActiveGenerationPin:
+            self._active_generation_pin._revoke()
 
     def _with_transaction(
         self,
@@ -350,6 +433,7 @@ class _MemoryRecallContextController:
                 raise _context_unavailable() from None
             work = args[0]
             self._database_in_flight = True
+            self._active_generation_confirmation_in_transaction = False
 
         provider_work_failed = False
 
@@ -367,13 +451,24 @@ class _MemoryRecallContextController:
                 provider_work_failed = True
                 raise _context_unavailable() from None
             with self._lock:
-                if self._failure_state is not None or not self._active:
+                if (
+                    self._failure_state is not None
+                    or not self._active
+                    or (
+                        self._active_generation_pin is not None
+                        and not self._active_generation_confirmation_in_transaction
+                    )
+                ):
                     provider_work_failed = True
                     raise _context_unavailable() from None
             return result
 
         try:
-            return self._provider_database.with_transaction(guarded_work)
+            result = self._provider_database.with_transaction(guarded_work)
+            with self._lock:
+                if self._active_generation_pin is not None:
+                    self._active_generation_confirmed_since_embedding = True
+            return result
         except Exception:
             state = self._database_failure_state(provider_work_failed=provider_work_failed)
             with self._lock:
@@ -386,6 +481,69 @@ class _MemoryRecallContextController:
         finally:
             with self._lock:
                 self._database_in_flight = False
+                self._active_generation_confirmation_in_transaction = False
+
+    def _active_generation_state(self) -> str:
+        with self._lock:
+            if (
+                not self._active
+                or get_ident() != self._owner_thread_id
+                or self._failure_state is not None
+                or self._active_generation_pin is None
+            ):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            return _MemoryActiveGenerationPinState.ACTIVE.value
+
+    def _confirm_active_generation(
+        self,
+        *,
+        generation_pin: object,
+        embedding_provider_id: object,
+        embedding_model_id: object,
+        vector_space_schema_id: object,
+        vector_space_digest: object,
+    ) -> None:
+        with self._lock:
+            pin = self._active_generation_pin
+            child = self._child
+            if (
+                not self._active
+                or get_ident() != self._owner_thread_id
+                or self._failure_state is not None
+                or not self._database_in_flight
+                or self._embedding_in_flight
+                or self._active_generation_confirmation_in_transaction
+                or type(pin) is not _VolatileMemoryActiveGenerationPin
+                or type(child) is not _PresealedModelEmbeddingChild
+            ):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            binding = child.binding
+            supplied = (
+                generation_pin,
+                embedding_provider_id,
+                embedding_model_id,
+                vector_space_schema_id,
+                vector_space_digest,
+            )
+            if any(type(value) is not str for value in supplied):
+                self._mark_failure_locked("provider_failed")
+                raise _context_unavailable() from None
+            try:
+                matches = (
+                    pin._matches_for_same_provider_context(generation_pin)
+                    and embedding_provider_id == binding.provider_id
+                    and embedding_model_id == binding.model_id
+                    and vector_space_schema_id == MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID
+                    and vector_space_digest == binding.vector_space_digest
+                )
+            except Exception:
+                matches = False
+            if not matches:
+                self._mark_failure_locked("unavailable")
+                raise _context_unavailable() from None
+            self._active_generation_confirmation_in_transaction = True
 
     def _database_failure_state(self, *, provider_work_failed: bool) -> str:
         try:
@@ -429,10 +587,17 @@ class _MemoryRecallContextController:
                 or self._database_in_flight
                 or self._embedding_in_flight
                 or self._child is None
+                or (
+                    self._active_generation_pin is not None
+                    and not self._active_generation_confirmed_since_embedding
+                )
             ):
                 self._mark_failure_locked("provider_failed")
                 raise _context_unavailable() from None
             self._embedding_in_flight = True
+            if self._active_generation_pin is not None:
+                self._active_generation_confirmed_since_embedding = False
+                self._active_generation_confirmation_bound_to_embedding = True
 
         try:
             result = _invoke_presealed_model_embedding(
@@ -451,6 +616,7 @@ class _MemoryRecallContextController:
         finally:
             with self._lock:
                 self._embedding_in_flight = False
+                self._active_generation_confirmation_bound_to_embedding = False
 
         with self._lock:
             if result.invocation_state != "succeeded":
@@ -480,6 +646,10 @@ class _MemoryRecallContextController:
                 or self._failure_state is not None
                 or self._database_in_flight
                 or not self._embedding_in_flight
+                or (
+                    self._active_generation_pin is not None
+                    and not self._active_generation_confirmation_bound_to_embedding
+                )
             ):
                 self._mark_failure_locked("unavailable")
                 return "unavailable"
@@ -525,6 +695,10 @@ class _MemoryRecallContextController:
                 or self._failure_state is not None
                 or self._database_in_flight
                 or not self._embedding_in_flight
+                or (
+                    self._active_generation_pin is not None
+                    and not self._active_generation_confirmation_bound_to_embedding
+                )
             ):
                 self._mark_failure_locked("unavailable")
                 return "unavailable"
@@ -564,7 +738,7 @@ def _invoke_memory_recall_participant(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
-    participant: PreparedMemoryRecallParticipant,
+    participant: _MaterializedMemoryRecallParticipant | _CertifiedUnpinnedMemoryRecallParticipant,
     text_inputs: tuple[str, ...],
     operation_id: str,
     parent_operation_id: str,
@@ -573,6 +747,89 @@ def _invoke_memory_recall_participant(
     revalidate_outer_flow: Callable[[], str | None],
 ) -> _MemoryRecallParticipantInvocationResult:
     """Run one exact recall lane without exposing routing or generic invocation."""
+
+    materialized = (
+        participant if type(participant) is _MaterializedMemoryRecallParticipant else None
+    )
+    certified_unpinned = (
+        participant if type(participant) is _CertifiedUnpinnedMemoryRecallParticipant else None
+    )
+    claim: _VolatileMemorySemanticInvocationClaim | None = None
+    active_pin: _VolatileMemoryActiveGenerationPin | None = None
+    try:
+        if certified_unpinned is not None:
+            claim = certified_unpinned._claim
+            certified_unpinned.__post_init__()
+            if certified_unpinned.operation_nonce != operation_id:
+                return _result("unavailable")
+            claim._claim_for_semantic_invocation()
+            prepared = certified_unpinned.participant
+            empty_materialized = False
+        elif materialized is not None:
+            claim = materialized._claim
+            candidate_pin = materialized._active_pin
+            if type(candidate_pin) is _VolatileMemoryActiveGenerationPin:
+                active_pin = candidate_pin
+            materialized.__post_init__()
+            if materialized.operation_nonce != operation_id:
+                return _result("unavailable")
+            if type(claim) is not _VolatileMemorySemanticInvocationClaim:
+                return _result("unavailable")
+            claim._claim_for_semantic_invocation()
+            prepared = materialized.participant
+            empty_materialized = materialized.pin_state is _MemoryActiveGenerationPinState.EMPTY
+            if materialized.pin_state is _MemoryActiveGenerationPinState.ACTIVE:
+                if type(active_pin) is not _VolatileMemoryActiveGenerationPin:
+                    return _result("unavailable")
+            elif not empty_materialized or materialized._active_pin is not None:
+                return _result("unavailable")
+        else:
+            return _result("unavailable")
+        return _run_memory_recall_participant(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=prepared,
+            active_generation_pin=active_pin,
+            empty_materialized=empty_materialized,
+            text_inputs=text_inputs,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            command_origin=command_origin,
+            vault=vault,
+            revalidate_outer_flow=revalidate_outer_flow,
+        )
+    except Exception:
+        return _result("unavailable")
+    finally:
+        if type(active_pin) is _VolatileMemoryActiveGenerationPin:
+            with suppress(BaseException):
+                active_pin._revoke()
+        if type(claim) is _VolatileMemorySemanticInvocationClaim:
+            with suppress(BaseException):
+                claim._revoke()
+
+
+def _run_memory_recall_participant(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    participant: PreparedMemoryRecallParticipant,
+    active_generation_pin: _VolatileMemoryActiveGenerationPin | None,
+    empty_materialized: bool,
+    text_inputs: tuple[str, ...],
+    operation_id: str,
+    parent_operation_id: str,
+    command_origin: str,
+    vault: SecretVault | None,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> _MemoryRecallParticipantInvocationResult:
+    if type(empty_materialized) is not bool or (
+        active_generation_pin is not None
+        and type(active_generation_pin) is not _VolatileMemoryActiveGenerationPin
+    ):
+        return _result("unavailable")
 
     try:
         resolved_home, source_roots = _validate_structural_inputs(
@@ -611,6 +868,48 @@ def _invoke_memory_recall_participant(
             "authority_denied" if outer_state is _CurrentMemoryRecallState.DENIED else "unavailable"
         )
 
+    if empty_materialized:
+        if (
+            active_generation_pin is not None
+            or current_participant.selection.dependency.query_embedding is not None
+        ):
+            return _result("unavailable")
+        try:
+            _resolve_memory_recall_execution_profile(participant=current_participant)
+            response = MemoryRecallResponse.from_payload(
+                {
+                    "schema_version": MEMORY_OPERATION_SCHEMA_VERSION,
+                    "items": [],
+                }
+            )
+        except Exception:
+            return _result("unavailable")
+        try:
+            intent = _record_memory_operation_intent(
+                app_home=resolved_home,
+                operation_id=operation_id,
+                parent_operation_id=parent_operation_id,
+                participant=current_participant,
+            )
+        except TransactionOutcomeUnknownError:
+            return _result("outcome_unknown")
+        except Exception:
+            return _result("unavailable")
+        final_state = _final_empty_recall_state(
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=current_participant,
+            revalidate_outer_flow=revalidate_outer_flow,
+        )
+        if final_state is not None:
+            return _record_terminal_result(intent=intent, state=final_state)
+        return _record_terminal_result(
+            intent=intent,
+            state="succeeded",
+            response=response,
+        )
+
     try:
         prepared_database = _prepare_memory_recall_database_facet(
             home=resolved_home,
@@ -629,6 +928,8 @@ def _invoke_memory_recall_participant(
     try:
         child = _query_embedding_child(current_participant)
     except Exception:
+        return _result("unavailable")
+    if active_generation_pin is not None and type(child) is not _PresealedModelEmbeddingChild:
         return _result("unavailable")
 
     try:
@@ -682,6 +983,7 @@ def _invoke_memory_recall_participant(
             participant=provider_participant,
             provider_database=operation.provider_context,
             child=child,
+            active_generation_pin=active_generation_pin,
             text_inputs=request.text_inputs,
             command_origin=command_origin,
             vault=vault,
@@ -807,7 +1109,7 @@ def _inspect_current_participant(
         _resolve_memory_recall_execution_profile(participant=current)
     except Exception:
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.UNAVAILABLE)
-    if current != participant:
+    if not _same_prepared_recall_participant(current, participant):
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.DENIED)
     grant_state = _inspect_current_memory_recall_authority(
         app_home=app_home,
@@ -821,6 +1123,27 @@ def _inspect_current_participant(
         _CurrentMemoryRecallState.READY,
         participant=current,
     )
+
+
+def _same_prepared_recall_participant(left: object, right: object) -> bool:
+    if (
+        type(left) is not PreparedMemoryRecallParticipant
+        or type(right) is not PreparedMemoryRecallParticipant
+        or left != right
+    ):
+        return False
+    try:
+        left_handler = left.handler
+        right_handler = right.handler
+        return (
+            left_handler.provider_id == right_handler.provider_id
+            and left_handler.provider_plugin_id == right_handler.provider_plugin_id
+            and left_handler.capability_name == right_handler.capability_name
+            and left_handler.accepts_context is right_handler.accepts_context
+            and left_handler.handler is right_handler.handler
+        )
+    except Exception:
+        return False
 
 
 def _inspect_outer_revalidation(
@@ -877,7 +1200,7 @@ def _pre_handler_gate(
 ) -> str | None:
     if type(operation_participant) is not PreparedMemoryRecallParticipant:
         return "unavailable"
-    if operation_participant != participant:
+    if not _same_prepared_recall_participant(operation_participant, participant):
         return "authority_denied"
     current = _inspect_current_participant(
         app_home=app_home,
@@ -903,6 +1226,51 @@ def _pre_handler_gate(
     if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
         return "unavailable"
     return None
+
+
+def _final_empty_recall_state(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    participant: PreparedMemoryRecallParticipant,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> str | None:
+    operation_scope: PluginRuntimeOperationScope | None = None
+    try:
+        operation_scope = mounted_runtime.open_operation_scope()
+        operation_scope.ensure_active()
+        current = _inspect_current_participant(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=participant,
+        )
+        if current.state is _CurrentMemoryRecallState.DENIED:
+            return "authority_denied"
+        if current.state is not _CurrentMemoryRecallState.READY:
+            return "unavailable"
+        outer_state = _inspect_outer_revalidation(revalidate_outer_flow)
+        if outer_state is _CurrentMemoryRecallState.DENIED:
+            return "authority_denied"
+        if outer_state is not _CurrentMemoryRecallState.READY:
+            return "unavailable"
+        operation_scope.ensure_active()
+        final_grant = _inspect_current_memory_recall_authority(
+            app_home=app_home,
+            participant=current.participant,
+        )
+        if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
+            return "authority_denied"
+        if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
+            return "unavailable"
+        operation_scope.ensure_active()
+        return None
+    except Exception:
+        return "unavailable"
+    finally:
+        if operation_scope is not None:
+            operation_scope.revoke()
 
 
 def _final_reveal_state(

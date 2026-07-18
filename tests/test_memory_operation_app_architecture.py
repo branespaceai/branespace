@@ -16,6 +16,10 @@ MEMORY_OPERATION_DATABASE_FACETS_PATH = MEMORY_OPERATION_APP_ROOT / "database_fa
 MEMORY_OPERATION_EXECUTION_PROFILES_PATH = MEMORY_OPERATION_APP_ROOT / "execution_profiles.py"
 MEMORY_OPERATION_INVOCATION_EVENTS_PATH = MEMORY_OPERATION_APP_ROOT / "invocation_events.py"
 MEMORY_OPERATION_OBSERVATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "observations.py"
+MEMORY_OPERATION_ACTIVE_GENERATION_PINS_PATH = (
+    MEMORY_OPERATION_APP_ROOT / "active_generation_pins.py"
+)
+MEMORY_OPERATION_FANOUT_PATH = MEMORY_OPERATION_APP_ROOT / "fanout.py"
 MEMORY_OBSERVE_INVOCATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "observe_invocations.py"
 MEMORY_RECALL_INVOCATIONS_PATH = MEMORY_OPERATION_APP_ROOT / "recall_invocations.py"
 
@@ -1177,6 +1181,7 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
                 "causal_exclusion_id",
                 "provider_database",
                 "embed_query",
+                "embedding_generation",
             ),
         )
         self.assertEqual(
@@ -1473,6 +1478,7 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
                 "provider_database",
                 "infer_retention",
                 "embed_documents",
+                "embedding_generation",
             ),
         )
         self.assertEqual(
@@ -1631,6 +1637,79 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
                         exposed.append(f"{_display_path(path)} references {reference}")
         self.assertEqual(exposed, [])
 
+    def test_embedding_generation_facades_confirm_without_exposing_the_raw_pin(self) -> None:
+        confirmation_fields = (
+            "generation_pin",
+            "embedding_provider_id",
+            "embedding_model_id",
+            "vector_space_schema_id",
+            "vector_space_digest",
+        )
+        for path, class_name, public_names in (
+            (
+                MEMORY_RECALL_INVOCATIONS_PATH,
+                "_MemoryRecallEmbeddingGeneration",
+                (
+                    "state",
+                    "desired_embedding_settings_revision",
+                    "confirm_current",
+                ),
+            ),
+            (
+                MEMORY_OBSERVE_INVOCATIONS_PATH,
+                "_MemoryObserveEmbeddingGeneration",
+                (
+                    "state",
+                    "desired_embedding_settings_revision",
+                    "confirm_current",
+                    "confirm_established",
+                ),
+            ),
+        ):
+            with self.subTest(class_name=class_name):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                facade = next(
+                    node
+                    for node in tree.body
+                    if isinstance(node, ast.ClassDef) and node.name == class_name
+                )
+                public = tuple(
+                    node
+                    for node in facade.body
+                    if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                    and not node.name.startswith("_")
+                )
+                self.assertEqual(tuple(node.name for node in public), public_names)
+                properties = tuple(
+                    node.name
+                    for node in public
+                    if any(
+                        isinstance(decorator, ast.Name) and decorator.id == "property"
+                        for decorator in node.decorator_list
+                    )
+                )
+                self.assertEqual(
+                    properties,
+                    ("state", "desired_embedding_settings_revision"),
+                )
+                confirm_current = next(node for node in public if node.name == "confirm_current")
+                self.assertEqual(
+                    tuple(argument.arg for argument in confirm_current.args.kwonlyargs),
+                    confirmation_fields,
+                )
+                self.assertIsNone(confirm_current.args.vararg)
+                self.assertIsNone(confirm_current.args.kwarg)
+                if class_name == "_MemoryObserveEmbeddingGeneration":
+                    confirm_established = next(
+                        node for node in public if node.name == "confirm_established"
+                    )
+                    self.assertEqual(
+                        tuple(argument.arg for argument in confirm_established.args.kwonlyargs),
+                        (*confirmation_fields, "desired_embedding_settings_revision"),
+                    )
+                    self.assertIsNone(confirm_established.args.vararg)
+                    self.assertIsNone(confirm_established.args.kwarg)
+
     def test_observe_invocation_calls_one_exact_memory_handler_directly(self) -> None:
         tree = ast.parse(MEMORY_OBSERVE_INVOCATIONS_PATH.read_text(encoding="utf-8"))
         handler_calls = [
@@ -1653,6 +1732,77 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
             ("request", "provider_context"),
         )
         self.assertEqual(handler_call.keywords, [])
+
+
+class MemorySemanticAdmissionArchitectureTests(unittest.TestCase):
+    def test_only_the_admission_service_constructs_semantic_lane_wrappers(self) -> None:
+        wrapper_names = {
+            "_CertifiedUnpinnedMemoryObserveParticipant",
+            "_CertifiedUnpinnedMemoryRecallParticipant",
+            "_MaterializedMemoryObserveParticipant",
+            "_MaterializedMemoryRecallParticipant",
+        }
+        offenders: list[str] = []
+        for path in _python_source_files(MEMORY_OPERATION_APP_ROOT):
+            if path == MEMORY_OPERATION_ACTIVE_GENERATION_PINS_PATH:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+                    continue
+                if node.func.id in wrapper_names:
+                    offenders.append(f"{_display_path(path)}:{node.lineno}:{node.func.id}")
+        self.assertEqual(offenders, [])
+
+    def test_semantic_entrypoints_accept_only_admitted_lane_wrappers(self) -> None:
+        cases = (
+            (
+                MEMORY_RECALL_INVOCATIONS_PATH,
+                "_invoke_memory_recall_participant",
+                "_MaterializedMemoryRecallParticipant",
+                "_CertifiedUnpinnedMemoryRecallParticipant",
+            ),
+            (
+                MEMORY_OBSERVE_INVOCATIONS_PATH,
+                "_invoke_memory_observe_participant",
+                "_MaterializedMemoryObserveParticipant",
+                "_CertifiedUnpinnedMemoryObserveParticipant",
+            ),
+        )
+        for path, function_name, materialized_name, unpinned_name in cases:
+            with self.subTest(function_name=function_name):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                function = next(
+                    node
+                    for node in tree.body
+                    if isinstance(node, ast.FunctionDef) and node.name == function_name
+                )
+                participant = next(
+                    argument
+                    for argument in function.args.kwonlyargs
+                    if argument.arg == "participant"
+                )
+                annotation = ast.unparse(participant.annotation)
+                self.assertIn(materialized_name, annotation)
+                self.assertIn(unpinned_name, annotation)
+                self.assertNotIn("PreparedMemory", annotation)
+
+    def test_fanout_dispatches_the_admitted_wrapper_not_its_participant(self) -> None:
+        tree = ast.parse(MEMORY_OPERATION_FANOUT_PATH.read_text(encoding="utf-8"))
+        calls = tuple(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id
+            in {"_invoke_memory_recall_participant", "_invoke_memory_observe_participant"}
+        )
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            participant = next(
+                keyword.value for keyword in call.keywords if keyword.arg == "participant"
+            )
+            self.assertEqual(ast.unparse(participant), "admitted_lane")
 
 
 if __name__ == "__main__":

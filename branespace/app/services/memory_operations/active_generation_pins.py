@@ -1,17 +1,25 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 from typing import Any
+from uuid import uuid4
 
 from branespace.app.services.memory_operations.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryObserveParticipant,
+    _CertifiedUnpinnedMemoryRecallParticipant,
     _MaterializedMemoryObserveParticipant,
     _MaterializedMemoryRecallParticipant,
     _MemoryActiveGenerationPinQuery,
     _MemoryActiveGenerationPinResolverContext,
     _MemoryActiveGenerationPinState,
     _MemoryActiveGenerationPinUnavailable,
+    _MemoryObservePrebindingPlan,
     _MemoryObservePrebindingSelection,
+    _MemoryRecallPrebindingPlan,
     _MemoryRecallPrebindingSelection,
     _pin_unavailable,
     _ResolvedMemoryActiveGenerationPin,
@@ -20,6 +28,8 @@ from branespace.app.services.memory_operations.active_generation_pin_values impo
     _validate_operation_nonce,
     _validate_pin_result,
     _validate_prebinding_selection,
+    _VolatileMemoryActiveGenerationPin,
+    _VolatileMemorySemanticInvocationClaim,
 )
 from branespace.app.services.memory_operations.bindings import (
     MemoryDependencyProfile,
@@ -34,18 +44,26 @@ from branespace.app.services.memory_operations.dtos import (
     MEMORY_RECIPIENT_PROFILE_SCHEMA_ID,
     MEMORY_SCOPE_PROFILE_SCHEMA_ID,
 )
+from branespace.app.services.memory_operations.execution_profiles import (
+    _resolve_memory_observe_execution_profile,
+    _resolve_memory_recall_execution_profile,
+)
 from branespace.app.services.memory_operations.plans import (
     MemoryObserveParticipantSelection,
     MemoryRecallParticipantSelection,
     PreparedMemoryObserveParticipant,
+    PreparedMemoryObservePlan,
     PreparedMemoryRecallParticipant,
+    PreparedMemoryRecallPlan,
     _MemoryRuntimeEvidence,
     _resolve_memory_prebinding_runtime_evidence,
     _revalidate_memory_prebinding_runtime_evidence,
     _source_evidence,
     _source_roots,
     prepare_memory_observe_participant,
+    prepare_memory_observe_plan,
     prepare_memory_recall_participant,
+    prepare_memory_recall_plan,
 )
 from branespace.app.services.memory_provider_databases.pin_reads import (
     _read_prepared_memory_active_generation_pin_database,
@@ -89,6 +107,377 @@ from branespace.kernel.domain.plugin_settings import (
     PluginSettingsValidationError,
     validate_plugin_settings_document,
 )
+
+_NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
+
+_AdmittedMemoryRecallLane = (
+    _MaterializedMemoryRecallParticipant | _CertifiedUnpinnedMemoryRecallParticipant
+)
+_AdmittedMemoryObserveLane = (
+    _MaterializedMemoryObserveParticipant | _CertifiedUnpinnedMemoryObserveParticipant
+)
+
+
+class _VolatileMemoryPlanAdmissionClaim:
+    """One-shot owner joining one final plan to its exact ordered admitted lanes."""
+
+    __slots__ = ("__lock", "__owner", "__state")
+
+    def __init__(self) -> None:
+        self.__lock = RLock()
+        self.__owner: tuple[object, object, object] | None = None
+        self.__state = "ready"
+
+    def _bind(
+        self,
+        *,
+        admitted_plan: object,
+        final_plan: object,
+        lanes: object,
+    ) -> None:
+        with self.__lock:
+            owner = self.__owner
+            candidate = (admitted_plan, final_plan, lanes)
+            if owner is None:
+                self.__owner = candidate
+                return
+            if owner[0] is not admitted_plan or owner[1] is not final_plan or owner[2] is not lanes:
+                raise _pin_unavailable() from None
+
+    def _claim_for_fanout(self, admitted_plan: object) -> None:
+        with self.__lock:
+            owner = self.__owner
+            if owner is None or owner[0] is not admitted_plan or self.__state != "ready":
+                raise _pin_unavailable() from None
+            self.__state = "claimed"
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            self.__state = "revoked"
+
+    def __repr__(self) -> str:
+        return "<volatile Memory plan-admission claim>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _AdmittedMemoryRecallPlan:
+    plan: PreparedMemoryRecallPlan
+    lanes: tuple[_AdmittedMemoryRecallLane, ...]
+    _claim: _VolatileMemoryPlanAdmissionClaim
+
+    def __post_init__(self) -> None:
+        if type(self._claim) is not _VolatileMemoryPlanAdmissionClaim:
+            raise _pin_unavailable()
+        _validate_admitted_plan(
+            plan=self.plan,
+            plan_type=PreparedMemoryRecallPlan,
+            lanes=self.lanes,
+            lane_types=(
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            ),
+        )
+        self._claim._bind(
+            admitted_plan=self,
+            final_plan=self.plan,
+            lanes=self.lanes,
+        )
+
+    def _claim_for_fanout(self) -> None:
+        self._claim._claim_for_fanout(self)
+
+    def _revoke(self) -> None:
+        _revoke_admitted_lanes_no_raise(self.lanes)
+        self._claim._revoke()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _AdmittedMemoryObservePlan:
+    plan: PreparedMemoryObservePlan
+    lanes: tuple[_AdmittedMemoryObserveLane, ...]
+    _claim: _VolatileMemoryPlanAdmissionClaim
+
+    def __post_init__(self) -> None:
+        if type(self._claim) is not _VolatileMemoryPlanAdmissionClaim:
+            raise _pin_unavailable()
+        _validate_admitted_plan(
+            plan=self.plan,
+            plan_type=PreparedMemoryObservePlan,
+            lanes=self.lanes,
+            lane_types=(
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            ),
+        )
+        self._claim._bind(
+            admitted_plan=self,
+            final_plan=self.plan,
+            lanes=self.lanes,
+        )
+
+    def _claim_for_fanout(self) -> None:
+        self._claim._claim_for_fanout(self)
+
+    def _revoke(self) -> None:
+        _revoke_admitted_lanes_no_raise(self.lanes)
+        self._claim._revoke()
+
+
+def _admit_memory_recall_plan(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    prebinding_plan: _MemoryRecallPrebindingPlan,
+) -> _AdmittedMemoryRecallPlan:
+    """Materialize the complete ordered Recall plan before semantic disclosure."""
+
+    admitted: list[_AdmittedMemoryRecallLane] = []
+    try:
+        if type(prebinding_plan) is not _MemoryRecallPrebindingPlan:
+            raise _pin_unavailable()
+        prebinding_plan.__post_init__()
+        roots = _source_roots(plugin_source_roots)
+        operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
+        if not prebinding_plan.selections:
+            return _AdmittedMemoryRecallPlan(
+                plan=prepare_memory_recall_plan(
+                    home=home,
+                    plugin_source_roots=roots,
+                    runtime_snapshot=mounted_runtime.loading_result,
+                    caller_plugin_id=prebinding_plan.caller_plugin_id,
+                    selections=(),
+                ),
+                lanes=(),
+                _claim=_VolatileMemoryPlanAdmissionClaim(),
+            )
+        for selection, operation_nonce in zip(
+            prebinding_plan.selections,
+            operation_nonces,
+            strict=True,
+        ):
+            lane = _admit_memory_recall_participant(
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                caller_plugin_id=prebinding_plan.caller_plugin_id,
+                selection=selection,
+                operation_nonce=operation_nonce,
+            )
+            admitted.append(lane)
+            _resolve_memory_recall_execution_profile(participant=lane.participant)
+        plan = PreparedMemoryRecallPlan(
+            caller_activation=admitted[0].participant.caller_activation,
+            participants=tuple(lane.participant for lane in admitted),
+        )
+        return _AdmittedMemoryRecallPlan(
+            plan=plan,
+            lanes=tuple(admitted),
+            _claim=_VolatileMemoryPlanAdmissionClaim(),
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        raise
+    except Exception:
+        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        raise _pin_unavailable() from None
+    except BaseException:
+        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        raise
+
+
+def _admit_memory_observe_plan(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    prebinding_plan: _MemoryObservePrebindingPlan,
+) -> _AdmittedMemoryObservePlan:
+    """Materialize the complete ordered Observe plan before semantic disclosure."""
+
+    admitted: list[_AdmittedMemoryObserveLane] = []
+    try:
+        if type(prebinding_plan) is not _MemoryObservePrebindingPlan:
+            raise _pin_unavailable()
+        prebinding_plan.__post_init__()
+        roots = _source_roots(plugin_source_roots)
+        operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
+        if not prebinding_plan.selections:
+            return _AdmittedMemoryObservePlan(
+                plan=prepare_memory_observe_plan(
+                    home=home,
+                    plugin_source_roots=roots,
+                    runtime_snapshot=mounted_runtime.loading_result,
+                    caller_plugin_id=prebinding_plan.caller_plugin_id,
+                    selections=(),
+                ),
+                lanes=(),
+                _claim=_VolatileMemoryPlanAdmissionClaim(),
+            )
+        for selection, operation_nonce in zip(
+            prebinding_plan.selections,
+            operation_nonces,
+            strict=True,
+        ):
+            lane = _admit_memory_observe_participant(
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                caller_plugin_id=prebinding_plan.caller_plugin_id,
+                selection=selection,
+                operation_nonce=operation_nonce,
+            )
+            admitted.append(lane)
+            profile = _resolve_memory_observe_execution_profile(participant=lane.participant)
+            if (
+                selection.policy.policy_id == _NO_PERSISTENCE_POLICY_ID
+                and profile.persistence_admitted
+            ):
+                raise _pin_unavailable()
+        plan = PreparedMemoryObservePlan(
+            caller_activation=admitted[0].participant.caller_activation,
+            participants=tuple(lane.participant for lane in admitted),
+        )
+        return _AdmittedMemoryObservePlan(
+            plan=plan,
+            lanes=tuple(admitted),
+            _claim=_VolatileMemoryPlanAdmissionClaim(),
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        raise
+    except Exception:
+        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        raise _pin_unavailable() from None
+    except BaseException:
+        _revoke_admitted_lanes_no_raise(tuple(admitted))
+        raise
+
+
+def _admit_memory_recall_participant(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    caller_plugin_id: str,
+    selection: _MemoryRecallPrebindingSelection,
+    operation_nonce: str,
+) -> _MaterializedMemoryRecallParticipant | _CertifiedUnpinnedMemoryRecallParticipant:
+    """Certify one Recall lane without receiving or exposing semantic input."""
+
+    try:
+        selection = _snapshot_prebinding_selection(selection)
+        if type(selection) is not _MemoryRecallPrebindingSelection:
+            raise _pin_unavailable()
+        roots, runtime, evidence = _resolve_prebinding_runtime_evidence(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            caller_plugin_id=caller_plugin_id,
+            selection=selection,
+            capability_name=MEMORY_RECALL_CAPABILITY_NAME,
+            contract_identity=_recall_contract_identity(),
+        )
+        if _exact_pin_resolver_or_none(runtime, evidence) is not None:
+            return _materialize_memory_recall_participant(
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                caller_plugin_id=caller_plugin_id,
+                selection=selection,
+                operation_nonce=operation_nonce,
+            )
+        return _certify_unpinned_memory_recall_participant(
+            home=home,
+            roots=roots,
+            runtime=runtime,
+            evidence=evidence,
+            selection=selection,
+            operation_nonce=operation_nonce,
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        raise
+    except Exception:
+        raise _pin_unavailable() from None
+
+
+def _admit_memory_observe_participant(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    caller_plugin_id: str,
+    selection: _MemoryObservePrebindingSelection,
+    operation_nonce: str,
+) -> _MaterializedMemoryObserveParticipant | _CertifiedUnpinnedMemoryObserveParticipant:
+    """Certify one semantic or policy-denied Observe lane without input."""
+
+    try:
+        selection = _snapshot_prebinding_selection(selection)
+        if type(selection) is not _MemoryObservePrebindingSelection:
+            raise _pin_unavailable()
+        roots, runtime, evidence = _resolve_prebinding_runtime_evidence(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            caller_plugin_id=caller_plugin_id,
+            selection=selection,
+            capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+            contract_identity=_observe_contract_identity(),
+        )
+        persistence_denied = selection.policy.policy_id == _NO_PERSISTENCE_POLICY_ID
+        resolver = None if persistence_denied else _exact_pin_resolver_or_none(runtime, evidence)
+        if resolver is not None:
+            return _materialize_memory_observe_participant(
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                caller_plugin_id=caller_plugin_id,
+                selection=selection,
+                operation_nonce=operation_nonce,
+            )
+        return _certify_unpinned_memory_observe_participant(
+            home=home,
+            roots=roots,
+            runtime=runtime,
+            evidence=evidence,
+            selection=selection,
+            operation_nonce=operation_nonce,
+            require_resolver_absent=not persistence_denied,
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        raise
+    except Exception:
+        raise _pin_unavailable() from None
+
+
+def _resolve_prebinding_runtime_evidence(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    caller_plugin_id: str,
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
+    capability_name: str,
+    contract_identity: tuple[str, str, str],
+) -> tuple[tuple[Path, ...], PluginRuntimeLoadingResult, _MemoryRuntimeEvidence]:
+    if type(mounted_runtime) is not MountedPluginRuntime:
+        raise _pin_unavailable()
+    roots = _source_roots(plugin_source_roots)
+    runtime = mounted_runtime.loading_result
+    if type(runtime) is not PluginRuntimeLoadingResult:
+        raise _pin_unavailable()
+    source = _source_evidence(home=home, source_roots=roots)
+    evidence = _resolve_memory_prebinding_runtime_evidence(
+        runtime_snapshot=runtime,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        contract_identity=contract_identity,
+        provider_id=selection.provider_id,
+        source=source,
+        caller_activation=None,
+    )
+    return roots, runtime, evidence
 
 
 def _materialize_memory_recall_participant(
@@ -253,6 +642,104 @@ def _materialize_memory_observe_participant(
     except BaseException:
         _revoke_resolved_pin_no_raise(resolved)
         raise
+
+
+def _certify_unpinned_memory_recall_participant(
+    *,
+    home: Path | None,
+    roots: tuple[Path, ...],
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+    selection: _MemoryRecallPrebindingSelection,
+    operation_nonce: str,
+) -> _CertifiedUnpinnedMemoryRecallParticipant:
+    dependency = MemoryDependencyProfile.for_recall(
+        selection.dependency_id,
+        evidence.provider_activation,
+        query_embedding=None,
+    )
+    participant = prepare_memory_recall_participant(
+        home=home,
+        plugin_source_roots=roots,
+        runtime_snapshot=runtime,
+        caller_plugin_id=evidence.caller_activation.plugin_id,
+        selection=MemoryRecallParticipantSelection(
+            provider_id=selection.provider_id,
+            participant_ordinal=selection.participant_ordinal,
+            participant_required=selection.participant_required,
+            memory_scope=selection.memory_scope,
+            recipient=selection.recipient,
+            downstream_flow=selection.downstream_flow,
+            policy=selection.policy,
+            limits=selection.limits,
+            dependency=dependency,
+        ),
+    )
+    _require_final_participant_matches_evidence(participant, evidence)
+    current = _revalidate_memory_prebinding_runtime_evidence(
+        home=home,
+        plugin_source_roots=roots,
+        runtime_snapshot=runtime,
+        evidence=evidence,
+    )
+    if _exact_pin_resolver_or_none(runtime, current) is not None:
+        raise _pin_unavailable()
+    _require_final_participant_matches_evidence(participant, current)
+    return _CertifiedUnpinnedMemoryRecallParticipant(
+        participant=participant,
+        operation_nonce=_validate_operation_nonce(operation_nonce),
+    )
+
+
+def _certify_unpinned_memory_observe_participant(
+    *,
+    home: Path | None,
+    roots: tuple[Path, ...],
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+    selection: _MemoryObservePrebindingSelection,
+    operation_nonce: str,
+    require_resolver_absent: bool,
+) -> _CertifiedUnpinnedMemoryObserveParticipant:
+    if type(require_resolver_absent) is not bool:
+        raise _pin_unavailable()
+    dependency = MemoryDependencyProfile.for_observe(
+        selection.dependency_id,
+        evidence.provider_activation,
+        retention_inference=selection.retention_inference,
+        document_embedding=None,
+    )
+    participant = prepare_memory_observe_participant(
+        home=home,
+        plugin_source_roots=roots,
+        runtime_snapshot=runtime,
+        caller_plugin_id=evidence.caller_activation.plugin_id,
+        selection=MemoryObserveParticipantSelection(
+            provider_id=selection.provider_id,
+            participant_ordinal=selection.participant_ordinal,
+            participant_required=selection.participant_required,
+            memory_scope=selection.memory_scope,
+            recipient=selection.recipient,
+            downstream_flow=selection.downstream_flow,
+            policy=selection.policy,
+            limits=selection.limits,
+            dependency=dependency,
+        ),
+    )
+    _require_final_participant_matches_evidence(participant, evidence)
+    current = _revalidate_memory_prebinding_runtime_evidence(
+        home=home,
+        plugin_source_roots=roots,
+        runtime_snapshot=runtime,
+        evidence=evidence,
+    )
+    if require_resolver_absent and _exact_pin_resolver_or_none(runtime, current) is not None:
+        raise _pin_unavailable()
+    _require_final_participant_matches_evidence(participant, current)
+    return _CertifiedUnpinnedMemoryObserveParticipant(
+        participant=participant,
+        operation_nonce=_validate_operation_nonce(operation_nonce),
+    )
 
 
 def _resolve_active_generation_pin(
@@ -428,6 +915,16 @@ def _exact_pin_resolver(
     runtime: PluginRuntimeLoadingResult,
     evidence: _MemoryRuntimeEvidence,
 ) -> MemoryActiveGenerationPinResolverReference:
+    resolver = _exact_pin_resolver_or_none(runtime, evidence)
+    if resolver is None:
+        raise _pin_unavailable()
+    return resolver
+
+
+def _exact_pin_resolver_or_none(
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+) -> MemoryActiveGenerationPinResolverReference | None:
     references = runtime.memory_active_generation_pin_resolvers
     if type(references) is not tuple:
         raise _pin_unavailable()
@@ -456,9 +953,9 @@ def _exact_pin_resolver(
             evidence.provider.capability_name,
         ):
             matches.append(exact)
-    if len(matches) != 1:
+    if len(matches) > 1:
         raise _pin_unavailable()
-    return matches[0]
+    return matches[0] if matches else None
 
 
 def _resolve_active_embedding_binding(
@@ -564,9 +1061,65 @@ def _require_final_participant_matches_evidence(
         or participant.handler.provider_id != evidence.handler.provider_id
         or participant.handler.provider_plugin_id != evidence.handler.provider_plugin_id
         or participant.handler.capability_name != evidence.handler.capability_name
+        or participant.handler.accepts_context is not evidence.handler.accepts_context
         or participant.handler.handler is not evidence.handler.handler
     ):
         raise _pin_unavailable()
+
+
+def _validate_admitted_plan(
+    *,
+    plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    plan_type: type[PreparedMemoryRecallPlan] | type[PreparedMemoryObservePlan],
+    lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+    lane_types: tuple[type[object], ...],
+) -> None:
+    if type(plan) is not plan_type or type(lanes) is not tuple:
+        raise _pin_unavailable()
+    try:
+        plan.__post_init__()
+    except Exception:
+        raise _pin_unavailable() from None
+    if len(plan.participants) != len(lanes):
+        raise _pin_unavailable()
+    operation_nonces: list[str] = []
+    for participant, lane in zip(plan.participants, lanes, strict=True):
+        if type(lane) not in lane_types or lane.participant is not participant:
+            raise _pin_unavailable()
+        lane.__post_init__()
+        operation_nonces.append(_validate_operation_nonce(lane.operation_nonce))
+    if len(operation_nonces) != len(set(operation_nonces)):
+        raise _pin_unavailable()
+
+
+def _new_operation_nonces(count: int) -> tuple[str, ...]:
+    if type(count) is not int or count < 0:
+        raise _pin_unavailable()
+    nonces: list[str] = []
+    attempts = 0
+    maximum_attempts = count + 16
+    while len(nonces) < count and attempts < maximum_attempts:
+        attempts += 1
+        candidate = _validate_operation_nonce(str(uuid4()))
+        if candidate not in nonces:
+            nonces.append(candidate)
+    if len(nonces) != count:
+        raise _pin_unavailable()
+    return tuple(nonces)
+
+
+def _revoke_admitted_lanes_no_raise(lanes: tuple[object, ...]) -> None:
+    if type(lanes) is not tuple:
+        return
+    for lane in lanes:
+        with suppress(BaseException):
+            active_pin = object.__getattribute__(lane, "_active_pin")
+            if type(active_pin) is _VolatileMemoryActiveGenerationPin:
+                active_pin._revoke()
+        with suppress(BaseException):
+            claim = object.__getattribute__(lane, "_claim")
+            if type(claim) is _VolatileMemorySemanticInvocationClaim:
+                claim._revoke()
 
 
 def _observe_contract_identity() -> tuple[str, str, str]:

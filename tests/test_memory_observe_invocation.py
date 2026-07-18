@@ -32,8 +32,8 @@ from branespace.app.services.memory_operations.observations import (
     _SealedMemoryObserveEnvelope,
 )
 from branespace.app.services.memory_operations.observe_invocations import (
-    _invoke_memory_observe_participant,
     _MemoryObserveContextUnavailable,
+    _run_memory_observe_participant,
 )
 from branespace.app.services.memory_operations.plans import (
     MemoryObserveParticipantSelection,
@@ -996,13 +996,15 @@ def _invoke(
             text_inputs=(_PROMPT_SENTINEL,),
             causal_exclusion_id=str(uuid4()),
         )
-    return _invoke_memory_observe_participant(
+    exact_operation_id = str(uuid4()) if operation_id is None else operation_id
+    return _run_memory_observe_participant(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         participant=fixture.participant,
+        materialized=None,
         envelope=envelope,
-        operation_id=str(uuid4()) if operation_id is None else operation_id,
+        operation_id=exact_operation_id,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
         revalidate_outer_flow=revalidate_outer_flow,

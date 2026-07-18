@@ -10,6 +10,9 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.services.memory_operations import recall_invocations
+from branespace.app.services.memory_operations.active_generation_pin_values import (
+    _CertifiedUnpinnedMemoryRecallParticipant,
+)
 from branespace.app.services.memory_operations.authority_commands import (
     revoke_memory_recall_authority,
 )
@@ -258,13 +261,17 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
 
 def _invoke(fixture, *, revalidate_outer_flow):
     fixture.mode_path.write_text("empty_success\n", encoding="utf-8")
+    operation_id = str(uuid4())
     return _invoke_memory_recall_participant(
         app_home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
-        participant=fixture.participant,
+        participant=_CertifiedUnpinnedMemoryRecallParticipant(
+            participant=fixture.participant,
+            operation_nonce=operation_id,
+        ),
         text_inputs=(_PROMPT_SENTINEL,),
-        operation_id=str(uuid4()),
+        operation_id=operation_id,
         parent_operation_id=str(uuid4()),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
