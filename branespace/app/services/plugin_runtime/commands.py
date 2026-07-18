@@ -38,6 +38,11 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.capability_contracts import CapabilityContractReferenceDirection
+from branespace.kernel.domain.memory_aware_agent_runs import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AgentRunMemoryAwareContractValidationError,
+    AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
 from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_OBSERVE_CONTRACT_DIGEST,
@@ -190,6 +195,12 @@ class RuntimeRegistrationContext:
         default_factory=list,
         init=False,
     )
+    _agent_run_memory_aware_requirements: list[AgentRunMemoryAwareRuntimeRequirementDescriptor] = (
+        field(
+            default_factory=list,
+            init=False,
+        )
+    )
     _app_lifecycle_hook_descriptors: list[AppLifecycleHookDescriptor] = field(
         default_factory=list,
         init=False,
@@ -246,6 +257,12 @@ class RuntimeRegistrationContext:
         self,
     ) -> tuple[AgentRunModelRequirementDescriptor, ...]:
         return tuple(self._agent_run_model_requirements)
+
+    @property
+    def agent_run_memory_aware_requirements(
+        self,
+    ) -> tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...]:
+        return tuple(self._agent_run_memory_aware_requirements)
 
     @property
     def app_lifecycle_hook_descriptors(self) -> tuple[AppLifecycleHookDescriptor, ...]:
@@ -653,6 +670,13 @@ class RuntimeRegistrationContext:
             for requirement in self._agent_run_model_requirements
         ):
             raise CapabilityRegistrationError("agent run model requirement is already declared.")
+        if any(
+            requirement.provider_id == normalized_provider_id
+            for requirement in self._agent_run_memory_aware_requirements
+        ):
+            raise CapabilityRegistrationError(
+                "agent run provider already declares a Memory-aware requirement."
+            )
         try:
             requirement = AgentRunModelRequirementDescriptor(
                 provider_id=normalized_provider_id,
@@ -662,6 +686,86 @@ class RuntimeRegistrationContext:
         except (TypeError, ValueError) as exc:
             raise CapabilityRegistrationError(str(exc)) from exc
         self._agent_run_model_requirements.append(requirement)
+
+    def declare_agent_run_memory_aware_requirement(
+        self,
+        *,
+        provider_id: str,
+        execution_profile: str = AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    ) -> None:
+        try:
+            normalized_provider_id = require_non_empty("provider_id", provider_id)
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        if execution_profile != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware execution profile is not supported."
+            )
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement provider must provide agent.run."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            raise CapabilityRegistrationError("agent.run provider risk class must be high.")
+        matching_handlers = tuple(
+            handler
+            for handler in self._provider_handlers
+            if handler.provider_id == normalized_provider_id
+            and handler.provider_plugin_id == self.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement provider must register exactly one handler."
+            )
+        try:
+            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement provider handler declaration is invalid."
+            ) from exc
+        if exact_handler != matching_handlers[0]:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement provider handler declaration is invalid."
+            )
+        if not exact_handler.accepts_context:
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement provider handler must accept context."
+            )
+        if any(
+            requirement.provider_id == normalized_provider_id
+            for requirement in self._agent_run_memory_aware_requirements
+        ):
+            raise CapabilityRegistrationError(
+                "agent run Memory-aware requirement is already declared."
+            )
+        if any(
+            requirement.provider_id == normalized_provider_id
+            for requirement in self._agent_run_model_requirements
+        ):
+            raise CapabilityRegistrationError(
+                "agent run provider already declares a model-only requirement."
+            )
+        try:
+            requirement = AgentRunMemoryAwareRuntimeRequirementDescriptor(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                execution_profile=execution_profile,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._agent_run_memory_aware_requirements.append(requirement)
 
     def register_app_lifecycle_hook(
         self,
@@ -740,6 +844,9 @@ class RuntimeContribution:
     memory_active_generation_pin_resolvers: tuple[
         MemoryActiveGenerationPinResolverReference, ...
     ] = ()
+    agent_run_memory_aware_requirements: tuple[
+        AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
+    ] = ()
 
 
 def active_plugin_descriptor_from_activated_manifest(
@@ -773,6 +880,9 @@ class PluginRuntimeLoadingResult:
     activation_error: str | None = None
     memory_active_generation_pin_resolvers: tuple[
         MemoryActiveGenerationPinResolverReference, ...
+    ] = ()
+    agent_run_memory_aware_requirements: tuple[
+        AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
     ] = ()
 
     @classmethod
@@ -1087,6 +1197,7 @@ def load_plugin_runtime_providers(
             model_embedding_authorities,
             model_provider_option_resolvers,
             memory_active_generation_pin_resolvers,
+            agent_run_memory_aware_requirements,
         ) = load_runtime_contribution(
             activated,
             app_home=app_home,
@@ -1111,6 +1222,7 @@ def load_plugin_runtime_providers(
                     model_embedding_authorities=model_embedding_authorities,
                     model_provider_option_resolvers=model_provider_option_resolvers,
                     memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
+                    agent_run_memory_aware_requirements=(agent_run_memory_aware_requirements),
                 )
             )
 
@@ -1127,6 +1239,7 @@ def load_plugin_runtime_providers(
         model_embedding_authorities,
         model_provider_option_resolvers,
         memory_active_generation_pin_resolvers,
+        agent_run_memory_aware_requirements,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -1163,6 +1276,7 @@ def load_plugin_runtime_providers(
         lifecycle_error=lifecycle_error,
         activation_error=activation_error,
         memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
+        agent_run_memory_aware_requirements=agent_run_memory_aware_requirements,
     )
 
 
@@ -1570,6 +1684,7 @@ def run_runtime_entrypoint(
             target(context)
         except (
             AgentRunContractValidationError,
+            AgentRunMemoryAwareContractValidationError,
             CapabilityRegistrationError,
             ModelInferenceCompositeValidationError,
             ProviderContractSidecarValidationError,
@@ -1755,6 +1870,7 @@ def publish_runtime_contributions(
     tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
     tuple[ModelProviderOptionsResolverReference, ...],
     tuple[MemoryActiveGenerationPinResolverReference, ...],
+    tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -1855,6 +1971,11 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for resolver in contribution.memory_active_generation_pin_resolvers
     )
+    agent_run_memory_aware_requirements = tuple(
+        requirement
+        for contribution in eligible_contributions
+        for requirement in contribution.agent_run_memory_aware_requirements
+    )
 
     if not provider_validation_failures:
         return (
@@ -1870,6 +1991,7 @@ def publish_runtime_contributions(
             model_embedding_authorities,
             model_provider_option_resolvers,
             memory_active_generation_pin_resolvers,
+            agent_run_memory_aware_requirements,
         )
 
     return (
@@ -1890,6 +2012,7 @@ def publish_runtime_contributions(
         model_embedding_authorities,
         model_provider_option_resolvers,
         memory_active_generation_pin_resolvers,
+        agent_run_memory_aware_requirements,
     )
 
 
@@ -2926,6 +3049,102 @@ def typed_agent_run_model_requirements_from_context(
     return tuple(requirements), None
 
 
+def typed_agent_run_memory_aware_requirements_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+) -> tuple[tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...], str | None]:
+    requirements: list[AgentRunMemoryAwareRuntimeRequirementDescriptor] = []
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
+    for handler in handlers:
+        handlers_by_id.setdefault(handler.provider_id, []).append(handler)
+
+    seen_provider_ids: set[str] = set()
+    for index, staged_requirement in enumerate(context.agent_run_memory_aware_requirements):
+        if not isinstance(
+            staged_requirement,
+            AgentRunMemoryAwareRuntimeRequirementDescriptor,
+        ):
+            return (), malformed_agent_run_memory_aware_requirement_detail(
+                index,
+                staged_requirement,
+            )
+        try:
+            requirement = AgentRunMemoryAwareRuntimeRequirementDescriptor(
+                provider_id=staged_requirement.provider_id,
+                provider_plugin_id=staged_requirement.provider_plugin_id,
+                execution_profile=staged_requirement.execution_profile,
+            )
+            if (
+                staged_requirement != requirement
+                or staged_requirement.payload != requirement.payload
+                or staged_requirement.digest != requirement.digest
+            ):
+                raise ValueError("payload or digest does not match the exact requirement")
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (f"invalid agent run Memory-aware requirement at index {index}: {exc}")
+        if requirement.provider_plugin_id != context.plugin_id:
+            return (), ("agent run Memory-aware requirement plugin id does not match loaded plugin")
+        matching_providers = tuple(
+            provider
+            for provider in providers_by_id.get(requirement.provider_id, ())
+            if provider.provider_plugin_id == context.plugin_id
+        )
+        if len(matching_providers) != 1:
+            return (), (
+                "agent run Memory-aware requirement has no unique same-plugin provider "
+                f"descriptor: {requirement.provider_id}."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            return (), (
+                "agent run Memory-aware requirement provider must provide agent.run: "
+                f"{requirement.provider_id}."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            return (), f"agent.run provider risk class must be high: {requirement.provider_id}."
+        matching_handlers = tuple(
+            handler
+            for handler in handlers_by_id.get(requirement.provider_id, ())
+            if handler.provider_plugin_id == context.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            return (), (
+                "agent run Memory-aware requirement provider must have exactly one "
+                f"same-plugin agent.run handler: {requirement.provider_id}."
+            )
+        try:
+            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), (
+                "agent run Memory-aware requirement provider handler declaration is invalid: "
+                f"{requirement.provider_id}: {exc}"
+            )
+        if exact_handler != matching_handlers[0]:
+            return (), (
+                "agent run Memory-aware requirement provider handler declaration is invalid: "
+                f"{requirement.provider_id}."
+            )
+        if not exact_handler.accepts_context:
+            return (), (
+                "agent run Memory-aware requirement provider handler must accept context: "
+                f"{requirement.provider_id}."
+            )
+        if requirement.provider_id in seen_provider_ids:
+            return (), (
+                "agent run Memory-aware requirement is already declared: "
+                f"{requirement.provider_id}."
+            )
+        seen_provider_ids.add(requirement.provider_id)
+        requirements.append(requirement)
+    return tuple(requirements), None
+
+
 def typed_model_inference_downstream_requirements_from_context(
     context: RuntimeRegistrationContext,
     *,
@@ -3012,6 +3231,7 @@ def validate_agent_run_model_requirements_against_activated_contract(
     providers: Iterable[ActiveCapabilityProviderDescriptor],
     handlers: Iterable[ProviderHandlerReference],
     requirements: Iterable[AgentRunModelRequirementDescriptor],
+    memory_aware_requirements: Iterable[AgentRunMemoryAwareRuntimeRequirementDescriptor] = (),
 ) -> str | None:
     agent_providers = tuple(
         provider
@@ -3052,15 +3272,41 @@ def validate_agent_run_model_requirements_against_activated_contract(
     if MODEL_INFER_CAPABILITY_NAME not in activated.manifest.capabilities.requires:
         return "activated agent provider plugin does not require model.infer"
 
-    requirement_provider_ids = {requirement.provider_id for requirement in requirements}
+    model_requirement_provider_ids = {requirement.provider_id for requirement in requirements}
+    memory_aware_requirement_provider_ids = {
+        requirement.provider_id for requirement in memory_aware_requirements
+    }
+    if memory_aware_requirement_provider_ids and (
+        not activated.manifest.runtime_artifacts or activated.runtime_artifact_revision is None
+    ):
+        return (
+            "Memory-aware agent.run provider requires declared activated runtime artifacts "
+            "and a runtime artifact revision"
+        )
+    overlapping_provider_ids = sorted(
+        model_requirement_provider_ids & memory_aware_requirement_provider_ids
+    )
+    if overlapping_provider_ids:
+        return (
+            "agent.run provider declares both model-only and Memory-aware requirements: "
+            f"{overlapping_provider_ids[0]}."
+        )
+    requirement_provider_ids = (
+        model_requirement_provider_ids | memory_aware_requirement_provider_ids
+    )
     missing_provider_ids = sorted(
         provider.provider_id
         for provider in agent_providers
         if provider.provider_id not in requirement_provider_ids
     )
     if missing_provider_ids:
+        if not memory_aware_requirement_provider_ids:
+            return (
+                "agent.run provider lacks required model requirement declaration: "
+                f"{missing_provider_ids[0]}."
+            )
         return (
-            "agent.run provider lacks required model requirement declaration: "
+            "agent.run provider lacks required runtime requirement declaration: "
             f"{missing_provider_ids[0]}."
         )
     return None
@@ -3203,6 +3449,17 @@ def malformed_agent_run_model_requirement_detail(
     )
 
 
+def malformed_agent_run_memory_aware_requirement_detail(
+    index: int,
+    requirement: Any,
+) -> str:
+    return (
+        "malformed agent run Memory-aware requirement at index "
+        f"{index}: expected AgentRunMemoryAwareRuntimeRequirementDescriptor, "
+        f"got {type(requirement).__name__}"
+    )
+
+
 def malformed_model_inference_downstream_requirement_detail(
     index: int,
     requirement: Any,
@@ -3232,6 +3489,7 @@ def load_runtime_contribution(
     tuple[ModelEmbeddingProviderAuthorityDescriptor, ...],
     tuple[ModelProviderOptionsResolverReference, ...],
     tuple[MemoryActiveGenerationPinResolverReference, ...],
+    tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -3242,6 +3500,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3290,6 +3549,7 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
             )
         runtime_manifest_path = str(staged.root_path / "plugin.json")
 
@@ -3327,6 +3587,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except RuntimeRegistrationValidationError:
         return (
@@ -3336,6 +3597,7 @@ def load_runtime_contribution(
                 detail="python runtime registration failed validation.",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3365,6 +3627,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except RuntimeProviderValidationError as exc:
         return (
@@ -3384,9 +3647,11 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except (
         AgentRunContractValidationError,
+        AgentRunMemoryAwareContractValidationError,
         CapabilityRegistrationError,
         ModelInferenceCompositeValidationError,
         ProviderContractSidecarValidationError,
@@ -3408,6 +3673,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except Exception:
         return (
@@ -3417,6 +3683,7 @@ def load_runtime_contribution(
                 detail="python runtime entrypoint failed.",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3464,6 +3731,7 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
             )
 
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
@@ -3475,6 +3743,7 @@ def load_runtime_contribution(
                 detail=staged_descriptor_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3505,6 +3774,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     (
@@ -3523,6 +3793,7 @@ def load_runtime_contribution(
                 detail=staged_memory_pin_resolver_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3562,6 +3833,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     (
@@ -3580,6 +3852,7 @@ def load_runtime_contribution(
                 detail=staged_lifecycle_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3611,6 +3884,7 @@ def load_runtime_contribution(
                 detail=handler_origin_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3694,6 +3968,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     agent_run_model_requirements, staged_agent_requirement_error = (
@@ -3721,6 +3996,36 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+        )
+
+    (
+        agent_run_memory_aware_requirements,
+        staged_memory_aware_requirement_error,
+    ) = typed_agent_run_memory_aware_requirements_from_context(
+        context,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+    )
+    if staged_memory_aware_requirement_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_memory_aware_requirement_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
         )
 
     model_inference_authorities, staged_authority_error = (
@@ -3737,6 +4042,7 @@ def load_runtime_contribution(
                 detail=staged_authority_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3775,6 +4081,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     validation_error = validate_providers_against_activated_contracts(
@@ -3787,6 +4094,7 @@ def load_runtime_contribution(
             providers=provider_descriptors,
             handlers=provider_handlers,
             requirements=agent_run_model_requirements,
+            memory_aware_requirements=agent_run_memory_aware_requirements,
         )
     if validation_error is None:
         validation_error = (
@@ -3819,6 +4127,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     provider_contract_sidecars, sidecar_error = provider_contract_sidecars_for(
@@ -3835,6 +4144,7 @@ def load_runtime_contribution(
                 detail=sidecar_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3872,6 +4182,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     memory_pin_contract_error = validate_memory_active_generation_pin_runtime_contract(
@@ -3888,6 +4199,7 @@ def load_runtime_contribution(
                 detail=memory_pin_contract_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3926,4 +4238,5 @@ def load_runtime_contribution(
         model_embedding_authorities,
         model_provider_option_resolvers,
         memory_active_generation_pin_resolvers,
+        agent_run_memory_aware_requirements,
     )

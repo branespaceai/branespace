@@ -62,6 +62,10 @@ from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
     AgentRunModelRequirementDescriptor,
 )
+from branespace.kernel.domain.memory_aware_agent_runs import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
 from branespace.kernel.domain.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE,
@@ -70,6 +74,7 @@ from branespace.kernel.domain.model_inference_composites import (
 
 __all__ = [
     "AGENT_RUN_CAPABILITY_NAME",
+    "AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE",
     "AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE",
     "APP_LIFECYCLE_READY_SIGNAL",
     "CALLER_RUNTIME_FAILED_REASON",
@@ -90,6 +95,7 @@ __all__ = [
     "AppLifecycleSignalContext",
     "ActiveProviderInspectionResult",
     "AgentRunModelRequirementDescriptor",
+    "AgentRunMemoryAwareRuntimeRequirementDescriptor",
     "MemoryActiveGenerationPinResolverReference",
     "ModelEmbeddingProviderAuthorityDescriptor",
     "ModelInferenceDownstreamProviderRequirementDescriptor",

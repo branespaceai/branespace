@@ -188,6 +188,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             model_embedding_authorities,
             model_provider_option_resolvers,
             memory_active_generation_pin_resolvers,
+            agent_run_memory_aware_requirements,
         ) = loaded
 
         self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
@@ -198,6 +199,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(model_embedding_authorities, ())
         self.assertEqual(model_provider_option_resolvers, ())
         self.assertEqual(memory_active_generation_pin_resolvers, ())
+        self.assertEqual(agent_run_memory_aware_requirements, ())
 
         contribution = commands.RuntimeContribution(
             plugin_result=plugin_result,
@@ -219,6 +221,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(published[9], model_embedding_authorities)
         self.assertEqual(published[10], model_provider_option_resolvers)
         self.assertEqual(published[11], memory_active_generation_pin_resolvers)
+        self.assertEqual(published[12], agent_run_memory_aware_requirements)
         loading_result = commands.PluginRuntimeLoadingResult(
             plugin_results=tuple(published[0]),
             active_capabilities=published[1],
@@ -230,6 +233,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             model_embedding_authorities=published[9],
             model_provider_option_resolvers=published[10],
             memory_active_generation_pin_resolvers=published[11],
+            agent_run_memory_aware_requirements=published[12],
         )
         self.assertEqual(
             loading_result.model_inference_downstream_requirements,
