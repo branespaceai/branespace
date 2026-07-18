@@ -10,6 +10,11 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.kernel.domain.plugin_settings import (
+    PLUGIN_SETTINGS_DOCUMENT_KEY,
+    PLUGIN_SETTINGS_SCOPE_TYPE,
+    is_plugin_settings_document_coordinate,
+)
 from branespace.kernel.domain.settings import (
     Setting,
     SettingsValidationError,
@@ -33,6 +38,10 @@ class SQLiteSettingsStore:
         normalized_scope_type = require_non_empty("scope_type", scope_type)
         normalized_scope_id = require_non_empty("scope_id", scope_id)
         normalized_key = require_non_empty("key", key)
+        _reject_plugin_settings_document_coordinate(
+            scope_type=normalized_scope_type,
+            key=normalized_key,
+        )
         validate_setting_value(normalized_key, value)
         try:
             value_json = encode_canonical_json(value)
@@ -51,13 +60,20 @@ class SQLiteSettingsStore:
         )
 
     def get(self, *, scope_type: str, scope_id: str, key: str) -> Setting | None:
+        normalized_scope_type = require_non_empty("scope_type", scope_type)
+        normalized_scope_id = require_non_empty("scope_id", scope_id)
+        normalized_key = require_non_empty("key", key)
+        _reject_plugin_settings_document_coordinate(
+            scope_type=normalized_scope_type,
+            key=normalized_key,
+        )
         row = self._connection.execute(
             """
             SELECT scope_type, scope_id, key, value_json, created_at, updated_at
             FROM settings
             WHERE scope_type = ? AND scope_id = ? AND key = ?
             """,
-            (scope_type, scope_id, key),
+            (normalized_scope_type, normalized_scope_id, normalized_key),
         ).fetchone()
         if row is None:
             return None
@@ -87,10 +103,17 @@ def read_settings_for_scope(
                 SELECT scope_type, scope_id, key, value_json, created_at, updated_at
                 FROM settings
                 WHERE scope_type = ? AND scope_id = ?
+                  AND NOT (scope_type = ? AND key = ?)
                 ORDER BY key
                 LIMIT ?
                 """,
-                (scope_type, scope_id, limit),
+                (
+                    scope_type,
+                    scope_id,
+                    PLUGIN_SETTINGS_SCOPE_TYPE,
+                    PLUGIN_SETTINGS_DOCUMENT_KEY,
+                    limit,
+                ),
             ).fetchall()
             return tuple(setting_from_row(row) for row in rows)
         finally:
@@ -114,3 +137,10 @@ def setting_from_row(row: sqlite3.Row) -> Setting:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
+
+
+def _reject_plugin_settings_document_coordinate(*, scope_type: str, key: str) -> None:
+    if is_plugin_settings_document_coordinate(scope_type=scope_type, key=key):
+        raise SettingsValidationError(
+            "plugin settings documents require the typed plugin settings store."
+        )

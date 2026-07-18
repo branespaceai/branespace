@@ -16,9 +16,11 @@ from branespace.app.services.connections.commands import (
     set_global_default_connection,
 )
 from branespace.app.services.model_provider_options import (
+    MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
     ModelProviderOption,
     ModelProviderOptionsError,
     ModelProviderOptionsResult,
+    inspect_model_provider_option,
     list_model_provider_options,
     resolve_model_provider_option,
 )
@@ -268,6 +270,34 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
             [{"requested_model_id": OTHER_MODEL_ID, "max_options": 1}],
         )
         self.assertEqual(provider_call_count, 0)
+
+    def test_exact_inspection_treats_a_substituted_model_as_trusted_rejection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(
+                Path(tmpdir),
+                resolver_body=_resolver_body(
+                    return_source=(
+                        "return _envelope([_available_option(model_id='fixture-embedding-2')])"
+                    )
+                ),
+            )
+            runtime = fixture.load_runtime()
+
+            inspection = inspect_model_provider_option(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+                runtime_snapshot=runtime,
+                provider_id=PROVIDER_ID,
+                model_id=MODEL_ID,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            )
+
+        self.assertEqual(
+            inspection.state,
+            MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
+        )
+        self.assertIsNone(inspection.option)
+        self.assertEqual(fixture.provider_call_count, 0)
 
     def test_list_rejects_invalid_bounds_before_callback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

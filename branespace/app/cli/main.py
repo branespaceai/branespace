@@ -164,6 +164,15 @@ from branespace.app.services.permissions.dtos import (
     PermissionGrantCommandResult,
     PermissionRevokeCommandResult,
 )
+from branespace.app.services.plugin_settings import (
+    PluginSettingsCommandError,
+    PluginSettingsListResult,
+    PluginSettingsQueryError,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+    list_plugin_settings,
+    replace_plugin_settings,
+)
 from branespace.app.services.plugins import (
     PluginActivationCommandError,
     PluginActivationCommandResult,
@@ -330,6 +339,68 @@ def build_parser() -> argparse.ArgumentParser:
     plugins_disable_parser.add_argument("plugin_id", help="Canonical plugin id to disable.")
     add_home_argument(plugins_disable_parser)
     plugins_disable_parser.set_defaults(func=run_plugins_disable)
+
+    plugin_settings_parser = subcommands.add_parser(
+        "plugin-settings",
+        help="Read and replace activated plugin settings snapshots.",
+    )
+    plugin_settings_subcommands = plugin_settings_parser.add_subparsers(
+        dest="plugin_settings_command",
+        required=True,
+    )
+    plugin_settings_list_parser = plugin_settings_subcommands.add_parser(
+        "list",
+        help="List durable plugin settings snapshots.",
+    )
+    add_home_argument(plugin_settings_list_parser)
+    plugin_settings_list_parser.set_defaults(func=run_plugin_settings_list)
+
+    plugin_settings_read_parser = plugin_settings_subcommands.add_parser(
+        "read",
+        help="Read one durable plugin settings snapshot.",
+    )
+    plugin_settings_read_parser.add_argument(
+        "plugin_id",
+        help="Canonical activated plugin id whose settings should be read.",
+    )
+    add_home_argument(plugin_settings_read_parser)
+    plugin_settings_read_parser.set_defaults(func=run_plugin_settings_read)
+
+    plugin_settings_replace_parser = plugin_settings_subcommands.add_parser(
+        "replace",
+        help="Replace one activated plugin's complete settings snapshot.",
+    )
+    plugin_settings_replace_parser.add_argument(
+        "plugin_id",
+        help="Canonical activated plugin id whose settings should be replaced.",
+    )
+    add_home_argument(plugin_settings_replace_parser)
+    add_plugin_source_roots_argument(plugin_settings_replace_parser)
+    plugin_settings_replace_parser.add_argument(
+        "--settings-json-stdin",
+        action="store_true",
+        required=True,
+        help="Read the complete replacement settings JSON object from stdin.",
+    )
+    plugin_settings_revision_group = plugin_settings_replace_parser.add_mutually_exclusive_group(
+        required=True
+    )
+    plugin_settings_revision_group.add_argument(
+        "--expected-revision",
+        default=None,
+        help="Exact current settings revision required for replacement.",
+    )
+    plugin_settings_revision_group.add_argument(
+        "--expect-absent",
+        action="store_true",
+        help="Require that the plugin has no existing settings snapshot.",
+    )
+    plugin_settings_replace_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who replaced the settings.",
+    )
+    plugin_settings_replace_parser.set_defaults(func=run_plugin_settings_replace)
 
     secrets_parser = subcommands.add_parser(
         "secrets",
@@ -1677,6 +1748,10 @@ def is_conversation_command_argv(argv: Sequence[str]) -> bool:
     return bool(argv) and argv[0] == "conversations"
 
 
+def is_plugin_settings_replace_command_argv(argv: Sequence[str]) -> bool:
+    return len(argv) >= 2 and argv[0] == "plugin-settings" and argv[1] == "replace"
+
+
 def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
     if not is_model_inference_authority_command_argv(argv) or len(argv) < 3:
         return False
@@ -1755,11 +1830,16 @@ def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
         or is_agent_runs_command_argv(argv)
         or is_model_inference_authority_command_argv(argv)
         or is_conversation_command_argv(argv)
+        or is_plugin_settings_replace_command_argv(argv)
     )
 
 
 def has_inline_secret_stdin_value(argv: Sequence[str]) -> bool:
-    secret_stdin_flags = ("--secret-value-stdin", "--secret-values-json-stdin")
+    secret_stdin_flags = (
+        "--secret-value-stdin",
+        "--secret-values-json-stdin",
+        "--settings-json-stdin",
+    )
     for argument in argv:
         option, separator, _ = argument.partition("=")
         if separator and any(flag.startswith(option) for flag in secret_stdin_flags):
@@ -2150,6 +2230,51 @@ def run_plugins_disable(args: argparse.Namespace) -> int:
     else:
         print(f"Plugin already disabled: {result.plugin_id}")
     print_plugin_lifecycle_change_result(result)
+    return 0
+
+
+def run_plugin_settings_list(args: argparse.Namespace) -> int:
+    try:
+        result = list_plugin_settings(home=args.home)
+    except (PluginSettingsQueryError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_plugin_settings_list_result(result)
+    return 0
+
+
+def run_plugin_settings_read(args: argparse.Namespace) -> int:
+    try:
+        result = get_plugin_settings(
+            home=args.home,
+            plugin_id=args.plugin_id,
+        )
+    except (PluginSettingsQueryError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_plugin_settings_snapshot(result.snapshot)
+    return 0
+
+
+def run_plugin_settings_replace(args: argparse.Namespace) -> int:
+    try:
+        settings = read_json_object_from_stdin(label="settings-json-stdin")
+        result = replace_plugin_settings(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            plugin_id=args.plugin_id,
+            settings=settings,
+            expected_revision=args.expected_revision,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            actor_id=args.actor_id,
+        )
+    except (PluginSettingsCommandError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_plugin_settings_snapshot(result)
     return 0
 
 
@@ -3923,6 +4048,46 @@ def print_model_inference_authority_command_result(
     elif result.operation == "revoke":
         print(f"grant_found: {yes_no(result.grant_found)}")
         print(f"already_revoked: {yes_no(result.already_revoked)}")
+
+
+def plugin_settings_snapshot_to_json(
+    snapshot: PluginSettingsSnapshotResult,
+) -> dict[str, object]:
+    return {
+        "plugin_id": snapshot.plugin_id,
+        "plugin_version": snapshot.plugin_version,
+        "manifest_digest": snapshot.manifest_digest,
+        "revision": snapshot.revision,
+        "settings": to_json_compatible(snapshot.settings),
+        "created_at": snapshot.created_at,
+        "updated_at": snapshot.updated_at,
+    }
+
+
+def print_plugin_settings_snapshot(snapshot: PluginSettingsSnapshotResult) -> None:
+    print(
+        json.dumps(
+            plugin_settings_snapshot_to_json(snapshot),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
+
+
+def print_plugin_settings_list_result(result: PluginSettingsListResult) -> None:
+    print(
+        json.dumps(
+            {
+                "limit": result.limit,
+                "returned_count": result.returned_count,
+                "snapshots": [
+                    plugin_settings_snapshot_to_json(snapshot) for snapshot in result.snapshots
+                ],
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
 
 
 def print_text_message_creation_result(result: TextMessageCreationResult) -> None:

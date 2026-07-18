@@ -33,6 +33,7 @@ from branespace.surfaces.http.contracts.permissions import (
     PermissionRecoveryCommand,
 )
 from branespace.surfaces.http.contracts.plugin_contracts import PluginContractCatalogReader
+from branespace.surfaces.http.contracts.plugin_settings import PluginSettingsEndpoint
 from branespace.surfaces.http.contracts.plugin_settings_schemas import (
     PluginSettingsSchemaCatalogReader,
 )
@@ -97,6 +98,7 @@ class HttpServices:
     permission_grant_audit_reader: PermissionGrantAuditReader | None = None
     permission_grant_reader: PermissionGrantReader | None = None
     plugin_contract_catalog_reader: PluginContractCatalogReader | None = None
+    plugin_settings_service: PluginSettingsEndpoint | None = None
     plugin_settings_schema_catalog_reader: PluginSettingsSchemaCatalogReader | None = None
     plugin_list_reader: PluginListReader | None = None
     plugin_preflight_reader: PluginPreflightReader | None = None

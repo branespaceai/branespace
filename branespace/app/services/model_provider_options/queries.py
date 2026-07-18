@@ -30,6 +30,7 @@ from branespace.kernel.domain.model_embedding import (
 from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistryError,
 )
 
 from .dtos import (
@@ -52,6 +53,35 @@ _MODEL_PROVIDER_OPTIONS_ENVELOPE_FIELDS = frozenset(
 )
 _MODEL_CAPABILITIES = frozenset((MODEL_INFER_CAPABILITY_NAME, MODEL_EMBED_CAPABILITY_NAME))
 _MAX_IDENTIFIER_CHARACTERS = 255
+
+MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE = "available"
+MODEL_PROVIDER_OPTION_INSPECTION_REJECTED = "rejected"
+MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE = "unavailable"
+
+
+class _RequestedModelOptionSubstitutedError(ModelProviderOptionsError):
+    """Trusted options returned a different model for one exact request."""
+
+
+@dataclass(frozen=True, repr=False, slots=True)
+class ModelProviderOptionInspection:
+    """Tri-state trusted evidence for one exact desired model target."""
+
+    state: str
+    option: ModelProviderOption | None
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not str or self.state not in {
+            MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE,
+            MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
+            MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE,
+        }:
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        if self.state == MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE:
+            if type(self.option) is not ModelProviderOption:
+                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        elif self.option is not None:
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +170,117 @@ def resolve_model_provider_option(
         raise
     except Exception:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
+
+
+def inspect_model_provider_option(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    provider_id: str,
+    model_id: str,
+    capability_name: str,
+) -> ModelProviderOptionInspection:
+    """Inspect exact model-option evidence without turning absence into authority.
+
+    An unavailable result means that no trusted dynamic evidence could be obtained;
+    callers may retain a structurally valid manual target.  A rejected result means
+    trusted active-provider evidence contradicts the requested capability or exact
+    model.  This query never invokes a model capability or grants permission.
+    """
+
+    try:
+        app_home = resolve_home(home)
+        source_roots = tuple(plugin_source_roots)
+        normalized_provider_id = _require_identifier("provider_id", provider_id)
+        normalized_model_id = _require_identifier("model_id", model_id)
+        if capability_name not in _MODEL_CAPABILITIES:
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
+        provider = _trusted_active_provider_for_inspection(
+            runtime_snapshot,
+            provider_id=normalized_provider_id,
+        )
+        if provider is None:
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE)
+        if provider.capability_name != capability_name:
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
+        try:
+            selected = _select_model_provider(
+                runtime_snapshot,
+                provider_id=normalized_provider_id,
+            )
+            result = _query_selected_model_provider_options(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                selected=selected,
+                requested_model_id=normalized_model_id,
+                max_options=1,
+            )
+        except _RequestedModelOptionSubstitutedError:
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
+        except ModelProviderOptionsError:
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE)
+        if result.state != MODEL_PROVIDER_OPTIONS_READY or len(result.options) != 1:
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
+        option = result.options[0]
+        if (
+            option.provider_id != normalized_provider_id
+            or option.model_id != normalized_model_id
+            or option.capability_name != capability_name
+            or option.availability != MODEL_PROVIDER_OPTION_AVAILABLE
+        ):
+            return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
+        return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE, option=option)
+    except ModelProviderOptionsError:
+        return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE)
+
+
+def _trusted_active_provider_for_inspection(
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    *,
+    provider_id: str,
+) -> ActiveCapabilityProviderDescriptor | None:
+    if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
+        return None
+    if (
+        runtime_admission_unavailable_reason(
+            runtime_snapshot,
+            caller_plugin_id=None,
+        )
+        is not None
+    ):
+        return None
+    registry = runtime_snapshot.active_capabilities
+    if not registry.sealed:
+        return None
+    matches = tuple(
+        candidate for candidate in registry.descriptors() if candidate.provider_id == provider_id
+    )
+    if len(matches) != 1:
+        return None
+    provider = matches[0]
+    if type(provider) is not ActiveCapabilityProviderDescriptor:
+        return None
+    try:
+        exact = ActiveCapabilityProviderDescriptor(
+            provider_id=provider_id,
+            provider_plugin_id=provider.provider_plugin_id,
+            capability_name=provider.capability_name,
+            risk_class=provider.risk_class,
+        )
+    except ActiveCapabilityRegistryError:
+        return None
+    if provider != exact:
+        return None
+    return exact
+
+
+def _inspection(
+    state: str,
+    *,
+    option: ModelProviderOption | None = None,
+) -> ModelProviderOptionInspection:
+    return ModelProviderOptionInspection(state=state, option=option)
 
 
 def _select_model_provider(
@@ -287,6 +428,8 @@ def _query_selected_model_provider_options(
             requested_model_id=requested_model_id,
             max_options=max_options,
         )
+    except _RequestedModelOptionSubstitutedError:
+        raise
     except Exception:
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
     finally:
@@ -350,7 +493,7 @@ def _validated_options(
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         model_id = _require_identifier("model_id", raw_option["model_id"])
         if requested_model_id is not None and model_id != requested_model_id:
-            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+            raise _RequestedModelOptionSubstitutedError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         if model_id in seen_model_ids:
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         seen_model_ids.add(model_id)

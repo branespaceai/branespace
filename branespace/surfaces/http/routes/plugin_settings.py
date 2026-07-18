@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+from typing import Annotated, NoReturn
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+from starlette.concurrency import run_in_threadpool
+
+from branespace.kernel.domain.plugin_settings import (
+    PluginSettingsValidationError as DomainPluginSettingsValidationError,
+)
+from branespace.kernel.domain.plugin_settings import validate_plugin_settings_plugin_id
+from branespace.surfaces.http.application.dependencies import get_http_services
+from branespace.surfaces.http.contracts.plugin_settings import (
+    PluginSettingsEndpoint,
+    PluginSettingsNotFound,
+    PluginSettingsRevisionConflict,
+    PluginSettingsUnavailable,
+    PluginSettingsValidationRejected,
+)
+from branespace.surfaces.http.contracts.services import HttpServices
+from branespace.surfaces.http.routes.request_validation import (
+    parse_json_body,
+    require_optional_unpadded_request_string,
+    sanitized_validation_errors,
+)
+from branespace.surfaces.http.schemas.plugin_settings import (
+    PluginSettingsListResponse,
+    PluginSettingsReplaceRequest,
+    PluginSettingsResponse,
+)
+
+router = APIRouter(prefix="/api/v1/plugin-settings", tags=["plugin-settings"])
+
+NO_STORE_HEADERS = {"Cache-Control": "no-store"}
+DEFAULT_PLUGIN_SETTINGS_LIST_LIMIT = 50
+MAX_PLUGIN_SETTINGS_LIST_LIMIT = 100
+
+
+@router.get("", response_model=PluginSettingsListResponse)
+def get_plugin_settings_list(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    limit = require_list_limit(request)
+    service = require_plugin_settings_service(services)
+    try:
+        projection = service.list_plugin_settings(limit=limit)
+    except PluginSettingsUnavailable:
+        raise_http_error(503, "Plugin settings are temporarily unavailable.")
+    response = PluginSettingsListResponse.from_projection(projection)
+    return no_store_json(response)
+
+
+@router.get("/{plugin_id}", response_model=PluginSettingsResponse)
+def get_plugin_settings(
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    validated_plugin_id = require_plugin_id(plugin_id)
+    service = require_plugin_settings_service(services)
+    try:
+        projection = service.get_plugin_settings(plugin_id=validated_plugin_id)
+    except PluginSettingsNotFound:
+        raise_http_error(404, "Plugin settings were not found.")
+    except PluginSettingsUnavailable:
+        raise_http_error(503, "Plugin settings are temporarily unavailable.")
+    response = PluginSettingsResponse.from_projection(projection)
+    return no_store_json(response)
+
+
+@router.put("/{plugin_id}", response_model=PluginSettingsResponse)
+async def put_plugin_settings(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    validated_plugin_id = require_plugin_id(plugin_id)
+    body = await parse_json_body(request, headers=NO_STORE_HEADERS)
+    replacement = validate_replace_request(body)
+    service = require_plugin_settings_service(services)
+    try:
+        projection = await run_in_threadpool(
+            service.replace_plugin_settings,
+            plugin_id=validated_plugin_id,
+            expected_revision=replacement.expected_revision,
+            settings=replacement.settings,
+        )
+    except PluginSettingsRevisionConflict:
+        raise_http_error(409, "Plugin settings revision conflict.")
+    except PluginSettingsValidationRejected:
+        raise_http_error(422, "Plugin settings replacement was rejected.")
+    except PluginSettingsUnavailable:
+        raise_http_error(503, "Plugin settings are temporarily unavailable.")
+    response = PluginSettingsResponse.from_projection(projection)
+    return no_store_json(response)
+
+
+def require_plugin_settings_service(services: HttpServices) -> PluginSettingsEndpoint:
+    service = services.plugin_settings_service
+    if service is None:
+        raise_http_error(503, "Plugin settings service was not configured.")
+    return service
+
+
+def require_authority(services: HttpServices, authorization: str | None) -> str:
+    verifier = services.local_http_command_authority_verifier
+    if verifier is None:
+        raise_http_error(
+            503,
+            "Local HTTP command authority verifier was not configured.",
+        )
+    authority = verifier.verify(authorization_header=authorization)
+    if not authority.allowed:
+        raise_http_error(401, authority.reason)
+    if authority.authority_scope is None:
+        raise_http_error(
+            503,
+            "Local HTTP command authority scope was not configured.",
+        )
+    return authority.authority_scope
+
+
+def require_plugin_id(value: str) -> str:
+    try:
+        return validate_plugin_settings_plugin_id(value)
+    except DomainPluginSettingsValidationError:
+        raise_http_error(422, "plugin_id is invalid.")
+
+
+def require_list_limit(request: Request) -> int:
+    raw_values = request.query_params.getlist("limit")
+    if not raw_values:
+        return DEFAULT_PLUGIN_SETTINGS_LIST_LIMIT
+    if len(raw_values) != 1:
+        raise_http_error(422, "limit must be supplied at most once.")
+    raw_value = raw_values[0]
+    if not raw_value or len(raw_value) > 3 or not raw_value.isascii() or not raw_value.isdecimal():
+        raise_http_error(422, "limit must be an integer.")
+    limit = int(raw_value)
+    if not 1 <= limit <= MAX_PLUGIN_SETTINGS_LIST_LIMIT:
+        raise_http_error(
+            422,
+            f"limit must be between 1 and {MAX_PLUGIN_SETTINGS_LIST_LIMIT}.",
+        )
+    return limit
+
+
+def validate_replace_request(body: object) -> PluginSettingsReplaceRequest:
+    try:
+        request = PluginSettingsReplaceRequest.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=NO_STORE_HEADERS,
+        ) from None
+    require_optional_unpadded_request_string(
+        "expected_revision",
+        request.expected_revision,
+        headers=NO_STORE_HEADERS,
+    )
+    return request
+
+
+def no_store_json(
+    response: PluginSettingsListResponse | PluginSettingsResponse,
+) -> JSONResponse:
+    return JSONResponse(
+        content=response.model_dump(mode="json"),
+        headers=NO_STORE_HEADERS,
+    )
+
+
+def raise_http_error(status_code: int, detail: str) -> NoReturn:
+    raise HTTPException(
+        status_code=status_code,
+        detail=detail,
+        headers=NO_STORE_HEADERS,
+    )

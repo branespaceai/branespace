@@ -7475,6 +7475,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ("routes/connections.py", "/connections/{connection_id}", "put"): 1,
             ("routes/connections.py", "/connections/{connection_id}/disable", "post"): 1,
             ("routes/connections.py", "/connection-defaults/global", "put"): 1,
+            ("routes/plugin_settings.py", "/{plugin_id}", "put"): 1,
             ("routes/secrets.py", "/connections/onboard", "post"): 1,
             ("routes/secrets.py", "/secrets/delete", "post"): 1,
             ("routes/secrets.py", "/secrets/store", "post"): 1,

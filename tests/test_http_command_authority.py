@@ -138,6 +138,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             "/api/v1/connections/onboard": {"POST"},
             "/api/v1/connections/{connection_id}": {"DELETE", "PUT"},
             "/api/v1/connections/{connection_id}/disable": {"POST"},
+            "/api/v1/plugin-settings/{plugin_id}": {"PUT"},
             "/api/v1/permission-recovery/system-gate": {"POST"},
             "/api/v1/secrets/delete": {"POST"},
             "/api/v1/secrets/store": {"POST"},

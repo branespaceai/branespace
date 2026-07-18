@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from branespace.kernel.domain.plugin_settings import (
+    is_plugin_settings_document_coordinate,
+)
 from branespace.kernel.domain.settings import (
     SETTING_EVENT_SOURCE,
     SETTING_EVENT_TYPE,
@@ -39,6 +42,10 @@ class SettingsService:
         normalized_scope_type = require_non_empty("scope_type", scope_type)
         normalized_scope_id = require_non_empty("scope_id", scope_id)
         normalized_key = require_non_empty("key", key)
+        _reject_plugin_settings_document_coordinate(
+            scope_type=normalized_scope_type,
+            key=normalized_key,
+        )
         validate_setting_value(normalized_key, value)
 
         with self._transactions.transaction():
@@ -69,8 +76,22 @@ class SettingsService:
             return setting
 
     def get(self, *, scope_type: str, scope_id: str, key: str) -> Setting | None:
+        normalized_scope_type = require_non_empty("scope_type", scope_type)
+        normalized_scope_id = require_non_empty("scope_id", scope_id)
+        normalized_key = require_non_empty("key", key)
+        _reject_plugin_settings_document_coordinate(
+            scope_type=normalized_scope_type,
+            key=normalized_key,
+        )
         return self._settings.get(
-            scope_type=require_non_empty("scope_type", scope_type),
-            scope_id=require_non_empty("scope_id", scope_id),
-            key=require_non_empty("key", key),
+            scope_type=normalized_scope_type,
+            scope_id=normalized_scope_id,
+            key=normalized_key,
+        )
+
+
+def _reject_plugin_settings_document_coordinate(*, scope_type: str, key: str) -> None:
+    if is_plugin_settings_document_coordinate(scope_type=scope_type, key=key):
+        raise SettingsValidationError(
+            "plugin settings documents require the typed plugin settings service."
         )
