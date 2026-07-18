@@ -4324,6 +4324,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "plugin_runtime" / "mount.py",
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             Path("app") / "services" / "memory_operations" / "database_facets.py",
+            # ADR-121 binds cutover checks to the exact reacquired mounted host.
+            Path("app") / "services" / "memory_revectorizations" / "context_checkpoints.py",
             # ADR-121 validates the exact mounted host before reacquiring a context.
             Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
         }
@@ -4974,6 +4976,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "acquisition.py",
                 "cancel_commands.py",
                 "cancel_dtos.py",
+                "context_checkpoints.py",
                 "provider_context.py",
                 "reacquisition.py",
                 "terminal_reconciliation.py",
