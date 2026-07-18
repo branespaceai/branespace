@@ -4266,6 +4266,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "memory_operations" / "active_generation_pins.py",
             Path("app") / "services" / "memory_revectorizations" / "provider_context.py",
             Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
+            # ADR-121 gives one operation-specific runner the exact private facet.
+            Path("app") / "services" / "memory_revectorizations" / "runner.py",
         }
         internal_symbols = (
             "MemoryProviderDatabaseContext",
@@ -4328,6 +4330,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "memory_revectorizations" / "context_checkpoints.py",
             # ADR-121 validates the exact mounted host before reacquiring a context.
             Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
+            # ADR-121 validates the host before one synchronous Job attempt.
+            Path("app") / "services" / "memory_revectorizations" / "runner.py",
         }
         offenders = []
 
@@ -4977,8 +4981,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "cancel_commands.py",
                 "cancel_dtos.py",
                 "context_checkpoints.py",
+                "driver.py",
                 "provider_context.py",
                 "reacquisition.py",
+                "runner.py",
                 "terminal_reconciliation.py",
             },
             Path("app/services/memory_provider_databases"): {

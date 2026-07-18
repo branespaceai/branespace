@@ -453,6 +453,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
         with self._patched_current_target():
             attempt = self._reacquire(acquisition)
         operation = _open_memory_provider_database(attempt.prepared_database)
+        invocation_exits: list[str] = []
 
         with (
             operation,
@@ -465,9 +466,11 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
                 database_operation=operation,
                 request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
                 provider_context=operation.provider_context,
+                on_handler_return=lambda: invocation_exits.append("interrupted"),
             )
 
         self.assertEqual(self._memory_handler_call_count(), 1)
+        self.assertEqual(invocation_exits, ["interrupted"])
         attempt._revoke()
 
     def test_certified_handler_invocation_rejects_another_prepared_database(self) -> None:
@@ -490,6 +493,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
                 database_operation=operation,
                 request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
                 provider_context=operation.provider_context,
+                on_handler_return=lambda: None,
             )
 
         self.assertEqual(self._memory_handler_call_count(), 0)
@@ -513,6 +517,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
                     database_operation=operation,
                     request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
                     provider_context=provider_context,
+                    on_handler_return=lambda: None,
                 )
 
         self.assertEqual(self._memory_handler_call_count(), 0)
@@ -546,6 +551,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
                     database_operation=operation,
                     request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
                     provider_context=provider_context,
+                    on_handler_return=lambda: None,
                 )
             except BaseException as exc:
                 worker_errors.append(exc)
@@ -636,6 +642,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
                 database_operation=operation,
                 request=MemoryRevectorizeRequest.from_payload({"schema_version": 1}),
                 provider_context=operation.provider_context,
+                on_handler_return=lambda: None,
             )
         attempt._revoke()
 
