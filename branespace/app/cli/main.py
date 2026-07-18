@@ -133,6 +133,14 @@ from branespace.app.services.conversations import (
     run_conversation_model_turn,
     window_conversation_messages,
 )
+from branespace.app.services.memory_revectorizations import (
+    MemoryRevectorizationCancelResult,
+    MemoryRevectorizationStartResult,
+    MemoryRevectorizationStatusResult,
+    cancel_and_drive_memory_revectorization_from_local_operator,
+    get_memory_revectorization_status,
+    start_and_drive_memory_revectorization_from_local_operator,
+)
 from branespace.app.services.model_inference import (
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandError,
@@ -1393,6 +1401,80 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_window_parser.set_defaults(func=run_conversations_window)
 
+    memory_parser = subcommands.add_parser(
+        "memory",
+        description="Run trusted local Memory operations.",
+        help="Run trusted local Memory operations.",
+    )
+    memory_subcommands = memory_parser.add_subparsers(
+        dest="memory_command",
+        required=True,
+    )
+    memory_revectorize_parser = memory_subcommands.add_parser(
+        "revectorize",
+        help="Start, cancel, or inspect durable Memory revectorization.",
+    )
+    memory_revectorize_subcommands = memory_revectorize_parser.add_subparsers(
+        dest="memory_revectorize_command",
+        required=True,
+    )
+
+    memory_revectorize_start_parser = memory_revectorize_subcommands.add_parser(
+        "start",
+        help="Start and foreground-drive one durable Memory revectorization Job.",
+    )
+    add_home_argument(memory_revectorize_start_parser)
+    add_plugin_source_roots_argument(memory_revectorize_start_parser)
+    memory_revectorize_start_parser.add_argument(
+        "--memory-provider-id",
+        required=True,
+        help="Exact active Memory provider id whose corpus should be revectorized.",
+    )
+    memory_revectorize_start_parser.add_argument(
+        "--memory-scope-id",
+        required=True,
+        help="Exact Memory scope id whose active generation should be revectorized.",
+    )
+    memory_revectorize_start_parser.add_argument(
+        "--expected-settings-revision",
+        required=True,
+        help="Exact desired Memory settings revision expected by this start.",
+    )
+    memory_revectorize_start_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who started revectorization.",
+    )
+    memory_revectorize_start_parser.set_defaults(func=run_memory_revectorize_start)
+
+    memory_revectorize_cancel_parser = memory_revectorize_subcommands.add_parser(
+        "cancel",
+        help="Cancel and foreground-drive one durable Memory revectorization Job.",
+    )
+    memory_revectorize_cancel_parser.add_argument(
+        "job_id",
+        help="Exact durable Memory revectorization Job id to cancel.",
+    )
+    add_home_argument(memory_revectorize_cancel_parser)
+    add_plugin_source_roots_argument(memory_revectorize_cancel_parser)
+    memory_revectorize_cancel_parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who requested cancellation.",
+    )
+    memory_revectorize_cancel_parser.set_defaults(func=run_memory_revectorize_cancel)
+
+    memory_revectorize_status_parser = memory_revectorize_subcommands.add_parser(
+        "status",
+        help="Inspect one durable Memory revectorization Job without loading plugins.",
+    )
+    memory_revectorize_status_parser.add_argument(
+        "job_id",
+        help="Exact durable Memory revectorization Job id to inspect.",
+    )
+    add_home_argument(memory_revectorize_status_parser)
+    memory_revectorize_status_parser.set_defaults(func=run_memory_revectorize_status)
+
     agent_runs_parser = subcommands.add_parser(
         "agent-runs",
         description="Invoke and authorize bounded agent runs through trusted local commands.",
@@ -1755,6 +1837,10 @@ def is_agent_runs_command_argv(argv: Sequence[str]) -> bool:
     return bool(argv) and argv[0] == "agent-runs"
 
 
+def is_memory_command_argv(argv: Sequence[str]) -> bool:
+    return bool(argv) and argv[0] == "memory"
+
+
 def is_conversation_command_argv(argv: Sequence[str]) -> bool:
     return bool(argv) and argv[0] == "conversations"
 
@@ -1777,6 +1863,16 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
     if argv[1] != "authority" or len(argv) < 3:
         return False
     return argv[2] not in {"grant", "revoke", "-h", "--help"}
+
+
+def has_malformed_memory_leaf(argv: Sequence[str]) -> bool:
+    if not is_memory_command_argv(argv) or len(argv) < 2:
+        return False
+    if argv[1] not in {"revectorize", "-h", "--help"}:
+        return True
+    if argv[1] != "revectorize" or len(argv) < 3:
+        return False
+    return argv[2] not in {"start", "cancel", "status", "-h", "--help"}
 
 
 def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
@@ -1839,6 +1935,7 @@ def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
     return (
         is_secret_bearing_command_argv(argv)
         or is_agent_runs_command_argv(argv)
+        or is_memory_command_argv(argv)
         or is_model_inference_authority_command_argv(argv)
         or is_conversation_command_argv(argv)
         or is_plugin_settings_replace_command_argv(argv)
@@ -1870,6 +1967,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
     if requires_sanitized_parse_errors(argv):
         if has_malformed_agent_runs_leaf(argv):
+            raise_sanitized_parse_error()
+        if has_malformed_memory_leaf(argv):
             raise_sanitized_parse_error()
         if has_malformed_model_inference_authority_leaf(argv):
             raise_sanitized_parse_error()
@@ -2670,6 +2769,74 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
 
     print_capability_invocation_preflight_result(result)
     return 0
+
+
+def run_memory_revectorize_start(args: argparse.Namespace) -> int:
+    source_roots = plugin_source_roots_from_args(args)
+    try:
+        result, status = start_and_drive_memory_revectorization_from_local_operator(
+            home=args.home,
+            memory_provider_id=args.memory_provider_id,
+            memory_scope_id=args.memory_scope_id,
+            expected_settings_revision=args.expected_settings_revision,
+            plugin_source_roots=source_roots,
+            actor_id=args.actor_id,
+        )
+    except Exception:
+        print("Memory revectorization start failed.", file=sys.stderr)
+        return 1
+    if type(result) is not MemoryRevectorizationStartResult or (
+        status is not None and type(status) is not MemoryRevectorizationStatusResult
+    ):
+        print("Memory revectorization start failed.", file=sys.stderr)
+        return 1
+    print_memory_revectorization_start_result(result)
+    if status is not None:
+        print_memory_revectorization_status_result(status)
+    elif result.job_id is not None and result.job_state in {"queued", "running"}:
+        print("Memory revectorization foreground drive unavailable.", file=sys.stderr)
+    return 0 if memory_revectorization_start_cli_succeeded(result, status=status) else 1
+
+
+def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:
+    source_roots = plugin_source_roots_from_args(args)
+    try:
+        result, status = cancel_and_drive_memory_revectorization_from_local_operator(
+            home=args.home,
+            job_id=args.job_id,
+            plugin_source_roots=source_roots,
+            actor_id=args.actor_id,
+        )
+    except Exception:
+        print("Memory revectorization cancellation failed.", file=sys.stderr)
+        return 1
+    if type(result) is not MemoryRevectorizationCancelResult or (
+        status is not None and type(status) is not MemoryRevectorizationStatusResult
+    ):
+        print("Memory revectorization cancellation failed.", file=sys.stderr)
+        return 1
+    print_memory_revectorization_cancel_result(result)
+    if status is not None:
+        print_memory_revectorization_status_result(status)
+    elif result.job_id is not None and result.job_state in {"queued", "running"}:
+        print("Memory revectorization foreground drive unavailable.", file=sys.stderr)
+    return 0 if memory_revectorization_cancel_cli_succeeded(result, status=status) else 1
+
+
+def run_memory_revectorize_status(args: argparse.Namespace) -> int:
+    try:
+        result = get_memory_revectorization_status(
+            app_home=args.home,
+            job_id=args.job_id,
+        )
+    except Exception:
+        print("Memory revectorization status failed.", file=sys.stderr)
+        return 1
+    if type(result) is not MemoryRevectorizationStatusResult:
+        print("Memory revectorization status failed.", file=sys.stderr)
+        return 1
+    print_memory_revectorization_status_result(result)
+    return 0 if result.result_state == "found" else 1
 
 
 def run_agent_runs_invoke(args: argparse.Namespace) -> int:
@@ -3784,6 +3951,220 @@ def print_capability_invocation_preflight_result(
         f"{result.runtime_failed_provider_validation_count}"
     )
     print(f"grant_read_error: {result.grant_read_error or 'none'}")
+
+
+def print_memory_revectorization_start_result(
+    result: MemoryRevectorizationStartResult,
+) -> None:
+    state = sanitized_memory_revectorization_start_state(result.result_state)
+    print(f"Branespace home: {sanitized_memory_revectorization_output_value(result.app_home)}")
+    print(f"Memory revectorization start: {state}")
+    print(f"reason: {sanitized_memory_revectorization_start_reason(state, result.result_reason)}")
+    print(f"command_name: {sanitized_memory_revectorization_output_value(result.command_name)}")
+    print(f"command_origin: {sanitized_memory_revectorization_output_value(result.command_origin)}")
+    print(
+        f"capability_name: {sanitized_memory_revectorization_output_value(result.capability_name)}"
+    )
+    print(
+        "requested_provider_id: "
+        f"{sanitized_memory_revectorization_output_value(result.requested_provider_id)}"
+    )
+    print(
+        f"memory_scope_id: {sanitized_memory_revectorization_output_value(result.memory_scope_id)}"
+    )
+    print(
+        "expected_settings_revision: "
+        f"{sanitized_memory_revectorization_output_value(result.expected_settings_revision)}"
+    )
+    print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
+    print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
+
+
+def print_memory_revectorization_cancel_result(
+    result: MemoryRevectorizationCancelResult,
+) -> None:
+    state = sanitized_memory_revectorization_cancel_state(result.result_state)
+    print(f"Branespace home: {sanitized_memory_revectorization_output_value(result.app_home)}")
+    print(f"Memory revectorization cancel: {state}")
+    print(f"reason: {sanitized_memory_revectorization_cancel_reason(state, result.result_reason)}")
+    print(f"command_name: {sanitized_memory_revectorization_output_value(result.command_name)}")
+    print(f"command_origin: {sanitized_memory_revectorization_output_value(result.command_origin)}")
+    print(
+        f"capability_name: {sanitized_memory_revectorization_output_value(result.capability_name)}"
+    )
+    print(
+        "requested_job_id: "
+        f"{sanitized_memory_revectorization_output_value(result.requested_job_id)}"
+    )
+    print(
+        "requested_provider_id: "
+        f"{sanitized_memory_revectorization_output_value(result.requested_provider_id)}"
+    )
+    print(
+        f"memory_scope_id: {sanitized_memory_revectorization_output_value(result.memory_scope_id)}"
+    )
+    print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
+    print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
+    print(
+        "authorization_state: "
+        f"{sanitized_memory_revectorization_output_value(result.authorization_state)}"
+    )
+
+
+def print_memory_revectorization_status_result(
+    result: MemoryRevectorizationStatusResult,
+) -> None:
+    state = sanitized_memory_revectorization_status_state(result.result_state)
+    print(f"Memory revectorization status: {state}")
+    print(f"reason: {sanitized_memory_revectorization_status_reason(state)}")
+    print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
+    print(f"job_type: {sanitized_memory_revectorization_output_value(result.job_type)}")
+    print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
+    print(
+        "memory_provider_id: "
+        f"{sanitized_memory_revectorization_output_value(result.memory_provider_id)}"
+    )
+    print(
+        "memory_provider_plugin_id: "
+        f"{sanitized_memory_revectorization_output_value(result.memory_provider_plugin_id)}"
+    )
+    print(
+        f"memory_scope_id: {sanitized_memory_revectorization_output_value(result.memory_scope_id)}"
+    )
+    print(
+        "desired_settings_revision: "
+        f"{sanitized_memory_revectorization_output_value(result.desired_settings_revision)}"
+    )
+    print(
+        "target_embedding_provider_id: "
+        f"{sanitized_memory_revectorization_output_value(result.target_embedding_provider_id)}"
+    )
+    print(
+        "target_embedding_model_id: "
+        f"{sanitized_memory_revectorization_output_value(result.target_embedding_model_id)}"
+    )
+    print(
+        "target_vector_space_digest: "
+        f"{sanitized_memory_revectorization_output_value(result.target_vector_space_digest)}"
+    )
+    print(
+        "authorization_state: "
+        f"{sanitized_memory_revectorization_output_value(result.authorization_state)}"
+    )
+    print(f"created_at: {sanitized_memory_revectorization_output_value(result.created_at)}")
+    print(f"updated_at: {sanitized_memory_revectorization_output_value(result.updated_at)}")
+
+
+def memory_revectorization_start_cli_succeeded(
+    result: MemoryRevectorizationStartResult,
+    *,
+    status: MemoryRevectorizationStatusResult | None,
+) -> bool:
+    if status is not None:
+        return status.result_state == "found" and status.job_state == "completed"
+    return result.result_state in {"completed", "no_generation"}
+
+
+def memory_revectorization_cancel_cli_succeeded(
+    result: MemoryRevectorizationCancelResult,
+    *,
+    status: MemoryRevectorizationStatusResult | None,
+) -> bool:
+    if status is not None:
+        return status.result_state == "found" and status.job_state in {
+            "completed",
+            "failed",
+            "cancelled",
+        }
+    return result.result_state == "already_terminal" and result.job_state in {
+        "completed",
+        "failed",
+        "cancelled",
+    }
+
+
+def sanitized_memory_revectorization_start_state(state: str) -> str:
+    if state in {
+        "queued",
+        "completed",
+        "no_generation",
+        "input_invalid",
+        "unavailable",
+        "revision_conflict",
+        "authority_denied",
+        "conflict",
+        "outcome_unknown",
+    }:
+        return state
+    return "unavailable"
+
+
+def sanitized_memory_revectorization_start_reason(state: str, reason: str) -> str:
+    expected = {
+        "queued": "Memory revectorization Job queued.",
+        "completed": "Memory revectorization target is already active.",
+        "no_generation": "Memory revectorization has no active generation.",
+        "input_invalid": "Memory revectorization start input is invalid.",
+        "unavailable": "Memory revectorization start is unavailable.",
+        "revision_conflict": "Memory revectorization settings revision conflict.",
+        "authority_denied": "Exact active model embedding authority is required.",
+        "conflict": "A Memory revectorization build is already active.",
+        "outcome_unknown": "Memory revectorization start outcome is unknown.",
+    }[state]
+    return reason if reason == expected else expected
+
+
+def sanitized_memory_revectorization_cancel_state(state: str) -> str:
+    if state in {
+        "cancel_requested",
+        "already_requested",
+        "cutover_won",
+        "already_terminal",
+        "input_invalid",
+        "unavailable",
+        "outcome_unknown",
+    }:
+        return state
+    return "unavailable"
+
+
+def sanitized_memory_revectorization_cancel_reason(state: str, reason: str) -> str:
+    expected = {
+        "cancel_requested": "Memory revectorization cancellation requested.",
+        "already_requested": "Memory revectorization cancellation was already requested.",
+        "cutover_won": (
+            "Memory revectorization cutover won; completion reconciliation is required."
+        ),
+        "already_terminal": "Memory revectorization Job is already terminal.",
+        "input_invalid": "Memory revectorization cancellation input is invalid.",
+        "unavailable": "Memory revectorization cancellation is unavailable.",
+        "outcome_unknown": "Memory revectorization cancellation outcome is unknown.",
+    }[state]
+    return reason if reason == expected else expected
+
+
+def sanitized_memory_revectorization_status_state(state: str) -> str:
+    if state in {"found", "not_found", "input_invalid", "unavailable"}:
+        return state
+    return "unavailable"
+
+
+def sanitized_memory_revectorization_status_reason(state: str) -> str:
+    return {
+        "found": "Memory revectorization status found.",
+        "not_found": "Memory revectorization Job not found.",
+        "input_invalid": "Memory revectorization status input is invalid.",
+        "unavailable": "Memory revectorization status is unavailable.",
+    }[state]
+
+
+def sanitized_memory_revectorization_output_value(value: object | None) -> str:
+    if value is None:
+        return "none"
+    rendered = str(value)
+    if not rendered or rendered != rendered.strip() or not rendered.isprintable():
+        return "invalid"
+    return rendered
 
 
 def print_local_model_inference_result(result: LocalModelInferenceInvocationResult) -> None:

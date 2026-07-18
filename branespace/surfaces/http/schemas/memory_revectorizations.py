@@ -1,0 +1,91 @@
+from __future__ import annotations
+
+from dataclasses import asdict
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from branespace.surfaces.http.contracts.memory_revectorizations import (
+    MemoryRevectorizationCancelProjection,
+    MemoryRevectorizationStartProjection,
+    MemoryRevectorizationStatusProjection,
+)
+
+
+class MemoryRevectorizationStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    memory_provider_id: str = Field(min_length=1, max_length=255)
+    memory_scope_id: str = Field(min_length=1, max_length=255)
+    expected_settings_revision: str = Field(min_length=1, max_length=255)
+
+
+class MemoryRevectorizationStartResponse(BaseModel):
+    command_name: str
+    command_origin: str
+    capability_name: str
+    requested_provider_id: str
+    memory_scope_id: str
+    expected_settings_revision: str
+    result_state: str
+    result_reason: str
+    job_id: str | None
+    job_state: str | None
+    idempotency_state: str | None
+    idempotency_reason: str | None
+    idempotency_record_state: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: MemoryRevectorizationStartProjection,
+    ) -> MemoryRevectorizationStartResponse:
+        return cls(**asdict(projection))
+
+
+class MemoryRevectorizationCancelResponse(BaseModel):
+    command_name: str
+    command_origin: str
+    capability_name: str
+    requested_job_id: str | None
+    requested_provider_id: str | None
+    memory_scope_id: str | None
+    result_state: str
+    result_reason: str
+    job_id: str | None
+    job_state: str | None
+    authorization_state: str | None
+    idempotency_state: str | None
+    idempotency_reason: str | None
+    idempotency_record_state: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: MemoryRevectorizationCancelProjection,
+    ) -> MemoryRevectorizationCancelResponse:
+        return cls(**asdict(projection))
+
+
+class MemoryRevectorizationStatusResponse(BaseModel):
+    result_state: str
+    result_reason: str
+    job_id: str | None
+    job_type: str | None
+    job_state: str | None
+    memory_provider_id: str | None
+    memory_provider_plugin_id: str | None
+    memory_scope_id: str | None
+    desired_settings_revision: str | None
+    target_embedding_provider_id: str | None
+    target_embedding_model_id: str | None
+    target_vector_space_digest: str | None
+    authorization_state: str | None
+    created_at: str | None
+    updated_at: str | None
+
+    @classmethod
+    def from_projection(
+        cls,
+        projection: MemoryRevectorizationStatusProjection,
+    ) -> MemoryRevectorizationStatusResponse:
+        return cls(**asdict(projection))

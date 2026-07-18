@@ -16,8 +16,6 @@ from branespace.app.services.memory_operations.active_generation_pins import (
     _read_memory_revectorization_start_source_evidence,
 )
 from branespace.app.services.memory_operations.dtos import (
-    MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-    MEMORY_SCOPE_PROFILE_SCHEMA_ID,
     MemoryScopeProfile,
 )
 from branespace.app.services.model_embedding.bindings import (
@@ -107,7 +105,6 @@ from branespace.kernel.domain.scoped_permissions import (
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
-    scoped_authority_scope_digest,
 )
 from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
@@ -549,20 +546,12 @@ def _read_memory_revectorization_start_source(
     provider_id: str,
     memory_scope: MemoryScopeProfile,
 ) -> _MemoryRevectorizationStartSource:
-    scope_digest = scoped_authority_scope_digest(
-        {
-            "schema_id": MEMORY_SCOPE_PROFILE_SCHEMA_ID,
-            "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-            "memory_scope_id": memory_scope.memory_scope_id,
-        }
-    )
     evidence = _read_memory_revectorization_start_source_evidence(
         home=app_home,
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
         provider_id=provider_id,
-        memory_scope_id=memory_scope.memory_scope_id,
-        memory_scope_digest=scope_digest,
+        memory_scope=memory_scope,
     )
     if type(evidence) is not _MemoryRevectorizationStartSourceEvidence:
         raise _MemoryRevectorizationStartUnavailable

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
@@ -126,6 +126,38 @@ class _MemoryRevectorizationStartupRecoveryResult:
         return "<Memory revectorization startup recovery result>"
 
 
+class _MemoryRevectorizationStartupDiscoveryState(StrEnum):
+    COMPLETED = "completed"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRevectorizationStartupDiscoveryResult:
+    """One bounded, repr-hidden snapshot of exact live Job identities."""
+
+    state: _MemoryRevectorizationStartupDiscoveryState
+    job_ids: tuple[str, ...] = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not _MemoryRevectorizationStartupDiscoveryState:
+            raise ValueError("Memory revectorization startup discovery result is invalid.")
+        if type(self.job_ids) is not tuple:
+            raise ValueError("Memory revectorization startup discovery result is invalid.")
+        if self.state is _MemoryRevectorizationStartupDiscoveryState.UNAVAILABLE:
+            if self.job_ids:
+                raise ValueError("Memory revectorization startup discovery result is invalid.")
+            return
+        if (
+            len(self.job_ids) > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT
+            or any(_require_job_id(job_id) is None for job_id in self.job_ids)
+            or len(set(self.job_ids)) != len(self.job_ids)
+        ):
+            raise ValueError("Memory revectorization startup discovery result is invalid.")
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization startup discovery result>"
+
+
 class _MemoryRevectorizationCoreDecisionState(StrEnum):
     LIVE = "live"
     TERMINAL = "terminal"
@@ -209,18 +241,11 @@ class _MemoryRevectorizationDriver:
         wakeup or process-start recovery snapshot.
         """
 
+        discovery = self.discover_startup_job_ids(limit=limit)
         if (
-            type(limit) is not int
-            or limit < 1
-            or limit > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT
+            type(discovery) is not _MemoryRevectorizationStartupDiscoveryResult
+            or discovery.state is not _MemoryRevectorizationStartupDiscoveryState.COMPLETED
         ):
-            return _unavailable_recovery_result()
-        try:
-            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
-                candidates = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).list_live(
-                    limit=limit
-                )
-        except Exception:
             return _unavailable_recovery_result()
 
         counts = {
@@ -229,17 +254,42 @@ class _MemoryRevectorizationDriver:
             _MemoryRevectorizationJobDriveState.UNAVAILABLE: 0,
             _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN: 0,
         }
-        for candidate in candidates:
-            result = self.wake_job(job_id=candidate.job.id)
+        for job_id in discovery.job_ids:
+            result = self.wake_job(job_id=job_id)
             counts[result.state] += 1
         return _MemoryRevectorizationStartupRecoveryResult(
             state=_MemoryRevectorizationStartupRecoveryState.COMPLETED,
-            candidate_count=len(candidates),
+            candidate_count=len(discovery.job_ids),
             terminal_count=counts[_MemoryRevectorizationJobDriveState.TERMINAL],
             live_unavailable_count=counts[_MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE],
             unavailable_count=counts[_MemoryRevectorizationJobDriveState.UNAVAILABLE],
             outcome_unknown_count=counts[_MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN],
         )
+
+    def discover_startup_job_ids(
+        self,
+        *,
+        limit: int = MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
+    ) -> _MemoryRevectorizationStartupDiscoveryResult:
+        """Read one deterministic live-Job snapshot without driving providers."""
+
+        if (
+            type(limit) is not int
+            or limit < 1
+            or limit > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT
+        ):
+            return _unavailable_discovery_result()
+        try:
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                candidates = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).list_live(
+                    limit=limit
+                )
+            return _MemoryRevectorizationStartupDiscoveryResult(
+                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
+                job_ids=tuple(candidate.job.id for candidate in candidates),
+            )
+        except Exception:
+            return _unavailable_discovery_result()
 
     def wake_job(self, *, job_id: str) -> _MemoryRevectorizationJobDriveResult:
         """Synchronously drive one exact Job with bounded in-call reconciliation."""
@@ -560,13 +610,11 @@ def _require_driver_host(
         roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
     except Exception:
         raise ValueError("Memory revectorization driver is unavailable.") from None
-    if (
-        not roots
-        or type(mounted_runtime) is not MountedPluginRuntime
-        or not mounted_runtime._matches_host_identity(
-            app_home=home,
-            source_roots=roots,
-        )
+    if type(
+        mounted_runtime
+    ) is not MountedPluginRuntime or not mounted_runtime._matches_host_identity(
+        app_home=home,
+        source_roots=roots,
     ):
         raise ValueError("Memory revectorization driver is unavailable.")
     return home, roots
@@ -613,4 +661,11 @@ def _unavailable_recovery_result() -> _MemoryRevectorizationStartupRecoveryResul
         live_unavailable_count=0,
         unavailable_count=0,
         outcome_unknown_count=0,
+    )
+
+
+def _unavailable_discovery_result() -> _MemoryRevectorizationStartupDiscoveryResult:
+    return _MemoryRevectorizationStartupDiscoveryResult(
+        state=_MemoryRevectorizationStartupDiscoveryState.UNAVAILABLE,
+        job_ids=(),
     )

@@ -21,6 +21,10 @@ from branespace.app.server.capability_invocation_traces import (
 from branespace.app.server.capability_invocations import AppCapabilityInvocationCommand
 from branespace.app.server.connections import AppConnectionCommand
 from branespace.app.server.events import AppEventLedgerReader
+from branespace.app.server.memory_revectorizations import (
+    AppMemoryRevectorizationEndpoint,
+    AppMemoryRevectorizationLifespan,
+)
 from branespace.app.server.objects import AppObjectStoreReader
 from branespace.app.server.permissions import (
     AppPermissionDecisionReader,
@@ -49,6 +53,9 @@ from branespace.app.services.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     generate_local_http_command_authority_token,
 )
+from branespace.app.services.memory_revectorizations.wake_worker import (
+    MemoryRevectorizationWakeWorker,
+)
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeInspectionResult,
     PluginRuntimeLoadState,
@@ -61,6 +68,7 @@ from branespace.app.services.shell_authority_handoff import (
     generate_shell_authority_handoff_code,
     require_url_safe_handoff_code,
 )
+from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -105,6 +113,26 @@ def create_server_app(
         observation_recorder=AppPluginRuntimeObservationRecorder(app_home=app_home),
     )
     runtime_inspection = mounted_runtime.runtime_inspection
+    memory_revectorization_wake_worker = MemoryRevectorizationWakeWorker(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        mounted_runtime=mounted_runtime,
+    )
+    database_inspection = inspect_database(database_path(app_home))
+    if (
+        database_inspection.exists
+        and database_inspection.reachable
+        and database_inspection.migration_problem is None
+    ):
+        lifespan_service = AppMemoryRevectorizationLifespan(
+            mounted_runtime=mounted_runtime,
+            wake_worker=memory_revectorization_wake_worker,
+        )
+    else:
+        # Keep diagnostics available for an uninitialized, unreachable, or
+        # migration-incompatible node without pretending that the optional
+        # operation-specific wake lane is running.
+        lifespan_service = mounted_runtime
 
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.contracts.services import HttpServices
@@ -137,7 +165,7 @@ def create_server_app(
             plugin_source_roots=source_roots,
             runtime_inspection=runtime_inspection,
         ),
-        lifespan_startup_service=mounted_runtime,
+        lifespan_startup_service=lifespan_service,
         local_http_command_authority_verifier=local_http_command_authority_verifier,
         shell_authority_handoff_command=shell_authority_handoff_command,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
@@ -178,6 +206,12 @@ def create_server_app(
             plugin_source_roots=source_roots,
         ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
+        memory_revectorization_endpoint=AppMemoryRevectorizationEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            wake_worker=memory_revectorization_wake_worker,
+        ),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
         permission_decision_reader=AppPermissionDecisionReader(
             app_home=app_home,

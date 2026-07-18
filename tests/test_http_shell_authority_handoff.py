@@ -49,6 +49,12 @@ class StubMountedRuntime:
         pass
 
 
+class StubMemoryRevectorizationWakeWorker:
+    def submit_wake(self, *, job_id: str) -> None:
+        del job_id
+        raise AssertionError("unexpected Memory revectorization wake")
+
+
 class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_route_returns_bounded_success_projection(self) -> None:
         command = StubShellAuthorityHandoffCommand(
@@ -342,6 +348,10 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 patch(
                     "branespace.app.server.main.load_and_mount_plugin_runtime",
                     side_effect=fake_load_and_mount_plugin_runtime,
+                ),
+                patch(
+                    "branespace.app.server.main.MemoryRevectorizationWakeWorker",
+                    return_value=StubMemoryRevectorizationWakeWorker(),
                 ),
                 patch(
                     "branespace.app.server.main.generate_local_http_command_authority_token",

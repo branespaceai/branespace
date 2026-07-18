@@ -43,6 +43,7 @@ from branespace.app.services.memory_operations.dtos import (
     MEMORY_POLICY_PROFILE_SCHEMA_ID,
     MEMORY_RECIPIENT_PROFILE_SCHEMA_ID,
     MEMORY_SCOPE_PROFILE_SCHEMA_ID,
+    MemoryScopeProfile,
 )
 from branespace.app.services.memory_operations.execution_profiles import (
     _resolve_memory_observe_execution_profile,
@@ -334,8 +335,7 @@ def _read_memory_revectorization_start_source_evidence(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     provider_id: str,
-    memory_scope_id: str,
-    memory_scope_digest: str,
+    memory_scope: MemoryScopeProfile,
 ) -> _MemoryRevectorizationStartSourceEvidence:
     """Perform exactly one private pin read and return only sealed source evidence."""
 
@@ -347,9 +347,17 @@ def _read_memory_revectorization_start_source_evidence(
         runtime = mounted_runtime.loading_result
         if type(runtime) is not PluginRuntimeLoadingResult:
             raise _pin_unavailable()
+        if type(memory_scope) is not MemoryScopeProfile:
+            raise _pin_unavailable()
+        memory_scope.__post_init__()
+        memory_scope_digest = _profile_digest(
+            schema_id=MEMORY_SCOPE_PROFILE_SCHEMA_ID,
+            identity_field="memory_scope_id",
+            identity=memory_scope.memory_scope_id,
+        )
         operation_nonce = str(uuid4())
         query = _MemoryActiveGenerationPinQuery(
-            memory_scope_id=memory_scope_id,
+            memory_scope_id=memory_scope.memory_scope_id,
             operation_nonce=operation_nonce,
         )
         prepared_database = _prepare_memory_revectorization_active_generation_pin_database(
@@ -366,9 +374,7 @@ def _read_memory_revectorization_start_source_evidence(
             raise _pin_unavailable()
         resolver = _exact_pin_resolver_for_provider(
             runtime,
-            provider_id=provider.provider_id,
-            provider_plugin_id=provider.provider_plugin_id,
-            capability_name=provider.capability_name,
+            provider=provider,
         )
 
         def resolve_with_database(provider_database: Any) -> Any:
@@ -381,9 +387,7 @@ def _read_memory_revectorization_start_source_evidence(
         def revalidate() -> None:
             current = _exact_pin_resolver_for_provider(
                 mounted_runtime.loading_result,
-                provider_id=provider.provider_id,
-                provider_plugin_id=provider.provider_plugin_id,
-                capability_name=provider.capability_name,
+                provider=provider,
             )
             if (
                 object.__getattribute__(current, "resolver")
@@ -423,11 +427,8 @@ def _read_memory_revectorization_provider_context_pin_evidence(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     provider_id: str,
-    memory_scope_id: str,
-    memory_scope_digest: str,
-    job_id: str,
-    job_authorization_digest: str,
-    acquisition_generation: int,
+    memory_scope: MemoryScopeProfile,
+    read_purpose: MemoryRevectorizationProviderContextPinReadPurpose,
 ) -> _MemoryRevectorizationProviderContextPinEvidence:
     """Perform the one Job-fenced read and retain its volatile active pin."""
 
@@ -439,14 +440,21 @@ def _read_memory_revectorization_provider_context_pin_evidence(
         runtime = mounted_runtime.loading_result
         if type(runtime) is not PluginRuntimeLoadingResult:
             raise _pin_unavailable()
-        read_purpose = MemoryRevectorizationProviderContextPinReadPurpose(
-            job_id=job_id,
-            job_authorization_digest=job_authorization_digest,
-            acquisition_generation=acquisition_generation,
+        if (
+            type(memory_scope) is not MemoryScopeProfile
+            or type(read_purpose) is not MemoryRevectorizationProviderContextPinReadPurpose
+        ):
+            raise _pin_unavailable()
+        memory_scope.__post_init__()
+        read_purpose.__post_init__()
+        memory_scope_digest = _profile_digest(
+            schema_id=MEMORY_SCOPE_PROFILE_SCHEMA_ID,
+            identity_field="memory_scope_id",
+            identity=memory_scope.memory_scope_id,
         )
         operation_nonce = str(uuid4())
         query = _MemoryActiveGenerationPinQuery(
-            memory_scope_id=memory_scope_id,
+            memory_scope_id=memory_scope.memory_scope_id,
             operation_nonce=operation_nonce,
         )
         prepared_database = _prepare_memory_revectorization_active_generation_pin_database(
@@ -468,9 +476,7 @@ def _read_memory_revectorization_provider_context_pin_evidence(
             raise _pin_unavailable()
         resolver = _exact_pin_resolver_for_provider(
             runtime,
-            provider_id=provider.provider_id,
-            provider_plugin_id=provider.provider_plugin_id,
-            capability_name=provider.capability_name,
+            provider=provider,
         )
 
         def resolve_with_database(provider_database: Any) -> Any:
@@ -483,9 +489,7 @@ def _read_memory_revectorization_provider_context_pin_evidence(
         def revalidate() -> None:
             current = _exact_pin_resolver_for_provider(
                 mounted_runtime.loading_result,
-                provider_id=provider.provider_id,
-                provider_plugin_id=provider.provider_plugin_id,
-                capability_name=provider.capability_name,
+                provider=provider,
             )
             if (
                 object.__getattribute__(current, "resolver")
@@ -543,9 +547,7 @@ def _memory_revectorization_start_runtime_fence(
         _revalidate_prepared_memory_active_generation_pin_database(evidence._prepared_database)
         current = _exact_pin_resolver_for_provider(
             evidence._mounted_runtime.loading_result,
-            provider_id=evidence.provider.provider_id,
-            provider_plugin_id=evidence.provider.provider_plugin_id,
-            capability_name=evidence.provider.capability_name,
+            provider=evidence.provider,
         )
         if object.__getattribute__(current, "resolver") is not evidence._resolver_callable:
             raise _pin_unavailable()
@@ -1266,40 +1268,35 @@ def _exact_pin_resolver_or_none(
     runtime: PluginRuntimeLoadingResult,
     evidence: _MemoryRuntimeEvidence,
 ) -> MemoryActiveGenerationPinResolverReference | None:
-    return _exact_pin_resolver_for_identity_or_none(
-        runtime,
-        provider_id=evidence.provider.provider_id,
-        provider_plugin_id=evidence.provider.provider_plugin_id,
-        capability_name=evidence.provider.capability_name,
-    )
+    return _exact_pin_resolver_for_typed_evidence_or_none(runtime, evidence)
 
 
 def _exact_pin_resolver_for_provider(
     runtime: PluginRuntimeLoadingResult,
     *,
-    provider_id: str,
-    provider_plugin_id: str,
-    capability_name: str,
+    provider: MemoryRevectorizationActiveGenerationPinDatabaseBinding,
 ) -> MemoryActiveGenerationPinResolverReference:
-    resolver = _exact_pin_resolver_for_identity_or_none(
-        runtime,
-        provider_id=provider_id,
-        provider_plugin_id=provider_plugin_id,
-        capability_name=capability_name,
-    )
+    resolver = _exact_pin_resolver_for_typed_evidence_or_none(runtime, provider)
     if resolver is None:
         raise _pin_unavailable()
     return resolver
 
 
-def _exact_pin_resolver_for_identity_or_none(
+def _exact_pin_resolver_for_typed_evidence_or_none(
     runtime: PluginRuntimeLoadingResult,
-    *,
-    provider_id: str,
-    provider_plugin_id: str,
-    capability_name: str,
+    evidence: _MemoryRuntimeEvidence | MemoryRevectorizationActiveGenerationPinDatabaseBinding,
 ) -> MemoryActiveGenerationPinResolverReference | None:
     if type(runtime) is not PluginRuntimeLoadingResult:
+        raise _pin_unavailable()
+    if type(evidence) is _MemoryRuntimeEvidence:
+        provider_id = evidence.provider.provider_id
+        provider_plugin_id = evidence.provider.provider_plugin_id
+        capability_name = evidence.provider.capability_name
+    elif type(evidence) is MemoryRevectorizationActiveGenerationPinDatabaseBinding:
+        provider_id = evidence.provider_id
+        provider_plugin_id = evidence.provider_plugin_id
+        capability_name = evidence.capability_name
+    else:
         raise _pin_unavailable()
     references = runtime.memory_active_generation_pin_resolvers
     if type(references) is not tuple:

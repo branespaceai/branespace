@@ -19,6 +19,8 @@ from branespace.app.services.memory_revectorizations.driver import (
     _MemoryRevectorizationDriver,
     _MemoryRevectorizationJobDriveResult,
     _MemoryRevectorizationJobDriveState,
+    _MemoryRevectorizationStartupDiscoveryResult,
+    _MemoryRevectorizationStartupDiscoveryState,
     _MemoryRevectorizationStartupRecoveryState,
 )
 from branespace.app.services.memory_revectorizations.runner import (
@@ -127,6 +129,41 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             _MemoryRevectorizationStartupRecoveryState.UNAVAILABLE,
         )
         self.assertEqual(len(runner.calls), 1)
+
+    def test_startup_discovery_returns_one_bounded_hidden_snapshot_without_driving(self) -> None:
+        jobs = tuple(self._create_live_job(index=index)[0] for index in range(3))
+        runner = _RecordingRunner(
+            lambda **_kwargs: _runner_result(
+                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE
+            )
+        )
+        driver = self._driver(runner)
+
+        discovery = driver.discover_startup_job_ids(limit=2)
+
+        expected_ids = tuple(sorted((job.id for job in jobs), key=self._job_ordering_key)[:2])
+        self.assertIs(
+            discovery.state,
+            _MemoryRevectorizationStartupDiscoveryState.COMPLETED,
+        )
+        self.assertEqual(discovery.job_ids, expected_ids)
+        self.assertEqual(runner.calls, [])
+        self.assertNotIn(expected_ids[0], repr(discovery))
+        with closing(connect_existing_database(database_path(self.home))) as connection:
+            store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+            for job_id in expected_ids:
+                record = store.get(job_id)
+                assert record is not None
+                self.assertEqual(record.acquisition_generation, 0)
+                self.assertIsNone(record.last_acquired_at)
+
+        rejected = driver.discover_startup_job_ids(limit=65)
+        self.assertIs(
+            rejected.state,
+            _MemoryRevectorizationStartupDiscoveryState.UNAVAILABLE,
+        )
+        self.assertEqual(rejected.job_ids, ())
+        self.assertEqual(runner.calls, [])
 
     def test_startup_recovery_derives_only_the_three_typed_live_lanes(self) -> None:
         active, _, _ = self._create_live_job(index=1)
@@ -429,10 +466,11 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             )
         )
         driver = self._driver(runner)
+        discovery = driver.discover_startup_job_ids()
         result = driver.wake_job(job_id=job.id)
         recovery = driver.recover_startup()
 
-        for value in (driver, result, recovery):
+        for value in (driver, discovery, result, recovery):
             rendered = repr(value)
             self.assertNotIn(str(self.home), rendered)
             self.assertNotIn(str(self.source_root), rendered)
@@ -448,6 +486,12 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 
     def test_driver_surface_has_no_polling_thread_or_scheduler_controls(self) -> None:
         self.assertEqual(
+            tuple(
+                inspect.signature(_MemoryRevectorizationDriver.discover_startup_job_ids).parameters
+            ),
+            ("self", "limit"),
+        )
+        self.assertEqual(
             tuple(inspect.signature(_MemoryRevectorizationDriver.recover_startup).parameters),
             ("self", "limit"),
         )
@@ -456,6 +500,9 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             ("self", "job_id"),
         )
         self.assertFalse(inspect.iscoroutinefunction(_MemoryRevectorizationDriver.recover_startup))
+        self.assertFalse(
+            inspect.iscoroutinefunction(_MemoryRevectorizationDriver.discover_startup_job_ids)
+        )
         self.assertFalse(inspect.iscoroutinefunction(_MemoryRevectorizationDriver.wake_job))
         for forbidden_name in (
             "poll",
@@ -468,6 +515,27 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             self.assertNotIn(forbidden_name, _MemoryRevectorizationDriver.__dict__)
 
     def test_closed_results_and_lane_predicates_reject_raw_enum_strings(self) -> None:
+        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
+            _MemoryRevectorizationStartupDiscoveryResult(
+                state="completed",  # type: ignore[arg-type]
+                job_ids=(),
+            )
+        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
+            _MemoryRevectorizationStartupDiscoveryResult(
+                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
+                job_ids=("not-a-job-id",),
+            )
+        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
+            _MemoryRevectorizationStartupDiscoveryResult(
+                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
+                job_ids=([],),  # type: ignore[arg-type]
+            )
+        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
+            duplicate_job_id = "123e4567-e89b-42d3-a456-426614174000"
+            _MemoryRevectorizationStartupDiscoveryResult(
+                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
+                job_ids=(duplicate_job_id, duplicate_job_id),
+            )
         with self.assertRaisesRegex(ValueError, "Job drive result is invalid"):
             _MemoryRevectorizationJobDriveResult(
                 state=_MemoryRevectorizationJobDriveState.TERMINAL,

@@ -16,6 +16,11 @@ from branespace.app.services.memory_operations.active_generation_pins import (
     _MemoryRevectorizationProviderContextPinEvidence,
     _read_memory_revectorization_provider_context_pin_evidence,
 )
+from branespace.app.services.memory_operations.dtos import (
+    MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
+    MEMORY_SCOPE_PROFILE_SCHEMA_ID,
+    MemoryScopeProfile,
+)
 from branespace.app.services.memory_provider_databases.commands import (
     MemoryProviderDatabaseOperation,
 )
@@ -43,6 +48,9 @@ from branespace.app.services.plugin_runtime.commands import (
     rematerialize_provider_handler_reference,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.memory_active_generation_pins import (
+    MemoryRevectorizationProviderContextPinReadPurpose,
+)
 from branespace.kernel.domain.memory_operations import (
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
     MemoryRevectorizeResponse,
@@ -60,7 +68,10 @@ from branespace.kernel.domain.model_embedding import (
 from branespace.kernel.domain.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
 )
-from branespace.kernel.domain.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.scoped_permissions import (
+    ScopedPermissionGrant,
+    scoped_authority_scope_digest,
+)
 
 from .acquisition import (
     _MemoryRevectorizationJobAcquisition,
@@ -358,16 +369,28 @@ def _reacquire_memory_revectorization_provider_attempt(
             acquisition=acquisition,
         )
 
+        memory_scope = MemoryScopeProfile(authorization_record.memory_scope_id)
+        memory_scope_digest = scoped_authority_scope_digest(
+            {
+                "schema_id": MEMORY_SCOPE_PROFILE_SCHEMA_ID,
+                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
+                "memory_scope_id": memory_scope.memory_scope_id,
+            }
+        )
+        if memory_scope_digest != authorization_record.memory_scope_digest:
+            raise ValueError
+        read_purpose = MemoryRevectorizationProviderContextPinReadPurpose(
+            job_id=authorization_record.job_id,
+            job_authorization_digest=authorization_record.authorization_digest,
+            acquisition_generation=acquisition.acquisition_generation,
+        )
         pin_evidence = _read_memory_revectorization_provider_context_pin_evidence(
             home=exact_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             provider_id=authorization_record.provider_id,
-            memory_scope_id=authorization_record.memory_scope_id,
-            memory_scope_digest=authorization_record.memory_scope_digest,
-            job_id=authorization_record.job_id,
-            job_authorization_digest=authorization_record.authorization_digest,
-            acquisition_generation=acquisition.acquisition_generation,
+            memory_scope=memory_scope,
+            read_purpose=read_purpose,
         )
         _require_pin_provider_matches_current(
             pin=pin_evidence,

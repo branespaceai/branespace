@@ -4,6 +4,7 @@ import inspect
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from json import dumps
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 from branespace.app.services.plugins.commands import activate_plugin, enable_plugin, install_plugin
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
     database_path,
     initialize_database_with_result,
 )
@@ -163,6 +165,43 @@ class HttpStatusSurfaceTests(unittest.TestCase):
                 },
                 body["checks"],
             )
+
+    def test_server_lifespan_reports_missing_database_without_creating_it(self) -> None:
+        from branespace.app.server.main import create_server_app
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            ensure_home(app_home)
+
+            with TestClient(create_server_app(app_home=app_home)) as client:
+                response = client.get("/api/v1/status")
+
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(response.json()["healthy"])
+            self.assertIn(
+                {"name": "database", "state": "fail", "detail": "missing"},
+                response.json()["checks"],
+            )
+            self.assertFalse(database_path(app_home).exists())
+
+    def test_server_lifespan_fails_closed_for_internally_inconsistent_ready_database(
+        self,
+    ) -> None:
+        from branespace.app.server.main import create_server_app
+        from branespace.app.services.memory_revectorizations.wake_worker import (
+            MemoryRevectorizationWakeWorkerUnavailable,
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+            ensure_home(app_home)
+            initialize_database_with_result(app_home)
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                connection.execute("DROP TABLE memory_revectorization_job_authorizations")
+
+            app = create_server_app(app_home=app_home)
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable), TestClient(app):
+                pass
 
     def test_server_status_endpoint_reports_explicit_plugin_source_catalog(self) -> None:
         from branespace.app.server.main import create_server_app
