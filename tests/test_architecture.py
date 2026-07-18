@@ -4235,13 +4235,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_memory_provider_database_composition_stays_internal_until_task_8(
+    def test_memory_provider_database_composition_is_confined_to_task_7_and_task_8_bridge(
         self,
     ) -> None:
         allowed_prefix = ("app", "services", "memory_provider_databases")
+        allowed_paths = {
+            Path("app") / "services" / "memory_operations" / "database_facets.py",
+        }
         internal_symbols = (
             "MemoryProviderDatabaseContext",
             "MemoryProviderDatabaseOperation",
+            "MemoryProviderDatabaseOperationSnapshot",
+            "MemoryProviderDatabaseSessionMode",
+            "branespace.app.services.memory_provider_databases.dtos",
             "_PreparedMemoryProviderDatabase",
             "_open_memory_provider_database",
             "_prepare_memory_provider_database",
@@ -4251,6 +4257,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
             if relative_path.parts[:3] == allowed_prefix:
+                continue
+            if relative_path in allowed_paths:
                 continue
             offenders.extend(text_symbol_references(path, internal_symbols))
 
@@ -4270,6 +4278,35 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         if "__all__: tuple[str, ...] = ()" not in package_source:
             offenders.append(
                 "memory_provider_databases/__init__.py must keep the raw Task 7 seam private"
+            )
+
+        for path in sorted(facet_root.glob("*.py")):
+            offenders.extend(
+                text_symbol_references(
+                    path,
+                    ("branespace.app.services.memory_operations.database_facets",),
+                )
+            )
+
+        self.assertEqual(offenders, [])
+
+    def test_mounted_runtime_host_identity_is_confined_to_database_custody(self) -> None:
+        allowed_paths = {
+            Path("app") / "services" / "plugin_runtime" / "mount.py",
+            Path("app") / "services" / "memory_provider_databases" / "queries.py",
+            Path("app") / "services" / "memory_operations" / "database_facets.py",
+        }
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path in allowed_paths:
+                continue
+            offenders.extend(
+                text_symbol_references(
+                    path,
+                    ("_MountedPluginRuntimeHostIdentity", "_matches_host_identity"),
+                )
             )
 
         self.assertEqual(offenders, [])
@@ -4887,6 +4924,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/memory_operations"): {
                 "authority_commands.py",
                 "bindings.py",
+                "database_facets.py",
                 "plans.py",
             },
             Path("app/services/permissions"): {

@@ -87,6 +87,11 @@ def _prepare_memory_provider_database(
         source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise ValueError
+        if not mounted_runtime._matches_host_identity(
+            app_home=app_home,
+            source_roots=source_roots,
+        ):
+            raise ValueError
         binding = _resolve_current_memory_provider_database_binding(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -116,6 +121,13 @@ def _revalidate_prepared_memory_provider_database(
     try:
         if type(prepared) is not _PreparedMemoryProviderDatabase:
             raise ValueError
+        if type(prepared._mounted_runtime) is not MountedPluginRuntime or not (
+            prepared._mounted_runtime._matches_host_identity(
+                app_home=prepared._app_home,
+                source_roots=prepared._plugin_source_roots,
+            )
+        ):
+            raise ValueError
         current = _resolve_current_memory_provider_database_binding(
             app_home=prepared._app_home,
             plugin_source_roots=prepared._plugin_source_roots,
@@ -143,6 +155,13 @@ def _resolve_current_memory_provider_database_binding(
     capability_name: str,
     operation_binding_digest: str,
 ) -> MemoryProviderDatabaseBinding:
+    if type(mounted_runtime) is not MountedPluginRuntime or not (
+        mounted_runtime._matches_host_identity(
+            app_home=app_home,
+            source_roots=plugin_source_roots,
+        )
+    ):
+        raise ValueError
     runtime = mounted_runtime.loading_result
     if (
         type(runtime.active_capabilities) is not ActiveCapabilityRegistry

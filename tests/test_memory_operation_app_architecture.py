@@ -11,6 +11,7 @@ MEMORY_OPERATION_BINDINGS_PATH = MEMORY_OPERATION_APP_ROOT / "bindings.py"
 MEMORY_OPERATION_DTOS_PATH = MEMORY_OPERATION_APP_ROOT / "dtos.py"
 MEMORY_OPERATION_PLANS_PATH = MEMORY_OPERATION_APP_ROOT / "plans.py"
 MEMORY_OPERATION_AUTHORITY_COMMANDS_PATH = MEMORY_OPERATION_APP_ROOT / "authority_commands.py"
+MEMORY_OPERATION_DATABASE_FACETS_PATH = MEMORY_OPERATION_APP_ROOT / "database_facets.py"
 
 _MEMORY_AUTHORITY_MODULE = "branespace.kernel.domain.memory_operation_authority"
 _MEMORY_BINDING_CLASS_NAMES = frozenset(
@@ -735,6 +736,60 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         )
         offenders = []
 
+        for node in ast.walk(tree):
+            imported_names: tuple[str, ...] = ()
+            if isinstance(node, ast.Import):
+                imported_names = tuple(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_names = (node.module,)
+            for imported_name in imported_names:
+                if imported_name.startswith(forbidden_import_prefixes):
+                    offenders.append(f"imports {imported_name} on line {node.lineno}")
+            if not isinstance(node, ast.Call):
+                continue
+            callee_name = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else None
+            )
+            if callee_name in forbidden_calls:
+                offenders.append(f"calls {callee_name} on line {node.lineno}")
+
+        self.assertEqual(offenders, [])
+
+    def test_database_facet_bridge_is_private_typed_and_one_way(self) -> None:
+        source = MEMORY_OPERATION_DATABASE_FACETS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        public_definitions = tuple(
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef)
+            and not node.name.startswith("_")
+        )
+        self.assertEqual(public_definitions, ())
+        self.assertIn("__all__: tuple[str, ...] = ()", source)
+
+        forbidden_import_prefixes = (
+            "branespace.app.services.memory_operations.authority_commands",
+            "branespace.app.services.model_embedding.commands",
+            "branespace.app.services.model_inference.commands",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.kernel.services.permissions",
+        )
+        forbidden_calls = frozenset(
+            {
+                "derive_memory_observe_binding",
+                "derive_memory_recall_binding",
+                "handler",
+                "invoke_capability_provider",
+                "invoke_prepared_capability_provider",
+                "invoke_provider_handler",
+                "seal_memory_provider_database_binding",
+            }
+        )
+        offenders = []
         for node in ast.walk(tree):
             imported_names: tuple[str, ...] = ()
             if isinstance(node, ast.Import):

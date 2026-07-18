@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from pathlib import Path
 from threading import Barrier, Thread
 
 from branespace.app.services.plugin_runtime import (
@@ -75,6 +76,7 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
 
 def mounted_runtime():
     return mount_plugin_runtime(
+        home=Path("/fixture/.branespace"),
         loading_result=PluginRuntimeLoadingResult(
             plugin_results=(),
             active_capabilities=ActiveCapabilityRegistry(),

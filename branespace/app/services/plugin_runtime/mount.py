@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from branespace.bootstrap.home.paths import resolve_home
+
 from .commands import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
@@ -23,10 +25,20 @@ from .lifecycle import (
 from .scopes import PluginRuntimeOperationScope, PluginRuntimeOperationScopeRegistry
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _MountedPluginRuntimeHostIdentity:
+    app_home: Path
+    source_roots: tuple[Path, ...]
+
+    def __repr__(self) -> str:
+        return "<mounted plugin runtime host identity>"
+
+
 @dataclass
 class MountedPluginRuntime:
     _loading_result: PluginRuntimeLoadingResult
     _runtime_inspection: PluginRuntimeInspectionResult
+    _host_identity: _MountedPluginRuntimeHostIdentity = field(repr=False)
     _observation_recorder: PluginRuntimeObservationRecorder | None = None
     _app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryResult | None = field(
         default=None,
@@ -67,6 +79,21 @@ class MountedPluginRuntime:
     def app_lifecycle_ready_delivery(self) -> AppLifecycleSignalDeliveryResult | None:
         return self._app_lifecycle_ready_delivery
 
+    def _matches_host_identity(
+        self,
+        *,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+    ) -> bool:
+        try:
+            candidate = _MountedPluginRuntimeHostIdentity(
+                app_home=resolve_home(app_home),
+                source_roots=_canonical_source_roots(source_roots),
+            )
+        except Exception:
+            return False
+        return candidate == self._host_identity
+
     async def start(self) -> AppLifecycleSignalDeliveryResult:
         if self._app_lifecycle_ready_delivery is not None:
             return self._app_lifecycle_ready_delivery
@@ -87,15 +114,23 @@ class MountedPluginRuntime:
 
 def mount_plugin_runtime(
     *,
+    home: Path | None,
     loading_result: PluginRuntimeLoadingResult,
     source_roots: Iterable[Path],
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
 ) -> MountedPluginRuntime:
+    app_home = resolve_home(home)
+    source_root_snapshot = _snapshot_source_roots(source_roots)
+    canonical_source_roots = _canonical_source_roots(source_root_snapshot)
     return MountedPluginRuntime(
         _loading_result=loading_result,
         _runtime_inspection=runtime_inspection_from_loading_result(
             loading_result,
-            source_roots=source_roots,
+            source_roots=source_root_snapshot,
+        ),
+        _host_identity=_MountedPluginRuntimeHostIdentity(
+            app_home=app_home,
+            source_roots=canonical_source_roots,
         ),
         _observation_recorder=observation_recorder,
     )
@@ -107,15 +142,35 @@ def load_and_mount_plugin_runtime(
     plugin_source_roots: Iterable[Path],
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
 ) -> MountedPluginRuntime:
-    source_roots = tuple(plugin_source_roots)
+    app_home = resolve_home(home)
+    source_roots = _snapshot_source_roots(plugin_source_roots)
     return mount_plugin_runtime(
+        home=app_home,
         loading_result=load_plugin_runtime_providers(
-            home=home,
+            home=app_home,
             plugin_source_roots=source_roots,
         ),
         source_roots=source_roots,
         observation_recorder=observation_recorder,
     )
+
+
+def _snapshot_source_roots(source_roots: Iterable[Path]) -> tuple[Path, ...]:
+    if isinstance(source_roots, str | bytes | Path):
+        raise ValueError("Plugin runtime mount unavailable.")
+    try:
+        return tuple(Path(root).expanduser() for root in source_roots)
+    except Exception:
+        raise ValueError("Plugin runtime mount unavailable.") from None
+
+
+def _canonical_source_roots(source_roots: Iterable[Path]) -> tuple[Path, ...]:
+    if isinstance(source_roots, str | bytes | Path):
+        raise ValueError("Plugin runtime mount unavailable.")
+    try:
+        return tuple(Path(root).expanduser().resolve() for root in source_roots)
+    except Exception:
+        raise ValueError("Plugin runtime mount unavailable.") from None
 
 
 def lifecycle_signal_delivery_inspection_result(

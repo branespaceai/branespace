@@ -811,6 +811,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
         mounted = mount_plugin_runtime(
+            home=Path("/fixture/.branespace"),
             loading_result=loading_result,
             source_roots=(Path("/fixture/plugins"),),
         )
@@ -818,6 +819,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         inspection = mounted.runtime_inspection
         self.assertEqual(calls, [])
         self.assertEqual(inspection.source_roots, (Path("/fixture/plugins"),))
+        self.assertFalse(hasattr(mounted, "app_home"))
+        self.assertFalse(hasattr(mounted, "source_roots"))
+        self.assertNotIn("/fixture/.branespace", repr(mounted))
         self.assertEqual(inspection.app_lifecycle_hook_count, 1)
         self.assertEqual(
             inspection.app_lifecycle_hooks[0].hook_plugin_id,
@@ -870,6 +874,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             )
 
         mounted = mount_plugin_runtime(
+            home=Path("/fixture/.branespace"),
             loading_result=PluginRuntimeLoadingResult(
                 plugin_results=(),
                 active_capabilities=ActiveCapabilityRegistry(),
@@ -925,6 +930,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             calls.append(context.hook_id)
 
         mounted = mount_plugin_runtime(
+            home=Path("/fixture/.branespace"),
             loading_result=PluginRuntimeLoadingResult(
                 plugin_results=(),
                 active_capabilities=ActiveCapabilityRegistry(),
@@ -974,6 +980,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             calls.append(context.hook_id)
 
         mounted = mount_plugin_runtime(
+            home=Path("/fixture/.branespace"),
             loading_result=PluginRuntimeLoadingResult(
                 plugin_results=(),
                 active_capabilities=ActiveCapabilityRegistry(),

@@ -8,12 +8,27 @@ from typing import Any, Self
 from branespace.app.services.plugin_runtime import PluginRuntimeOperationScope
 from branespace.data_layer.sqlite.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
-    MemoryProviderDatabaseControllerSnapshot,
     MemoryProviderDatabaseUnavailable,
     SQLiteMemoryProviderDatabaseController,
     seal_existing_memory_provider_database,
 )
+from branespace.data_layer.sqlite.plugins.provider_database import (
+    MemoryProviderDatabaseControllerSnapshot as SQLiteMemoryProviderDatabaseControllerSnapshot,
+)
+from branespace.data_layer.sqlite.plugins.provider_database import (
+    MemoryProviderDatabaseSessionOutcome as SQLiteMemoryProviderDatabaseSessionOutcome,
+)
+from branespace.data_layer.sqlite.plugins.provider_database import (
+    MemoryProviderDatabaseSessionSnapshot as SQLiteMemoryProviderDatabaseSessionSnapshot,
+)
+from branespace.kernel.domain.memory_operations import MemoryProviderDatabaseMode
 
+from .dtos import (
+    MemoryProviderDatabaseOperationSnapshot,
+    MemoryProviderDatabaseSessionMode,
+    MemoryProviderDatabaseSessionOutcome,
+    MemoryProviderDatabaseSessionSnapshot,
+)
 from .queries import (
     MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON,
     MemoryProviderDatabaseFacetUnavailable,
@@ -62,7 +77,7 @@ class MemoryProviderDatabaseOperation:
         self._prepared = prepared
         self._provider_context: MemoryProviderDatabaseContext | None = None
         self._runtime_scope: PluginRuntimeOperationScope | None = None
-        self._snapshot: MemoryProviderDatabaseControllerSnapshot | None = None
+        self._snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
 
     @property
     def provider_context(self) -> MemoryProviderDatabaseContext:
@@ -75,7 +90,7 @@ class MemoryProviderDatabaseOperation:
             return context
 
     @property
-    def snapshot(self) -> MemoryProviderDatabaseControllerSnapshot | None:
+    def snapshot(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         with self._lock:
             return self._snapshot
 
@@ -88,6 +103,7 @@ class MemoryProviderDatabaseOperation:
             self._entered = True
         scope: PluginRuntimeOperationScope | None = None
         controller: SQLiteMemoryProviderDatabaseController | None = None
+        context: MemoryProviderDatabaseContext | None = None
         try:
             if type(self._prepared) is not _PreparedMemoryProviderDatabase:
                 raise ValueError
@@ -108,9 +124,12 @@ class MemoryProviderDatabaseOperation:
                 cancelled=lambda: not scope.active,
                 revalidate=revalidate,
             )
-            context: MemoryProviderDatabaseContext
 
             def invoke(work: Callable[[Any], Any]) -> Any:
+                if context is None:
+                    raise MemoryProviderDatabaseUnavailable(
+                        MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
+                    ) from None
                 return _invoke_provider_transaction(
                     controller=controller,
                     context=context,
@@ -127,6 +146,7 @@ class MemoryProviderDatabaseOperation:
         except Exception:
             admitted = False
         except BaseException:
+            _revoke_context_no_raise(context)
             _interrupt_controller_no_raise(controller)
             _revoke_scope_no_raise(scope)
             with self._lock:
@@ -135,6 +155,7 @@ class MemoryProviderDatabaseOperation:
         else:
             admitted = True
         if not admitted:
+            _revoke_context_no_raise(context)
             _interrupt_controller_no_raise(controller)
             _revoke_scope_no_raise(scope)
             with self._lock:
@@ -144,10 +165,10 @@ class MemoryProviderDatabaseOperation:
             ) from None
         return self
 
-    def freeze_and_revoke(self) -> MemoryProviderDatabaseControllerSnapshot | None:
+    def freeze_and_revoke(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         return self._close(interrupt=False)
 
-    def interrupt_and_revoke(self) -> MemoryProviderDatabaseControllerSnapshot | None:
+    def interrupt_and_revoke(self) -> MemoryProviderDatabaseOperationSnapshot | None:
         """Host-only cancellation path; never expose this object to provider code."""
 
         return self._close(interrupt=True)
@@ -156,25 +177,38 @@ class MemoryProviderDatabaseOperation:
         self,
         *,
         interrupt: bool,
-    ) -> MemoryProviderDatabaseControllerSnapshot | None:
+    ) -> MemoryProviderDatabaseOperationSnapshot | None:
         with self._lock:
             self._closed = True
             context = self._provider_context
             controller = self._controller
             scope = self._runtime_scope
-        if context is not None:
-            context._revoke()
-        snapshot = None
-        if controller is not None:
-            snapshot = (
-                controller.interrupt_and_revoke() if interrupt else controller.freeze_and_revoke()
-            )
-        if scope is not None:
-            scope.revoke()
+        snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
+        failed = False
+        try:
+            _revoke_context_no_raise(context)
+            if controller is not None:
+                controller_snapshot = (
+                    controller.interrupt_and_revoke()
+                    if interrupt
+                    else controller.freeze_and_revoke()
+                )
+                snapshot = _operation_snapshot_from_controller(controller_snapshot)
+        except Exception:
+            failed = True
+        finally:
+            _revoke_context_no_raise(context)
+            _interrupt_controller_no_raise(controller)
+            _revoke_scope_no_raise(scope)
         with self._lock:
             if self._snapshot is None:
                 self._snapshot = snapshot
-            return self._snapshot
+            result = self._snapshot
+        if failed:
+            raise MemoryProviderDatabaseFacetUnavailable(
+                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+            ) from None
+        return result
 
     def __exit__(self, *_exc_info: object) -> None:
         self.freeze_and_revoke()
@@ -219,18 +253,85 @@ def _invoke_provider_transaction(
             failed = True
             result = None
         except BaseException:
-            context._revoke()
+            _revoke_context_no_raise(context)
             _interrupt_controller_no_raise(controller)
             raise
         else:
             failed = False
     if failed:
-        context._revoke()
+        _revoke_context_no_raise(context)
         _interrupt_controller_no_raise(controller)
         raise MemoryProviderDatabaseUnavailable(
             MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
         ) from None
     return result
+
+
+def _operation_snapshot_from_controller(
+    snapshot: SQLiteMemoryProviderDatabaseControllerSnapshot,
+) -> MemoryProviderDatabaseOperationSnapshot:
+    operation_snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
+    try:
+        if (
+            type(snapshot) is not SQLiteMemoryProviderDatabaseControllerSnapshot
+            or type(snapshot.sessions) is not tuple
+            or type(snapshot.revoked) is not bool
+            or not snapshot.revoked
+        ):
+            raise ValueError
+        sessions = tuple(
+            _session_snapshot_from_controller(session) for session in snapshot.sessions
+        )
+        candidate = MemoryProviderDatabaseOperationSnapshot(
+            sessions=sessions,
+            revoked=snapshot.revoked,
+            outcome_unknown=any(
+                session.outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
+                for session in sessions
+            ),
+        )
+        if snapshot.outcome_unknown is not candidate.outcome_unknown:
+            raise ValueError
+        operation_snapshot = candidate
+    except Exception:
+        pass
+    if operation_snapshot is None:
+        raise MemoryProviderDatabaseFacetUnavailable(
+            MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+        ) from None
+    return operation_snapshot
+
+
+def _session_snapshot_from_controller(
+    snapshot: SQLiteMemoryProviderDatabaseSessionSnapshot,
+) -> MemoryProviderDatabaseSessionSnapshot:
+    if type(snapshot) is not SQLiteMemoryProviderDatabaseSessionSnapshot:
+        raise ValueError
+    mode = snapshot.mode
+    if mode is MemoryProviderDatabaseMode.READ:
+        application_mode = MemoryProviderDatabaseSessionMode.READ
+    elif mode is MemoryProviderDatabaseMode.WRITE:
+        application_mode = MemoryProviderDatabaseSessionMode.WRITE
+    elif mode is MemoryProviderDatabaseMode.MAINTENANCE:
+        application_mode = MemoryProviderDatabaseSessionMode.MAINTENANCE
+    else:
+        raise ValueError
+    outcome = snapshot.outcome
+    if outcome is SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_READ:
+        application_outcome = MemoryProviderDatabaseSessionOutcome.KNOWN_READ
+    elif outcome is SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED:
+        application_outcome = MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED
+    elif outcome is SQLiteMemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK:
+        application_outcome = MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK
+    elif outcome is SQLiteMemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN:
+        application_outcome = MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
+    else:
+        raise ValueError
+    return MemoryProviderDatabaseSessionSnapshot(
+        ordinal=snapshot.ordinal,
+        mode=application_mode,
+        outcome=application_outcome,
+    )
 
 
 def _is_async_callable(value: Any) -> bool:
@@ -250,6 +351,15 @@ def _interrupt_controller_no_raise(
         return
     try:
         controller.interrupt_and_revoke()
+    except BaseException:
+        return
+
+
+def _revoke_context_no_raise(context: MemoryProviderDatabaseContext | None) -> None:
+    if context is None:
+        return
+    try:
+        context._revoke()
     except BaseException:
         return
 
