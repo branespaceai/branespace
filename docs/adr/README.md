@@ -187,10 +187,14 @@ ADR-121 admits plugin-private Memory observation/recall, a separate embedding
 contract, exact vector-space identity, revectorization, inert settings actions,
 one distinct Memory-aware agent profile, a typed provider-owned content-free
 model target/options query over exact non-secret connection settings, and one
-Memory-specific read-only active-generation pin facet before final binding
-without creating a kernel Memory service, generic metadata/private-SQL
-inspection, widening the secret-capable provider invocation context, or
-changing the model-only profile.
+Memory-specific read-only active-generation pin facet before final binding and
+during exact revectorization start, Job acquisition, and restart reacquisition.
+The bounded autonomous revectorization path may inspect only an exact
+`local_runtime` / `local_process` desired target with a non-null exact
+provider-owned connection type whose secret-requirement set is empty, through
+that existing typed provider-options facet. This creates no kernel Memory
+service, generic metadata/private-SQL inspection, wider secret-capable provider
+context, or change to the model-only profile.
 
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by

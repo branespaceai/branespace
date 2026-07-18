@@ -15,6 +15,21 @@ one Memory-specific, content-free, read-only active-generation pin facet. The
 reason is to break that binding cycle without exposing Memory content, teaching
 Core a plugin schema, or creating generic metadata/private-SQL inspection.
 
+In-place amendment on 2026-07-18: the old active-generation-pin rule applied
+only to Observe/Recall and made its opaque pin valid for one ensuing semantic
+provider context. That could not honestly identify and restart-reacquire the
+private source generation of the already accepted durable revectorization Job.
+The new rule also admits one freshly sealed, content-free, read-only
+active-generation read during revectorization start admission. After Job
+creation, it admits one before each newly acquired or restart-reacquired
+provider context for the same exact nonterminal Job. The opaque pin remains
+volatile and plugin-private; Core persists no opaque pin and seals closed source
+and target vector-space identities instead. Provider-owned target
+inspection by this bounded autonomous revectorization path is initially limited to an exact
+secretless `local_runtime` / `local_process` embedding provider through
+`model.provider_options.v1`. The reason is restart-safe drift detection without
+generic metadata, private-SQL, or generic or ambient worker authority.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
@@ -123,21 +138,21 @@ transaction cannot span a model/network call.
 
 ### Content-free active-generation pin facet
 
-For a vector-backed `memory.observe.v1` or `memory.recall.v1` provider, the
-host may retain one exact provider-owned runtime resolver under
-`memory.active_generation_pin.v1`. This host-only facet exists solely to break
-the cycle in which the plugin-private active generation determines the exact
-`model.embed.v1` binding while ordinary private-database access requires the
-final Memory binding.
+For a vector-backed `memory.observe.v1`, `memory.recall.v1`, or
+`memory.revectorize.v1` provider, the host may retain one exact provider-owned
+runtime resolver under `memory.active_generation_pin.v1`. This host-only facet
+exists solely to break the cycle in which the plugin-private active generation
+determines the exact operation binding while ordinary private-database access
+requires that final binding or Job acquisition.
 
-After exact caller, Memory provider, plugin/artifact, contract sidecar, scope,
-recipient, downstream flow, policy, limits, and resolver selection, but before
-original-input disclosure, final Memory binding or grant, or any child-model
-call, the application service may invoke the resolver once. It receives only
-the host-authored Memory scope, one operation nonce, and a one-shot read-only
-transaction surface for that exact provider plugin's migration-current private
-database. This pre-binding exception admits exactly one known read and ends
-before the semantic Memory operation.
+For Observe/Recall, after exact caller, Memory provider, plugin/artifact,
+contract sidecar, scope, recipient, downstream flow, policy, limits, and
+resolver selection, but before original-input disclosure, final Memory binding
+or grant, or any child-model call, the application service may invoke the
+resolver once. It receives only the host-authored Memory scope, one operation
+nonce, and a one-shot read-only transaction surface for that exact provider
+plugin's migration-current private database. This pre-binding exception admits
+exactly one known read and ends before the semantic Memory operation.
 
 The resolver receives no settings, prompt, Memory item or text, vector,
 filesystem path, raw or retained connection, secret, vault, connection
@@ -148,25 +163,60 @@ transaction.
 The closed result is `empty` or `active`. `active` supplies one bounded opaque
 operation-scoped generation pin plus the exact stored embedding provider id,
 model id, `model.embed.vector_space.v1` schema id, and vector-space digest. The
-opaque pin is returned only to the same exact Memory provider during the
-ensuing operation. It is repr-hidden, non-authorizing, volatile, excluded from
-binding/fact/diagnostic payloads, and invalid after the ensuing semantic Memory
-provider context closes. The resolver context and database read close before
-handoff; only the validated opaque value survives into that semantic context.
-Core does not interpret it or any plugin schema.
+opaque pin is supplied only to the same exact Memory provider context for
+operation-scoped equality confirmation. It is repr-hidden, non-authorizing,
+volatile, and excluded from binding, fact, and diagnostic payloads. For
+Observe/Recall it is invalid after the ensuing semantic provider context
+closes; revectorization has the newly acquired-context rule below. The resolver
+context and database read close before handoff; only the validated opaque value
+survives into the provider context. Core does not interpret the pin's
+provider-private meaning or any plugin schema.
 
-The operation-preflight read uses its own exact host seal over caller, Memory
-provider, plugin/artifact, contract sidecar, scope, profiles, limits,
-migrations, and operation nonce. It is never represented as, or substituted
-for, a fabricated final Memory operation binding or grant.
+The Observe/Recall operation-preflight read uses its own exact host seal over
+caller, Memory provider, plugin/artifact, contract sidecar, scope, profiles,
+limits, migrations, and operation nonce. It is never represented as, or
+substituted for, a fabricated final Memory operation binding or grant.
 
-For an `active` result, the host application service independently resolves the
-returned provider/model through `model.provider_options.v1`, requires exact
-vector-space equality, derives child authority, and only then seals the final
-Memory dependency and binding. The resolver's database read and context are
-closed before provider-options or other model metadata inspection begins. The
-semantic handler rechecks the opaque pin and stored active generation before
-query embedding, document embedding, reveal, or commit.
+Observe and Recall keep the one-read, one-ensuing-context rules above.
+`memory.revectorize.v1` uses a distinct revectorization-preflight seal and must
+not fabricate participant ordinal, recipient, downstream-flow, or prompt-policy
+fields from the Observe/Recall shape. Start admission permits one read with a
+fresh nonce. Reacquisition permits one read only after Core has matched exactly
+one nonterminal `memory.revectorize.v1` Job and its exact active Job
+authorization; every newly acquired or restart-reacquired provider context uses
+a fresh nonce and seal.
+
+The revectorization resolver still receives only the Memory scope, nonce, and
+one-shot read-only access to its own migration-current database. It receives no
+Job or action id, settings, target, model callback, authority, route, secret,
+content, or network access. `empty` during start means there is no generation
+to migrate, so start creates no Job; it is not an already-active-target result.
+`empty` after Job creation is unavailable.
+
+Core never persists, hashes, logs, or exposes the opaque generation pin outside
+the same exact provider context, and never places it in durable or diagnostic
+surfaces. Its only interpretation is an operation-scoped equality confirmation
+supplied back by that context; it cannot compare pins across contexts. From
+active-generation evidence, Core may persist only the content-free source
+provider id, model id, vector-space schema id, and vector-space digest. The
+Memory plugin transactionally binds the exact private source and target
+generation pins to the Core Job/action in its private action row. During build
+or resume, reacquired evidence must match the sealed source fingerprint. The
+sealed target fingerprint is accepted only to enter committed-promotion
+reconciliation, where the provider must match the exact private pin and
+promotion marker to that Job/action. Any other fingerprint or private mismatch
+fails closed.
+
+For an `active` Observe/Recall result, the host application service
+independently resolves the returned provider/model through
+`model.provider_options.v1`, requires exact vector-space equality, derives
+child authority, and only then seals the final Memory dependency and binding.
+The resolver's database read and context are closed before provider-options or
+other model metadata inspection begins. The semantic handler rechecks the
+opaque pin and stored active generation before query embedding, document
+embedding, reveal, or commit. Revectorization instead treats that result as the
+sealed source identity and independently resolves only the desired target; the
+source embedding provider need not remain available because it is not invoked.
 
 For an `empty` recall, the application service may seal a dependency-free final
 Memory binding and grant and record metadata-only intent/outcome, but it does
@@ -181,9 +231,10 @@ as `empty`.
 
 This facet is not a capability invocation, generic metadata or private-SQL
 inspection facility, router, persistent catalog/projection, setting, or grant.
-It does not restrict the resulting exact embedding target to a local model;
-downstream connection, egress, and model authority remain independently sealed
-under `model.embed.v1`.
+For Observe/Recall it does not restrict the resulting exact embedding target to
+a local model; downstream connection, egress, and model authority remain
+independently sealed under `model.embed.v1`. The bounded autonomous
+revectorization runner has the narrower local/secretless eligibility rule below.
 
 Disablement preserves the private database. This decision adds no uninstall
 operation. Any future successful uninstall must remove only that plugin's
@@ -243,6 +294,26 @@ before grant matching and the embedding started fact. It receives at most the
 bounded model selector in that path. The secret-capable
 `ProviderInvocationContext` remains a distinct post-authority invocation
 context and is never exposed to model target or options queries.
+
+The bounded autonomous revectorization path invokes
+`model.provider_options.v1` only for its exact desired embedding target during
+start admission and each newly acquired or restart-reacquired runner context.
+Before that provider-owned resolver runs, the host requires the exact authority
+descriptor `provider_class = local_runtime`, `data_egress_class =
+local_process`, and an exact provider-owned connection type with no secret
+requirements. The resolver receives only the bounded model selector and
+validated non-secret settings. It may establish only the selected model's
+availability, embedding capability, and closed `model.embed.vector_space.v1`
+identity. Any mismatch, drift, unavailable inspection, or nonmatching provider
+classification blocks start or acquisition before corpus disclosure.
+
+That revectorization-path restriction is not inspection of Core state, Memory schema,
+plugin SQL, model files, or arbitrary metadata, and it creates no reusable
+inspection facility. It is an initial eligibility limit on this autonomous
+runner, not a permanent architectural ban on external revectorization.
+External revectorization remains unavailable until complete corpus-wide source
+policy and target-specific egress admission can satisfy the conjunctive rule
+below; this amendment grants it no metadata-inspection exception.
 
 ### Vector-space invariant
 
