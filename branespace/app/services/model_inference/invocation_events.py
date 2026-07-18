@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capability_invocation_traces import (
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
 )
@@ -50,6 +51,7 @@ from branespace.kernel.domain.model_invocations import (
     model_invocation_terminal_payload,
 )
 from branespace.kernel.ports.events import EventAppender
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
 
 _TERMINAL_EVENT_TYPES = {
     "completed": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
@@ -182,11 +184,20 @@ def record_model_invocation_started_event(
         response_data_persisted=False,
     )
     with closing(connect_existing_database(database_path(app_home))) as connection:
-        return SQLiteEventStore(connection).append(
-            event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            actor_id=context.caller_plugin_id,
-            source=MODEL_INVOCATION_EVENT_SOURCE,
-            payload=payload,
+        events = SQLiteEventStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        with transactions.transaction() as scope:
+            transactions.require_active(scope)
+            written = events.append(
+                event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                actor_id=context.caller_plugin_id,
+                source=MODEL_INVOCATION_EVENT_SOURCE,
+                payload=payload,
+            )
+        return _confirm_event(
+            events=events,
+            written=written,
+            readback_error="model-inference started fact readback is uncertain.",
         )
 
 
@@ -201,15 +212,39 @@ def record_model_invocation_terminal_event(
     response_error: str | None,
 ) -> Event:
     with closing(connect_existing_database(database_path(app_home))) as connection:
-        return record_model_invocation_terminal_event_in_current_transaction(
-            events=SQLiteEventStore(connection),
-            context=context,
-            terminal_state=terminal_state,
-            terminal_reason=terminal_reason,
-            provider_error_type=provider_error_type,
-            provider_error_reason=provider_error_reason,
-            response_error=response_error,
+        events = SQLiteEventStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        with transactions.transaction() as scope:
+            transactions.require_active(scope)
+            written = record_model_invocation_terminal_event_in_current_transaction(
+                events=events,
+                context=context,
+                terminal_state=terminal_state,
+                terminal_reason=terminal_reason,
+                provider_error_type=provider_error_type,
+                provider_error_reason=provider_error_reason,
+                response_error=response_error,
+            )
+        return _confirm_event(
+            events=events,
+            written=written,
+            readback_error="model-inference terminal fact readback is uncertain.",
         )
+
+
+def _confirm_event(
+    *,
+    events: SQLiteEventStore,
+    written: Event,
+    readback_error: str,
+) -> Event:
+    try:
+        readback = events.get_event(written.id)
+    except Exception as exc:
+        raise TransactionOutcomeUnknownError(readback_error) from exc
+    if readback != written:
+        raise TransactionOutcomeUnknownError(readback_error)
+    return readback
 
 
 def record_model_invocation_terminal_event_in_current_transaction(

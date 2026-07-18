@@ -4911,6 +4911,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority_commands.py",
                 "binding_inspection.py",
                 "bindings.py",
+                "bound_invocations.py",
                 "contracts.py",
                 "delegation_runtime.py",
                 "invocation_event_queries.py",
@@ -11235,7 +11236,9 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app") / "services" / "model_inference" / "__init__.py",
             Path("app") / "services" / "model_inference" / "binding_inspection.py",
             Path("app") / "services" / "model_inference" / "bindings.py",
+            Path("app") / "services" / "model_inference" / "bound_invocations.py",
             Path("app") / "services" / "model_inference" / "commands.py",
+            Path("app") / "services" / "capability_invocations" / "queries.py",
             Path("app") / "services" / "memory_operations" / "bindings.py",
             Path("app") / "services" / "memory_operations" / "plans.py",
         }

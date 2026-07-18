@@ -59,7 +59,12 @@ from branespace.kernel.domain.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
     ModelEmbeddingAuthorityValidationError,
 )
-from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+)
 from branespace.kernel.domain.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
     ModelInferenceAuthorityScope,
@@ -84,12 +89,6 @@ MEMORY_OPERATION_DEPENDENCY_SCHEMA_VERSION = 1
 MEMORY_RETENTION_INFERENCE_ROLE = "retention_inference"
 MEMORY_QUERY_EMBEDDING_ROLE = "query_embedding"
 MEMORY_DOCUMENT_EMBEDDING_ROLE = "document_embedding"
-
-_MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
-_MODEL_INFER_CONTRACT_ID = "model.infer.v1"
-_MODEL_INFER_CONTRACT_DIGEST = (
-    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
-)
 
 
 class MemoryOperationBindingDerivationError(ValueError):
@@ -148,9 +147,9 @@ class MemoryRetentionInferenceDependency:
             != self.provider_activation.manifest_digest
             or self.provider_contract.runtime_artifact_revision
             != self.provider_activation.runtime_artifact_revision
-            or self.provider_contract.steward_plugin_id != _MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
-            or self.provider_contract.contract_id != _MODEL_INFER_CONTRACT_ID
-            or self.provider_contract.contract_digest != _MODEL_INFER_CONTRACT_DIGEST
+            or self.provider_contract.steward_plugin_id != MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID
+            or self.provider_contract.contract_id != MODEL_INFER_CONTRACT_ID
+            or self.provider_contract.contract_digest != MODEL_INFER_CONTRACT_DIGEST
             or primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE
             or primary.provider_id != self.provider.provider_id
             or primary.provider_plugin_id != self.provider.provider_plugin_id

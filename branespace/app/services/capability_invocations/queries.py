@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -14,6 +16,7 @@ from branespace.app.services.capability_invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
 )
 from branespace.app.services.plugin_runtime import (
+    ModelInferenceProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
     ProviderHandlerReference,
     load_plugin_runtime_providers,
@@ -50,7 +53,15 @@ from branespace.kernel.domain.model_embedding import (
     MODEL_EMBED_REQUIRED_RISK_CLASS,
     ModelEmbeddingRequest,
 )
-from branespace.kernel.domain.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+    ModelInferenceRequest,
+    selected_model_id,
+)
+from branespace.kernel.domain.model_inference_authority import (
+    ModelInferenceAuthorityScope,
+)
+from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.ports.secrets import SecretVault
 
 from .dtos import (
@@ -447,6 +458,169 @@ def revalidate_prepared_invocation(
     return None
 
 
+def _invoke_typed_model_inference_provider(
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    expected_command_origin: str,
+    expected_authority_scope: ModelInferenceAuthorityScope,
+) -> CapabilityProviderInvocationResult:
+    """Invoke one exact primary-only inference provider through the membrane."""
+
+    request_envelope = prepared.request_envelope
+    preparation = prepared.preparation
+    try:
+        from branespace.app.services.model_inference.bindings import (
+            MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+            ModelInferenceProviderBindingContext,
+            ModelInferenceProviderBindingContextBinding,
+            model_inference_binding_context_digest,
+        )
+
+        binding = prepared.operation_binding_context
+        runtime = prepared.runtime_loading_result
+        if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
+            raise ValueError
+        if type(runtime) is not PluginRuntimeLoadingResult:
+            raise ValueError
+        if type(binding) is not ModelInferenceProviderBindingContext:
+            raise ValueError
+        if type(expected_authority_scope) is not ModelInferenceAuthorityScope:
+            raise ValueError
+        expected_authority_scope.__post_init__()
+        typed_request = ModelInferenceRequest.from_payload(request_envelope.payload)
+        primary = binding.primary
+        scope = expected_authority_scope.payload
+        if (
+            type(expected_command_origin) is not str
+            or expected_command_origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+            or request_envelope.command_name != CAPABILITY_INVOCATION_COMMAND
+            or getattr(preparation, "command_name", None) != CAPABILITY_INVOCATION_COMMAND
+            or request_envelope.command_origin != expected_command_origin
+            or getattr(preparation, "command_origin", None) != expected_command_origin
+            or getattr(preparation, "command_allowed", None) is not True
+            or getattr(preparation, "preparation_state", None) != "ready"
+            or getattr(preparation, "caller_plugin_id", None) != request_envelope.caller_plugin_id
+            or getattr(preparation, "requested_provider_id", None)
+            != request_envelope.requested_provider_id
+            or request_envelope.capability_name != MODEL_INFER_CAPABILITY_NAME
+            or request_envelope.selected_capability_name != MODEL_INFER_CAPABILITY_NAME
+            or getattr(preparation, "capability_name", None) != MODEL_INFER_CAPABILITY_NAME
+            or request_envelope.selected_risk_class != RiskClass.HIGH.value
+            or type(primary) is not ModelInferenceProviderBindingContextBinding
+            or primary.role != MODEL_INFER_PRIMARY_PROVIDER_ROLE
+            or primary.provider_id != request_envelope.selected_provider_id
+            or primary.provider_plugin_id != request_envelope.selected_provider_plugin_id
+            or primary.capability_name != MODEL_INFER_CAPABILITY_NAME
+            or primary.risk_class != RiskClass.HIGH.value
+            or binding.downstream_required
+            or binding.execution_profile is not None
+            or binding.downstream is not None
+            or binding.bindings != (primary,)
+            or binding.binding_digest != model_inference_binding_context_digest(binding)
+            or request_envelope.requested_provider_id != primary.provider_id
+            or scope["provider"]["provider_id"] != primary.provider_id
+            or scope["provider"]["provider_plugin_id"] != primary.provider_plugin_id
+            or selected_model_id(typed_request.payload) != scope["model"]["model_id"]
+            or runtime_admission_unavailable_reason(
+                runtime,
+                caller_plugin_id=request_envelope.caller_plugin_id,
+            )
+            is not None
+        ):
+            raise ValueError
+        matching_authorities = tuple(
+            authority
+            for authority in runtime.model_inference_authorities
+            if authority.provider_id == request_envelope.selected_provider_id
+            and authority.provider_plugin_id == request_envelope.selected_provider_plugin_id
+        )
+        if (
+            len(matching_authorities) != 1
+            or type(matching_authorities[0]) is not ModelInferenceProviderAuthorityDescriptor
+            or ModelInferenceAuthorityScope.from_parts(
+                provider_id=primary.provider_id,
+                provider_plugin_id=primary.provider_plugin_id,
+                provider_class=matching_authorities[0].provider_class,
+                model_id=scope["model"]["model_id"],
+                data_egress_class=matching_authorities[0].data_egress_class,
+                connection_type_id=matching_authorities[0].connection_type_id,
+            )
+            != expected_authority_scope
+            or any(
+                requirement.provider_id == primary.provider_id
+                for requirement in runtime.model_inference_downstream_requirements
+            )
+        ):
+            raise ValueError
+        matching_handlers = tuple(
+            handler_ref
+            for handler_ref in runtime.provider_handlers
+            if handler_ref.provider_id == request_envelope.selected_provider_id
+            and handler_ref.provider_plugin_id == request_envelope.selected_provider_plugin_id
+            and handler_ref.capability_name == MODEL_INFER_CAPABILITY_NAME
+        )
+        if len(matching_handlers) != 1:
+            raise ValueError
+        handler_ref = matching_handlers[0]
+        if type(handler_ref) is not ProviderHandlerReference:
+            raise ValueError
+    except AttributeError, KeyError, TypeError, ValueError:
+        return _typed_model_inference_denied_result(prepared)
+
+    return _invoke_provider_handler_membrane(
+        preparation=preparation,
+        request_envelope=request_envelope,
+        handler_ref=handler_ref,
+        plugin_source_roots=prepared.plugin_source_roots,
+        vault=prepared.vault,
+        operation_binding_context=binding,
+        enforce_bound_connection_type=True,
+        bound_connection_type_id=expected_authority_scope.payload["connection"][
+            "connection_type_id"
+        ],
+        provider_exception_is_outcome_unknown=True,
+    )
+
+
+def _typed_model_inference_denied_result(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> CapabilityProviderInvocationResult:
+    preparation = prepared.preparation
+    app_home = getattr(preparation, "app_home", None)
+    command_name = getattr(preparation, "command_name", CAPABILITY_INVOCATION_COMMAND)
+    command_origin = getattr(preparation, "command_origin", "invalid")
+    caller_plugin_id = getattr(preparation, "caller_plugin_id", "invalid")
+    requested_provider_id = getattr(preparation, "requested_provider_id", None)
+    if not isinstance(app_home, Path):
+        app_home = None
+    if not isinstance(command_name, str) or not command_name:
+        command_name = CAPABILITY_INVOCATION_COMMAND
+    if not isinstance(command_origin, str) or not command_origin:
+        command_origin = "invalid"
+    if not isinstance(caller_plugin_id, str) or not caller_plugin_id:
+        caller_plugin_id = "invalid"
+    if not isinstance(requested_provider_id, str):
+        requested_provider_id = None
+    return CapabilityProviderInvocationResult(
+        app_home=app_home,
+        command_name=command_name,
+        command_origin=command_origin,
+        command_allowed=False,
+        command_reason=REVALIDATION_DRIFT_REASON,
+        caller_plugin_id=caller_plugin_id,
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        requested_provider_id=requested_provider_id,
+        invocation_state="unavailable",
+        invocation_reason=REVALIDATION_DRIFT_REASON,
+        preparation=preparation,
+        request_envelope=None,
+        response_envelope=None,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
 def _invoke_typed_model_embedding_provider(
     prepared: PreparedCapabilityProviderInvocation,
     *,
@@ -664,12 +838,41 @@ def _invoke_provider_handler_membrane(
             response_error=None,
         )
 
+    if _is_escaped_provider_return(provider_return):
+        with suppress(Exception):
+            _close_escaped_provider_return(provider_return)
+        provider_return = None
+
     return result_from_provider_return(
         preparation=preparation,
         request_envelope=request_envelope,
         provider_return=provider_return,
         revealed_secret_values=frozenset(revealed_secret_values),
     )
+
+
+def _is_escaped_provider_return(provider_return: object) -> bool:
+    return (
+        inspect.isawaitable(provider_return)
+        or inspect.isgenerator(provider_return)
+        or inspect.isasyncgen(provider_return)
+    )
+
+
+def _close_escaped_provider_return(provider_return: object) -> None:
+    if inspect.isasyncgen(provider_return):
+        pending_close = provider_return.aclose()
+        try:
+            pending_close.send(None)
+        except StopIteration:
+            pass
+        finally:
+            close = getattr(pending_close, "close", None)
+            if callable(close):
+                close()
+        return
+    if inspect.iscoroutine(provider_return) or inspect.isgenerator(provider_return):
+        provider_return.close()
 
 
 def result_from_provider_return(
