@@ -510,6 +510,10 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
         with self.assertRaises(_MemoryRevectorizationContextUnavailable):
             escaped_harness.context.provider_database.with_transaction(escaped_generator)
         self.assertEqual(escaped_harness.transaction_calls, 1)
+        self.assertEqual(
+            escaped_harness.controller.freeze().failure_state,
+            "provider_failed",
+        )
 
         nested_harness = _Harness()
 

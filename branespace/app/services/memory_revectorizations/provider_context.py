@@ -997,6 +997,9 @@ class _MemoryRevectorizationProviderContextController:
         except _MemoryRevectorizationContextOutcomeUnknown:
             raise
         except _MemoryRevectorizationContextUnavailable:
+            if provider_work_failed:
+                with self._lock:
+                    self._mark_failure_locked("provider_failed")
             raise
         except Exception as exc:
             if provider_work_failed:
