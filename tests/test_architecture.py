@@ -4930,6 +4930,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "execution_profiles.py",
                 "invocation_events.py",
                 "plans.py",
+                "recall_invocations.py",
             },
             Path("app/services/permissions"): {
                 "audit_queries.py",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from threading import RLock
 from typing import Any, Self
@@ -22,6 +23,9 @@ from branespace.app.services.memory_provider_databases.commands import (
 )
 from branespace.app.services.memory_provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
+    MemoryProviderDatabaseSessionMode,
+    MemoryProviderDatabaseSessionOutcome,
+    MemoryProviderDatabaseSessionSnapshot,
 )
 from branespace.app.services.memory_provider_databases.queries import (
     _prepare_memory_provider_database,
@@ -44,6 +48,39 @@ _MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON = "Memory operation database
 
 class _MemoryOperationDatabaseFacetUnavailable(RuntimeError):
     """Fixed internal failure for the Memory-to-database facet bridge."""
+
+
+class _MemoryRecallDatabaseEvidenceState(StrEnum):
+    """Closed recall interpretation of one frozen private-database operation."""
+
+    READY = "ready"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRecallDatabaseEvidence:
+    """Content-free recall evidence with a count only for proven reads."""
+
+    state: _MemoryRecallDatabaseEvidenceState
+    session_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.state) is not _MemoryRecallDatabaseEvidenceState
+            or (
+                self.state is _MemoryRecallDatabaseEvidenceState.READY
+                and (type(self.session_count) is not int or self.session_count < 0)
+            )
+            or (
+                self.state is not _MemoryRecallDatabaseEvidenceState.READY
+                and self.session_count is not None
+            )
+        ):
+            raise ValueError(_MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<Memory recall database evidence>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -573,6 +610,43 @@ def _validate_operation_snapshot(
     ):
         raise _database_facet_unavailable() from None
     return snapshot
+
+
+def _classify_memory_recall_database_snapshot(
+    snapshot: object,
+) -> _MemoryRecallDatabaseEvidence:
+    """Collapse the Task 7 snapshot into recall-only, metadata-only evidence."""
+
+    try:
+        if type(snapshot) is not MemoryProviderDatabaseOperationSnapshot:
+            raise ValueError
+        MemoryProviderDatabaseOperationSnapshot.__post_init__(snapshot)
+        for session in snapshot.sessions:
+            MemoryProviderDatabaseSessionSnapshot.__post_init__(session)
+    except Exception:
+        return _MemoryRecallDatabaseEvidence(
+            state=_MemoryRecallDatabaseEvidenceState.UNAVAILABLE,
+        )
+
+    if any(
+        session.outcome is MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN
+        for session in snapshot.sessions
+    ):
+        return _MemoryRecallDatabaseEvidence(
+            state=_MemoryRecallDatabaseEvidenceState.OUTCOME_UNKNOWN,
+        )
+    if all(
+        session.mode is MemoryProviderDatabaseSessionMode.READ
+        and session.outcome is MemoryProviderDatabaseSessionOutcome.KNOWN_READ
+        for session in snapshot.sessions
+    ):
+        return _MemoryRecallDatabaseEvidence(
+            state=_MemoryRecallDatabaseEvidenceState.READY,
+            session_count=len(snapshot.sessions),
+        )
+    return _MemoryRecallDatabaseEvidence(
+        state=_MemoryRecallDatabaseEvidenceState.UNAVAILABLE,
+    )
 
 
 def _revoked_database_work(_work: Callable[[Any], Any]) -> Any:

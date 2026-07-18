@@ -20,7 +20,9 @@ from branespace.app.services.memory_operations.authority_commands import (
 )
 from branespace.app.services.memory_operations.database_facets import (
     _MEMORY_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
+    _classify_memory_recall_database_snapshot,
     _MemoryOperationDatabaseFacetUnavailable,
+    _MemoryRecallDatabaseEvidenceState,
     _open_memory_operation_database_facet,
     _prepare_memory_observe_database_facet,
     _prepare_memory_recall_database_facet,
@@ -36,6 +38,9 @@ from branespace.app.services.memory_provider_databases.commands import (
 )
 from branespace.app.services.memory_provider_databases.dtos import (
     MemoryProviderDatabaseOperationSnapshot,
+    MemoryProviderDatabaseSessionMode,
+    MemoryProviderDatabaseSessionOutcome,
+    MemoryProviderDatabaseSessionSnapshot,
 )
 from branespace.app.services.plugin_runtime import (
     ProviderHandlerReference,
@@ -58,6 +63,105 @@ from tests.test_capability_admission_inspection import (
 
 
 class MemoryOperationDatabaseFacetBridgeTests(unittest.TestCase):
+    def test_recall_snapshot_classifier_accepts_only_exact_known_reads(self) -> None:
+        for count in (0, 2):
+            with self.subTest(count=count):
+                snapshot = MemoryProviderDatabaseOperationSnapshot(
+                    sessions=tuple(
+                        MemoryProviderDatabaseSessionSnapshot(
+                            ordinal=ordinal,
+                            mode=MemoryProviderDatabaseSessionMode.READ,
+                            outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
+                        )
+                        for ordinal in range(1, count + 1)
+                    ),
+                    revoked=True,
+                    outcome_unknown=False,
+                )
+
+                evidence = _classify_memory_recall_database_snapshot(snapshot)
+
+                self.assertIs(evidence.state, _MemoryRecallDatabaseEvidenceState.READY)
+                self.assertEqual(evidence.session_count, count)
+                self.assertNotIn("known_read", repr(evidence))
+
+    def test_recall_snapshot_classifier_preserves_any_exact_unknown_outcome(self) -> None:
+        for mode in (
+            MemoryProviderDatabaseSessionMode.READ,
+            MemoryProviderDatabaseSessionMode.WRITE,
+        ):
+            with self.subTest(mode=mode):
+                snapshot = MemoryProviderDatabaseOperationSnapshot(
+                    sessions=(
+                        MemoryProviderDatabaseSessionSnapshot(
+                            ordinal=1,
+                            mode=mode,
+                            outcome=MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
+                        ),
+                    ),
+                    revoked=True,
+                    outcome_unknown=True,
+                )
+
+                evidence = _classify_memory_recall_database_snapshot(snapshot)
+
+                self.assertIs(
+                    evidence.state,
+                    _MemoryRecallDatabaseEvidenceState.OUTCOME_UNKNOWN,
+                )
+                self.assertIsNone(evidence.session_count)
+
+    def test_recall_snapshot_classifier_fails_closed_for_all_other_inputs(self) -> None:
+        snapshots: list[object] = [
+            None,
+            object(),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.READ,
+                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+            MemoryProviderDatabaseOperationSnapshot(
+                sessions=(
+                    MemoryProviderDatabaseSessionSnapshot(
+                        ordinal=1,
+                        mode=MemoryProviderDatabaseSessionMode.WRITE,
+                        outcome=MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
+                    ),
+                ),
+                revoked=True,
+                outcome_unknown=False,
+            ),
+        ]
+        malformed = MemoryProviderDatabaseOperationSnapshot(
+            sessions=(
+                MemoryProviderDatabaseSessionSnapshot(
+                    ordinal=1,
+                    mode=MemoryProviderDatabaseSessionMode.READ,
+                    outcome=MemoryProviderDatabaseSessionOutcome.OUTCOME_UNKNOWN,
+                ),
+            ),
+            revoked=True,
+            outcome_unknown=True,
+        )
+        object.__setattr__(malformed, "outcome_unknown", False)
+        snapshots.append(malformed)
+
+        for snapshot in snapshots:
+            with self.subTest(snapshot=repr(snapshot)):
+                evidence = _classify_memory_recall_database_snapshot(snapshot)
+
+                self.assertIs(
+                    evidence.state,
+                    _MemoryRecallDatabaseEvidenceState.UNAVAILABLE,
+                )
+                self.assertIsNone(evidence.session_count)
+
     def test_current_memory_binding_is_revalidated_before_exact_task_7_derivation(
         self,
     ) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from enum import StrEnum as _StrEnum
 from pathlib import Path as _Path
 
 from branespace.app.services.memory_operations.plans import (
@@ -48,6 +49,14 @@ class _MemoryOperationAuthorityUnavailable(RuntimeError):
     """Fixed private denial for an absent or non-exact Memory authority grant."""
 
 
+class _MemoryRecallAuthorityInspectionState(_StrEnum):
+    """Closed private result for one exact recall-authority snapshot read."""
+
+    READY = "ready"
+    DENIED = "denied"
+    UNAVAILABLE = "unavailable"
+
+
 def _require_current_memory_observe_authority(
     *,
     app_home: _Path,
@@ -92,6 +101,24 @@ def _require_current_memory_recall_authority(
     """Require one current, exact, active HIGH recall grant."""
 
     try:
+        state = _inspect_current_memory_recall_authority(
+            app_home=app_home,
+            participant=participant,
+        )
+        if state is not _MemoryRecallAuthorityInspectionState.READY:
+            raise ValueError
+    except Exception:
+        raise _memory_authority_unavailable() from None
+
+
+def _inspect_current_memory_recall_authority(
+    *,
+    app_home: _Path,
+    participant: _PreparedMemoryRecallParticipant,
+) -> _MemoryRecallAuthorityInspectionState:
+    """Inspect one exact recall grant without collapsing denial into read failure."""
+
+    try:
         if type(participant) is not _PreparedMemoryRecallParticipant:
             raise ValueError
         binding = participant.binding
@@ -111,13 +138,32 @@ def _require_current_memory_recall_authority(
             authority_scope_schema_id=scope.schema_id,
             authority_scope_digest=scope.digest,
         )
-        _require_exact_memory_authority(
-            app_home=app_home,
-            expected=expected,
-            scope=scope.payload,
+        records = _read_scoped_permission_grant_snapshot(
+            _database_path(app_home),
+            grants=(expected,),
         )
+        if type(records) is not tuple or len(records) != 1:
+            raise ValueError
+        record = records[0]
+        if record is None:
+            return _MemoryRecallAuthorityInspectionState.DENIED
+        if (
+            type(record) is not _ScopedPermissionGrantRecord
+            or record.caller_plugin_id != expected.caller_plugin_id
+            or record.capability_name != expected.capability_name
+            or record.risk_class is not _RiskClass.HIGH
+            or record.authority_scope_schema_id != expected.authority_scope_schema_id
+            or record.authority_scope_digest != expected.authority_scope_digest
+            or record.authority_scope != scope.payload
+        ):
+            raise ValueError
+        if record.status is _ScopedPermissionGrantStatus.ACTIVE:
+            return _MemoryRecallAuthorityInspectionState.READY
+        if record.status is _ScopedPermissionGrantStatus.REVOKED:
+            return _MemoryRecallAuthorityInspectionState.DENIED
+        raise ValueError
     except Exception:
-        raise _memory_authority_unavailable() from None
+        return _MemoryRecallAuthorityInspectionState.UNAVAILABLE
 
 
 def _require_exact_memory_authority(

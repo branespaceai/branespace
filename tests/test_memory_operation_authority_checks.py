@@ -9,7 +9,9 @@ from unittest.mock import patch
 from branespace.app.services.memory_operations import authority_checks
 from branespace.app.services.memory_operations.authority_checks import (
     _MEMORY_OPERATION_AUTHORITY_UNAVAILABLE_REASON,
+    _inspect_current_memory_recall_authority,
     _MemoryOperationAuthorityUnavailable,
+    _MemoryRecallAuthorityInspectionState,
     _require_current_memory_observe_authority,
     _require_current_memory_recall_authority,
 )
@@ -32,6 +34,91 @@ from tests import test_memory_operation_plans as plan_fixtures
 
 
 class MemoryOperationAuthorityCheckTests(unittest.TestCase):
+    def test_recall_inspection_distinguishes_ready_denied_and_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+            participant = database_fixtures._recall_participant(fixture)
+
+            self.assertIs(
+                _inspect_current_memory_recall_authority(
+                    app_home=fixture.app_home,
+                    participant=participant,
+                ),
+                _MemoryRecallAuthorityInspectionState.DENIED,
+            )
+
+            database_fixtures._grant_exact_authority(fixture, participant)
+            self.assertIs(
+                _inspect_current_memory_recall_authority(
+                    app_home=fixture.app_home,
+                    participant=participant,
+                ),
+                _MemoryRecallAuthorityInspectionState.READY,
+            )
+
+            revoke_memory_recall_authority(**_authority_arguments(fixture, participant))
+            self.assertIs(
+                _inspect_current_memory_recall_authority(
+                    app_home=fixture.app_home,
+                    participant=participant,
+                ),
+                _MemoryRecallAuthorityInspectionState.DENIED,
+            )
+            self.assertEqual(plan_fixtures._total_calls(fixture), 0)
+
+    def test_recall_inspection_maps_malformed_or_failed_reads_to_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+            participant = database_fixtures._recall_participant(fixture)
+            database_fixtures._grant_exact_authority(fixture, participant)
+
+            for returned in ((), (None, None), [None], (object(),)):
+                with (
+                    self.subTest(returned=returned),
+                    patch.object(
+                        authority_checks,
+                        "_read_scoped_permission_grant_snapshot",
+                        return_value=returned,
+                    ),
+                ):
+                    self.assertIs(
+                        _inspect_current_memory_recall_authority(
+                            app_home=fixture.app_home,
+                            participant=participant,
+                        ),
+                        _MemoryRecallAuthorityInspectionState.UNAVAILABLE,
+                    )
+
+            with patch.object(
+                authority_checks,
+                "_read_scoped_permission_grant_snapshot",
+                side_effect=RuntimeError("private scoped-grant read detail"),
+            ):
+                self.assertIs(
+                    _inspect_current_memory_recall_authority(
+                        app_home=fixture.app_home,
+                        participant=participant,
+                    ),
+                    _MemoryRecallAuthorityInspectionState.UNAVAILABLE,
+                )
+
+    def test_recall_inspection_validates_participant_before_reading_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = database_fixtures._build_database_fixture(Path(tmpdir))
+            observe = database_fixtures._observe_participant(fixture)
+
+            with patch.object(
+                authority_checks,
+                "_read_scoped_permission_grant_snapshot",
+            ) as read_snapshot:
+                state = _inspect_current_memory_recall_authority(
+                    app_home=fixture.app_home,
+                    participant=observe,  # type: ignore[arg-type]
+                )
+
+            self.assertIs(state, _MemoryRecallAuthorityInspectionState.UNAVAILABLE)
+            read_snapshot.assert_not_called()
+
     def test_observe_and_recall_gates_read_one_exact_high_risk_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = database_fixtures._build_database_fixture(Path(tmpdir))
@@ -274,7 +361,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                 )
             self.assertEqual(raised.exception.code, 29)
 
-    def test_surface_is_private_with_two_exact_keyword_only_typed_gates(self) -> None:
+    def test_surface_is_private_with_exact_keyword_only_typed_authority_checks(self) -> None:
         self.assertEqual(authority_checks.__all__, ())
         for name, function, participant_annotation in (
             (
@@ -303,6 +390,31 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                     participant_annotation,
                 )
                 self.assertEqual(signature.return_annotation, "None")
+
+        inspection_signature = inspect.signature(_inspect_current_memory_recall_authority)
+        self.assertEqual(
+            tuple(inspection_signature.parameters),
+            ("app_home", "participant"),
+        )
+        self.assertTrue(
+            all(
+                parameter.kind is inspect.Parameter.KEYWORD_ONLY
+                for parameter in inspection_signature.parameters.values()
+            )
+        )
+        self.assertEqual(inspection_signature.parameters["app_home"].annotation, "_Path")
+        self.assertEqual(
+            inspection_signature.parameters["participant"].annotation,
+            "_PreparedMemoryRecallParticipant",
+        )
+        self.assertEqual(
+            inspection_signature.return_annotation,
+            "_MemoryRecallAuthorityInspectionState",
+        )
+        self.assertEqual(
+            tuple(state.value for state in _MemoryRecallAuthorityInspectionState),
+            ("ready", "denied", "unavailable"),
+        )
 
         defined_public_functions = {
             name
