@@ -35,6 +35,9 @@ from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
+    MEMORY_REVECTORIZE_CONTRACT_DIGEST,
+    MEMORY_REVECTORIZE_CONTRACT_ID,
+    MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
@@ -47,6 +50,7 @@ from branespace.kernel.services.plugins.activated_contracts import ActivatedPlug
 PLUGIN_ID = "ai.branespace.fixture.memory_pin_provider"
 OBSERVE_PROVIDER_ID = "ai.branespace.fixture.memory_pin_provider.observe"
 RECALL_PROVIDER_ID = "ai.branespace.fixture.memory_pin_provider.recall"
+REVECTORIZE_PROVIDER_ID = "ai.branespace.fixture.memory_pin_provider.revectorize"
 MANIFEST_DIGEST = "sha256:" + "a" * 64
 ARTIFACT_REVISION = "sha256:" + "b" * 64
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +93,7 @@ class MemoryActiveGenerationPinRuntimeRegistrationTests(unittest.TestCase):
         for provider_id, capability_name in (
             (OBSERVE_PROVIDER_ID, MEMORY_OBSERVE_CAPABILITY_NAME),
             (RECALL_PROVIDER_ID, MEMORY_RECALL_CAPABILITY_NAME),
+            (REVECTORIZE_PROVIDER_ID, MEMORY_REVECTORIZE_CAPABILITY_NAME),
         ):
             context.provide_capability(
                 provider_id=provider_id,
@@ -101,7 +106,7 @@ class MemoryActiveGenerationPinRuntimeRegistrationTests(unittest.TestCase):
                 resolver=pin_resolver,
             )
 
-        self.assertEqual(len(context.memory_active_generation_pin_resolvers), 2)
+        self.assertEqual(len(context.memory_active_generation_pin_resolvers), 3)
         self.assertEqual(
             tuple(
                 (reference.provider_id, reference.capability_name)
@@ -110,6 +115,24 @@ class MemoryActiveGenerationPinRuntimeRegistrationTests(unittest.TestCase):
             (
                 (OBSERVE_PROVIDER_ID, MEMORY_OBSERVE_CAPABILITY_NAME),
                 (RECALL_PROVIDER_ID, MEMORY_RECALL_CAPABILITY_NAME),
+                (REVECTORIZE_PROVIDER_ID, MEMORY_REVECTORIZE_CAPABILITY_NAME),
+            ),
+        )
+
+        references, error = (
+            plugin_runtime_commands.typed_memory_active_generation_pin_resolvers_from_context(
+                context,
+                providers=context.provider_descriptors,
+                handlers=context.provider_handlers,
+            )
+        )
+        self.assertIsNone(error)
+        self.assertEqual(
+            tuple((reference.provider_id, reference.capability_name) for reference in references),
+            (
+                (OBSERVE_PROVIDER_ID, MEMORY_OBSERVE_CAPABILITY_NAME),
+                (RECALL_PROVIDER_ID, MEMORY_RECALL_CAPABILITY_NAME),
+                (REVECTORIZE_PROVIDER_ID, MEMORY_REVECTORIZE_CAPABILITY_NAME),
             ),
         )
 
@@ -117,7 +140,7 @@ class MemoryActiveGenerationPinRuntimeRegistrationTests(unittest.TestCase):
         cases = (
             (None, None, memory_handler),
             ("web.search", RiskClass.HIGH, memory_handler),
-            (MEMORY_REVECTORIZE_CAPABILITY_NAME, RiskClass.HIGH, memory_handler),
+            ("memory.unknown", RiskClass.HIGH, memory_handler),
             (MEMORY_OBSERVE_CAPABILITY_NAME, RiskClass.LOW, memory_handler),
             (MEMORY_OBSERVE_CAPABILITY_NAME, RiskClass.HIGH, None),
             (MEMORY_OBSERVE_CAPABILITY_NAME, RiskClass.HIGH, legacy_memory_handler),
@@ -390,6 +413,46 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
         assert error is not None
         self.assertIn("runtime artifact", error)
 
+    def test_revectorize_resolver_requires_exact_revectorize_sidecar(self) -> None:
+        activated = _activated_revectorize_provider()
+        provider = _revectorize_provider()
+        reference = MemoryActiveGenerationPinResolverReference(
+            provider_id=REVECTORIZE_PROVIDER_ID,
+            provider_plugin_id=PLUGIN_ID,
+            capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
+            resolver=pin_resolver,
+        )
+
+        self.assertIsNone(
+            plugin_runtime_commands.validate_memory_active_generation_pin_runtime_contract(
+                activated,
+                providers=(provider,),
+                resolvers=(reference,),
+                sidecars=(_revectorize_sidecar(),),
+            )
+        )
+
+        wrong_sidecar = ProviderContractSidecarResult(
+            provider_id=REVECTORIZE_PROVIDER_ID,
+            provider_plugin_id=PLUGIN_ID,
+            capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
+            activated_manifest_digest=MANIFEST_DIGEST,
+            runtime_artifact_revision=ARTIFACT_REVISION,
+            steward_plugin_id=MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+            contract_id=MEMORY_OBSERVE_CONTRACT_ID,
+            contract_digest=MEMORY_OBSERVE_CONTRACT_DIGEST,
+        )
+        error = plugin_runtime_commands.validate_memory_active_generation_pin_runtime_contract(
+            activated,
+            providers=(provider,),
+            resolvers=(reference,),
+            sidecars=(wrong_sidecar,),
+        )
+
+        self.assertIsNotNone(error)
+        assert error is not None
+        self.assertIn("sidecar", error)
+
     def test_publish_retains_resolver_but_diagnostic_result_excludes_it(self) -> None:
         reference = MemoryActiveGenerationPinResolverReference(
             provider_id=OBSERVE_PROVIDER_ID,
@@ -512,8 +575,43 @@ def _observe_sidecar() -> ProviderContractSidecarResult:
     )
 
 
+def _revectorize_provider() -> ActiveCapabilityProviderDescriptor:
+    return ActiveCapabilityProviderDescriptor(
+        provider_id=REVECTORIZE_PROVIDER_ID,
+        provider_plugin_id=PLUGIN_ID,
+        capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
+        risk_class=RiskClass.HIGH,
+    )
+
+
+def _revectorize_sidecar() -> ProviderContractSidecarResult:
+    return ProviderContractSidecarResult(
+        provider_id=REVECTORIZE_PROVIDER_ID,
+        provider_plugin_id=PLUGIN_ID,
+        capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
+        activated_manifest_digest=MANIFEST_DIGEST,
+        runtime_artifact_revision=ARTIFACT_REVISION,
+        steward_plugin_id=MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=MEMORY_REVECTORIZE_CONTRACT_ID,
+        contract_digest=MEMORY_REVECTORIZE_CONTRACT_DIGEST,
+    )
+
+
 def _activated_observe_provider() -> ActivatedPluginManifest:
     manifest = PluginManifest.from_mapping(memory_manifest_mapping())
+    return ActivatedPluginManifest(
+        plugin_id=PLUGIN_ID,
+        name=manifest.name,
+        version=manifest.version,
+        manifest_path="/fixture/plugin.json",
+        manifest_digest=MANIFEST_DIGEST,
+        manifest=manifest,
+        runtime_artifact_revision=ARTIFACT_REVISION,
+    )
+
+
+def _activated_revectorize_provider() -> ActivatedPluginManifest:
+    manifest = PluginManifest.from_mapping(revectorize_manifest_mapping())
     return ActivatedPluginManifest(
         plugin_id=PLUGIN_ID,
         name=manifest.name,
@@ -557,6 +655,26 @@ def memory_manifest_mapping() -> dict[str, object]:
         "settings_schema": {},
         "migrations": [],
     }
+
+
+def revectorize_manifest_mapping() -> dict[str, object]:
+    manifest = memory_manifest_mapping()
+    capabilities = manifest["capabilities"]
+    assert isinstance(capabilities, dict)
+    capabilities["provides"] = [
+        {
+            "name": MEMORY_REVECTORIZE_CAPABILITY_NAME,
+            "risk_class": "high",
+            "contract_references": [
+                {
+                    "steward_plugin_id": MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
+                    "contract_id": MEMORY_REVECTORIZE_CONTRACT_ID,
+                    "contract_digest": MEMORY_REVECTORIZE_CONTRACT_DIGEST,
+                }
+            ],
+        }
+    ]
+    return manifest
 
 
 def memory_runtime_source(

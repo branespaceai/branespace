@@ -47,6 +47,10 @@ from branespace.kernel.domain.memory_operations import (
     MEMORY_RECALL_CONTRACT_DIGEST,
     MEMORY_RECALL_CONTRACT_ID,
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+    MEMORY_REVECTORIZE_CAPABILITY_NAME,
+    MEMORY_REVECTORIZE_CONTRACT_DIGEST,
+    MEMORY_REVECTORIZE_CONTRACT_ID,
+    MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -118,7 +122,11 @@ RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
 RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
 _MODEL_EMBED_RUNTIME_VALIDATION_VECTOR_SPACE_DIGEST = "sha256:" + "0" * 64
 _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES = frozenset(
-    (MEMORY_OBSERVE_CAPABILITY_NAME, MEMORY_RECALL_CAPABILITY_NAME)
+    (
+        MEMORY_OBSERVE_CAPABILITY_NAME,
+        MEMORY_RECALL_CAPABILITY_NAME,
+        MEMORY_REVECTORIZE_CAPABILITY_NAME,
+    )
 )
 _MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS = {
     MEMORY_OBSERVE_CAPABILITY_NAME: (
@@ -130,6 +138,11 @@ _MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS = {
         MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
         MEMORY_RECALL_CONTRACT_ID,
         MEMORY_RECALL_CONTRACT_DIGEST,
+    ),
+    MEMORY_REVECTORIZE_CAPABILITY_NAME: (
+        MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
+        MEMORY_REVECTORIZE_CONTRACT_ID,
+        MEMORY_REVECTORIZE_CONTRACT_DIGEST,
     ),
 }
 
@@ -446,8 +459,8 @@ class RuntimeRegistrationContext:
         provider = matching_providers[0]
         if provider.capability_name not in _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES:
             raise CapabilityRegistrationError(
-                "Memory active-generation pin provider must provide memory.observe or "
-                "memory.recall."
+                "Memory active-generation pin provider must provide memory.observe, "
+                "memory.recall, or memory.revectorize."
             )
         if provider.risk_class is not RiskClass.HIGH:
             raise CapabilityRegistrationError(
