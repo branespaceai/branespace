@@ -4953,6 +4953,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority_commands.py",
                 "authority_checks.py",
                 "bindings.py",
+                "coordinator.py",
                 "database_facets.py",
                 "execution_profiles.py",
                 "fanout.py",

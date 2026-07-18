@@ -864,6 +864,8 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         }
         expected_functions = {
+            "_inspect_memory_observe_plan_authority": ("app_home", "plan"),
+            "_inspect_memory_recall_plan_authority": ("app_home", "plan"),
             "_require_current_memory_observe_authority": ("app_home", "participant"),
             "_require_current_memory_recall_authority": ("app_home", "participant"),
         }
