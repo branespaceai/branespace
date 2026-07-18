@@ -4882,6 +4882,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "bindings.py",
                 "invocation_events.py",
             },
+            Path("app/services/memory_operations"): {"bindings.py"},
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
@@ -11186,6 +11187,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app") / "services" / "model_inference" / "binding_inspection.py",
             Path("app") / "services" / "model_inference" / "bindings.py",
             Path("app") / "services" / "model_inference" / "commands.py",
+            Path("app") / "services" / "memory_operations" / "bindings.py",
         }
         forbidden_symbols = (
             "ModelInferenceProviderBindingContext",

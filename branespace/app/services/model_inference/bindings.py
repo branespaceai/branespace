@@ -663,6 +663,40 @@ def model_inference_binding_digest(
     bindings = [binding_digest_data(primary)]
     if downstream is not None:
         bindings.append(binding_digest_data(downstream))
+    return _model_inference_binding_digest_from_data(
+        bindings=bindings,
+        execution_profile=execution_profile,
+    )
+
+
+def model_inference_binding_context_digest(
+    context: ModelInferenceProviderBindingContext,
+) -> str:
+    """Recompute one binding-context digest without trusting its claimed digest."""
+    if not isinstance(context, ModelInferenceProviderBindingContext):
+        raise CapabilityBindingValidationError(
+            "context must be a ModelInferenceProviderBindingContext."
+        )
+    return _model_inference_binding_digest_from_data(
+        bindings=[
+            {
+                "role": binding.role,
+                "capability_name": binding.capability_name,
+                "provider_id": binding.provider_id,
+                "provider_plugin_id": binding.provider_plugin_id,
+                "risk_class": binding.risk_class,
+            }
+            for binding in context.bindings
+        ],
+        execution_profile=context.execution_profile,
+    )
+
+
+def _model_inference_binding_digest_from_data(
+    *,
+    bindings: list[dict[str, str]],
+    execution_profile: str | None,
+) -> str:
     encoded = json.dumps(
         {
             "schema_version": 1,

@@ -1,0 +1,616 @@
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_ROOT = PROJECT_ROOT / "branespace"
+MEMORY_OPERATION_APP_ROOT = PACKAGE_ROOT / "app" / "services" / "memory_operations"
+MEMORY_OPERATION_BINDINGS_PATH = MEMORY_OPERATION_APP_ROOT / "bindings.py"
+MEMORY_OPERATION_DTOS_PATH = MEMORY_OPERATION_APP_ROOT / "dtos.py"
+
+_MEMORY_AUTHORITY_MODULE = "branespace.kernel.domain.memory_operation_authority"
+_MEMORY_BINDING_CLASS_NAMES = frozenset(
+    {
+        "MemoryObserveBinding",
+        "MemoryRecallBinding",
+    }
+)
+_RAW_MEMORY_BINDING_INPUT_NAMES = frozenset(
+    {
+        "authority_scope_digest",
+        "authority_scope_schema_id",
+        "binding_digest",
+        "binding_schema_id",
+        "caller_activated_manifest_digest",
+        "dependency_digest",
+        "downstream_flow_digest",
+        "limits_digest",
+        "memory_scope_digest",
+        "provider_activated_manifest_digest",
+        "provider_plugin_id",
+        "provider_runtime_artifact_revision",
+        "raw_scope",
+        "recipient_digest",
+        "scope_json",
+        "policy_digest",
+    }
+)
+_OPEN_BAG_FIELD_NAMES = frozenset(
+    {
+        "attributes",
+        "context",
+        "data",
+        "extensions",
+        "extra",
+        "extras",
+        "metadata",
+        "options",
+        "payload",
+    }
+)
+_SEMANTIC_VALUE_TOKENS = frozenset(
+    {
+        "body",
+        "content",
+        "goal",
+        "input",
+        "message",
+        "payload",
+        "prompt",
+        "text",
+    }
+)
+_CONTENT_IDENTITY_TOKENS = frozenset(
+    {
+        "checksum",
+        "digest",
+        "fingerprint",
+        "hash",
+    }
+)
+
+
+def _python_source_files(root: Path) -> tuple[Path, ...]:
+    return tuple(
+        sorted(
+            path
+            for path in root.rglob("*.py")
+            if path.is_file() and "__pycache__" not in path.parts
+        )
+    )
+
+
+def _display_path(path: Path) -> str:
+    try:
+        return path.relative_to(PROJECT_ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def _dotted_name(node: ast.AST) -> str | None:
+    parts: list[str] = []
+    current = node
+    while isinstance(current, ast.Attribute):
+        parts.append(current.attr)
+        current = current.value
+    if not isinstance(current, ast.Name):
+        return None
+    parts.append(current.id)
+    return ".".join(reversed(parts))
+
+
+def _memory_binding_from_parts_references(
+    source: str,
+) -> tuple[tuple[str, int], ...]:
+    """Return exact Memory binding raw-constructor references in one source file."""
+
+    tree = ast.parse(source)
+    class_aliases: dict[str, str] = {}
+    module_aliases: set[str] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.module == _MEMORY_AUTHORITY_MODULE:
+                for alias in node.names:
+                    if alias.name in _MEMORY_BINDING_CLASS_NAMES:
+                        class_aliases[alias.asname or alias.name] = alias.name
+                continue
+            if node.module == "branespace.kernel.domain":
+                for alias in node.names:
+                    if alias.name == "memory_operation_authority":
+                        module_aliases.add(alias.asname or alias.name)
+                continue
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name != _MEMORY_AUTHORITY_MODULE:
+                    continue
+                module_aliases.add(alias.asname or alias.name.partition(".")[0])
+
+    def resolved_class(node: ast.AST) -> str | None:
+        if isinstance(node, ast.Name):
+            return class_aliases.get(node.id)
+        if not isinstance(node, ast.Attribute) or node.attr not in _MEMORY_BINDING_CLASS_NAMES:
+            return None
+        dotted = _dotted_name(node)
+        if dotted is None:
+            return None
+        prefix, _, class_name = dotted.rpartition(".")
+        if prefix == _MEMORY_AUTHORITY_MODULE or prefix in module_aliases:
+            return class_name
+        return None
+
+    assignments = tuple(
+        node for node in ast.walk(tree) if isinstance(node, ast.Assign | ast.AnnAssign)
+    )
+    changed = True
+    while changed:
+        changed = False
+        for assignment in assignments:
+            value = assignment.value
+            if value is None:
+                continue
+            class_name = resolved_class(value)
+            if class_name is None:
+                continue
+            targets = (
+                assignment.targets if isinstance(assignment, ast.Assign) else (assignment.target,)
+            )
+            for target in targets:
+                if not isinstance(target, ast.Name) or target.id in class_aliases:
+                    continue
+                class_aliases[target.id] = class_name
+                changed = True
+
+    references: set[tuple[str, int]] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr == "from_parts":
+            class_name = resolved_class(node.value)
+            if class_name is not None:
+                references.add((class_name, node.lineno))
+            continue
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            continue
+        if node.func.id != "getattr" or len(node.args) < 2:
+            continue
+        member = node.args[1]
+        if not (isinstance(member, ast.Constant) and member.value == "from_parts"):
+            continue
+        class_name = resolved_class(node.args[0])
+        if class_name is not None:
+            references.add((class_name, node.lineno))
+
+    return tuple(sorted(references, key=lambda item: (item[1], item[0])))
+
+
+def _function_parameter_names(function: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
+    arguments = function.args
+    names = [argument.arg for argument in arguments.posonlyargs]
+    names.extend(argument.arg for argument in arguments.args)
+    if arguments.vararg is not None:
+        names.append(arguments.vararg.arg)
+    names.extend(argument.arg for argument in arguments.kwonlyargs)
+    if arguments.kwarg is not None:
+        names.append(arguments.kwarg.arg)
+    return tuple(names)
+
+
+def _input_like_class(class_name: str) -> bool:
+    return class_name.endswith(("Body", "Command", "Input", "Params", "Query", "Request"))
+
+
+def _raw_public_input_references(path: Path) -> tuple[str, ...]:
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    relative = path.relative_to(PACKAGE_ROOT)
+    is_memory_app_file = relative.parts[:3] == ("app", "services", "memory_operations")
+    offenders: set[tuple[int, str]] = set()
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            for parameter_name in _function_parameter_names(node):
+                if parameter_name in _RAW_MEMORY_BINDING_INPUT_NAMES:
+                    offenders.add((node.lineno, f"parameter {parameter_name}"))
+            continue
+        if isinstance(node, ast.ClassDef):
+            if not is_memory_app_file and not _input_like_class(node.name):
+                continue
+            for statement in node.body:
+                if not isinstance(statement, ast.AnnAssign):
+                    continue
+                if not isinstance(statement.target, ast.Name):
+                    continue
+                if statement.target.id in _RAW_MEMORY_BINDING_INPUT_NAMES:
+                    offenders.add((statement.lineno, f"input field {statement.target.id}"))
+            continue
+        if not (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith("--")
+        ):
+            continue
+        option_name = node.value[2:].replace("-", "_")
+        if option_name in _RAW_MEMORY_BINDING_INPUT_NAMES:
+            offenders.add((node.lineno, f"CLI option {node.value}"))
+
+    return tuple(
+        f"{_display_path(path)} accepts raw Memory {reference} on line {lineno}"
+        for lineno, reference in sorted(offenders)
+    )
+
+
+def _semantic_content_identity_name(name: str) -> bool:
+    tokens = frozenset(part for part in name.casefold().split("_") if part)
+    return bool(tokens & _SEMANTIC_VALUE_TOKENS) and bool(tokens & _CONTENT_IDENTITY_TOKENS)
+
+
+def _dataclass_options(class_node: ast.ClassDef) -> dict[str, object] | None:
+    for decorator in class_node.decorator_list:
+        if isinstance(decorator, ast.Name) and decorator.id == "dataclass":
+            return {}
+        if not isinstance(decorator, ast.Call):
+            continue
+        if not isinstance(decorator.func, ast.Name) or decorator.func.id != "dataclass":
+            continue
+        options: dict[str, object] = {}
+        for keyword in decorator.keywords:
+            if keyword.arg is None or not isinstance(keyword.value, ast.Constant):
+                options[keyword.arg or "**"] = ast.unparse(keyword.value)
+            else:
+                options[keyword.arg] = keyword.value.value
+        return options
+    return None
+
+
+def _open_annotation(annotation: str) -> bool:
+    return annotation in {"Any", "object"} or any(
+        marker in annotation
+        for marker in (
+            "Mapping[",
+            "MutableMapping[",
+            "dict[",
+        )
+    )
+
+
+def _plan_input_shape_references(path: Path) -> tuple[str, ...]:
+    """Reject semantic hashes and open bags from stable public plan inputs."""
+
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    offenders: set[tuple[int, str]] = set()
+
+    def inspect_input(name: str, annotation: ast.expr | None, lineno: int) -> None:
+        if name in {"self", "cls"} or name.startswith("_"):
+            return
+        rendered_annotation = None if annotation is None else ast.unparse(annotation)
+        if name in _OPEN_BAG_FIELD_NAMES:
+            offenders.add((lineno, f"open input {name}"))
+        if _semantic_content_identity_name(name):
+            offenders.add((lineno, f"semantic content identity {name}"))
+        if rendered_annotation is not None and _open_annotation(rendered_annotation):
+            offenders.add((lineno, f"open annotation {name}: {rendered_annotation}"))
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            if _dataclass_options(node) is None:
+                continue
+            for statement in node.body:
+                if not isinstance(statement, ast.AnnAssign):
+                    continue
+                if not isinstance(statement.target, ast.Name):
+                    continue
+                inspect_input(
+                    statement.target.id,
+                    statement.annotation,
+                    statement.lineno,
+                )
+            continue
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if not (
+            node.name == "__init__"
+            or node.name.startswith("derive_")
+            or node.name.startswith("for_")
+        ):
+            continue
+        for argument in (
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+        ):
+            inspect_input(argument.arg, argument.annotation, argument.lineno)
+        if node.args.vararg is not None:
+            inspect_input(
+                node.args.vararg.arg,
+                node.args.vararg.annotation,
+                node.args.vararg.lineno,
+            )
+        if node.args.kwarg is not None:
+            inspect_input(
+                node.args.kwarg.arg,
+                node.args.kwarg.annotation,
+                node.args.kwarg.lineno,
+            )
+
+    return tuple(
+        f"{_display_path(path)} exposes {reference} on line {lineno}"
+        for lineno, reference in sorted(offenders)
+    )
+
+
+class MemoryBindingConstructorReferenceHelperTests(unittest.TestCase):
+    def test_detects_direct_aliased_module_and_assigned_class_references(self) -> None:
+        source = """
+from branespace.kernel.domain.memory_operation_authority import (
+    MemoryObserveBinding,
+    MemoryRecallBinding as Recall,
+)
+import branespace.kernel.domain.memory_operation_authority as authority
+
+ObserveAlias = MemoryObserveBinding
+one = ObserveAlias.from_parts()
+two = Recall.from_parts()
+three = authority.MemoryObserveBinding.from_parts()
+four = getattr(authority.MemoryRecallBinding, "from_parts")
+"""
+
+        self.assertEqual(
+            _memory_binding_from_parts_references(source),
+            (
+                ("MemoryObserveBinding", 9),
+                ("MemoryRecallBinding", 10),
+                ("MemoryObserveBinding", 11),
+                ("MemoryRecallBinding", 12),
+            ),
+        )
+
+    def test_ignores_unrelated_from_parts_and_safe_memory_constructors(self) -> None:
+        source = """
+from branespace.kernel.domain.memory_operation_authority import MemoryObserveBinding
+
+class Unrelated:
+    @classmethod
+    def from_parts(cls):
+        return cls()
+
+safe = MemoryObserveBinding.from_payload({})
+scope = Unrelated.from_parts()
+"""
+
+        self.assertEqual(_memory_binding_from_parts_references(source), ())
+
+
+class MemoryOperationAppArchitectureTests(unittest.TestCase):
+    def test_raw_binding_constructors_have_one_exact_production_seam(self) -> None:
+        allowed_path = MEMORY_OPERATION_BINDINGS_PATH
+        offenders = []
+        allowed_references: tuple[tuple[str, int], ...] = ()
+
+        for path in _python_source_files(PACKAGE_ROOT):
+            references = _memory_binding_from_parts_references(path.read_text(encoding="utf-8"))
+            if path == allowed_path:
+                allowed_references = references
+                continue
+            offenders.extend(
+                f"{_display_path(path)} references {class_name}.from_parts on line {lineno}"
+                for class_name, lineno in references
+            )
+
+        self.assertEqual(offenders, [])
+        self.assertEqual(
+            tuple(class_name for class_name, _ in allowed_references),
+            ("MemoryObserveBinding", "MemoryRecallBinding"),
+        )
+
+    def test_memory_binding_public_inputs_never_accept_raw_digest_or_scope_fields(self) -> None:
+        checked_roots = (
+            MEMORY_OPERATION_APP_ROOT,
+            PACKAGE_ROOT / "app" / "cli",
+            PACKAGE_ROOT / "app" / "server",
+            PACKAGE_ROOT / "surfaces" / "http",
+        )
+        offenders = []
+        for root in checked_roots:
+            if not root.exists():
+                continue
+            for path in _python_source_files(root):
+                offenders.extend(_raw_public_input_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_public_derivers_require_exact_typed_runtime_evidence_and_profiles(self) -> None:
+        tree = ast.parse(MEMORY_OPERATION_BINDINGS_PATH.read_text(encoding="utf-8"))
+        functions = {
+            node.name: node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        }
+        expected_parameters = (
+            ("caller_activation", "ActivatedPluginManifestDigest"),
+            ("provider", "ActiveCapabilityProviderDescriptor"),
+            ("provider_activation", "ActivatedPluginManifestDigest"),
+            ("provider_contract", "ProviderContractSidecarResult"),
+            ("participant_ordinal", "int"),
+            ("participant_required", "bool"),
+            ("memory_scope", "MemoryScopeProfile"),
+            ("recipient", "MemoryRecipientProfile"),
+            ("downstream_flow", "MemoryDownstreamFlowProfile"),
+            ("policy", "MemoryPolicyProfile"),
+            ("limits", "MemoryLimitsProfile"),
+            ("dependency", "MemoryDependencyProfile"),
+        )
+        expected_returns = {
+            "derive_memory_observe_binding": "MemoryObserveBinding",
+            "derive_memory_recall_binding": "MemoryRecallBinding",
+        }
+
+        for function_name, expected_return in expected_returns.items():
+            with self.subTest(function_name=function_name):
+                function = functions.get(function_name)
+                self.assertIsNotNone(function)
+                assert function is not None
+                self.assertEqual(function.args.posonlyargs, [])
+                self.assertEqual(function.args.args, [])
+                self.assertIsNone(function.args.vararg)
+                self.assertIsNone(function.args.kwarg)
+                self.assertEqual(function.args.kw_defaults, [None] * len(expected_parameters))
+                self.assertEqual(
+                    tuple(
+                        (argument.arg, ast.unparse(argument.annotation))
+                        for argument in function.args.kwonlyargs
+                    ),
+                    expected_parameters,
+                )
+                self.assertIsNotNone(function.returns)
+                assert function.returns is not None
+                self.assertEqual(ast.unparse(function.returns), expected_return)
+
+    def test_stable_profile_dtos_are_closed_content_free_value_objects(self) -> None:
+        tree = ast.parse(MEMORY_OPERATION_DTOS_PATH.read_text(encoding="utf-8"))
+        expected_profiles = {
+            "MemoryDownstreamFlowProfile": "downstream_flow_id",
+            "MemoryLimitsProfile": "limits_id",
+            "MemoryPolicyProfile": "policy_id",
+            "MemoryRecipientProfile": "recipient_id",
+            "MemoryScopeProfile": "memory_scope_id",
+        }
+        classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+
+        self.assertEqual(expected_profiles.keys() - classes.keys(), set())
+        for class_name, expected_field in expected_profiles.items():
+            with self.subTest(class_name=class_name):
+                class_node = classes[class_name]
+                options = _dataclass_options(class_node)
+                self.assertIsNotNone(options)
+                assert options is not None
+                self.assertIs(options.get("frozen"), True)
+                self.assertIs(options.get("slots"), True)
+                fields = tuple(
+                    statement
+                    for statement in class_node.body
+                    if isinstance(statement, ast.AnnAssign)
+                    and isinstance(statement.target, ast.Name)
+                )
+                self.assertEqual(
+                    tuple(statement.target.id for statement in fields),
+                    (expected_field,),
+                )
+                self.assertEqual(
+                    tuple(ast.unparse(statement.annotation) for statement in fields),
+                    ("str",),
+                )
+
+        offenders = []
+        for class_node in classes.values():
+            for statement in class_node.body:
+                if not isinstance(statement, ast.AnnAssign):
+                    continue
+                if not isinstance(statement.target, ast.Name):
+                    continue
+                field_name = statement.target.id
+                annotation = ast.unparse(statement.annotation)
+                if field_name in _OPEN_BAG_FIELD_NAMES:
+                    offenders.append(f"{class_node.name}.{field_name} is an open bag")
+                if _semantic_content_identity_name(field_name):
+                    offenders.append(
+                        f"{class_node.name}.{field_name} is a semantic content identity"
+                    )
+                if _open_annotation(annotation):
+                    offenders.append(
+                        f"{class_node.name}.{field_name} has open annotation {annotation}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_stable_memory_plan_inputs_have_no_semantic_hashes_or_open_bags(self) -> None:
+        offenders = []
+        for path in _python_source_files(MEMORY_OPERATION_APP_ROOT):
+            offenders.extend(_plan_input_shape_references(path))
+
+        self.assertEqual(offenders, [])
+
+    def test_binding_deriver_is_pure_and_has_no_database_facet_dependency(self) -> None:
+        source = MEMORY_OPERATION_BINDINGS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        forbidden_import_prefixes = (
+            "branespace.app.server",
+            "branespace.app.services.memory_provider_databases",
+            "branespace.bootstrap",
+            "branespace.data_layer",
+            "branespace.surfaces",
+            "importlib",
+            "os",
+            "pathlib",
+            "runpy",
+            "sqlite3",
+            "subprocess",
+            "tempfile",
+        )
+        forbidden_effect_calls = frozenset(
+            {
+                "_open_memory_provider_database",
+                "_prepare_memory_provider_database",
+                "append_event",
+                "connect_database",
+                "database_path",
+                "execute",
+                "executemany",
+                "executescript",
+                "initialize_database",
+                "invoke_capability_provider",
+                "invoke_prepared_capability_provider",
+                "invoke_provider_handler",
+                "load_and_mount_plugin_runtime",
+                "load_plugin_runtime_providers",
+                "open",
+                "prepare_memory_provider_database_context",
+                "read_bytes",
+                "read_text",
+                "write_bytes",
+                "write_text",
+            }
+        )
+        forbidden_symbols = frozenset(
+            {
+                "MemoryProviderDatabaseContext",
+                "MemoryProviderDatabaseOperation",
+                "database_binding_digest",
+                "operation_binding_digest",
+            }
+        )
+        offenders = []
+
+        for node in ast.walk(tree):
+            imported_names: tuple[str, ...] = ()
+            if isinstance(node, ast.Import):
+                imported_names = tuple(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_names = (node.module,)
+            for imported_name in imported_names:
+                if imported_name.startswith(forbidden_import_prefixes):
+                    offenders.append(f"imports {imported_name} on line {node.lineno}")
+            if isinstance(node, ast.Call):
+                callee_name: str | None = None
+                if isinstance(node.func, ast.Name):
+                    callee_name = node.func.id
+                elif isinstance(node.func, ast.Attribute):
+                    callee_name = node.func.attr
+                if callee_name in forbidden_effect_calls:
+                    offenders.append(f"calls {callee_name} on line {node.lineno}")
+            if isinstance(node, ast.Name) and node.id in forbidden_symbols:
+                offenders.append(f"references {node.id} on line {node.lineno}")
+            if isinstance(node, ast.Attribute) and node.attr in forbidden_symbols:
+                offenders.append(f"references {node.attr} on line {node.lineno}")
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and node.value in forbidden_symbols
+            ):
+                offenders.append(f"references {node.value} on line {node.lineno}")
+
+        self.assertEqual(offenders, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

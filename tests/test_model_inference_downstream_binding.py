@@ -9,6 +9,7 @@ from branespace.app.services.model_inference import (
     ModelInferenceDownstreamProviderRequirementDeclaration,
     ModelInferenceProviderBindingContext,
     ModelInferenceProviderBindingContextBinding,
+    model_inference_binding_context_digest,
     model_inference_provider_binding_context_from_plan,
     plan_model_inference_downstream_binding,
     plan_model_inference_provider_bindings,
@@ -72,9 +73,30 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
             tuple(binding.provider_id for binding in context.bindings),
             (COMPOSITE_PROVIDER_ID, DOWNSTREAM_PROVIDER_ID),
         )
+        self.assertEqual(
+            model_inference_binding_context_digest(context),
+            context.binding_digest,
+        )
 
         with self.assertRaises(FrozenInstanceError):
             context.primary.provider_id = DOWNSTREAM_PROVIDER_ID
+
+    def test_binding_context_digest_is_recomputed_without_trusting_claimed_digest(self) -> None:
+        context = model_inference_provider_binding_context_from_plan(
+            ready_declared_provider_binding_plan()
+        )
+        self.assertIsNotNone(context)
+        assert context is not None
+        forged = replace(context, binding_digest="sha256:" + ("0" * 64))
+
+        self.assertEqual(
+            model_inference_binding_context_digest(forged),
+            context.binding_digest,
+        )
+        self.assertNotEqual(
+            model_inference_binding_context_digest(forged),
+            forged.binding_digest,
+        )
 
     def test_ready_primary_only_plan_yields_context_without_downstream_binding(self) -> None:
         plan = plan_model_inference_provider_bindings(
