@@ -4919,6 +4919,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/model_embedding"): {
                 "authority_commands.py",
                 "bindings.py",
+                "bound_invocations.py",
                 "invocation_events.py",
             },
             Path("app/services/memory_operations"): {

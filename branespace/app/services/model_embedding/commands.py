@@ -465,6 +465,7 @@ def _invoke_model_embedding(
                 operation_binding_context=current_binding,
                 runtime_loading_result=current_runtime,
             ),
+            expected_command_origin=decision.origin,
         )
     except Exception:
         provider_result = _result_from_prepared(
@@ -491,8 +492,12 @@ def _invoke_model_embedding(
 def _execute_model_embedding_provider(
     *,
     prepared: PreparedCapabilityProviderInvocation,
+    expected_command_origin: str,
 ) -> CapabilityProviderInvocationResult:
-    return _invoke_typed_model_embedding_provider(prepared)
+    return _invoke_typed_model_embedding_provider(
+        prepared,
+        expected_command_origin=expected_command_origin,
+    )
 
 
 def _revalidate_before_provider(

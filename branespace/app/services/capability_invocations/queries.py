@@ -39,7 +39,10 @@ from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
     CapabilityInvocationValidationError,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 from branespace.kernel.domain.model_embedding import (
     MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_CAPABILITY_NAME,
@@ -446,8 +449,15 @@ def revalidate_prepared_invocation(
 
 def _invoke_typed_model_embedding_provider(
     prepared: PreparedCapabilityProviderInvocation,
+    *,
+    expected_command_origin: str,
 ) -> CapabilityProviderInvocationResult:
-    """Invoke one fully bound embedding provider through the shared membrane."""
+    """Invoke one fully bound embedding provider through the shared membrane.
+
+    ``expected_command_origin`` is host evidence, not command admission. Public
+    callers must still pass their dedicated command policy, while private
+    composition may preserve an already-admitted owning HTTP operation.
+    """
     request_envelope = prepared.request_envelope
     preparation = prepared.preparation
     try:
@@ -465,10 +475,12 @@ def _invoke_typed_model_embedding_provider(
             raise ValueError
         typed_request = ModelEmbeddingRequest.from_payload(request_envelope.payload)
         if (
-            request_envelope.command_name != MODEL_EMBED_INVOKE_COMMAND_NAME
+            type(expected_command_origin) is not str
+            or expected_command_origin not in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+            or request_envelope.command_name != MODEL_EMBED_INVOKE_COMMAND_NAME
             or getattr(preparation, "command_name", None) != MODEL_EMBED_INVOKE_COMMAND_NAME
-            or request_envelope.command_origin != LOCAL_CLI_COMMAND_ORIGIN
-            or getattr(preparation, "command_origin", None) != LOCAL_CLI_COMMAND_ORIGIN
+            or request_envelope.command_origin != expected_command_origin
+            or getattr(preparation, "command_origin", None) != expected_command_origin
             or getattr(preparation, "command_allowed", None) is not True
             or getattr(preparation, "preparation_state", None) != "ready"
             or getattr(preparation, "caller_plugin_id", None) != request_envelope.caller_plugin_id
