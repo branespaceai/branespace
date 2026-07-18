@@ -1,0 +1,451 @@
+from __future__ import annotations
+
+import sqlite3
+from typing import Any
+
+from branespace.data_layer.sqlite.serialization.json_codec import (
+    JsonCodecError,
+    decode_json,
+    encode_canonical_json,
+)
+from branespace.kernel.domain.memory_revectorizations import (
+    MEMORY_REVECTORIZE_JOB_TYPE,
+    MemoryRevectorizationValidationError,
+    MemoryRevectorizeJobAuthorization,
+    MemoryRevectorizeJobAuthorizationState,
+    MemoryRevectorizeJobMetadata,
+    validate_memory_revectorize_job_authorization_state,
+    validate_memory_revectorize_job_authorization_transition,
+)
+from branespace.kernel.domain.plugin_settings import (
+    PLUGIN_SETTINGS_DOCUMENT_KEY,
+    PLUGIN_SETTINGS_SCOPE_TYPE,
+)
+from branespace.kernel.ports.memory_revectorizations import (
+    MemoryRevectorizeJobAuthorizationRecord,
+)
+
+_AUTHORIZATION_COLUMNS = """
+    job_id,
+    authorization_json,
+    authorization_digest,
+    provider_id,
+    provider_plugin_id,
+    provider_activated_manifest_digest,
+    provider_runtime_artifact_revision,
+    memory_scope_id,
+    memory_scope_digest,
+    authority_scope_schema_id,
+    authority_scope_digest,
+    binding_schema_id,
+    binding_digest,
+    state,
+    acquisition_generation,
+    created_at,
+    updated_at,
+    last_acquired_at,
+    cancel_requested_at,
+    cutover_reserved_at,
+    invalidated_at
+"""
+
+
+class SQLiteMemoryRevectorizeJobAuthorizationStore:
+    def __init__(self, connection: sqlite3.Connection) -> None:
+        self._connection = connection
+
+    def create(
+        self,
+        *,
+        authorization: MemoryRevectorizeJobAuthorization,
+        now: str,
+    ) -> MemoryRevectorizeJobAuthorizationRecord:
+        exact_authorization = _require_authorization(authorization)
+        exact_now = _require_timestamp("now", now)
+        self._require_matching_nonterminal_job(exact_authorization)
+        payload = exact_authorization.payload
+        provider = payload["provider"]
+        memory_scope = payload["memory_scope"]
+        authority_scope = payload["authority_scope"]
+        binding = payload["binding"]
+        try:
+            authorization_json = encode_canonical_json(dict(payload))
+        except JsonCodecError as exc:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job authorization must be JSON-serializable."
+            ) from exc
+        row = self._connection.execute(
+            f"""
+            INSERT INTO memory_revectorization_job_authorizations (
+                job_id,
+                authorization_json,
+                authorization_digest,
+                provider_id,
+                provider_plugin_id,
+                provider_activated_manifest_digest,
+                provider_runtime_artifact_revision,
+                memory_scope_id,
+                memory_scope_digest,
+                authority_scope_schema_id,
+                authority_scope_digest,
+                binding_schema_id,
+                binding_digest,
+                state,
+                acquisition_generation,
+                created_at,
+                updated_at,
+                last_acquired_at,
+                cancel_requested_at,
+                cutover_reserved_at,
+                invalidated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0, ?, ?, NULL, NULL, NULL, NULL)
+            RETURNING {_AUTHORIZATION_COLUMNS}
+            """,
+            (
+                exact_authorization.job_id,
+                authorization_json,
+                exact_authorization.digest,
+                provider["provider_id"],
+                provider["provider_plugin_id"],
+                provider["activated_manifest_digest"],
+                provider["runtime_artifact_revision"],
+                memory_scope["memory_scope_id"],
+                memory_scope["digest"],
+                authority_scope["schema_id"],
+                authority_scope["digest"],
+                binding["schema_id"],
+                binding["digest"],
+                exact_now,
+                exact_now,
+            ),
+        ).fetchone()
+        if row is None:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job authorization was not persisted."
+            )
+        return _record_from_row(row)
+
+    def get(self, job_id: str) -> MemoryRevectorizeJobAuthorizationRecord | None:
+        exact_job_id = _require_text("job_id", job_id)
+        row = self._connection.execute(
+            f"""
+            SELECT {_AUTHORIZATION_COLUMNS}
+            FROM memory_revectorization_job_authorizations
+            WHERE job_id = ?
+            """,
+            (exact_job_id,),
+        ).fetchone()
+        return None if row is None else _record_from_row(row)
+
+    def acquire(
+        self,
+        *,
+        job_id: str,
+        authorization_digest: str,
+        expected_state: MemoryRevectorizeJobAuthorizationState,
+        now: str,
+    ) -> MemoryRevectorizeJobAuthorizationRecord:
+        exact_job_id = _require_text("job_id", job_id)
+        exact_digest = _require_digest("authorization_digest", authorization_digest)
+        exact_state = validate_memory_revectorize_job_authorization_state(expected_state)
+        if exact_state is MemoryRevectorizeJobAuthorizationState.INVALIDATED:
+            raise MemoryRevectorizationValidationError(
+                "invalidated Memory revectorization authority cannot be acquired."
+            )
+        exact_now = _require_timestamp("now", now)
+        row = self._connection.execute(
+            f"""
+            UPDATE memory_revectorization_job_authorizations
+            SET acquisition_generation = acquisition_generation + 1,
+                last_acquired_at = ?,
+                updated_at = ?
+            WHERE job_id = ?
+                AND authorization_digest = ?
+                AND state = ?
+                AND EXISTS (
+                    SELECT 1
+                    FROM jobs
+                    WHERE jobs.id = memory_revectorization_job_authorizations.job_id
+                        AND jobs.job_type = ?
+                        AND jobs.state IN ('queued', 'running')
+                )
+            RETURNING {_AUTHORIZATION_COLUMNS}
+            """,
+            (
+                exact_now,
+                exact_now,
+                exact_job_id,
+                exact_digest,
+                exact_state.value,
+                MEMORY_REVECTORIZE_JOB_TYPE,
+            ),
+        ).fetchone()
+        if row is None:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job authorization is unavailable for acquisition."
+            )
+        return _record_from_row(row)
+
+    def reserve_cutover(
+        self,
+        *,
+        job_id: str,
+        authorization_digest: str,
+        expected_acquisition_generation: int,
+        now: str,
+    ) -> MemoryRevectorizeJobAuthorizationRecord:
+        exact_job_id = _require_text("job_id", job_id)
+        exact_digest = _require_digest("authorization_digest", authorization_digest)
+        exact_generation = _require_generation(expected_acquisition_generation)
+        exact_now = _require_timestamp("now", now)
+        row = self._connection.execute(
+            f"""
+            UPDATE memory_revectorization_job_authorizations
+            SET state = 'cutover_reserved',
+                updated_at = ?,
+                cutover_reserved_at = ?
+            WHERE job_id = ?
+                AND authorization_digest = ?
+                AND state = 'active'
+                AND acquisition_generation = ?
+                AND EXISTS (
+                    SELECT 1
+                    FROM settings
+                    WHERE settings.scope_type = ?
+                        AND settings.scope_id =
+                            memory_revectorization_job_authorizations.provider_plugin_id
+                        AND settings.key = ?
+                        AND json_valid(settings.value_json)
+                        AND json_type(settings.value_json) = 'object'
+                        AND json_type(settings.value_json, '$.revision') = 'text'
+                        AND json_extract(settings.value_json, '$.revision') = json_extract(
+                            memory_revectorization_job_authorizations.authorization_json,
+                            '$.desired_settings_revision'
+                        )
+                )
+            RETURNING {_AUTHORIZATION_COLUMNS}
+            """,
+            (
+                exact_now,
+                exact_now,
+                exact_job_id,
+                exact_digest,
+                exact_generation,
+                PLUGIN_SETTINGS_SCOPE_TYPE,
+                PLUGIN_SETTINGS_DOCUMENT_KEY,
+            ),
+        ).fetchone()
+        if row is None:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization cutover reservation lost its settings or lifecycle fence."
+            )
+        return _record_from_row(row)
+
+    def transition(
+        self,
+        *,
+        job_id: str,
+        authorization_digest: str,
+        expected_state: MemoryRevectorizeJobAuthorizationState,
+        expected_acquisition_generation: int,
+        state: MemoryRevectorizeJobAuthorizationState,
+        now: str,
+    ) -> MemoryRevectorizeJobAuthorizationRecord:
+        exact_job_id = _require_text("job_id", job_id)
+        exact_digest = _require_digest("authorization_digest", authorization_digest)
+        exact_expected_state = validate_memory_revectorize_job_authorization_state(expected_state)
+        exact_generation = _require_generation(expected_acquisition_generation)
+        exact_state = validate_memory_revectorize_job_authorization_state(state)
+        if exact_state is MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED:
+            raise MemoryRevectorizationValidationError(
+                "cutover reservation requires reserve_cutover."
+            )
+        validate_memory_revectorize_job_authorization_transition(
+            exact_expected_state,
+            exact_state,
+        )
+        exact_now = _require_timestamp("now", now)
+
+        timestamp_assignment = {
+            MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED: (
+                "cancel_requested_at = ?",
+                (exact_now,),
+            ),
+            MemoryRevectorizeJobAuthorizationState.INVALIDATED: (
+                "invalidated_at = ?",
+                (exact_now,),
+            ),
+        }.get(exact_state)
+        if timestamp_assignment is None:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job authorization cannot transition to active."
+            )
+        assignment, assignment_parameters = timestamp_assignment
+        row = self._connection.execute(
+            f"""
+            UPDATE memory_revectorization_job_authorizations
+            SET state = ?,
+                updated_at = ?,
+                {assignment}
+            WHERE job_id = ?
+                AND authorization_digest = ?
+                AND state = ?
+                AND acquisition_generation = ?
+            RETURNING {_AUTHORIZATION_COLUMNS}
+            """,
+            (
+                exact_state.value,
+                exact_now,
+                *assignment_parameters,
+                exact_job_id,
+                exact_digest,
+                exact_expected_state.value,
+                exact_generation,
+            ),
+        ).fetchone()
+        if row is None:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job authorization transition lost its fence."
+            )
+        return _record_from_row(row)
+
+    def _require_matching_nonterminal_job(
+        self,
+        authorization: MemoryRevectorizeJobAuthorization,
+    ) -> None:
+        row = self._connection.execute(
+            """
+            SELECT job_type, state, payload_json
+            FROM jobs
+            WHERE id = ?
+            """,
+            (authorization.job_id,),
+        ).fetchone()
+        if (
+            row is None
+            or row["job_type"] != MEMORY_REVECTORIZE_JOB_TYPE
+            or row["state"] not in ("queued", "running")
+        ):
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job authorization requires its exact nonterminal Job."
+            )
+        try:
+            metadata = MemoryRevectorizeJobMetadata.from_payload(decode_json(row["payload_json"]))
+        except (JsonCodecError, MemoryRevectorizationValidationError) as exc:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job metadata is invalid."
+            ) from exc
+        if metadata.digest != authorization.payload["job_metadata_digest"]:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization Job metadata does not match authorization."
+            )
+        authorization_payload = authorization.payload
+        metadata_payload = metadata.payload
+        for field_name in (
+            "job_type",
+            "provider",
+            "memory_scope",
+            "target_embedding",
+            "desired_settings_revision",
+            "binding",
+            "authority_scope",
+        ):
+            if authorization_payload[field_name] != metadata_payload[field_name]:
+                raise MemoryRevectorizationValidationError(
+                    "Memory revectorization Job metadata does not match authorization."
+                )
+
+
+def _record_from_row(row: sqlite3.Row) -> MemoryRevectorizeJobAuthorizationRecord:
+    try:
+        authorization = MemoryRevectorizeJobAuthorization.from_payload(
+            decode_json(row["authorization_json"])
+        )
+    except (JsonCodecError, MemoryRevectorizationValidationError) as exc:
+        raise MemoryRevectorizationValidationError(
+            "persisted Memory revectorization Job authorization is invalid."
+        ) from exc
+    _require_row_identity(row, authorization)
+    return MemoryRevectorizeJobAuthorizationRecord(
+        authorization=authorization,
+        authorization_digest=row["authorization_digest"],
+        state=row["state"],
+        acquisition_generation=row["acquisition_generation"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+        last_acquired_at=row["last_acquired_at"],
+        cancel_requested_at=row["cancel_requested_at"],
+        cutover_reserved_at=row["cutover_reserved_at"],
+        invalidated_at=row["invalidated_at"],
+    )
+
+
+def _require_row_identity(
+    row: sqlite3.Row,
+    authorization: MemoryRevectorizeJobAuthorization,
+) -> None:
+    payload = authorization.payload
+    provider = payload["provider"]
+    memory_scope = payload["memory_scope"]
+    authority_scope = payload["authority_scope"]
+    binding = payload["binding"]
+    expected: dict[str, Any] = {
+        "job_id": authorization.job_id,
+        "authorization_digest": authorization.digest,
+        "provider_id": provider["provider_id"],
+        "provider_plugin_id": provider["provider_plugin_id"],
+        "provider_activated_manifest_digest": provider["activated_manifest_digest"],
+        "provider_runtime_artifact_revision": provider["runtime_artifact_revision"],
+        "memory_scope_id": memory_scope["memory_scope_id"],
+        "memory_scope_digest": memory_scope["digest"],
+        "authority_scope_schema_id": authority_scope["schema_id"],
+        "authority_scope_digest": authority_scope["digest"],
+        "binding_schema_id": binding["schema_id"],
+        "binding_digest": binding["digest"],
+    }
+    if any(row[field_name] != expected_value for field_name, expected_value in expected.items()):
+        raise MemoryRevectorizationValidationError(
+            "persisted Memory revectorization Job authorization identity is inconsistent."
+        )
+
+
+def _require_authorization(value: object) -> MemoryRevectorizeJobAuthorization:
+    if type(value) is not MemoryRevectorizeJobAuthorization:
+        raise MemoryRevectorizationValidationError(
+            "authorization must be a MemoryRevectorizeJobAuthorization."
+        )
+    return value
+
+
+def _require_text(field_name: str, value: object) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise MemoryRevectorizationValidationError(
+            f"{field_name} must be a non-empty unpadded string."
+        )
+    return value
+
+
+def _require_timestamp(field_name: str, value: object) -> str:
+    return _require_text(field_name, value)
+
+
+def _require_digest(field_name: str, value: object) -> str:
+    digest = _require_text(field_name, value)
+    if (
+        len(digest) != 71
+        or not digest.startswith("sha256:")
+        or any(character not in "0123456789abcdef" for character in digest[7:])
+    ):
+        raise MemoryRevectorizationValidationError(
+            f"{field_name} must be a lowercase SHA-256 digest."
+        )
+    return digest
+
+
+def _require_generation(value: object) -> int:
+    if type(value) is not int or value < 0:
+        raise MemoryRevectorizationValidationError(
+            "expected_acquisition_generation must be a non-negative integer."
+        )
+    return value

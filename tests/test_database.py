@@ -212,6 +212,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "connections",
                     "events",
                     "jobs",
+                    "memory_revectorization_job_authorizations",
                     "moves",
                     "permission_grants",
                     "plugin_lifecycle",
