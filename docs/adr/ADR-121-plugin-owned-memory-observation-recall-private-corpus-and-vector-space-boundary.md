@@ -25,10 +25,13 @@ creation, it admits one before each newly acquired or restart-reacquired
 provider context for the same exact nonterminal Job. The opaque pin remains
 volatile and plugin-private; Core persists no opaque pin and seals closed source
 and target vector-space identities instead. Provider-owned target
-inspection by this bounded autonomous revectorization path is initially limited to an exact
-secretless `local_runtime` / `local_process` embedding provider through
+inspection by this bounded autonomous revectorization path is initially limited
+to an exact secretless `local_runtime` / `local_process` embedding provider through
 `model.provider_options.v1`. The reason is restart-safe drift detection without
 generic metadata, private-SQL, or generic or ambient worker authority.
+This amendment also corrects an overbroad grant/revoke sentence:
+revectorization's authority scope belongs only to its one-attempt direct start
+and exact non-bearer Job authorization, never to a reusable scoped grant.
 
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
@@ -524,10 +527,20 @@ authority grant/revoke commands with the new profile-specific binding and
 scope. Raw observe/recall are not public HTTP commands.
 
 `kernel.memory_operations.authority.grant` and
-`kernel.memory_operations.authority.revoke` accept only the three named scope
-schemas. They derive exact binding/provider/runtime, recipient, flow, and
-digest fields host-side; no open operation name, raw scope, or override is
-accepted, and neither command invokes a provider.
+`kernel.memory_operations.authority.revoke` accept only
+`memory.observe.authority_scope.v1` and
+`memory.recall.authority_scope.v1`. They derive exact
+binding/provider/runtime, recipient, flow, and digest fields host-side; no open
+operation name, raw scope, or override is accepted, and neither command invokes
+a provider.
+
+`memory.revectorize.authority_scope.v1` is host-derived only by
+`kernel.memory_revectorizations.start`. Trusted local CLI/HTTP supplies
+one-attempt direct-command authority, creates no caller-plugin scoped grant, and
+atomically seals that scope into the exact non-bearer Job authorization.
+Cancellation or terminalization, not the Memory grant/revoke commands,
+invalidates it. Plugin-delegated revectorization start is not admitted by this
+decision.
 
 Embedding facts use source `kernel.model.embedding` and event types
 `kernel.model.embedding.started`, `kernel.model.embedding.completed`,
