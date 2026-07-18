@@ -4215,6 +4215,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "agent_runs" / "bindings.py",
             # ADR-121 derives the exact Memory provider database facet binding here.
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
+            # ADR-121 prepares and revalidates the exact selected Memory handler here.
+            Path("app") / "services" / "memory_operations" / "plans.py",
         }
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -4882,7 +4884,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "bindings.py",
                 "invocation_events.py",
             },
-            Path("app/services/memory_operations"): {"bindings.py"},
+            Path("app/services/memory_operations"): {
+                "authority_commands.py",
+                "bindings.py",
+                "plans.py",
+            },
             Path("app/services/permissions"): {
                 "audit_queries.py",
                 "decision_queries.py",
@@ -11188,6 +11194,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app") / "services" / "model_inference" / "bindings.py",
             Path("app") / "services" / "model_inference" / "commands.py",
             Path("app") / "services" / "memory_operations" / "bindings.py",
+            Path("app") / "services" / "memory_operations" / "plans.py",
         }
         forbidden_symbols = (
             "ModelInferenceProviderBindingContext",

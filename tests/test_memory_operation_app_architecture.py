@@ -9,6 +9,8 @@ PACKAGE_ROOT = PROJECT_ROOT / "branespace"
 MEMORY_OPERATION_APP_ROOT = PACKAGE_ROOT / "app" / "services" / "memory_operations"
 MEMORY_OPERATION_BINDINGS_PATH = MEMORY_OPERATION_APP_ROOT / "bindings.py"
 MEMORY_OPERATION_DTOS_PATH = MEMORY_OPERATION_APP_ROOT / "dtos.py"
+MEMORY_OPERATION_PLANS_PATH = MEMORY_OPERATION_APP_ROOT / "plans.py"
+MEMORY_OPERATION_AUTHORITY_COMMANDS_PATH = MEMORY_OPERATION_APP_ROOT / "authority_commands.py"
 
 _MEMORY_AUTHORITY_MODULE = "branespace.kernel.domain.memory_operation_authority"
 _MEMORY_BINDING_CLASS_NAMES = frozenset(
@@ -35,6 +37,11 @@ _RAW_MEMORY_BINDING_INPUT_NAMES = frozenset(
         "recipient_digest",
         "scope_json",
         "policy_digest",
+    }
+)
+_OUTPUT_ONLY_MEMORY_APP_CLASS_NAMES = frozenset(
+    {
+        "MemoryOperationAuthorityCommandResult",
     }
 )
 _OPEN_BAG_FIELD_NAMES = frozenset(
@@ -214,6 +221,8 @@ def _raw_public_input_references(path: Path) -> tuple[str, ...]:
                     offenders.add((node.lineno, f"parameter {parameter_name}"))
             continue
         if isinstance(node, ast.ClassDef):
+            if is_memory_app_file and node.name in _OUTPUT_ONLY_MEMORY_APP_CLASS_NAMES:
+                continue
             if not is_memory_app_file and not _input_like_class(node.name):
                 continue
             for statement in node.body:
@@ -608,6 +617,144 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
                 and node.value in forbidden_symbols
             ):
                 offenders.append(f"references {node.value} on line {node.lineno}")
+
+        self.assertEqual(offenders, [])
+
+    def test_prepared_plans_do_not_prepare_or_open_private_databases(self) -> None:
+        source = MEMORY_OPERATION_PLANS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        forbidden_import_prefixes = (
+            "branespace.app.services.memory_provider_databases",
+            "branespace.data_layer",
+            "sqlite3",
+        )
+        forbidden_calls = frozenset(
+            {
+                "_open_memory_provider_database",
+                "_prepare_memory_provider_database",
+                "connect_database",
+                "handler",
+                "invoke_capability_provider",
+                "invoke_prepared_capability_provider",
+                "invoke_provider_handler",
+                "open_memory_provider_database_context",
+                "prepare_memory_provider_database_context",
+            }
+        )
+        forbidden_symbols = frozenset(
+            {
+                "MemoryProviderDatabaseBinding",
+                "MemoryProviderDatabaseContext",
+                "database_binding_digest",
+                "operation_binding_digest",
+            }
+        )
+        offenders = []
+
+        for node in ast.walk(tree):
+            imported_names: tuple[str, ...] = ()
+            if isinstance(node, ast.Import):
+                imported_names = tuple(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_names = (node.module,)
+            for imported_name in imported_names:
+                if imported_name.startswith(forbidden_import_prefixes):
+                    offenders.append(f"imports {imported_name} on line {node.lineno}")
+            if isinstance(node, ast.Call):
+                callee_name = (
+                    node.func.id
+                    if isinstance(node.func, ast.Name)
+                    else node.func.attr
+                    if isinstance(node.func, ast.Attribute)
+                    else None
+                )
+                if callee_name in forbidden_calls:
+                    offenders.append(f"calls {callee_name} on line {node.lineno}")
+            if isinstance(node, ast.Name) and node.id in forbidden_symbols:
+                offenders.append(f"references {node.id} on line {node.lineno}")
+            if isinstance(node, ast.Attribute) and node.attr in forbidden_symbols:
+                offenders.append(f"references {node.attr} on line {node.lineno}")
+
+        self.assertEqual(offenders, [])
+
+    def test_prepared_plan_trust_acquisition_returns_fresh_typed_objects(self) -> None:
+        tree = ast.parse(MEMORY_OPERATION_PLANS_PATH.read_text(encoding="utf-8"))
+        functions = {
+            node.name: node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+        }
+        expected_revalidators = {
+            "revalidate_prepared_memory_observe_participant": ("PreparedMemoryObserveParticipant"),
+            "revalidate_prepared_memory_recall_participant": ("PreparedMemoryRecallParticipant"),
+            "revalidate_prepared_memory_observe_plan": "PreparedMemoryObservePlan",
+            "revalidate_prepared_memory_recall_plan": "PreparedMemoryRecallPlan",
+        }
+        self.assertEqual(
+            tuple(
+                name
+                for name in functions
+                if name.startswith("prepared_memory_") and name.endswith("_matches")
+            ),
+            (),
+        )
+        for function_name, expected_return in expected_revalidators.items():
+            with self.subTest(function_name=function_name):
+                function = functions.get(function_name)
+                self.assertIsNotNone(function)
+                assert function is not None
+                self.assertIsNotNone(function.returns)
+                assert function.returns is not None
+                self.assertEqual(ast.unparse(function.returns), expected_return)
+
+    def test_authority_mutation_never_invokes_providers_or_private_database_facet(
+        self,
+    ) -> None:
+        source = MEMORY_OPERATION_AUTHORITY_COMMANDS_PATH.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        forbidden_import_prefixes = (
+            "branespace.app.services.capability_invocations",
+            "branespace.app.services.memory_provider_databases",
+            "branespace.app.services.model_embedding.commands",
+            "branespace.app.services.model_inference.commands",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.kernel.services.secrets",
+        )
+        forbidden_calls = frozenset(
+            {
+                "_open_memory_provider_database",
+                "_prepare_memory_provider_database",
+                "handler",
+                "invoke_capability_provider",
+                "invoke_prepared_capability_provider",
+                "invoke_provider_handler",
+                "open_memory_provider_database_context",
+                "prepare_memory_provider_database_context",
+                "resolve_secret",
+            }
+        )
+        offenders = []
+
+        for node in ast.walk(tree):
+            imported_names: tuple[str, ...] = ()
+            if isinstance(node, ast.Import):
+                imported_names = tuple(alias.name for alias in node.names)
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                imported_names = (node.module,)
+            for imported_name in imported_names:
+                if imported_name.startswith(forbidden_import_prefixes):
+                    offenders.append(f"imports {imported_name} on line {node.lineno}")
+            if not isinstance(node, ast.Call):
+                continue
+            callee_name = (
+                node.func.id
+                if isinstance(node.func, ast.Name)
+                else node.func.attr
+                if isinstance(node.func, ast.Attribute)
+                else None
+            )
+            if callee_name in forbidden_calls:
+                offenders.append(f"calls {callee_name} on line {node.lineno}")
 
         self.assertEqual(offenders, [])
 

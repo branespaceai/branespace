@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 MEMORY_SCOPE_PROFILE_SCHEMA_ID = "memory.operation.scope_profile.v1"
 MEMORY_RECIPIENT_PROFILE_SCHEMA_ID = "memory.operation.recipient_profile.v1"
@@ -17,6 +18,30 @@ _MAX_PROFILE_ID_UTF8_BYTES = 255
 
 class MemoryOperationProfileValidationError(ValueError):
     """Raised when one closed host-authored Memory profile is invalid."""
+
+
+@dataclass(frozen=True, slots=True)
+class MemoryOperationAuthorityCommandResult:
+    """Content-free result for one exact Memory authority mutation."""
+
+    app_home: Path
+    operation: str
+    caller_plugin_id: str
+    capability_name: str
+    risk_class: str
+    provider_id: str
+    provider_plugin_id: str
+    participant_ordinal: int
+    participant_required: bool
+    binding_schema_id: str
+    binding_digest: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+    status: str
+    already_granted: bool = False
+    reactivated: bool = False
+    grant_found: bool = False
+    already_revoked: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
