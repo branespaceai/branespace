@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from typing import Any
 
 from branespace.data_layer.sqlite.serialization.json_codec import (
@@ -21,8 +22,20 @@ from branespace.kernel.domain.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_SCOPE_TYPE,
 )
+from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
 from branespace.kernel.ports.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
+)
+
+MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT = 64
+
+_LIVE_JOB_STATES = frozenset((JobState.QUEUED, JobState.RUNNING))
+_LIVE_AUTHORIZATION_STATES = frozenset(
+    (
+        MemoryRevectorizeJobAuthorizationState.ACTIVE,
+        MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED,
+        MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
+    )
 )
 
 _AUTHORIZATION_COLUMNS = """
@@ -48,6 +61,48 @@ _AUTHORIZATION_COLUMNS = """
     cutover_reserved_at,
     invalidated_at
 """
+
+_LIVE_SCAN_COLUMNS = """
+    jobs.id AS live_job_id,
+    jobs.job_type AS live_job_type,
+    jobs.state AS live_job_state,
+    jobs.payload_json AS live_job_payload_json,
+    jobs.created_at AS live_job_created_at,
+    jobs.updated_at AS live_job_updated_at,
+    authorizations.job_id AS job_id,
+    authorizations.authorization_json AS authorization_json,
+    authorizations.authorization_digest AS authorization_digest,
+    authorizations.provider_id AS provider_id,
+    authorizations.provider_plugin_id AS provider_plugin_id,
+    authorizations.provider_activated_manifest_digest AS provider_activated_manifest_digest,
+    authorizations.provider_runtime_artifact_revision AS provider_runtime_artifact_revision,
+    authorizations.memory_scope_id AS memory_scope_id,
+    authorizations.memory_scope_digest AS memory_scope_digest,
+    authorizations.authority_scope_schema_id AS authority_scope_schema_id,
+    authorizations.authority_scope_digest AS authority_scope_digest,
+    authorizations.binding_schema_id AS binding_schema_id,
+    authorizations.binding_digest AS binding_digest,
+    authorizations.state AS state,
+    authorizations.acquisition_generation AS acquisition_generation,
+    authorizations.created_at AS created_at,
+    authorizations.updated_at AS updated_at,
+    authorizations.last_acquired_at AS last_acquired_at,
+    authorizations.cancel_requested_at AS cancel_requested_at,
+    authorizations.cutover_reserved_at AS cutover_reserved_at,
+    authorizations.invalidated_at AS invalidated_at
+"""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryRevectorizeLiveJobAuthorizationRecord:
+    """One exact, immutable startup-recovery candidate."""
+
+    job: Job
+    metadata: MemoryRevectorizeJobMetadata
+    authorization_record: MemoryRevectorizeJobAuthorizationRecord
+
+    def __post_init__(self) -> None:
+        _validate_live_job_authorization_record(self)
 
 
 class SQLiteMemoryRevectorizeJobAuthorizationStore:
@@ -137,6 +192,54 @@ class SQLiteMemoryRevectorizeJobAuthorizationStore:
             (exact_job_id,),
         ).fetchone()
         return None if row is None else _record_from_row(row)
+
+    def list_live(
+        self,
+        *,
+        limit: int,
+    ) -> tuple[MemoryRevectorizeLiveJobAuthorizationRecord, ...]:
+        """Return one bounded, deterministic startup-recovery snapshot."""
+
+        exact_limit = _require_live_scan_limit(limit)
+        rows = self._connection.execute(
+            f"""
+            SELECT {_LIVE_SCAN_COLUMNS}
+            FROM jobs
+            LEFT JOIN memory_revectorization_job_authorizations AS authorizations
+                ON authorizations.job_id = jobs.id
+            WHERE jobs.job_type = ?
+                AND jobs.state IN (?, ?)
+            ORDER BY jobs.created_at, jobs.id
+            LIMIT ?
+            """,
+            (
+                MEMORY_REVECTORIZE_JOB_TYPE,
+                JobState.QUEUED.value,
+                JobState.RUNNING.value,
+                exact_limit,
+            ),
+        ).fetchall()
+        if len(rows) > exact_limit:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization live scan exceeded its limit."
+            )
+
+        records: list[MemoryRevectorizeLiveJobAuthorizationRecord] = []
+        previous_ordering_key: tuple[str, str] | None = None
+        seen_job_ids: set[str] = set()
+        for row in rows:
+            record = _live_record_from_row(row)
+            ordering_key = (record.job.created_at, record.job.id)
+            if record.job.id in seen_job_ids or (
+                previous_ordering_key is not None and ordering_key <= previous_ordering_key
+            ):
+                raise MemoryRevectorizationValidationError(
+                    "Memory revectorization live scan evidence is duplicate or unordered."
+                )
+            seen_job_ids.add(record.job.id)
+            previous_ordering_key = ordering_key
+            records.append(record)
+        return tuple(records)
 
     def acquire(
         self,
@@ -357,6 +460,86 @@ class SQLiteMemoryRevectorizeJobAuthorizationStore:
                 )
 
 
+def _live_record_from_row(
+    row: sqlite3.Row,
+) -> MemoryRevectorizeLiveJobAuthorizationRecord:
+    try:
+        job = Job(
+            id=row["live_job_id"],
+            job_type=row["live_job_type"],
+            state=JobState(row["live_job_state"]),
+            payload=decode_json(row["live_job_payload_json"]),
+            created_at=row["live_job_created_at"],
+            updated_at=row["live_job_updated_at"],
+        )
+        metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
+        authorization_record = _record_from_row(row)
+        return MemoryRevectorizeLiveJobAuthorizationRecord(
+            job=job,
+            metadata=metadata,
+            authorization_record=authorization_record,
+        )
+    except MemoryRevectorizationValidationError:
+        raise
+    except (
+        IndexError,
+        JsonCodecError,
+        KeyError,
+        RuntimeValidationError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        raise MemoryRevectorizationValidationError(
+            "persisted Memory revectorization live scan evidence is invalid."
+        ) from exc
+
+
+def _validate_live_job_authorization_record(
+    record: MemoryRevectorizeLiveJobAuthorizationRecord,
+) -> None:
+    if type(record.job) is not Job:
+        raise MemoryRevectorizationValidationError(
+            "live Memory revectorization record requires an exact Job."
+        )
+    if type(record.metadata) is not MemoryRevectorizeJobMetadata:
+        raise MemoryRevectorizationValidationError(
+            "live Memory revectorization record requires exact Job metadata."
+        )
+    if type(record.authorization_record) is not MemoryRevectorizeJobAuthorizationRecord:
+        raise MemoryRevectorizationValidationError(
+            "live Memory revectorization record requires an exact authorization record."
+        )
+
+    job = record.job
+    metadata = record.metadata
+    authorization_record = record.authorization_record
+    authorization = authorization_record.authorization
+    if (
+        job.job_type != MEMORY_REVECTORIZE_JOB_TYPE
+        or job.state not in _LIVE_JOB_STATES
+        or authorization_record.state not in _LIVE_AUTHORIZATION_STATES
+        or job.id != authorization_record.job_id
+        or metadata.payload != job.payload
+        or metadata.digest != authorization.payload["job_metadata_digest"]
+    ):
+        raise MemoryRevectorizationValidationError(
+            "live Memory revectorization Job and authorization do not match."
+        )
+    for field_name in (
+        "job_type",
+        "provider",
+        "memory_scope",
+        "target_embedding",
+        "desired_settings_revision",
+        "binding",
+        "authority_scope",
+    ):
+        if authorization.payload[field_name] != metadata.payload[field_name]:
+            raise MemoryRevectorizationValidationError(
+                "live Memory revectorization Job and authorization do not match."
+            )
+
+
 def _record_from_row(row: sqlite3.Row) -> MemoryRevectorizeJobAuthorizationRecord:
     try:
         authorization = MemoryRevectorizeJobAuthorization.from_payload(
@@ -447,5 +630,13 @@ def _require_generation(value: object) -> int:
     if type(value) is not int or value < 0:
         raise MemoryRevectorizationValidationError(
             "expected_acquisition_generation must be a non-negative integer."
+        )
+    return value
+
+
+def _require_live_scan_limit(value: object) -> int:
+    if type(value) is not int or value < 1 or value > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT:
+        raise MemoryRevectorizationValidationError(
+            "limit must be a positive integer within the Memory revectorization live-scan bound."
         )
     return value
