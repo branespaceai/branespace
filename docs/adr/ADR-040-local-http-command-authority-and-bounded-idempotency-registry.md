@@ -13,6 +13,11 @@ Amended by ADR-121 on 2026-07-17 to exclude embedding and Memory operations
 from generic HTTP invocation and admit only dedicated host-owned settings,
 Memory-aware agent, and revectorization commands.
 
+Clarified by ADR-121 on 2026-07-18: HTTP Memory revectorization start and
+cancel use separate caller-supplied bounded keys; CLI revectorization remains
+outside this HTTP registry, and its Job metadata request digest is not a retry
+key.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -239,6 +244,11 @@ errors are sanitized, and durable/status data contain no prompt, Memory text,
 vector, score, item identity, provider body, or content digest. No generic plugin-action
 endpoint, plugin-chosen route, opaque payload dispatcher, or reusable
 background authority is admitted.
+
+HTTP start and cancel consume caller-supplied keys in their separate command
+namespaces. The local CLI consumes no key and creates no registry row. A
+deterministic non-content digest in revectorization Job metadata seals the
+admitted command and binding; it is not an idempotency key.
 
 ### Bounded Idempotency Registry
 

@@ -33,6 +33,12 @@ This amendment also corrects an overbroad grant/revoke sentence:
 revectorization's authority scope belongs only to its one-attempt direct start
 and exact non-bearer Job authorization, never to a reusable scoped grant.
 
+In-place clarification on 2026-07-18: HTTP revectorization start and cancel
+consume separate caller-supplied bounded idempotency keys. Trusted local CLI
+consumes no key and creates no command-idempotency row, consistently with
+ADR-040. The Job metadata request digest is deterministic non-content sealing
+metadata, not a retry key.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,
@@ -427,6 +433,12 @@ All four contract families derive high risk from their registered contracts,
 never from caller labels. Generic capability invocation excludes them; any
 public CLI/HTTP path is a dedicated typed command with its own admission and
 idempotency rules.
+
+HTTP revectorization start and cancel each require an opaque caller-supplied
+bounded idempotency key in their separate command namespaces. Local CLI uses
+no command-idempotency key or registry row. Its deterministic non-content Job
+metadata request digest seals the admitted command and binding but does not
+suppress a later CLI attempt.
 
 Nested inference/embedding adopts a Memory-specific rule analogous to
 ADR-115's dual-subject invariant without changing ADR-115: the
