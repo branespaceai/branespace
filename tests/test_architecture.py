@@ -4273,6 +4273,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "_PreparedMemoryActiveGenerationPinDatabase",
             "_open_memory_provider_database",
             "_prepare_memory_active_generation_pin_database",
+            "_prepare_memory_revectorization_active_generation_pin_database",
             "_prepare_memory_provider_database",
             "_read_prepared_memory_active_generation_pin_database",
         )
