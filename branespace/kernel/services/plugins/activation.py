@@ -492,39 +492,21 @@ class PluginActivationService:
                     ),
                     actor_id=actor_id,
                 )
-            if plugin_is_currently_activated(
-                lifecycle_record=lifecycle_record,
-                manifest_path=candidate_manifest_path,
+            artifact_revalidation_failure = runtime_artifact_phase_revalidation_failure(
                 manifest=manifest,
-                statuses=statuses,
-            ):
-                artifact_revalidation_failure = runtime_artifact_phase_revalidation_failure(
-                    manifest=manifest,
-                    runtime_artifact_phase_result=runtime_artifact_phase_result,
-                    runtime_artifact_phase_validator=runtime_artifact_phase_validator,
-                )
-                if artifact_revalidation_failure is not None:
-                    failure_code, failure_detail = artifact_revalidation_failure
-                    return self._record_failure(
-                        lifecycle_record=lifecycle_record,
-                        manifest_path=candidate_manifest_path,
-                        manifest_digest=manifest_digest,
-                        failure_code=failure_code,
-                        failure_detail=failure_detail,
-                        actor_id=actor_id,
-                    )
-                return PluginActivationResult(
-                    plugin_id=lifecycle_record.plugin_id,
-                    name=lifecycle_record.name,
-                    version=lifecycle_record.version,
+                runtime_artifact_phase_result=runtime_artifact_phase_result,
+                runtime_artifact_phase_validator=runtime_artifact_phase_validator,
+            )
+            if artifact_revalidation_failure is not None:
+                failure_code, failure_detail = artifact_revalidation_failure
+                return self._record_failure(
+                    lifecycle_record=lifecycle_record,
                     manifest_path=candidate_manifest_path,
                     manifest_digest=manifest_digest,
-                    activated=True,
-                    event_appended=False,
-                    already_activated=True,
-                    runtime_artifact_revision=runtime_artifact_revision,
+                    failure_code=failure_code,
+                    failure_detail=failure_detail,
+                    actor_id=actor_id,
                 )
-
             if manifest.migrations:
                 migration_failure = migration_phase_failure(
                     plugin_id=normalized_plugin_id,
@@ -541,21 +523,22 @@ class PluginActivationService:
                         failure_detail=failure_detail,
                         actor_id=actor_id,
                     )
-
-            artifact_revalidation_failure = runtime_artifact_phase_revalidation_failure(
+            if plugin_is_currently_activated(
+                lifecycle_record=lifecycle_record,
+                manifest_path=candidate_manifest_path,
                 manifest=manifest,
-                runtime_artifact_phase_result=runtime_artifact_phase_result,
-                runtime_artifact_phase_validator=runtime_artifact_phase_validator,
-            )
-            if artifact_revalidation_failure is not None:
-                failure_code, failure_detail = artifact_revalidation_failure
-                return self._record_failure(
-                    lifecycle_record=lifecycle_record,
+                statuses=statuses,
+            ):
+                return PluginActivationResult(
+                    plugin_id=lifecycle_record.plugin_id,
+                    name=lifecycle_record.name,
+                    version=lifecycle_record.version,
                     manifest_path=candidate_manifest_path,
                     manifest_digest=manifest_digest,
-                    failure_code=failure_code,
-                    failure_detail=failure_detail,
-                    actor_id=actor_id,
+                    activated=True,
+                    event_appended=False,
+                    already_activated=True,
+                    runtime_artifact_revision=runtime_artifact_revision,
                 )
 
             success_payload = {

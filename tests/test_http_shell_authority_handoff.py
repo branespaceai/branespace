@@ -45,6 +45,9 @@ class StubMountedRuntime:
     async def start(self) -> None:
         self.started = True
 
+    async def stop(self) -> None:
+        pass
+
 
 class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_route_returns_bounded_success_projection(self) -> None:

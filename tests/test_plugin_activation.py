@@ -345,6 +345,91 @@ class PluginActivationTests(unittest.TestCase):
         self.assertFalse(result.event_appended)
         self.assertEqual(events.events, [])
 
+    def test_current_migration_plugin_requires_revalidated_phase_before_idempotent_return(
+        self,
+    ) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture",
+            migrations=("migrations/001_init.sql",),
+        )
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        existing = event(
+            sequence=1,
+            event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            payload={
+                "plugin_id": "ai.branespace.fixture",
+                "version": "0.1.0",
+                "manifest_path": "/fixture/plugins/fixture/plugin.json",
+                "manifest_digest": manifest_contract_digest(manifest),
+            },
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            read_lifecycle_records=lambda: (lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+            read_existing_activation_events=lambda: (existing,),
+            actor_id="user",
+        )
+
+        self.assertFalse(result.activated)
+        self.assertFalse(result.already_activated)
+        self.assertTrue(result.event_appended)
+        self.assertEqual(result.failure_code, ACTIVATION_MIGRATION_PHASE_REQUIRED)
+        self.assertEqual(events.events[0].event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
+
+    def test_current_migration_plugin_returns_idempotent_only_after_successful_revalidation(
+        self,
+    ) -> None:
+        manifest = plugin_manifest(
+            "ai.branespace.fixture",
+            migrations=("migrations/001_init.sql",),
+        )
+        lifecycle = lifecycle_record("ai.branespace.fixture", state=PluginLifecycleState.ENABLED)
+        candidate = ActivationManifestCandidate(
+            plugin_id="ai.branespace.fixture",
+            manifest_path="/fixture/plugins/fixture/plugin.json",
+            manifest=manifest,
+        )
+        existing = event(
+            sequence=1,
+            event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            payload={
+                "plugin_id": "ai.branespace.fixture",
+                "version": "0.1.0",
+                "manifest_path": "/fixture/plugins/fixture/plugin.json",
+                "manifest_digest": manifest_contract_digest(manifest),
+            },
+        )
+        events = RecordingEventAppender()
+        service = PluginActivationService(events=events, transactions=NullTransactionManager())
+
+        result = service.activate(
+            plugin_id="ai.branespace.fixture",
+            read_lifecycle_records=lambda: (lifecycle,),
+            activation_candidates=(candidate,),
+            source_conflicts=(),
+            read_existing_activation_events=lambda: (existing,),
+            migration_phase_result=PluginMigrationPhaseResult.succeeded(
+                plugin_id="ai.branespace.fixture",
+                manifest_digest=manifest_contract_digest(manifest),
+            ),
+            actor_id="user",
+        )
+
+        self.assertTrue(result.activated)
+        self.assertTrue(result.already_activated)
+        self.assertFalse(result.event_appended)
+        self.assertEqual(events.events, [])
+
     def test_activate_reads_existing_success_events_inside_transaction_before_append(
         self,
     ) -> None:

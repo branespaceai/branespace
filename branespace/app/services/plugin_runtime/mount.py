@@ -20,6 +20,7 @@ from .lifecycle import (
     PluginRuntimeObservationRecorder,
     deliver_app_lifecycle_ready,
 )
+from .scopes import PluginRuntimeOperationScope, PluginRuntimeOperationScopeRegistry
 
 
 @dataclass
@@ -33,6 +34,12 @@ class MountedPluginRuntime:
     )
     _start_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock,
+        init=False,
+        repr=False,
+        compare=False,
+    )
+    _operation_scope_registry: PluginRuntimeOperationScopeRegistry = field(
+        default_factory=PluginRuntimeOperationScopeRegistry,
         init=False,
         repr=False,
         compare=False,
@@ -70,6 +77,12 @@ class MountedPluginRuntime:
                     observation_recorder=self._observation_recorder,
                 )
             return self._app_lifecycle_ready_delivery
+
+    def open_operation_scope(self) -> PluginRuntimeOperationScope:
+        return self._operation_scope_registry.open_scope()
+
+    async def stop(self) -> None:
+        self._operation_scope_registry.stop()
 
 
 def mount_plugin_runtime(

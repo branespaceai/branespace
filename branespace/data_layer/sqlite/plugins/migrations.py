@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
+import stat
 from collections.abc import Iterable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -83,24 +85,88 @@ def plugin_database_path(home: Path, *, plugin_id: str) -> Path:
 
 
 def connect_plugin_database(path: Path) -> sqlite3.Connection:
-    database_file = path.expanduser().resolve()
-    database_file.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(
-        database_file,
-        isolation_level=None,
-        timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
-    )
+    database_file = validate_canonical_plugin_database_path(path)
+    before_identity = validate_plugin_database_file_custody(database_file)
+    try:
+        database_file.parent.mkdir(parents=True, exist_ok=True)
+        validate_canonical_plugin_database_path(database_file)
+        connection = sqlite3.connect(
+            database_file,
+            isolation_level=None,
+            timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
+        )
+    except (OSError, sqlite3.Error) as exc:
+        raise PluginMigrationError("plugin database could not be opened safely.") from exc
+
     connection.row_factory = sqlite3.Row
     try:
+        opened_identity = require_plugin_database_file_custody(database_file)
+        if before_identity is not None and opened_identity != before_identity:
+            raise PluginMigrationError("plugin database identity changed while opening.")
         configure_writable_database_connection(connection)
-    except Exception:
+        enable_load_extension = getattr(connection, "enable_load_extension", None)
+        if enable_load_extension is not None:
+            with suppress(sqlite3.Error):
+                enable_load_extension(False)
+        if require_plugin_database_file_custody(database_file) != opened_identity:
+            raise PluginMigrationError("plugin database identity changed while configuring.")
+    except PluginMigrationError:
         connection.close()
         raise
-    enable_load_extension = getattr(connection, "enable_load_extension", None)
-    if enable_load_extension is not None:
-        with suppress(sqlite3.Error):
-            enable_load_extension(False)
+    except (OSError, sqlite3.Error) as exc:
+        connection.close()
+        raise PluginMigrationError("plugin database could not be configured safely.") from exc
     return connection
+
+
+def validate_canonical_plugin_database_path(path: Path) -> Path:
+    if not isinstance(path, Path):
+        raise PluginMigrationError("plugin database path must be a Path.")
+    database_file = path.expanduser()
+    if not database_file.is_absolute():
+        raise PluginMigrationError("plugin database path must be absolute and canonical.")
+    if database_file.is_symlink():
+        raise PluginMigrationError("plugin database must not be a symbolic link.")
+    try:
+        resolved = database_file.resolve(strict=False)
+    except OSError as exc:
+        raise PluginMigrationError("plugin database path could not be resolved safely.") from exc
+    if resolved != database_file:
+        raise PluginMigrationError(
+            "plugin database path must be canonical and contain no symbolic links."
+        )
+    return database_file
+
+
+def validate_plugin_database_file_custody(
+    database_file: Path,
+) -> tuple[int, int] | None:
+    try:
+        file_status = database_file.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise PluginMigrationError(
+            "plugin database identity could not be inspected safely."
+        ) from exc
+    return validate_plugin_database_file_status(file_status)
+
+
+def require_plugin_database_file_custody(database_file: Path) -> tuple[int, int]:
+    identity = validate_plugin_database_file_custody(database_file)
+    if identity is None:
+        raise PluginMigrationError("plugin database disappeared while opening.")
+    return identity
+
+
+def validate_plugin_database_file_status(file_status: os.stat_result) -> tuple[int, int]:
+    if stat.S_ISLNK(file_status.st_mode):
+        raise PluginMigrationError("plugin database must not be a symbolic link.")
+    if not stat.S_ISREG(file_status.st_mode):
+        raise PluginMigrationError("plugin database must be a regular file.")
+    if file_status.st_nlink != 1:
+        raise PluginMigrationError("plugin database must not have hard links.")
+    return (file_status.st_dev, file_status.st_ino)
 
 
 def load_plugin_migrations(
@@ -147,27 +213,15 @@ def run_plugin_migrations(
     ensure_plugin_migration_table(connection)
 
     ordered_migrations = prepare_plugin_migrations(migrations)
-    applied_by_path = {
-        migration.migration_path: migration for migration in applied_plugin_migrations(connection)
-    }
-    ordered_by_path = {migration.migration_path: migration for migration in ordered_migrations}
-
-    for applied in applied_by_path.values():
-        if applied.migration_path not in ordered_by_path:
-            raise PluginMigrationError(
-                f"unexpected plugin migration {applied.migration_path}. "
-                "Refusing to continue with unknown plugin migration history."
-            )
-
-    for migration in ordered_migrations:
-        applied = applied_by_path.get(migration.migration_path)
-        if applied is not None:
-            validate_applied_plugin_migration_matches(applied, migration)
+    applied_migrations = applied_plugin_migrations(connection)
+    validate_applied_plugin_migration_prefix(
+        applied=applied_migrations,
+        declared=ordered_migrations,
+        plugin_id=normalized_plugin_id,
+    )
 
     applied_count = 0
-    for migration in ordered_migrations:
-        if migration.migration_path in applied_by_path:
-            continue
+    for migration in ordered_migrations[len(applied_migrations) :]:
         if apply_plugin_migration(
             connection,
             plugin_id=normalized_plugin_id,
@@ -176,6 +230,12 @@ def run_plugin_migrations(
             migration=migration,
         ):
             applied_count += 1
+
+    validate_applied_plugin_migration_prefix(
+        applied=applied_plugin_migrations(connection),
+        declared=ordered_migrations,
+        plugin_id=normalized_plugin_id,
+    )
 
     return applied_count
 
@@ -214,7 +274,11 @@ def apply_plugin_migration(
         connection.execute("BEGIN IMMEDIATE")
         applied = applied_plugin_migration_by_path(connection, migration.migration_path)
         if applied is not None:
-            validate_applied_plugin_migration_matches(applied, migration)
+            validate_applied_plugin_migration_matches(
+                applied,
+                migration,
+                plugin_id=plugin_id,
+            )
             connection.execute("COMMIT")
             return False
 
@@ -263,7 +327,14 @@ def apply_plugin_migration(
 def validate_applied_plugin_migration_matches(
     applied: AppliedPluginMigration,
     migration: PluginMigration,
+    *,
+    plugin_id: str | None = None,
 ) -> None:
+    if plugin_id is not None and applied.plugin_id != plugin_id:
+        raise PluginMigrationError(
+            f"Plugin migration {migration.migration_path} owner mismatch. "
+            "Refusing cross-plugin migration history."
+        )
     if applied.name != migration.name:
         raise PluginMigrationError(
             f"Plugin migration {migration.migration_path} name mismatch. "
@@ -273,6 +344,35 @@ def validate_applied_plugin_migration_matches(
         raise PluginMigrationError(
             f"Plugin migration {migration.migration_path} checksum mismatch. "
             "Refusing to rewrite applied plugin migration history."
+        )
+
+
+def validate_applied_plugin_migration_prefix(
+    *,
+    applied: tuple[AppliedPluginMigration, ...],
+    declared: tuple[PluginMigration, ...],
+    plugin_id: str,
+) -> None:
+    if len(applied) > len(declared):
+        raise PluginMigrationError(
+            "plugin migration ledger is longer than the declared migration history."
+        )
+    for expected_sequence, (applied_migration, declared_migration) in enumerate(
+        zip(applied, declared, strict=False),
+        start=1,
+    ):
+        if applied_migration.sequence != expected_sequence:
+            raise PluginMigrationError(
+                "plugin migration ledger sequence must be contiguous from one."
+            )
+        if applied_migration.migration_path != declared_migration.migration_path:
+            raise PluginMigrationError(
+                "plugin migration ledger must be an exact ordered prefix of declarations."
+            )
+        validate_applied_plugin_migration_matches(
+            applied_migration,
+            declared_migration,
+            plugin_id=plugin_id,
         )
 
 

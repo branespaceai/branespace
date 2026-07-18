@@ -4213,6 +4213,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "capability_invocations" / "queries.py",
             # ADR-116 derives and revalidates the dedicated agent/model binding here.
             Path("app") / "services" / "agent_runs" / "bindings.py",
+            # ADR-121 derives the exact Memory provider database facet binding here.
+            Path("app") / "services" / "memory_provider_databases" / "queries.py",
         }
         forbidden_symbols = (
             "ProviderHandlerReference",
@@ -4228,6 +4230,45 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             if relative_path in allowed_paths:
                 continue
             offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_memory_provider_database_composition_stays_internal_until_task_8(
+        self,
+    ) -> None:
+        allowed_prefix = ("app", "services", "memory_provider_databases")
+        internal_symbols = (
+            "MemoryProviderDatabaseContext",
+            "MemoryProviderDatabaseOperation",
+            "_PreparedMemoryProviderDatabase",
+            "_open_memory_provider_database",
+            "_prepare_memory_provider_database",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:3] == allowed_prefix:
+                continue
+            offenders.extend(text_symbol_references(path, internal_symbols))
+
+        facet_root = PACKAGE_ROOT / "app" / "services" / "memory_provider_databases"
+        for path in sorted(facet_root.glob("*.py")):
+            offenders.extend(
+                text_symbol_references(
+                    path,
+                    (
+                        "ProviderInvocationContext",
+                        "branespace.app.cli",
+                        "branespace.surfaces.http",
+                    ),
+                )
+            )
+        package_source = (facet_root / "__init__.py").read_text(encoding="utf-8")
+        if "__all__: tuple[str, ...] = ()" not in package_source:
+            offenders.append(
+                "memory_provider_databases/__init__.py must keep the raw Task 7 seam private"
+            )
 
         self.assertEqual(offenders, [])
 
@@ -4847,7 +4888,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "promptability_queries.py",
                 "recovery_commands.py",
             },
-            Path("app/services/plugin_runtime"): {"health.py", "lifecycle.py", "mount.py"},
+            Path("app/services/plugin_runtime"): {
+                "health.py",
+                "lifecycle.py",
+                "mount.py",
+                "scopes.py",
+            },
         }
         for service_package in sorted(
             path for path in service_root.iterdir() if path.is_dir() and path.name != "__pycache__"

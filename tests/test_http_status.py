@@ -62,11 +62,13 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         )
 
         self.assertEqual(startup.count, 0)
+        self.assertEqual(startup.stop_count, 0)
 
         response = TestClient(app).get("/api/v1/status")
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(startup.count, 0)
+        self.assertEqual(startup.stop_count, 0)
 
     def test_asgi_lifespan_startup_runs_once_per_context_manager(self) -> None:
         status = KernelStatus(
@@ -82,12 +84,31 @@ class HttpStatusSurfaceTests(unittest.TestCase):
 
         with TestClient(app) as client:
             self.assertEqual(startup.count, 1)
+            self.assertEqual(startup.stop_count, 0)
             first_response = client.get("/api/v1/status")
             second_response = client.get("/api/v1/status")
 
         self.assertEqual(first_response.status_code, 200)
         self.assertEqual(second_response.status_code, 200)
         self.assertEqual(startup.count, 1)
+        self.assertEqual(startup.stop_count, 1)
+
+    def test_asgi_lifespan_stops_service_when_startup_fails(self) -> None:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        startup = FailingStartupService()
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(status),
+                lifespan_startup_service=startup,
+            )
+        )
+
+        with self.assertRaisesRegex(RuntimeError, "fixture startup failed"), TestClient(app):
+            pass
+
+        self.assertEqual(startup.events, ["start", "stop"])
 
     def test_asgi_lifespan_startup_does_not_receive_http_services_bundle(self) -> None:
         status = KernelStatus(
@@ -367,9 +388,25 @@ class StaticStatusService:
 class CountingStartupService:
     def __init__(self) -> None:
         self.count = 0
+        self.stop_count = 0
 
     async def start(self) -> None:
         self.count += 1
+
+    async def stop(self) -> None:
+        self.stop_count += 1
+
+
+class FailingStartupService:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    async def start(self) -> None:
+        self.events.append("start")
+        raise RuntimeError("fixture startup failed")
+
+    async def stop(self) -> None:
+        self.events.append("stop")
 
 
 class StackProbeStartupService:
@@ -383,6 +420,9 @@ class StackProbeStartupService:
                 if isinstance(value, HttpServices):
                     self.http_services_locals.append(f"{frame.f_code.co_name}:{name}")
             frame = frame.f_back
+
+    async def stop(self) -> None:
+        pass
 
 
 def write_manifest(

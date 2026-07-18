@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -55,6 +56,48 @@ class PluginOwnedMigrationSQLiteTests(unittest.TestCase):
                 journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
 
             self.assertEqual(journal_mode.lower(), "delete")
+
+    def test_plugin_database_connection_rejects_noncanonical_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_db_path = plugin_database_path(
+                app_home,
+                plugin_id="ai.branespace.fixture",
+            )
+            noncanonical = (
+                plugin_db_path.parent / ".." / "ai.branespace.fixture" / PLUGIN_DATABASE_FILENAME
+            )
+
+            with self.assertRaisesRegex(PluginMigrationError, "canonical"):
+                connect_plugin_database(noncanonical)
+
+            self.assertFalse(plugin_db_path.exists())
+
+    def test_plugin_database_connection_rejects_cross_plugin_symlinks_and_hardlinks(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            first_path = plugin_database_path(
+                app_home,
+                plugin_id="ai.branespace.fixture.first",
+            )
+            second_path = plugin_database_path(
+                app_home,
+                plugin_id="ai.branespace.fixture.second",
+            )
+            with closing(connect_plugin_database(second_path)):
+                pass
+            first_path.parent.mkdir(parents=True)
+            first_path.symlink_to(second_path)
+
+            with self.assertRaisesRegex(PluginMigrationError, "symbolic link"):
+                connect_plugin_database(first_path)
+
+            first_path.unlink()
+            os.link(second_path, first_path)
+            with self.assertRaisesRegex(PluginMigrationError, "hard links"):
+                connect_plugin_database(first_path)
 
     def test_plugin_database_connection_converts_closed_wal_without_data_loss(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -133,8 +176,8 @@ class PluginOwnedMigrationSQLiteTests(unittest.TestCase):
                 second_count = run_plugin_migrations(
                     connection,
                     plugin_id="ai.branespace.fixture",
-                    plugin_version="1.0.0",
-                    manifest_digest="sha256:first",
+                    plugin_version="2.0.0",
+                    manifest_digest="sha256:second-release",
                     migrations=(migration,),
                 )
                 with self.assertRaisesRegex(PluginMigrationError, "checksum mismatch"):
@@ -157,6 +200,73 @@ class PluginOwnedMigrationSQLiteTests(unittest.TestCase):
             self.assertEqual(second_count, 0)
             self.assertEqual(tables, {PLUGIN_MIGRATION_TABLE, "plugin_notes"})
             self.assertEqual(len(migrations), 1)
+
+    def test_plugin_migration_ledger_rejects_cross_plugin_owner(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_db_path = plugin_database_path(app_home, plugin_id="ai.branespace.fixture")
+            migration = PluginMigration(
+                migration_path="migrations/0001_init.sql",
+                sql="CREATE TABLE plugin_notes (id TEXT PRIMARY KEY);",
+            )
+
+            with closing(connect_plugin_database(plugin_db_path)) as connection:
+                run_plugin_migrations(
+                    connection,
+                    plugin_id="ai.branespace.other",
+                    plugin_version="1.0.0",
+                    manifest_digest="sha256:other",
+                    migrations=(migration,),
+                )
+
+                with self.assertRaisesRegex(PluginMigrationError, "owner mismatch"):
+                    run_plugin_migrations(
+                        connection,
+                        plugin_id="ai.branespace.fixture",
+                        plugin_version="1.0.0",
+                        manifest_digest="sha256:fixture",
+                        migrations=(migration,),
+                    )
+
+    def test_plugin_migration_ledger_must_be_contiguous_ordered_declared_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            plugin_db_path = plugin_database_path(app_home, plugin_id="ai.branespace.fixture")
+            first = PluginMigration(
+                migration_path="migrations/0001_first.sql",
+                sql="CREATE TABLE first_table (id TEXT PRIMARY KEY);",
+            )
+            second = PluginMigration(
+                migration_path="migrations/0002_second.sql",
+                sql="CREATE TABLE second_table (id TEXT PRIMARY KEY);",
+            )
+
+            with closing(connect_plugin_database(plugin_db_path)) as connection:
+                run_plugin_migrations(
+                    connection,
+                    plugin_id="ai.branespace.fixture",
+                    plugin_version="1.0.0",
+                    manifest_digest="sha256:fixture",
+                    migrations=(second, first),
+                )
+                with self.assertRaisesRegex(PluginMigrationError, "exact ordered prefix"):
+                    run_plugin_migrations(
+                        connection,
+                        plugin_id="ai.branespace.fixture",
+                        plugin_version="2.0.0",
+                        manifest_digest="sha256:next",
+                        migrations=(first, second),
+                    )
+
+                connection.execute(f"DELETE FROM {PLUGIN_MIGRATION_TABLE} WHERE sequence = 1")
+                with self.assertRaisesRegex(PluginMigrationError, "contiguous"):
+                    run_plugin_migrations(
+                        connection,
+                        plugin_id="ai.branespace.fixture",
+                        plugin_version="1.0.0",
+                        manifest_digest="sha256:fixture",
+                        migrations=(first,),
+                    )
 
     def test_failed_plugin_migration_rolls_back_schema_and_ledger(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

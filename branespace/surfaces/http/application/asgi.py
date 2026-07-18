@@ -81,6 +81,11 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 async def branespace_lifespan(
     lifespan_startup_service: LifespanStartupService | None,
 ) -> AsyncIterator[None]:
-    if lifespan_startup_service is not None:
+    if lifespan_startup_service is None:
+        yield
+        return
+    try:
         await lifespan_startup_service.start()
-    yield
+        yield
+    finally:
+        await lifespan_startup_service.stop()

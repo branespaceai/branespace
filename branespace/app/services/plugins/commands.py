@@ -48,10 +48,9 @@ from branespace.kernel.services.plugins.activation import (
     PluginMigrationPhaseResult,
     PluginRuntimeArtifactPhaseResult,
     activation_candidate_for,
-    activation_statuses_from_events,
     manifest_contract_digest,
-    plugin_is_currently_activated,
     preflight_record_for,
+    runtime_artifact_revision_changed_for_release,
 )
 from branespace.kernel.services.plugins.activation_preflight import (
     ActivationManifestCandidate,
@@ -296,14 +295,22 @@ def activate_plugin(
         plugin_id=plugin_id,
         activation_candidates=activation_candidates,
     )
-    migration_phase_result = activation_migration_phase_result(
+    migration_phase_result = None
+    if activation_migration_artifact_precondition_passes(
         app_home=app_home,
         db_path=db_path,
         plugin_id=plugin_id,
         activation_candidates=activation_candidates,
-        source_conflicts=discovery.conflicts,
-        actor_id=actor_id,
-    )
+        runtime_artifact_phase_result=runtime_artifact_phase_result,
+    ):
+        migration_phase_result = activation_migration_phase_result(
+            app_home=app_home,
+            db_path=db_path,
+            plugin_id=plugin_id,
+            activation_candidates=activation_candidates,
+            source_conflicts=discovery.conflicts,
+            actor_id=actor_id,
+        )
 
     try:
         with closing(connect_database(db_path)) as connection:
@@ -405,6 +412,56 @@ def activation_runtime_artifact_phase_is_current(
     return tuple(artifact.path for artifact in staged.artifacts) == phase.artifact_paths
 
 
+def activation_migration_artifact_precondition_passes(
+    *,
+    app_home: Path,
+    db_path: Path,
+    plugin_id: str,
+    activation_candidates: tuple[ActivationManifestCandidate, ...],
+    runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None,
+) -> bool:
+    candidate = activation_candidate_for(plugin_id, activation_candidates)
+    if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
+        return False
+    manifest = candidate.manifest
+    if not manifest.runtime_artifacts:
+        return True
+    phase = runtime_artifact_phase_result
+    manifest_digest = manifest_contract_digest(manifest)
+    if (
+        phase is None
+        or not phase.succeeded
+        or phase.plugin_id != manifest.id
+        or phase.manifest_digest != manifest_digest
+        or phase.artifact_paths != manifest.runtime_artifacts
+        or phase.runtime_artifact_revision is None
+        or not activation_runtime_artifact_phase_is_current(app_home=app_home, phase=phase)
+    ):
+        return False
+
+    with closing(connect_database(db_path)) as connection:
+        lifecycle = SQLitePluginLifecycleStore(connection)
+        lifecycle_record = lifecycle.get(plugin_id)
+        if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
+            return False
+        events = SQLiteEventStore(connection).list_events_by_type(
+            event_types=(
+                PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+            )
+        )
+    try:
+        drifted = runtime_artifact_revision_changed_for_release(
+            events=events,
+            lifecycle_record=lifecycle_record,
+            manifest_path=candidate.manifest_path,
+            runtime_artifact_revision=phase.runtime_artifact_revision,
+        )
+    except KeyError, PluginActivationError, PluginLifecycleValidationError:
+        return False
+    return not drifted
+
+
 def activation_migration_phase_result(
     *,
     app_home: Path,
@@ -452,12 +509,11 @@ def activation_migration_phase_result(
             failure_detail=failure_detail,
         )
 
-    append_plugin_migration_event(
+    append_plugin_migration_success_event_if_required(
         db_path=db_path,
         plan=plan,
-        event_type=PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
         actor_id=actor_id,
-        payload_extra={"applied_count": applied_count},
+        applied_count=applied_count,
     )
     return PluginMigrationPhaseResult.succeeded(
         plugin_id=plan.plugin_id,
@@ -474,7 +530,6 @@ def activation_migration_plan(
 ) -> PluginActivationMigrationPlan | None:
     with closing(connect_database(db_path)) as connection:
         lifecycle = SQLitePluginLifecycleStore(connection)
-        events = SQLiteEventStore(connection)
         lifecycle_records = lifecycle.list_records()
         lifecycle_record = lifecycle.get(plugin_id)
         if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
@@ -493,22 +548,6 @@ def activation_migration_plan(
         if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
             return None
         if not candidate.manifest.migrations:
-            return None
-
-        activation_statuses = activation_statuses_from_events(
-            events.list_events_by_type(
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                ),
-            )
-        )
-        if plugin_is_currently_activated(
-            lifecycle_record=lifecycle_record,
-            manifest_path=candidate.manifest_path,
-            manifest=candidate.manifest,
-            statuses=activation_statuses,
-        ):
             return None
 
         return PluginActivationMigrationPlan(
@@ -546,3 +585,56 @@ def append_plugin_migration_event(
                     **payload_extra,
                 },
             )
+
+
+def append_plugin_migration_success_event_if_required(
+    *,
+    db_path: Path,
+    plan: PluginActivationMigrationPlan,
+    actor_id: str | None,
+    applied_count: int,
+) -> None:
+    with closing(connect_database(db_path)) as connection:
+        events = SQLiteEventStore(connection)
+        transactions = SQLiteUnitOfWork(connection)
+        with transactions.transaction():
+            if (
+                applied_count == 0
+                and latest_exact_plugin_migration_phase_type(events=events, plan=plan)
+                == PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE
+            ):
+                return
+            events.append(
+                event_type=PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=PLUGIN_EVENT_SOURCE,
+                payload={
+                    "plugin_id": plan.plugin_id,
+                    "name": plan.name,
+                    "version": plan.version,
+                    "manifest_path": plan.manifest_path,
+                    "manifest_digest": plan.manifest_digest,
+                    "applied_count": applied_count,
+                },
+            )
+
+
+def latest_exact_plugin_migration_phase_type(
+    *,
+    events: SQLiteEventStore,
+    plan: PluginActivationMigrationPlan,
+) -> str | None:
+    phase_events = events.list_events_by_type(
+        event_types=(
+            PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
+            PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
+        )
+    )
+    for event in reversed(phase_events):
+        if (
+            event.source == PLUGIN_EVENT_SOURCE
+            and event.payload.get("plugin_id") == plan.plugin_id
+            and event.payload.get("manifest_digest") == plan.manifest_digest
+        ):
+            return event.event_type
+    return None
