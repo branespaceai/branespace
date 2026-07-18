@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import closing
 from pathlib import Path
+from uuid import UUID
 
 from branespace.app.services.connections.contract_resolution import (
     ResolvedConnectionType,
@@ -12,6 +14,22 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     runtime_admission_unavailable_reason,
 )
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.memory_revectorizations import (
+    SQLiteMemoryRevectorizeJobAuthorizationStore,
+)
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.kernel.domain.memory_revectorizations import (
+    MEMORY_REVECTORIZE_JOB_TYPE,
+    MemoryRevectorizationValidationError,
+    MemoryRevectorizeJobAuthorization,
+    MemoryRevectorizeJobAuthorizationState,
+    MemoryRevectorizeJobMetadata,
+)
 from branespace.kernel.domain.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
@@ -20,6 +38,10 @@ from branespace.kernel.domain.model_inference_authority import (
     DATA_EGRESS_CLASS_LOCAL_PROCESS,
     PROVIDER_CLASS_LOCAL_RUNTIME,
 )
+from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
+from branespace.kernel.ports.memory_revectorizations import (
+    MemoryRevectorizeJobAuthorizationRecord,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -27,13 +49,183 @@ from branespace.kernel.services.capabilities.registry import (
 
 from .dtos import (
     _TARGET_INSPECTION_UNAVAILABLE_REASON,
+    MemoryRevectorizationStatusResult,
     _EligibleMemoryRevectorizationEmbeddingTarget,
     _MemoryRevectorizationTargetInspectionUnavailable,
     _require_identifier,
     _require_sha256_digest,
 )
 
-__all__: tuple[str, ...] = ()
+__all__ = ("get_memory_revectorization_status",)
+
+_STATUS_FOUND_REASON = "Memory revectorization status found."
+_STATUS_NOT_FOUND_REASON = "Memory revectorization Job not found."
+_STATUS_INPUT_INVALID_REASON = "Memory revectorization status input is invalid."
+_STATUS_UNAVAILABLE_REASON = "Memory revectorization status is unavailable."
+_LIVE_JOB_STATES = frozenset((JobState.QUEUED, JobState.RUNNING))
+_TERMINAL_JOB_STATES = frozenset((JobState.COMPLETED, JobState.FAILED, JobState.CANCELLED))
+_LIVE_AUTHORIZATION_STATES = frozenset(
+    (
+        MemoryRevectorizeJobAuthorizationState.ACTIVE,
+        MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED,
+        MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
+    )
+)
+
+
+def get_memory_revectorization_status(
+    *,
+    app_home: Path | None,
+    job_id: str,
+) -> MemoryRevectorizationStatusResult:
+    """Read one exact durable revectorization Job without invoking a plugin.
+
+    The projection is deliberately narrower than generic Job inspection. Any
+    missing, corrupt, or impossible Memory authorization evidence fails closed
+    without exposing the persisted payload or its sealing digests.
+    """
+
+    try:
+        exact_job_id = _require_canonical_job_id(job_id)
+        if app_home is not None and not isinstance(app_home, Path):
+            raise ValueError
+    except TypeError, ValueError:
+        return MemoryRevectorizationStatusResult(
+            result_state="input_invalid",
+            result_reason=_STATUS_INPUT_INVALID_REASON,
+        )
+
+    try:
+        exact_home = resolve_home(app_home)
+        path = database_path(exact_home)
+        if not path.is_file():
+            raise OSError
+        with closing(connect_readonly_database(path)) as connection:
+            job = SQLiteRuntimeStore(connection).get_job(exact_job_id)
+            if job is None or job.job_type != MEMORY_REVECTORIZE_JOB_TYPE:
+                return MemoryRevectorizationStatusResult(
+                    result_state="not_found",
+                    result_reason=_STATUS_NOT_FOUND_REASON,
+                    job_id=exact_job_id,
+                )
+            metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
+            authorization_record = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(
+                exact_job_id
+            )
+            _require_exact_status_evidence(
+                job=job,
+                metadata=metadata,
+                authorization_record=authorization_record,
+            )
+            if authorization_record is None:
+                raise ValueError
+            payload = metadata.payload
+            target = payload["target_embedding"]
+            return MemoryRevectorizationStatusResult(
+                result_state="found",
+                result_reason=_STATUS_FOUND_REASON,
+                job_id=job.id,
+                job_type=job.job_type,
+                job_state=job.state.value,
+                memory_provider_id=payload["provider"]["provider_id"],
+                memory_provider_plugin_id=payload["provider"]["provider_plugin_id"],
+                memory_scope_id=payload["memory_scope"]["memory_scope_id"],
+                desired_settings_revision=payload["desired_settings_revision"],
+                target_embedding_provider_id=target["provider"]["provider_id"],
+                target_embedding_model_id=target["model"]["model_id"],
+                target_vector_space_digest=target["vector_space"]["digest"],
+                authorization_state=authorization_record.state.value,
+                created_at=job.created_at,
+                updated_at=job.updated_at,
+            )
+    except (
+        MemoryRevectorizationValidationError,
+        OSError,
+        RuntimeValidationError,
+        TypeError,
+        ValueError,
+    ):
+        return MemoryRevectorizationStatusResult(
+            result_state="unavailable",
+            result_reason=_STATUS_UNAVAILABLE_REASON,
+            job_id=exact_job_id,
+        )
+    except Exception:
+        return MemoryRevectorizationStatusResult(
+            result_state="unavailable",
+            result_reason=_STATUS_UNAVAILABLE_REASON,
+            job_id=exact_job_id,
+        )
+
+
+def _require_exact_status_evidence(
+    *,
+    job: Job,
+    metadata: MemoryRevectorizeJobMetadata,
+    authorization_record: MemoryRevectorizeJobAuthorizationRecord | None,
+) -> None:
+    if (
+        type(job) is not Job
+        or type(metadata) is not MemoryRevectorizeJobMetadata
+        or type(authorization_record) is not MemoryRevectorizeJobAuthorizationRecord
+    ):
+        raise MemoryRevectorizationValidationError(
+            "Memory revectorization status evidence is unavailable."
+        )
+    authorization = MemoryRevectorizeJobAuthorization.from_payload(
+        authorization_record.authorization.payload
+    )
+    if (
+        job.job_type != MEMORY_REVECTORIZE_JOB_TYPE
+        or metadata.payload != job.payload
+        or job.id != authorization_record.job_id
+        or authorization.job_id != job.id
+        or authorization.payload != authorization_record.authorization.payload
+        or authorization.digest != authorization_record.authorization_digest
+        or metadata.digest != authorization.payload["job_metadata_digest"]
+    ):
+        raise MemoryRevectorizationValidationError(
+            "Memory revectorization status evidence does not match."
+        )
+    for field_name in (
+        "job_type",
+        "provider",
+        "memory_scope",
+        "target_embedding",
+        "desired_settings_revision",
+        "binding",
+        "authority_scope",
+    ):
+        if authorization.payload[field_name] != metadata.payload[field_name]:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization status evidence does not match."
+            )
+
+    if job.state in _LIVE_JOB_STATES:
+        if authorization_record.state not in _LIVE_AUTHORIZATION_STATES:
+            raise MemoryRevectorizationValidationError(
+                "Memory revectorization status lifecycle is inconsistent."
+            )
+        return
+    if job.state in _TERMINAL_JOB_STATES and authorization_record.state is (
+        MemoryRevectorizeJobAuthorizationState.INVALIDATED
+    ):
+        return
+    raise MemoryRevectorizationValidationError(
+        "Memory revectorization status lifecycle is inconsistent."
+    )
+
+
+def _require_canonical_job_id(value: object) -> str:
+    if type(value) is not str:
+        raise ValueError
+    try:
+        parsed = UUID(value)
+    except AttributeError, TypeError, ValueError:
+        raise ValueError from None
+    if str(parsed) != value:
+        raise ValueError
+    return value
 
 
 def _inspect_memory_revectorization_target_eligibility(

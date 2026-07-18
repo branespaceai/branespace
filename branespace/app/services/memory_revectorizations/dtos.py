@@ -5,7 +5,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-__all__ = ("MemoryRevectorizationStartResult",)
+__all__ = (
+    "MemoryRevectorizationStartResult",
+    "MemoryRevectorizationStatusResult",
+)
 
 _TARGET_INSPECTION_UNAVAILABLE_REASON = (
     "Memory revectorization embedding target inspection unavailable."
@@ -43,6 +46,13 @@ _IDEMPOTENCY_STATES = frozenset(
     )
 )
 _IDEMPOTENCY_RECORD_STATES = frozenset(("in_progress", "completed", "failed"))
+_STATUS_RESULT_REASONS = {
+    "found": "Memory revectorization status found.",
+    "not_found": "Memory revectorization Job not found.",
+    "input_invalid": "Memory revectorization status input is invalid.",
+    "unavailable": "Memory revectorization status is unavailable.",
+}
+_AUTHORIZATION_STATES = frozenset(("active", "cancel_requested", "cutover_reserved", "invalidated"))
 
 
 class _MemoryRevectorizationTargetInspectionUnavailable(RuntimeError):
@@ -103,6 +113,89 @@ class MemoryRevectorizationStartResult:
             and self.idempotency_record_state not in _IDEMPOTENCY_RECORD_STATES
         ):
             raise ValueError("idempotency_record_state is unsupported.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class MemoryRevectorizationStatusResult:
+    """Closed, content-free projection of one exact revectorization Job."""
+
+    result_state: str
+    result_reason: str
+    job_id: str | None = None
+    job_type: str | None = None
+    job_state: str | None = None
+    memory_provider_id: str | None = None
+    memory_provider_plugin_id: str | None = None
+    memory_scope_id: str | None = None
+    desired_settings_revision: str | None = None
+    target_embedding_provider_id: str | None = None
+    target_embedding_model_id: str | None = None
+    target_vector_space_digest: str | None = None
+    authorization_state: str | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.result_state not in _STATUS_RESULT_REASONS:
+            raise ValueError("result_state is unsupported.")
+        if self.result_reason != _STATUS_RESULT_REASONS[self.result_state]:
+            raise ValueError("result_reason does not match result_state.")
+        _require_optional_uuid("job_id", self.job_id)
+
+        projection = (
+            self.job_type,
+            self.job_state,
+            self.memory_provider_id,
+            self.memory_provider_plugin_id,
+            self.memory_scope_id,
+            self.desired_settings_revision,
+            self.target_embedding_provider_id,
+            self.target_embedding_model_id,
+            self.target_vector_space_digest,
+            self.authorization_state,
+            self.created_at,
+            self.updated_at,
+        )
+        if self.result_state == "found":
+            if self.job_id is None or any(value is None for value in projection):
+                raise ValueError("found status requires its complete projection.")
+            if self.job_type != "memory.revectorize.v1":
+                raise ValueError("job_type is unsupported.")
+            if self.job_state not in _JOB_STATES:
+                raise ValueError("job_state is unsupported.")
+            if self.authorization_state not in _AUTHORIZATION_STATES:
+                raise ValueError("authorization_state is unsupported.")
+            _require_identifier("memory_provider_id", self.memory_provider_id)
+            _require_identifier(
+                "memory_provider_plugin_id",
+                self.memory_provider_plugin_id,
+            )
+            _require_identifier("memory_scope_id", self.memory_scope_id)
+            _require_bounded_text(
+                "desired_settings_revision",
+                self.desired_settings_revision,
+            )
+            _require_identifier(
+                "target_embedding_provider_id",
+                self.target_embedding_provider_id,
+            )
+            _require_bounded_text(
+                "target_embedding_model_id",
+                self.target_embedding_model_id,
+            )
+            _require_sha256_digest(self.target_vector_space_digest)
+            _require_bounded_text("created_at", self.created_at)
+            _require_bounded_text("updated_at", self.updated_at)
+            return
+
+        if any(value is not None for value in projection):
+            raise ValueError("non-found status cannot expose a Job projection.")
+        if self.result_state == "input_invalid":
+            if self.job_id is not None:
+                raise ValueError("input_invalid status cannot expose an invalid Job id.")
+            return
+        if self.job_id is None:
+            raise ValueError("not_found and unavailable statuses require a canonical Job id.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
