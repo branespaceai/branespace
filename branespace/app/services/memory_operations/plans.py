@@ -214,6 +214,15 @@ class _MemorySourceEvidence:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class _MemoryProviderRuntimeEvidence:
+    provider: ActiveCapabilityProviderDescriptor
+    provider_activation: ActivatedPluginManifestDigest
+    provider_contract: ProviderContractSidecarResult
+    provider_load_result: PluginRuntimeLoadResult
+    handler: ProviderHandlerReference = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _MemoryRuntimeEvidence:
     caller_activation: ActivatedPluginManifestDigest
     provider: ActiveCapabilityProviderDescriptor
@@ -662,6 +671,31 @@ def _resolve_memory_prebinding_runtime_evidence(
     )
     if caller_activation is not None and current_caller != caller_activation:
         raise _plan_unavailable()
+    provider_evidence = _resolve_memory_provider_prebinding_runtime_evidence(
+        runtime_snapshot=runtime_snapshot,
+        capability_name=capability_name,
+        contract_identity=contract_identity,
+        provider_id=provider_id,
+        source=source,
+    )
+    return _MemoryRuntimeEvidence(
+        caller_activation=current_caller,
+        provider=provider_evidence.provider,
+        provider_activation=provider_evidence.provider_activation,
+        provider_contract=provider_evidence.provider_contract,
+        provider_load_result=provider_evidence.provider_load_result,
+        handler=provider_evidence.handler,
+    )
+
+
+def _resolve_memory_provider_prebinding_runtime_evidence(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    capability_name: str,
+    contract_identity: tuple[str, str, str],
+    provider_id: str,
+    source: _MemorySourceEvidence,
+) -> _MemoryProviderRuntimeEvidence:
     provider = _exact_provider(
         runtime_snapshot=runtime_snapshot,
         capability_name=capability_name,
@@ -699,8 +733,7 @@ def _resolve_memory_prebinding_runtime_evidence(
         contract_identity=contract_identity,
     )
     _require_exact_contract_package(source=source, contract_identity=contract_identity)
-    return _MemoryRuntimeEvidence(
-        caller_activation=current_caller,
+    return _MemoryProviderRuntimeEvidence(
         provider=provider,
         provider_activation=provider_activation,
         provider_contract=sidecar,
@@ -1123,11 +1156,17 @@ def _exact_sidecar(
             getattr(candidate, "provider_id", None),
             getattr(candidate, "provider_plugin_id", None),
             getattr(candidate, "capability_name", None),
+            getattr(candidate, "steward_plugin_id", None),
+            getattr(candidate, "contract_id", None),
+            getattr(candidate, "contract_digest", None),
         )
         == (
             provider.provider_id,
             provider.provider_plugin_id,
             provider.capability_name,
+            steward_plugin_id,
+            contract_id,
+            contract_digest,
         )
     )
     if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:

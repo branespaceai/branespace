@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import inspect
 import json
 import shutil
 import tempfile
@@ -51,6 +53,7 @@ from branespace.app.services.model_embedding.bindings import (
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     PluginRuntimeLoadingResult,
+    ProviderContractSidecarResult,
     ProviderHandlerReference,
     load_plugin_runtime_providers,
 )
@@ -184,14 +187,27 @@ class MemoryOperationPlanTests(unittest.TestCase):
                 MEMORY_OBSERVE_CONTRACT_DIGEST,
             )
 
-            evidence = memory_operation_plans._resolve_memory_prebinding_runtime_evidence(
+            with mock.patch.object(
+                memory_operation_plans,
+                "_resolve_memory_provider_prebinding_runtime_evidence",
+                wraps=(memory_operation_plans._resolve_memory_provider_prebinding_runtime_evidence),
+            ) as provider_resolver:
+                evidence = memory_operation_plans._resolve_memory_prebinding_runtime_evidence(
+                    runtime_snapshot=fixture.runtime,
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+                    contract_identity=contract_identity,
+                    provider_id=provider_id,
+                    source=source,
+                    caller_activation=None,
+                )
+
+            provider_resolver.assert_called_once_with(
                 runtime_snapshot=fixture.runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
                 contract_identity=contract_identity,
                 provider_id=provider_id,
                 source=source,
-                caller_activation=None,
             )
 
             self.assertEqual(evidence.caller_activation, _activation(fixture, CALLER_PLUGIN_ID))
@@ -243,6 +259,133 @@ class MemoryOperationPlanTests(unittest.TestCase):
             prebinding_resolver.assert_called_once()
             self.assertEqual(prebinding_resolver.call_args.kwargs["provider_id"], provider_id)
             self.assertNotIn("selection", prebinding_resolver.call_args.kwargs)
+            self.assertEqual(_total_calls(fixture), 0)
+
+    def test_provider_prebinding_evidence_excludes_caller_and_generic_validator_is_unchanged(
+        self,
+    ) -> None:
+        validate_caller_source = inspect.getsource(memory_operation_plans._validate_caller)
+        self.assertEqual(
+            hashlib.sha256(validate_caller_source.encode("utf-8")).hexdigest(),
+            "645cda695f2cba5bf7ca6c20c633800a14017882fd8cb0d8096bc911f29a4816",
+        )
+        self.assertNotIn("profile", validate_caller_source.casefold())
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(Path(tmpdir))
+            source = memory_operation_plans._source_evidence(
+                home=fixture.app_home,
+                source_roots=(fixture.source_root,),
+            )
+            evidence = memory_operation_plans._resolve_memory_provider_prebinding_runtime_evidence(
+                runtime_snapshot=fixture.runtime,
+                capability_name=MEMORY_RECALL_CAPABILITY_NAME,
+                contract_identity=(
+                    MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+                    MEMORY_RECALL_CONTRACT_ID,
+                    MEMORY_RECALL_CONTRACT_DIGEST,
+                ),
+                provider_id=_provider_id(1, "recall"),
+                source=source,
+            )
+
+            self.assertEqual(
+                tuple(item.name for item in fields(type(evidence))),
+                (
+                    "provider",
+                    "provider_activation",
+                    "provider_contract",
+                    "provider_load_result",
+                    "handler",
+                ),
+            )
+            self.assertFalse(hasattr(evidence, "caller_activation"))
+            self.assertEqual(evidence.provider.provider_id, _provider_id(1, "recall"))
+            self.assertEqual(_total_calls(fixture), 0)
+
+    def test_exact_sidecar_selection_allows_unrelated_sidecar_and_rejects_wrong_or_duplicate_exact(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(Path(tmpdir))
+            selection = _observe_selection(fixture, provider_number=1, ordinal=1)
+            prepared = _prepare_observe_participant(fixture, selection)
+            exact = prepared.provider_contract
+            unrelated = ProviderContractSidecarResult(
+                provider_id=exact.provider_id,
+                provider_plugin_id=exact.provider_plugin_id,
+                capability_name=exact.capability_name,
+                activated_manifest_digest=exact.activated_manifest_digest,
+                runtime_artifact_revision=exact.runtime_artifact_revision,
+                steward_plugin_id="ai.branespace.fixture.unrelated_contract_steward",
+                contract_id="fixture.memory.unrelated.contract.v1",
+                contract_digest="sha256:" + "a" * 64,
+            )
+            runtime_with_unrelated = replace(
+                fixture.runtime,
+                provider_contract_sidecars=(
+                    *fixture.runtime.provider_contract_sidecars,
+                    unrelated,
+                ),
+                plugin_results=tuple(
+                    replace(
+                        result,
+                        provider_contract_sidecars=(
+                            *result.provider_contract_sidecars,
+                            unrelated,
+                        ),
+                    )
+                    if result == prepared.provider_load_result
+                    else result
+                    for result in fixture.runtime.plugin_results
+                ),
+            )
+
+            resolved = _prepare_observe_participant(
+                replace(fixture, runtime=runtime_with_unrelated),
+                selection,
+            )
+            self.assertEqual(resolved.provider_contract, exact)
+
+            wrong = replace(exact, contract_digest="sha256:" + "b" * 64)
+            wrong_runtime = replace(
+                fixture.runtime,
+                provider_contract_sidecars=tuple(
+                    wrong if sidecar == exact else sidecar
+                    for sidecar in fixture.runtime.provider_contract_sidecars
+                ),
+                plugin_results=tuple(
+                    replace(
+                        result,
+                        provider_contract_sidecars=tuple(
+                            wrong if sidecar == exact else sidecar
+                            for sidecar in result.provider_contract_sidecars
+                        ),
+                    )
+                    if result == prepared.provider_load_result
+                    else result
+                    for result in fixture.runtime.plugin_results
+                ),
+            )
+            duplicate_runtime = replace(
+                fixture.runtime,
+                provider_contract_sidecars=(
+                    *fixture.runtime.provider_contract_sidecars,
+                    exact,
+                ),
+            )
+            for label, runtime in (
+                ("wrong", wrong_runtime),
+                ("duplicate exact", duplicate_runtime),
+            ):
+                with self.subTest(sidecar=label):
+                    _assert_unavailable(
+                        self,
+                        lambda runtime=runtime: _prepare_observe_participant(
+                            replace(fixture, runtime=runtime),
+                            selection,
+                        ),
+                    )
             self.assertEqual(_total_calls(fixture), 0)
 
     def test_prebinding_runtime_evidence_revalidation_rejects_caller_and_handler_drift(
