@@ -33,11 +33,13 @@ if TYPE_CHECKING:
         PreparedMemoryRecallParticipant,
         PreparedMemoryRecallPlan,
     )
+    from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
 
 __all__: tuple[str, ...] = ()
 
 _PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON = "Memory profile-scoped caller unavailable."
 _CONSTRUCTION_GUARD = object()
+_PLAN_ADMISSION_LEASE_GUARD = object()
 _FINAL_SEAL_GUARD = object()
 _PARTICIPANT_SEAL_GUARD = object()
 
@@ -77,7 +79,14 @@ class _ProfileScopedCallerEvidence:
 
 
 class _ProfileCallerConstructionClaim:
-    __slots__ = ("__evidence", "__final_seal", "__lock", "__state")
+    __slots__ = (
+        "__admission_lease",
+        "__admitted_plan",
+        "__evidence",
+        "__final_seal",
+        "__lock",
+        "__state",
+    )
 
     def __init__(
         self,
@@ -88,6 +97,8 @@ class _ProfileCallerConstructionClaim:
         if _guard is not _CONSTRUCTION_GUARD or type(evidence) is not _ProfileScopedCallerEvidence:
             raise _unavailable()
         self.__evidence = evidence
+        self.__admission_lease: _ProfilePlanAdmissionLease | None = None
+        self.__admitted_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan | None = None
         self.__final_seal: _FinalizedProfileCallerSeal | None = None
         self.__lock = RLock()
         self.__state = "ready"
@@ -99,26 +110,146 @@ class _ProfileCallerConstructionClaim:
         selections: tuple[_MemoryRecallPrebindingSelection, ...]
         | tuple[_MemoryObservePrebindingSelection, ...],
     ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "ready":
+                    raise _unavailable()
+                evidence = self.__evidence
+            _revalidate_caller_evidence(
+                evidence=evidence,
+                outer_prebinding=outer_prebinding,
+                selections=selections,
+            )
+            with self.__lock:
+                if self.__state != "ready" or self.__evidence is not evidence:
+                    raise _unavailable()
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _begin_plan_admission_for_lane(
+        self,
+        *,
+        selections: tuple[_MemoryRecallPrebindingSelection, ...]
+        | tuple[_MemoryObservePrebindingSelection, ...],
+    ) -> _MemoryRecallProfilePlanAdmissionLease | _MemoryObserveProfilePlanAdmissionLease:
         with self.__lock:
-            if self.__state != "ready":
-                raise _unavailable()
+            invalid = self.__state != "ready" or selections is not self.__evidence.selections
             evidence = self.__evidence
-        _revalidate_caller_evidence(
-            evidence=evidence,
-            outer_prebinding=outer_prebinding,
-            selections=selections,
-        )
+            if not invalid:
+                self.__state = "admitting"
+        if invalid:
+            self._revoke()
+            raise _unavailable()
+        lease: _ProfilePlanAdmissionLease | None = None
+        try:
+            _revalidate_caller_evidence(
+                evidence=evidence,
+                outer_prebinding=evidence.outer_prebinding,
+                selections=selections,
+            )
+            if type(self) is _MemoryRecallProfileCallerConstructionClaim:
+                if evidence.capability_name != MEMORY_RECALL_CAPABILITY_NAME:
+                    raise _unavailable()
+                lease = _MemoryRecallProfilePlanAdmissionLease(
+                    _guard=_PLAN_ADMISSION_LEASE_GUARD,
+                    owner=self,
+                    evidence=evidence,
+                )
+            elif type(self) is _MemoryObserveProfileCallerConstructionClaim:
+                if evidence.capability_name != MEMORY_OBSERVE_CAPABILITY_NAME:
+                    raise _unavailable()
+                lease = _MemoryObserveProfilePlanAdmissionLease(
+                    _guard=_PLAN_ADMISSION_LEASE_GUARD,
+                    owner=self,
+                    evidence=evidence,
+                )
+            else:
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "admitting"
+                    or self.__evidence is not evidence
+                    or self.__admission_lease is not None
+                ):
+                    raise _unavailable()
+                self.__admission_lease = lease
+            lease._revalidate_owner_link()
+            return lease
+        except BaseException:
+            if isinstance(lease, _ProfilePlanAdmissionLease):
+                lease._revoke_from_owner()
+            self._revoke()
+            raise
+
+    def _revalidate_admission_lease(
+        self,
+        *,
+        lease: _ProfilePlanAdmissionLease,
+        evidence: _ProfileScopedCallerEvidence,
+    ) -> None:
         with self.__lock:
-            if self.__state != "ready" or self.__evidence is not evidence:
+            if (
+                self.__state != "admitting"
+                or self.__admission_lease is not lease
+                or self.__evidence is not evidence
+            ):
                 raise _unavailable()
 
-    def _take_for_finalization(self) -> _ProfileScopedCallerEvidence:
+    def _complete_plan_admission(
+        self,
+        *,
+        lease: _ProfilePlanAdmissionLease,
+        evidence: _ProfileScopedCallerEvidence,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
         with self.__lock:
-            if self.__state != "ready":
+            if (
+                self.__state != "admitting"
+                or self.__admission_lease is not lease
+                or self.__evidence is not evidence
+                or self.__admitted_plan is not None
+            ):
+                self.__state = "revoked"
                 raise _unavailable()
-            evidence = self.__evidence
-            self.__state = "finalizing"
+            self.__admitted_plan = plan
+            self.__state = "admitted"
+
+    def _revalidate_admitted_plan(
+        self,
+        *,
+        lease: _ProfilePlanAdmissionLease,
+        evidence: _ProfileScopedCallerEvidence,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        with self.__lock:
+            if (
+                self.__state != "admitted"
+                or self.__admission_lease is not lease
+                or self.__evidence is not evidence
+                or self.__admitted_plan is not plan
+            ):
+                raise _unavailable()
+
+    def _take_for_finalization(
+        self,
+        *,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> _ProfileScopedCallerEvidence:
         try:
+            with self.__lock:
+                if self.__state != "admitted" or self.__admitted_plan is not plan:
+                    raise _unavailable()
+                evidence = self.__evidence
+                lease = self.__admission_lease
+                self.__state = "finalizing"
+            if not isinstance(lease, _ProfilePlanAdmissionLease):
+                raise _unavailable()
+            lease._revalidate_completed_admission(
+                owner=self,
+                evidence=evidence,
+                plan=plan,
+            )
             _revalidate_stored_caller_evidence(evidence)
         except BaseException:
             self._revoke()
@@ -127,16 +258,35 @@ class _ProfileCallerConstructionClaim:
 
     def _outer_prebinding_for_joint_finalization(
         self,
+        *,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     ) -> _AgentRunMemoryAwareOuterPrebinding:
-        with self.__lock:
-            if self.__state != "ready":
+        try:
+            with self.__lock:
+                if self.__state != "admitted" or self.__admitted_plan is not plan:
+                    raise _unavailable()
+                evidence = self.__evidence
+                lease = self.__admission_lease
+            if not isinstance(lease, _ProfilePlanAdmissionLease):
                 raise _unavailable()
-            evidence = self.__evidence
-        _revalidate_stored_caller_evidence(evidence)
-        with self.__lock:
-            if self.__state != "ready" or self.__evidence is not evidence:
-                raise _unavailable()
-            return evidence.outer_prebinding
+            lease._revalidate_completed_admission(
+                owner=self,
+                evidence=evidence,
+                plan=plan,
+            )
+            _revalidate_stored_caller_evidence(evidence)
+            with self.__lock:
+                if (
+                    self.__state != "admitted"
+                    or self.__evidence is not evidence
+                    or self.__admission_lease is not lease
+                    or self.__admitted_plan is not plan
+                ):
+                    raise _unavailable()
+                return evidence.outer_prebinding
+        except BaseException:
+            self._revoke()
+            raise
 
     def _complete_finalization(
         self,
@@ -157,7 +307,10 @@ class _ProfileCallerConstructionClaim:
     def _revoke(self) -> None:
         with self.__lock:
             self.__state = "revoked"
+            admission_lease = self.__admission_lease
             seal = self.__final_seal
+        if isinstance(admission_lease, _ProfilePlanAdmissionLease):
+            admission_lease._revoke_from_owner()
         if isinstance(seal, _FinalizedProfileCallerSeal):
             seal._revoke()
 
@@ -180,9 +333,315 @@ class _ProfileCallerConstructionClaim:
 class _MemoryRecallProfileCallerConstructionClaim(_ProfileCallerConstructionClaim):
     __slots__ = ()
 
+    def _begin_plan_admission(
+        self,
+        *,
+        selections: tuple[_MemoryRecallPrebindingSelection, ...],
+    ) -> _MemoryRecallProfilePlanAdmissionLease:
+        lease = self._begin_plan_admission_for_lane(selections=selections)
+        if type(lease) is not _MemoryRecallProfilePlanAdmissionLease:
+            self._revoke()
+            raise _unavailable()
+        return lease
+
 
 class _MemoryObserveProfileCallerConstructionClaim(_ProfileCallerConstructionClaim):
     __slots__ = ()
+
+    def _begin_plan_admission(
+        self,
+        *,
+        selections: tuple[_MemoryObservePrebindingSelection, ...],
+    ) -> _MemoryObserveProfilePlanAdmissionLease:
+        lease = self._begin_plan_admission_for_lane(selections=selections)
+        if type(lease) is not _MemoryObserveProfilePlanAdmissionLease:
+            self._revoke()
+            raise _unavailable()
+        return lease
+
+
+class _ProfilePlanAdmissionLease:
+    __slots__ = (
+        "__caller_activation",
+        "__evidence",
+        "__lock",
+        "__next_ordinal",
+        "__owner",
+        "__plan",
+        "__state",
+    )
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        owner: _ProfileCallerConstructionClaim,
+        evidence: _ProfileScopedCallerEvidence,
+    ) -> None:
+        if (
+            _guard is not _PLAN_ADMISSION_LEASE_GUARD
+            or type(evidence) is not _ProfileScopedCallerEvidence
+            or type(owner)
+            not in (
+                _MemoryRecallProfileCallerConstructionClaim,
+                _MemoryObserveProfileCallerConstructionClaim,
+            )
+        ):
+            raise _unavailable()
+        self.__owner = owner
+        self.__evidence = evidence
+        self.__caller_activation: ActivatedPluginManifestDigest | None = None
+        self.__next_ordinal = 0
+        self.__plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan | None = None
+        self.__state = "live"
+        self.__lock = RLock()
+
+    def _bind_caller_activation(
+        self,
+        *,
+        caller_activation: ActivatedPluginManifestDigest,
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is not None:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not None
+                ):
+                    raise _unavailable()
+                self.__caller_activation = caller_activation
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
+    def _revalidate_bound_caller_activation(
+        self,
+        *,
+        caller_activation: ActivatedPluginManifestDigest,
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is not caller_activation:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not caller_activation
+                ):
+                    raise _unavailable()
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
+    def _claim_selection_once(
+        self,
+        *,
+        selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is None:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+                caller_activation = self.__caller_activation
+                ordinal = self.__next_ordinal
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            current_snapshots = _selection_snapshots(
+                selections=evidence.selections,
+                capability_name=evidence.capability_name,
+            )
+            if (
+                current_snapshots != evidence.selection_snapshots
+                or ordinal >= len(evidence.selections)
+                or selection is not evidence.selections[ordinal]
+                or selection.participant_ordinal != ordinal
+            ):
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not caller_activation
+                    or self.__next_ordinal != ordinal
+                ):
+                    raise _unavailable()
+                self.__next_ordinal = ordinal + 1
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
+    def _complete(
+        self,
+        *,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is None:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+                caller_activation = self.__caller_activation
+                next_ordinal = self.__next_ordinal
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            if next_ordinal != len(evidence.selections):
+                raise _unavailable()
+            _validate_admission_plan(
+                evidence=evidence,
+                caller_activation=caller_activation,
+                plan=plan,
+            )
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not caller_activation
+                    or self.__next_ordinal != next_ordinal
+                    or self.__plan is not None
+                ):
+                    raise _unavailable()
+            owner._complete_plan_admission(
+                lease=self,
+                evidence=evidence,
+                plan=plan,
+            )
+            with self.__lock:
+                if self.__state != "live" or self.__plan is not None:
+                    raise _unavailable()
+                self.__plan = plan
+                self.__state = "completed"
+            owner._revalidate_admitted_plan(
+                lease=self,
+                evidence=evidence,
+                plan=plan,
+            )
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
+    def _revalidate_completed_admission(
+        self,
+        *,
+        owner: _ProfileCallerConstructionClaim,
+        evidence: _ProfileScopedCallerEvidence,
+        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        with self.__lock:
+            if (
+                self.__state != "completed"
+                or self.__owner is not owner
+                or self.__evidence is not evidence
+                or self.__plan is not plan
+            ):
+                raise _unavailable()
+            caller_activation = self.__caller_activation
+            next_ordinal = self.__next_ordinal
+        if caller_activation is None or next_ordinal != len(evidence.selections):
+            raise _unavailable()
+        _validate_admission_plan(
+            evidence=evidence,
+            caller_activation=caller_activation,
+            plan=plan,
+        )
+        with self.__lock:
+            if (
+                self.__state != "completed"
+                or self.__owner is not owner
+                or self.__evidence is not evidence
+                or self.__caller_activation is not caller_activation
+                or self.__next_ordinal != next_ordinal
+                or self.__plan is not plan
+            ):
+                raise _unavailable()
+
+    def _revalidate_owner_link(self) -> None:
+        with self.__lock:
+            if self.__state != "live":
+                raise _unavailable()
+            owner = self.__owner
+            evidence = self.__evidence
+        owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        with self.__lock:
+            if (
+                self.__state != "live"
+                or self.__owner is not owner
+                or self.__evidence is not evidence
+            ):
+                raise _unavailable()
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            self.__state = "revoked"
+            owner = self.__owner
+        owner._revoke()
+
+    def _revoke_from_owner(self) -> None:
+        with self.__lock:
+            self.__state = "revoked"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<Memory profile plan-admission lease>"
+
+
+class _MemoryRecallProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
+    __slots__ = ()
+
+    def _claim_selection_once(
+        self,
+        *,
+        selection: _MemoryRecallPrebindingSelection,
+    ) -> None:
+        super()._claim_selection_once(selection=selection)
+
+    def _complete(self, *, plan: PreparedMemoryRecallPlan) -> None:
+        super()._complete(plan=plan)
+
+
+class _MemoryObserveProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
+    __slots__ = ()
+
+    def _claim_selection_once(
+        self,
+        *,
+        selection: _MemoryObservePrebindingSelection,
+    ) -> None:
+        super()._claim_selection_once(selection=selection)
+
+    def _complete(self, *, plan: PreparedMemoryObservePlan) -> None:
+        super()._complete(plan=plan)
 
 
 class _FinalizedProfileCallerSeal:
@@ -489,10 +948,9 @@ def _finalize_memory_profile_scoped_callers(
             or type(observe_claim) is not _MemoryObserveProfileCallerConstructionClaim
         ):
             raise _unavailable()
-        if (
-            recall_claim._outer_prebinding_for_joint_finalization()
-            is not observe_claim._outer_prebinding_for_joint_finalization()
-        ):
+        if recall_claim._outer_prebinding_for_joint_finalization(
+            plan=recall_plan
+        ) is not observe_claim._outer_prebinding_for_joint_finalization(plan=observe_plan):
             raise _unavailable()
         recall_seal = _finalize_memory_recall_profile_caller(
             claim=recall_claim,
@@ -538,7 +996,7 @@ def _finalize_memory_recall_profile_caller(
 ) -> _FinalizedMemoryRecallCallerSeal:
     if type(claim) is not _MemoryRecallProfileCallerConstructionClaim:
         raise _unavailable()
-    evidence = claim._take_for_finalization()
+    evidence = claim._take_for_finalization(plan=plan)
     seal: _FinalizedMemoryRecallCallerSeal | None = None
     try:
         _validate_final_plan(
@@ -572,7 +1030,7 @@ def _finalize_memory_observe_profile_caller(
 ) -> _FinalizedMemoryObserveCallerSeal:
     if type(claim) is not _MemoryObserveProfileCallerConstructionClaim:
         raise _unavailable()
-    evidence = claim._take_for_finalization()
+    evidence = claim._take_for_finalization(plan=plan)
     seal: _FinalizedMemoryObserveCallerSeal | None = None
     try:
         _validate_final_plan(
@@ -715,6 +1173,65 @@ def _selection_snapshots(
     return tuple(_snapshot_prebinding_selection(selection) for selection in selections)
 
 
+def _validate_admission_plan(
+    *,
+    evidence: _ProfileScopedCallerEvidence,
+    caller_activation: ActivatedPluginManifestDigest,
+    plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+) -> None:
+    from branespace.app.services.memory_operations.plans import (
+        PreparedMemoryObserveParticipant,
+        PreparedMemoryObservePlan,
+        PreparedMemoryRecallParticipant,
+        PreparedMemoryRecallPlan,
+    )
+
+    try:
+        if type(evidence) is not _ProfileScopedCallerEvidence:
+            raise ValueError
+        if evidence.capability_name == MEMORY_RECALL_CAPABILITY_NAME:
+            plan_type = PreparedMemoryRecallPlan
+            participant_type = PreparedMemoryRecallParticipant
+        elif evidence.capability_name == MEMORY_OBSERVE_CAPABILITY_NAME:
+            plan_type = PreparedMemoryObservePlan
+            participant_type = PreparedMemoryObserveParticipant
+        else:
+            raise ValueError
+        if type(plan) is not plan_type or plan.caller_activation is not caller_activation:
+            raise ValueError
+        plan.__post_init__()
+        evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+        current_snapshots = _selection_snapshots(
+            selections=evidence.selections,
+            capability_name=evidence.capability_name,
+        )
+        if current_snapshots != evidence.selection_snapshots or len(plan.participants) != len(
+            evidence.selection_snapshots
+        ):
+            raise ValueError
+        for participant, snapshot in zip(
+            plan.participants,
+            evidence.selection_snapshots,
+            strict=True,
+        ):
+            if type(participant) is not participant_type:
+                raise ValueError
+            participant.__post_init__()
+            if (
+                participant.caller_activation is not caller_activation
+                or not _prepared_selection_matches_prebinding(
+                    participant=participant,
+                    snapshot=snapshot,
+                    capability_name=evidence.capability_name,
+                )
+            ):
+                raise ValueError
+    except _MemoryProfileScopedCallerUnavailable:
+        raise
+    except Exception:
+        raise _unavailable() from None
+
+
 def _validate_final_plan(
     *,
     evidence: _ProfileScopedCallerEvidence,
@@ -843,3 +1360,11 @@ def _prepared_selection_matches_prebinding(
 
 def _unavailable() -> _MemoryProfileScopedCallerUnavailable:
     return _MemoryProfileScopedCallerUnavailable(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
+
+
+def _raise_admission_failure(error: BaseException) -> NoReturn:
+    if isinstance(error, _MemoryProfileScopedCallerUnavailable):
+        raise error
+    if isinstance(error, Exception):
+        raise _unavailable() from None
+    raise error

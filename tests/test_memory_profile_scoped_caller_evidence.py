@@ -39,8 +39,10 @@ from branespace.app.services.memory_operations.profile_scoped_callers import (
     _FinalizedMemoryObserveCallerSeal,
     _FinalizedMemoryRecallCallerSeal,
     _MemoryObserveProfileCallerConstructionClaim,
+    _MemoryObserveProfilePlanAdmissionLease,
     _MemoryProfileScopedCallerUnavailable,
     _MemoryRecallProfileCallerConstructionClaim,
+    _MemoryRecallProfilePlanAdmissionLease,
 )
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
@@ -155,6 +157,159 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         observe._revalidate_construction_evidence(**_observe_begin_arguments(fixture))
         self.assertEqual(_total_memory_provider_calls(fixture), 0)
 
+    def test_plan_admission_is_lane_typed_dense_and_one_shot(self) -> None:
+        fixture = self.fixture
+        recall_claim = _begin_recall(fixture)
+        observe_claim = _begin_observe(fixture)
+        recall_lease = recall_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        observe_lease = observe_claim._begin_plan_admission(selections=fixture.observe_prebinding)
+        self.assertIs(type(recall_lease), _MemoryRecallProfilePlanAdmissionLease)
+        self.assertIs(type(observe_lease), _MemoryObserveProfilePlanAdmissionLease)
+
+        recall_lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        recall_lease._revalidate_bound_caller_activation(caller_activation=fixture.agent_activation)
+        for selection in fixture.recall_prebinding:
+            recall_lease._claim_selection_once(selection=selection)
+        recall_lease._complete(plan=fixture.recall_plan)
+
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            recall_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            recall_lease._revalidate_bound_caller_activation(
+                caller_activation=fixture.agent_activation
+            )
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            recall_claim._outer_prebinding_for_joint_finalization(plan=fixture.recall_plan)
+
+        observe_lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            observe_lease._claim_selection_once(
+                selection=fixture.recall_prebinding[0],  # type: ignore[arg-type]
+            )
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            observe_lease._claim_selection_once(selection=fixture.observe_prebinding[0])
+
+    def test_plan_admission_rejects_activation_and_selection_replacements(self) -> None:
+        fixture = self.fixture
+        claim = _begin_recall(fixture)
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            claim._begin_plan_admission(selections=tuple(list(fixture.recall_prebinding)))
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            claim._begin_plan_admission(selections=fixture.recall_prebinding)
+
+        activation_copy = replace(fixture.agent_activation)
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            lease._bind_caller_activation(caller_activation=activation_copy)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            lease._claim_selection_once(selection=replace(fixture.recall_prebinding[0]))
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+
+    def test_plan_admission_rejects_replay_missing_ordinal_and_cross_lane_plan(self) -> None:
+        fixture = self.fixture
+        replay_claim = _begin_recall(fixture)
+        replay_lease = replay_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        replay_lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        replay_lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            replay_lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+
+        missing_claim = _begin_recall(fixture)
+        missing_lease = missing_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        missing_lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        missing_lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            missing_lease._complete(plan=fixture.recall_plan)
+
+        reordered_plan = PreparedMemoryRecallPlan(
+            caller_activation=fixture.recall_plan.caller_activation,
+            participants=tuple(reversed(fixture.recall_plan.participants)),
+        )
+        reordered_claim = _begin_recall(fixture)
+        reordered_lease = reordered_claim._begin_plan_admission(
+            selections=fixture.recall_prebinding
+        )
+        reordered_lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        for selection in fixture.recall_prebinding:
+            reordered_lease._claim_selection_once(selection=selection)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            reordered_lease._complete(plan=reordered_plan)
+
+        cross_lane_claim = _begin_recall(fixture)
+        cross_lane_lease = cross_lane_claim._begin_plan_admission(
+            selections=fixture.recall_prebinding
+        )
+        cross_lane_lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        for selection in fixture.recall_prebinding:
+            cross_lane_lease._claim_selection_once(selection=selection)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            cross_lane_lease._complete(
+                plan=fixture.observe_plan,  # type: ignore[arg-type]
+            )
+
+    def test_plan_admission_base_exception_revokes_the_claim_and_lease(self) -> None:
+        fixture = self.fixture
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        with (
+            patch.object(
+                _AgentRunMemoryAwareOuterPrebinding,
+                "_revalidate_memory_plan_caller_activation",
+                side_effect=KeyboardInterrupt,
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            claim._revalidate_construction_evidence(**_recall_begin_arguments(fixture))
+
+    def test_finalization_requires_the_exact_admitted_plan_object(self) -> None:
+        fixture = self.fixture
+        claim = _admit_recall(fixture)[0]
+        replacement = PreparedMemoryRecallPlan(
+            caller_activation=fixture.recall_plan.caller_activation,
+            participants=fixture.recall_plan.participants,
+        )
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            _finalize_memory_recall_profile_caller(
+                claim=claim,
+                binding=fixture.binding,
+                authority_scope=fixture.authority_scope,
+                plan=replacement,
+            )
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            _finalize_memory_recall_profile_caller(
+                claim=claim,
+                binding=fixture.binding,
+                authority_scope=fixture.authority_scope,
+                plan=fixture.recall_plan,
+            )
+
     def test_zero_lane_claims_and_final_seals_are_valid_and_empty(self) -> None:
         fixture = self.fixture
         zero_recall = PreparedMemoryRecallPlan(
@@ -172,8 +327,8 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         )
 
         recall_seal, observe_seal = _finalize_memory_profile_scoped_callers(
-            recall_claim=_begin_recall(fixture, selections=()),
-            observe_claim=_begin_observe(fixture, selections=()),
+            recall_claim=_admit_recall(fixture, selections=(), plan=zero_recall)[0],
+            observe_claim=_admit_observe(fixture, selections=(), plan=zero_observe)[0],
             binding=binding,
             authority_scope=authority,
             recall_plan=zero_recall,
@@ -196,8 +351,8 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
     def test_finalization_binds_dense_ordered_plans_to_same_outer_objects(self) -> None:
         fixture = self.fixture
         recall_seal, observe_seal = _finalize_memory_profile_scoped_callers(
-            recall_claim=_begin_recall(fixture),
-            observe_claim=_begin_observe(fixture),
+            recall_claim=_admit_recall(fixture)[0],
+            observe_claim=_admit_observe(fixture)[0],
             binding=fixture.binding,
             authority_scope=fixture.authority_scope,
             recall_plan=fixture.recall_plan,
@@ -244,8 +399,8 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         self.assertNotEqual(other_binding, fixture.binding)
         self.assertNotEqual(other_authority, fixture.authority_scope)
 
-        recall_claim = _begin_recall(fixture)
-        observe_claim = _begin_observe(fixture, selections=())
+        recall_claim = _admit_recall(fixture)[0]
+        observe_claim = _admit_observe(fixture, selections=(), plan=zero_observe)[0]
         captured_recall_seals: list[_FinalizedMemoryRecallCallerSeal] = []
         finalize_recall = profile_scoped_callers._finalize_memory_recall_profile_caller
 
@@ -290,8 +445,8 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             )
 
         recall_seal, observe_seal = _finalize_memory_profile_scoped_callers(
-            recall_claim=_begin_recall(fixture),
-            observe_claim=_begin_observe(fixture, selections=()),
+            recall_claim=_admit_recall(fixture)[0],
+            observe_claim=_admit_observe(fixture, selections=(), plan=zero_observe)[0],
             binding=other_binding,
             authority_scope=other_authority,
             recall_plan=fixture.recall_plan,
@@ -311,11 +466,18 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
     def test_joint_finalization_requires_one_exact_outer_prebinding(self) -> None:
         fixture = self.fixture
         other_outer = _new_outer_prebinding(fixture)
-        recall_claim = _begin_recall(fixture)
+        recall_claim = _admit_recall(fixture)[0]
         observe_claim = _begin_memory_observe_profile_caller_construction(
             outer_prebinding=other_outer,
             selections=fixture.observe_prebinding,
         )
+        observe_lease = observe_claim._begin_plan_admission(selections=fixture.observe_prebinding)
+        observe_lease._bind_caller_activation(
+            caller_activation=fixture.observe_plan.caller_activation
+        )
+        for selection in fixture.observe_prebinding:
+            observe_lease._claim_selection_once(selection=selection)
+        observe_lease._complete(plan=fixture.observe_plan)
 
         with self.assertRaisesRegex(
             _MemoryProfileScopedCallerUnavailable,
@@ -339,13 +501,13 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
 
     def test_claim_revalidation_rejects_equivalent_outer_and_selection_objects(self) -> None:
         fixture = self.fixture
-        claim = _begin_recall(fixture)
         equivalent_outer = _new_outer_prebinding(fixture)
         cases = (
             {"outer_prebinding": equivalent_outer},
             {"selections": tuple(list(fixture.recall_prebinding))},
         )
         for changes in cases:
+            claim = _begin_recall(fixture)
             with (
                 self.subTest(changes=tuple(changes)),
                 self.assertRaisesRegex(
@@ -356,6 +518,8 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 claim._revalidate_construction_evidence(
                     **(_recall_begin_arguments(fixture) | changes)
                 )
+            with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+                claim._revalidate_construction_evidence(**_recall_begin_arguments(fixture))
 
     def test_begin_and_final_revalidation_fail_closed_on_invalid_outer_evidence(self) -> None:
         fixture = self.fixture
@@ -381,6 +545,11 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             outer_prebinding=live_outer,
             selections=fixture.recall_prebinding,
         )
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        for selection in fixture.recall_prebinding:
+            lease._claim_selection_once(selection=selection)
+        lease._complete(plan=fixture.recall_plan)
         live_outer._revoke()
         with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
             _finalize_memory_recall_profile_caller(
@@ -438,16 +607,15 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         )
         selections = (wrong_dependency, fixture.recall_prebinding[1])
         claim = _begin_recall(fixture, selections=selections)
+        lease = claim._begin_plan_admission(selections=selections)
+        lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        for selection in selections:
+            lease._claim_selection_once(selection=selection)
         with self.assertRaisesRegex(
             _MemoryProfileScopedCallerUnavailable,
             f"^{_UNAVAILABLE}$",
         ):
-            _finalize_memory_recall_profile_caller(
-                claim=claim,
-                binding=fixture.binding,
-                authority_scope=fixture.authority_scope,
-                plan=fixture.recall_plan,
-            )
+            lease._complete(plan=fixture.recall_plan)
         with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
             claim._revalidate_construction_evidence(
                 outer_prebinding=fixture.outer_prebinding,
@@ -465,7 +633,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             f"^{_UNAVAILABLE}$",
         ):
             _finalize_memory_recall_profile_caller(
-                claim=_begin_recall(fixture),
+                claim=_admit_recall(fixture)[0],
                 binding=wrong_binding,
                 authority_scope=wrong_scope,
                 plan=fixture.recall_plan,
@@ -473,7 +641,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
 
     def test_failed_or_successful_finalization_consumes_claim_exactly_once(self) -> None:
         fixture = self.fixture
-        successful = _begin_recall(fixture)
+        successful = _admit_recall(fixture)[0]
         _finalize_memory_recall_profile_caller(
             claim=successful,
             binding=fixture.binding,
@@ -488,7 +656,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 plan=fixture.recall_plan,
             )
 
-        failed = _begin_recall(fixture)
+        failed = _admit_recall(fixture)[0]
         with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
             _finalize_memory_recall_profile_caller(
                 claim=failed,
@@ -507,7 +675,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
     def test_final_and_participant_seals_reject_replacements_and_revocation(self) -> None:
         fixture = self.fixture
         seal = _finalize_memory_recall_profile_caller(
-            claim=_begin_recall(fixture),
+            claim=_admit_recall(fixture)[0],
             binding=fixture.binding,
             authority_scope=fixture.authority_scope,
             plan=fixture.recall_plan,
@@ -557,7 +725,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 participant=fixture.recall_plan.participants[1],
             )
 
-        claim = _begin_recall(fixture)
+        claim = _admit_recall(fixture)[0]
         claim_owned_seal = _finalize_memory_recall_profile_caller(
             claim=claim,
             binding=fixture.binding,
@@ -612,10 +780,103 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertIs(type(errors[0]), _MemoryProfileScopedCallerUnavailable)
 
+    def test_bound_activation_revalidation_racing_lease_revocation_fails_closed(self) -> None:
+        fixture = self.fixture
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        barrier = Barrier(2, timeout=10)
+        errors: list[BaseException] = []
+        revalidate_activation = (
+            _AgentRunMemoryAwareOuterPrebinding._revalidate_memory_plan_caller_activation
+        )
+
+        def pause_revalidation(
+            outer: _AgentRunMemoryAwareOuterPrebinding,
+            caller_activation: ActivatedPluginManifestDigest,
+        ) -> None:
+            barrier.wait()
+            barrier.wait()
+            revalidate_activation(outer, caller_activation)
+
+        def revalidate_in_thread() -> None:
+            try:
+                lease._revalidate_bound_caller_activation(
+                    caller_activation=fixture.agent_activation
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        thread = Thread(target=revalidate_in_thread, daemon=True)
+        with patch.object(
+            _AgentRunMemoryAwareOuterPrebinding,
+            "_revalidate_memory_plan_caller_activation",
+            new=pause_revalidation,
+        ):
+            thread.start()
+            barrier.wait()
+            lease._revoke()
+            barrier.wait()
+            thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIs(type(errors[0]), _MemoryProfileScopedCallerUnavailable)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+
+    def test_selection_claim_racing_outer_revocation_fails_before_consumption(self) -> None:
+        fixture = self.fixture
+        outer = _new_outer_prebinding(fixture)
+        claim = _begin_memory_recall_profile_caller_construction(
+            outer_prebinding=outer,
+            selections=fixture.recall_prebinding,
+        )
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+        barrier = Barrier(2, timeout=10)
+        errors: list[BaseException] = []
+        revalidate_activation = (
+            _AgentRunMemoryAwareOuterPrebinding._revalidate_memory_plan_caller_activation
+        )
+
+        def pause_revalidation(
+            candidate: _AgentRunMemoryAwareOuterPrebinding,
+            caller_activation: ActivatedPluginManifestDigest,
+        ) -> None:
+            if candidate is outer:
+                barrier.wait()
+                barrier.wait()
+            revalidate_activation(candidate, caller_activation)
+
+        def claim_in_thread() -> None:
+            try:
+                lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+            except BaseException as error:
+                errors.append(error)
+
+        thread = Thread(target=claim_in_thread, daemon=True)
+        with patch.object(
+            _AgentRunMemoryAwareOuterPrebinding,
+            "_revalidate_memory_plan_caller_activation",
+            new=pause_revalidation,
+        ):
+            thread.start()
+            barrier.wait()
+            outer._revoke()
+            barrier.wait()
+            thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIs(type(errors[0]), _MemoryProfileScopedCallerUnavailable)
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            lease._claim_selection_once(selection=fixture.recall_prebinding[0])
+
     def test_joint_finalization_racing_revocation_revokes_both_lanes(self) -> None:
         fixture = self.fixture
-        recall_claim = _begin_recall(fixture)
-        observe_claim = _begin_observe(fixture)
+        recall_claim = _admit_recall(fixture)[0]
+        observe_claim = _admit_observe(fixture)[0]
         barrier = Barrier(2, timeout=10)
         results: list[
             tuple[_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal]
@@ -686,7 +947,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
 
     def test_claims_and_seals_are_repr_hidden_noncopyable_and_nonserializable(self) -> None:
         fixture = self.fixture
-        claim = _begin_recall(fixture)
+        claim, lease = _admit_recall(fixture)
         seal = _finalize_memory_recall_profile_caller(
             claim=claim,
             binding=fixture.binding,
@@ -694,7 +955,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             plan=fixture.recall_plan,
         )
         participant = seal._ordered_participant_seals()[0]
-        for value in (claim, seal, participant):
+        for value in (claim, lease, seal, participant):
             rendered = repr(value)
             self.assertNotIn(_AGENT_PROVIDER_ID, rendered)
             self.assertNotIn(_AGENT_PLUGIN_ID, rendered)
@@ -729,6 +990,26 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 and not node.name.startswith("_")
             ),
             (),
+        )
+
+        type_checking_block = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.If)
+            and isinstance(node.test, ast.Name)
+            and node.test.id == "TYPE_CHECKING"
+        )
+        activation_type_imports = tuple(
+            node
+            for node in type_checking_block.body
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.app.services.plugin_runtime"
+        )
+        self.assertEqual(len(activation_type_imports), 1)
+        allowed_activation_type_import = activation_type_imports[0]
+        self.assertEqual(
+            tuple((alias.name, alias.asname) for alias in allowed_activation_type_import.names),
+            (("ActivatedPluginManifestDigest", None),),
         )
 
         functions = {
@@ -801,6 +1082,70 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 assert function.returns is not None
                 self.assertEqual(ast.unparse(function.returns), expected_return)
 
+        classes = {node.name: node for node in tree.body if isinstance(node, ast.ClassDef)}
+        expected_methods = {
+            ("_MemoryRecallProfileCallerConstructionClaim", "_begin_plan_admission"): (
+                (("selections", "tuple[_MemoryRecallPrebindingSelection, ...]"),),
+                "_MemoryRecallProfilePlanAdmissionLease",
+            ),
+            ("_MemoryObserveProfileCallerConstructionClaim", "_begin_plan_admission"): (
+                (("selections", "tuple[_MemoryObservePrebindingSelection, ...]"),),
+                "_MemoryObserveProfilePlanAdmissionLease",
+            ),
+            ("_ProfilePlanAdmissionLease", "_bind_caller_activation"): (
+                (("caller_activation", "ActivatedPluginManifestDigest"),),
+                "None",
+            ),
+            ("_ProfilePlanAdmissionLease", "_revalidate_bound_caller_activation"): (
+                (("caller_activation", "ActivatedPluginManifestDigest"),),
+                "None",
+            ),
+            ("_ProfilePlanAdmissionLease", "_revoke"): ((), "None"),
+            ("_MemoryRecallProfilePlanAdmissionLease", "_claim_selection_once"): (
+                (("selection", "_MemoryRecallPrebindingSelection"),),
+                "None",
+            ),
+            ("_MemoryRecallProfilePlanAdmissionLease", "_complete"): (
+                (("plan", "PreparedMemoryRecallPlan"),),
+                "None",
+            ),
+            ("_MemoryObserveProfilePlanAdmissionLease", "_claim_selection_once"): (
+                (("selection", "_MemoryObservePrebindingSelection"),),
+                "None",
+            ),
+            ("_MemoryObserveProfilePlanAdmissionLease", "_complete"): (
+                (("plan", "PreparedMemoryObservePlan"),),
+                "None",
+            ),
+        }
+        for (class_name, method_name), (
+            expected_parameters,
+            expected_return,
+        ) in expected_methods.items():
+            with self.subTest(class_name=class_name, method_name=method_name):
+                method = next(
+                    node
+                    for node in classes[class_name].body
+                    if isinstance(node, ast.FunctionDef) and node.name == method_name
+                )
+                self.assertEqual(
+                    tuple(argument.arg for argument in method.args.args),
+                    ("self",),
+                )
+                self.assertIsNone(method.args.vararg)
+                self.assertIsNone(method.args.kwarg)
+                self.assertEqual(
+                    tuple(
+                        (argument.arg, ast.unparse(argument.annotation))
+                        for argument in method.args.kwonlyargs
+                    ),
+                    expected_parameters,
+                )
+                self.assertEqual(method.args.kw_defaults, [None] * len(expected_parameters))
+                self.assertIsNotNone(method.returns)
+                assert method.returns is not None
+                self.assertEqual(ast.unparse(method.returns), expected_return)
+
         forbidden_import_prefixes = (
             "sqlite3",
             "branespace.data_layer",
@@ -843,7 +1188,9 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom) and node.module is not None:
                 imported_names = (node.module, *(alias.name for alias in node.names))
             for imported_name in imported_names:
-                if imported_name.startswith(forbidden_import_prefixes):
+                if node is not allowed_activation_type_import and imported_name.startswith(
+                    forbidden_import_prefixes
+                ):
                     offenders.append(f"imports {imported_name} on line {node.lineno}")
             identifier: str | None = None
             if isinstance(node, ast.Name):
@@ -1245,6 +1592,46 @@ def _begin_observe(
         outer_prebinding=fixture.outer_prebinding,
         selections=fixture.observe_prebinding if selections is None else selections,
     )
+
+
+def _admit_recall(
+    fixture: _Fixture,
+    *,
+    selections: tuple[_MemoryRecallPrebindingSelection, ...] | None = None,
+    plan: PreparedMemoryRecallPlan | None = None,
+) -> tuple[
+    _MemoryRecallProfileCallerConstructionClaim,
+    _MemoryRecallProfilePlanAdmissionLease,
+]:
+    exact_selections = fixture.recall_prebinding if selections is None else selections
+    exact_plan = fixture.recall_plan if plan is None else plan
+    claim = _begin_recall(fixture, selections=exact_selections)
+    lease = claim._begin_plan_admission(selections=exact_selections)
+    lease._bind_caller_activation(caller_activation=exact_plan.caller_activation)
+    for selection in exact_selections:
+        lease._claim_selection_once(selection=selection)
+    lease._complete(plan=exact_plan)
+    return claim, lease
+
+
+def _admit_observe(
+    fixture: _Fixture,
+    *,
+    selections: tuple[_MemoryObservePrebindingSelection, ...] | None = None,
+    plan: PreparedMemoryObservePlan | None = None,
+) -> tuple[
+    _MemoryObserveProfileCallerConstructionClaim,
+    _MemoryObserveProfilePlanAdmissionLease,
+]:
+    exact_selections = fixture.observe_prebinding if selections is None else selections
+    exact_plan = fixture.observe_plan if plan is None else plan
+    claim = _begin_observe(fixture, selections=exact_selections)
+    lease = claim._begin_plan_admission(selections=exact_selections)
+    lease._bind_caller_activation(caller_activation=exact_plan.caller_activation)
+    for selection in exact_selections:
+        lease._claim_selection_once(selection=selection)
+    lease._complete(plan=exact_plan)
+    return claim, lease
 
 
 def _total_memory_provider_calls(fixture: _Fixture) -> int:

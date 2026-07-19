@@ -535,6 +535,32 @@ def _prepare_memory_observe_participant(
         source=source,
         caller_activation=caller_activation,
     )
+    return _build_memory_observe_participant(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        selection=selection,
+        source=source,
+        evidence=evidence,
+    )
+
+
+def _build_memory_observe_participant(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    selection: MemoryObserveParticipantSelection,
+    source: _MemorySourceEvidence,
+    evidence: _MemoryRuntimeEvidence,
+) -> PreparedMemoryObserveParticipant:
+    if (
+        type(selection) is not MemoryObserveParticipantSelection
+        or type(evidence) is not _MemoryRuntimeEvidence
+        or selection.provider_id != evidence.provider.provider_id
+        or selection.dependency.owner_activation != evidence.provider_activation
+    ):
+        raise _plan_unavailable()
     _revalidate_dependencies(
         home=home,
         plugin_source_roots=plugin_source_roots,
@@ -592,6 +618,32 @@ def _prepare_memory_recall_participant(
         source=source,
         caller_activation=caller_activation,
     )
+    return _build_memory_recall_participant(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        selection=selection,
+        source=source,
+        evidence=evidence,
+    )
+
+
+def _build_memory_recall_participant(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    selection: MemoryRecallParticipantSelection,
+    source: _MemorySourceEvidence,
+    evidence: _MemoryRuntimeEvidence,
+) -> PreparedMemoryRecallParticipant:
+    if (
+        type(selection) is not MemoryRecallParticipantSelection
+        or type(evidence) is not _MemoryRuntimeEvidence
+        or selection.provider_id != evidence.provider.provider_id
+        or selection.dependency.owner_activation != evidence.provider_activation
+    ):
+        raise _plan_unavailable()
     _revalidate_dependencies(
         home=home,
         plugin_source_roots=plugin_source_roots,
@@ -678,13 +730,9 @@ def _resolve_memory_prebinding_runtime_evidence(
         provider_id=provider_id,
         source=source,
     )
-    return _MemoryRuntimeEvidence(
+    return _compose_memory_runtime_evidence(
         caller_activation=current_caller,
-        provider=provider_evidence.provider,
-        provider_activation=provider_evidence.provider_activation,
-        provider_contract=provider_evidence.provider_contract,
-        provider_load_result=provider_evidence.provider_load_result,
-        handler=provider_evidence.handler,
+        provider_evidence=provider_evidence,
     )
 
 
@@ -740,6 +788,175 @@ def _resolve_memory_provider_prebinding_runtime_evidence(
         provider_load_result=load_result,
         handler=handler,
     )
+
+
+def _compose_memory_runtime_evidence(
+    *,
+    caller_activation: ActivatedPluginManifestDigest,
+    provider_evidence: _MemoryProviderRuntimeEvidence,
+) -> _MemoryRuntimeEvidence:
+    if type(caller_activation) is not ActivatedPluginManifestDigest:
+        raise _plan_unavailable()
+    exact_caller = ActivatedPluginManifestDigest(
+        plugin_id=caller_activation.plugin_id,
+        manifest_digest=caller_activation.manifest_digest,
+        runtime_artifact_revision=caller_activation.runtime_artifact_revision,
+    )
+    if caller_activation != exact_caller:
+        raise _plan_unavailable()
+    _validate_memory_provider_runtime_evidence(provider_evidence)
+    return _MemoryRuntimeEvidence(
+        caller_activation=caller_activation,
+        provider=provider_evidence.provider,
+        provider_activation=provider_evidence.provider_activation,
+        provider_contract=provider_evidence.provider_contract,
+        provider_load_result=provider_evidence.provider_load_result,
+        handler=provider_evidence.handler,
+    )
+
+
+def _revalidate_memory_provider_prebinding_runtime_evidence(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    source: _MemorySourceEvidence,
+    evidence: _MemoryProviderRuntimeEvidence,
+) -> _MemoryProviderRuntimeEvidence:
+    if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
+        raise _plan_unavailable()
+    if type(source) is not _MemorySourceEvidence:
+        raise _plan_unavailable()
+    _validate_memory_provider_runtime_evidence(evidence)
+    current = _resolve_memory_provider_prebinding_runtime_evidence(
+        runtime_snapshot=runtime_snapshot,
+        capability_name=evidence.provider.capability_name,
+        contract_identity=(
+            evidence.provider_contract.steward_plugin_id,
+            evidence.provider_contract.contract_id,
+            evidence.provider_contract.contract_digest,
+        ),
+        provider_id=evidence.provider.provider_id,
+        source=source,
+    )
+    if (
+        current.provider != evidence.provider
+        or current.provider_activation != evidence.provider_activation
+        or current.provider_contract != evidence.provider_contract
+        or current.provider_load_result != evidence.provider_load_result
+        or current.handler.provider_id != evidence.handler.provider_id
+        or current.handler.provider_plugin_id != evidence.handler.provider_plugin_id
+        or current.handler.capability_name != evidence.handler.capability_name
+        or current.handler.accepts_context is not evidence.handler.accepts_context
+        or current.handler.handler is not evidence.handler.handler
+    ):
+        raise _plan_unavailable()
+    return current
+
+
+def _prepare_memory_observe_participant_from_exact_evidence(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    source: _MemorySourceEvidence,
+    caller_activation: ActivatedPluginManifestDigest,
+    provider_evidence: _MemoryProviderRuntimeEvidence,
+    selection: MemoryObserveParticipantSelection,
+) -> PreparedMemoryObserveParticipant:
+    if type(selection) is not MemoryObserveParticipantSelection:
+        raise _plan_unavailable()
+    _require_current_activation_identity(
+        runtime_snapshot=runtime_snapshot,
+        activation=caller_activation,
+    )
+    current_provider = _revalidate_memory_provider_prebinding_runtime_evidence(
+        runtime_snapshot=runtime_snapshot,
+        source=source,
+        evidence=provider_evidence,
+    )
+    evidence = _compose_memory_runtime_evidence(
+        caller_activation=caller_activation,
+        provider_evidence=current_provider,
+    )
+    return _build_memory_observe_participant(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        selection=selection,
+        source=source,
+        evidence=evidence,
+    )
+
+
+def _prepare_memory_recall_participant_from_exact_evidence(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    source: _MemorySourceEvidence,
+    caller_activation: ActivatedPluginManifestDigest,
+    provider_evidence: _MemoryProviderRuntimeEvidence,
+    selection: MemoryRecallParticipantSelection,
+) -> PreparedMemoryRecallParticipant:
+    if type(selection) is not MemoryRecallParticipantSelection:
+        raise _plan_unavailable()
+    _require_current_activation_identity(
+        runtime_snapshot=runtime_snapshot,
+        activation=caller_activation,
+    )
+    current_provider = _revalidate_memory_provider_prebinding_runtime_evidence(
+        runtime_snapshot=runtime_snapshot,
+        source=source,
+        evidence=provider_evidence,
+    )
+    evidence = _compose_memory_runtime_evidence(
+        caller_activation=caller_activation,
+        provider_evidence=current_provider,
+    )
+    return _build_memory_recall_participant(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        selection=selection,
+        source=source,
+        evidence=evidence,
+    )
+
+
+def _validate_memory_provider_runtime_evidence(
+    evidence: _MemoryProviderRuntimeEvidence,
+) -> None:
+    if (
+        type(evidence) is not _MemoryProviderRuntimeEvidence
+        or type(evidence.provider) is not ActiveCapabilityProviderDescriptor
+        or type(evidence.provider_activation) is not ActivatedPluginManifestDigest
+        or type(evidence.provider_contract) is not ProviderContractSidecarResult
+        or type(evidence.provider_load_result) is not PluginRuntimeLoadResult
+        or type(evidence.handler) is not ProviderHandlerReference
+        or evidence.provider.risk_class is not RiskClass.HIGH
+        or evidence.provider_activation.plugin_id != evidence.provider.provider_plugin_id
+        or evidence.provider_activation.runtime_artifact_revision is None
+        or evidence.provider_contract.provider_id != evidence.provider.provider_id
+        or evidence.provider_contract.provider_plugin_id != evidence.provider.provider_plugin_id
+        or evidence.provider_contract.capability_name != evidence.provider.capability_name
+        or evidence.provider_contract.activated_manifest_digest
+        != evidence.provider_activation.manifest_digest
+        or evidence.provider_contract.runtime_artifact_revision
+        != evidence.provider_activation.runtime_artifact_revision
+        or evidence.handler.provider_id != evidence.provider.provider_id
+        or evidence.handler.provider_plugin_id != evidence.provider.provider_plugin_id
+        or evidence.handler.capability_name != evidence.provider.capability_name
+        or not evidence.handler.accepts_context
+        or evidence.provider_load_result.state is not PluginRuntimeLoadState.LOADED
+        or evidence.provider_load_result.plugin_id != evidence.provider.provider_plugin_id
+        or evidence.provider_load_result.provider_ids.count(evidence.provider.provider_id) != 1
+        or evidence.provider_load_result.provider_handler_ids.count(evidence.provider.provider_id)
+        != 1
+        or evidence.provider_load_result.provider_contract_sidecars.count(
+            evidence.provider_contract
+        )
+        != 1
+    ):
+        raise _plan_unavailable()
 
 
 def _revalidate_memory_prebinding_runtime_evidence(
@@ -1141,6 +1358,32 @@ def _exact_activation(
     return exact
 
 
+def _require_current_activation_identity(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    activation: ActivatedPluginManifestDigest,
+) -> None:
+    if (
+        type(runtime_snapshot) is not PluginRuntimeLoadingResult
+        or type(activation) is not ActivatedPluginManifestDigest
+    ):
+        raise _plan_unavailable()
+    matches = tuple(
+        candidate
+        for candidate in runtime_snapshot.activated_manifest_digests
+        if getattr(candidate, "plugin_id", None) == activation.plugin_id
+    )
+    if len(matches) != 1 or matches[0] is not activation:
+        raise _plan_unavailable()
+    exact = ActivatedPluginManifestDigest(
+        plugin_id=activation.plugin_id,
+        manifest_digest=activation.manifest_digest,
+        runtime_artifact_revision=activation.runtime_artifact_revision,
+    )
+    if activation != exact:
+        raise _plan_unavailable()
+
+
 def _exact_sidecar(
     *,
     runtime_snapshot: PluginRuntimeLoadingResult,
@@ -1266,6 +1509,82 @@ def _source_evidence(
     return _MemorySourceEvidence(
         app_home=resolve_home(home),
         records=discovery.records,
+        catalog=catalog,
+    )
+
+
+def _profile_memory_route_source_evidence(
+    *,
+    home: Path | None,
+    source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    capability_name: str,
+    contract_identity: tuple[str, str, str],
+    provider_id: str,
+    retention_inference: MemoryRetentionInferenceDependency | None,
+) -> _MemorySourceEvidence:
+    expected_contract_identity = {
+        MEMORY_OBSERVE_CAPABILITY_NAME: _observe_contract_identity(),
+        MEMORY_RECALL_CAPABILITY_NAME: _recall_contract_identity(),
+    }.get(capability_name)
+    if (
+        type(runtime_snapshot) is not PluginRuntimeLoadingResult
+        or type(contract_identity) is not tuple
+        or contract_identity != expected_contract_identity
+        or (
+            retention_inference is not None
+            and type(retention_inference) is not MemoryRetentionInferenceDependency
+        )
+        or (capability_name == MEMORY_RECALL_CAPABILITY_NAME and retention_inference is not None)
+    ):
+        raise _plan_unavailable()
+    provider = _exact_provider(
+        runtime_snapshot=runtime_snapshot,
+        capability_name=capability_name,
+        provider_id=provider_id,
+    )
+    selected_plugin_ids = [
+        contract_identity[0],
+        provider.provider_plugin_id,
+    ]
+    if retention_inference is not None:
+        retention_provider = retention_inference.provider
+        retention_activation = retention_inference.provider_activation
+        retention_contract = retention_inference.provider_contract
+        if (
+            type(retention_provider) is not ActiveCapabilityProviderDescriptor
+            or type(retention_activation) is not ActivatedPluginManifestDigest
+            or type(retention_contract) is not ProviderContractSidecarResult
+            or retention_provider.capability_name != MODEL_INFER_CAPABILITY_NAME
+            or retention_activation.plugin_id != retention_provider.provider_plugin_id
+            or retention_contract.provider_id != retention_provider.provider_id
+            or retention_contract.provider_plugin_id != retention_provider.provider_plugin_id
+            or retention_contract.capability_name != MODEL_INFER_CAPABILITY_NAME
+            or retention_contract.activated_manifest_digest != retention_activation.manifest_digest
+            or retention_contract.runtime_artifact_revision
+            != retention_activation.runtime_artifact_revision
+        ):
+            raise _plan_unavailable()
+        selected_plugin_ids.extend(
+            (
+                retention_contract.steward_plugin_id,
+                retention_provider.provider_plugin_id,
+            )
+        )
+    discovery = discover_source_plugins(source_roots)
+    if discovery.errors or discovery.conflicts:
+        raise _plan_unavailable()
+    selected_records: list[SourcePluginRecord] = []
+    for plugin_id in dict.fromkeys(selected_plugin_ids):
+        matches = tuple(record for record in discovery.records if record.manifest.id == plugin_id)
+        if len(matches) != 1 or type(matches[0]) is not SourcePluginRecord:
+            raise _plan_unavailable()
+        selected_records.append(matches[0])
+    records = tuple(selected_records)
+    catalog = DeclaredCapabilityContractCatalog.from_source_records(records)
+    return _MemorySourceEvidence(
+        app_home=resolve_home(home),
+        records=records,
         catalog=catalog,
     )
 
