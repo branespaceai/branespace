@@ -4986,6 +4986,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "observations.py",
                 "observe_invocations.py",
                 "plans.py",
+                "profile_coordination.py",
                 "profile_scoped_callers.py",
                 "recall_invocations.py",
             },
