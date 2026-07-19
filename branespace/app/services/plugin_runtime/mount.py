@@ -71,6 +71,20 @@ class MountedPluginRuntime:
     def loading_result(self) -> PluginRuntimeLoadingResult:
         return self._loading_result
 
+    def loading_result_for_host(
+        self,
+        *,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+    ) -> PluginRuntimeLoadingResult | None:
+        """Return this generation only for its exact resolved host composition."""
+        if not self._matches_host_identity(
+            app_home=app_home,
+            source_roots=source_roots,
+        ):
+            return None
+        return self._loading_result
+
     @property
     def started(self) -> bool:
         return self._app_lifecycle_ready_delivery is not None

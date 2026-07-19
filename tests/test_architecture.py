@@ -4213,6 +4213,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "capability_invocations" / "queries.py",
             # ADR-116 derives and revalidates the dedicated agent/model binding here.
             Path("app") / "services" / "agent_runs" / "bindings.py",
+            # ADR-121 derives the distinct Memory-aware agent/model prebinding here.
+            Path("app") / "services" / "agent_runs" / "memory_aware_bindings.py",
             # ADR-121 derives the exact Memory provider database facet binding here.
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             # ADR-121 prepares and revalidates the exact selected Memory handler here.
@@ -4321,9 +4323,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_mounted_runtime_host_identity_is_confined_to_database_custody(self) -> None:
+    def test_mounted_runtime_host_identity_is_confined_to_explicit_host_custody(self) -> None:
         allowed_paths = {
             Path("app") / "services" / "plugin_runtime" / "mount.py",
+            # The Memory-aware outer seal binds agent/model roles to one exact host.
+            Path("app") / "services" / "agent_runs" / "memory_aware_bindings.py",
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             Path("app") / "services" / "memory_operations" / "database_facets.py",
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
@@ -4344,7 +4348,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             offenders.extend(
                 text_symbol_references(
                     path,
-                    ("_MountedPluginRuntimeHostIdentity", "_matches_host_identity"),
+                    (
+                        "_MountedPluginRuntimeHostIdentity",
+                        "_matches_host_identity",
+                        "loading_result_for_host",
+                    ),
                 )
             )
 
@@ -4925,6 +4933,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "context.py",
                 "inspection.py",
                 "lifecycle.py",
+                "memory_aware_bindings.py",
+                "memory_aware_context.py",
                 "model_child.py",
             },
             Path("app/services/conversations"): {
@@ -4976,6 +4986,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "observations.py",
                 "observe_invocations.py",
                 "plans.py",
+                "profile_scoped_callers.py",
                 "recall_invocations.py",
             },
             Path("app/services/memory_revectorizations"): {
