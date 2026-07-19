@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -162,6 +162,61 @@ def resolve_model_provider_option(
             result.state != MODEL_PROVIDER_OPTIONS_READY
             or len(result.options) != 1
             or result.options[0].model_id != normalized_model_id
+            or result.options[0].availability != MODEL_PROVIDER_OPTION_AVAILABLE
+        ):
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        return result.options[0]
+    except ModelProviderOptionsError:
+        raise
+    except Exception:
+        raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
+
+
+def _resolve_model_provider_option_with_captured_resolver(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    provider: ActiveCapabilityProviderDescriptor,
+    resolver_reference: ModelProviderOptionsResolverReference,
+    resolver_callable: Callable[[Any, Any], Any],
+    authority: ModelEmbeddingProviderAuthorityDescriptor,
+    activation: ActivatedPluginManifestDigest,
+    sidecar: ProviderContractSidecarResult,
+    model_id: str,
+    revalidate: Callable[[], None],
+) -> ModelProviderOption:
+    """Resolve one option through a pre-captured exact callback."""
+
+    try:
+        if (
+            type(provider) is not ActiveCapabilityProviderDescriptor
+            or type(resolver_reference) is not ModelProviderOptionsResolverReference
+            or type(authority) is not ModelEmbeddingProviderAuthorityDescriptor
+            or type(activation) is not ActivatedPluginManifestDigest
+            or type(sidecar) is not ProviderContractSidecarResult
+            or object.__getattribute__(resolver_reference, "resolver") is not resolver_callable
+        ):
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        selected = _SelectedModelProvider(
+            provider=provider,
+            resolver=resolver_reference,
+            authority=authority,
+            activation=activation,
+            sidecars=(sidecar,),
+        )
+        result = _query_selected_model_provider_options(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            selected=selected,
+            requested_model_id=_require_identifier("model_id", model_id),
+            max_options=1,
+            resolver_callable=resolver_callable,
+            revalidate=revalidate,
+        )
+        if (
+            result.state != MODEL_PROVIDER_OPTIONS_READY
+            or len(result.options) != 1
+            or result.options[0].model_id != model_id
             or result.options[0].availability != MODEL_PROVIDER_OPTION_AVAILABLE
         ):
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
@@ -386,6 +441,8 @@ def _query_selected_model_provider_options(
     selected: _SelectedModelProvider,
     requested_model_id: str | None,
     max_options: int,
+    resolver_callable: Callable[[Any, Any], Any] | None = None,
+    revalidate: Callable[[], None] | None = None,
 ) -> ModelProviderOptionsResult:
     provider = selected.provider
     resolver = selected.resolver
@@ -416,7 +473,19 @@ def _query_selected_model_provider_options(
         bound_connection_type_id=authority.connection_type_id,
     )
     try:
-        raw_result = resolver.resolve(query, context)
+        if revalidate is not None:
+            revalidation_result = revalidate()
+            if revalidation_result is not None:
+                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        raw_result = (
+            resolver.resolve(query, context)
+            if resolver_callable is None
+            else resolver_callable(query, context)
+        )
+        if revalidate is not None:
+            revalidation_result = revalidate()
+            if revalidation_result is not None:
+                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         settings_requested, settings_available = context._connection_settings_outcome()
         if settings_requested and not settings_available:
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)

@@ -192,6 +192,32 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
             observe_lease._claim_selection_once(selection=fixture.observe_prebinding[0])
 
+    def test_selection_claim_returns_private_snapshot_before_later_source_mutation(self) -> None:
+        fixture = self.fixture
+        selections = tuple(replace(selection) for selection in fixture.recall_prebinding)
+        claim = _begin_recall(fixture, selections=selections)
+        lease = claim._begin_plan_admission(selections=selections)
+        lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+
+        original_provider_id = selections[0].provider_id
+        sealed_selection = lease._claim_selection_once(selection=selections[0])
+
+        self.assertIs(type(sealed_selection), _MemoryRecallPrebindingSelection)
+        self.assertIsNot(sealed_selection, selections[0])
+        self.assertEqual(sealed_selection, selections[0])
+        object.__setattr__(
+            selections[0],
+            "provider_id",
+            "ai.branespace.fixture.mutated_memory_recall",
+        )
+        self.assertEqual(sealed_selection.provider_id, original_provider_id)
+        self.assertNotEqual(sealed_selection.provider_id, selections[0].provider_id)
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            lease._claim_selection_once(selection=selections[1])
+
     def test_plan_admission_binds_only_the_exact_outer_mounted_runtime(self) -> None:
         fixture = self.fixture
         roots = (fixture.memory.source_root,)
@@ -1339,10 +1365,20 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 ),
                 "ActivatedPluginManifestDigest",
             ),
+            ("_ProfilePlanAdmissionLease", "_revalidate_exact_selections"): (
+                (
+                    (
+                        "selections",
+                        "tuple[_MemoryRecallPrebindingSelection, ...] | "
+                        "tuple[_MemoryObservePrebindingSelection, ...]",
+                    ),
+                ),
+                "None",
+            ),
             ("_ProfilePlanAdmissionLease", "_revoke"): ((), "None"),
             ("_MemoryRecallProfilePlanAdmissionLease", "_claim_selection_once"): (
                 (("selection", "_MemoryRecallPrebindingSelection"),),
-                "None",
+                "_MemoryRecallPrebindingSelection",
             ),
             ("_MemoryRecallProfilePlanAdmissionLease", "_complete"): (
                 (("plan", "PreparedMemoryRecallPlan"),),
@@ -1350,7 +1386,7 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             ),
             ("_MemoryObserveProfilePlanAdmissionLease", "_claim_selection_once"): (
                 (("selection", "_MemoryObservePrebindingSelection"),),
-                "None",
+                "_MemoryObservePrebindingSelection",
             ),
             ("_MemoryObserveProfilePlanAdmissionLease", "_complete"): (
                 (("plan", "PreparedMemoryObservePlan"),),

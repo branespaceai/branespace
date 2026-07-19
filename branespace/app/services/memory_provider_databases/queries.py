@@ -12,6 +12,10 @@ from branespace.app.runtime.plugin_sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.app.services.memory_operations.plans import (
+    _MemoryProviderRuntimeCurrentness,
+    _revalidate_memory_provider_runtime_currentness_for_host,
+)
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
@@ -114,6 +118,15 @@ class _PreparedMemoryActiveGenerationPinDatabase:
 
     def __repr__(self) -> str:
         return "<prepared Memory active-generation pin database>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PreparedMemoryProfileActiveGenerationPinDatabase:
+    binding: MemoryActiveGenerationPinDatabaseBinding
+    _app_home: Path = field(repr=False)
+    _plugin_source_roots: tuple[Path, ...] = field(repr=False)
+    _mounted_runtime: Any = field(repr=False)
+    _provider_currentness: _MemoryProviderRuntimeCurrentness = field(repr=False)
 
 
 def _prepare_memory_provider_database(
@@ -254,6 +267,90 @@ def _prepare_memory_active_generation_pin_database(
     if prepared is None:
         raise _facet_unavailable() from None
     return prepared
+
+
+def _prepare_memory_profile_active_generation_pin_database(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    caller_plugin_id: str,
+    caller_activated_manifest_digest: str,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    participant_ordinal: int,
+    participant_required: bool,
+    memory_scope_digest: str,
+    recipient_digest: str,
+    downstream_flow_digest: str,
+    policy_digest: str,
+    limits_digest: str,
+    operation_nonce: str,
+) -> _PreparedMemoryProfileActiveGenerationPinDatabase:
+    try:
+        app_home = resolve_home(home)
+        source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
+        evidence = _resolve_current_memory_profile_provider_database_evidence(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_currentness=provider_currentness,
+        )
+        binding = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
+            evidence=evidence,
+            caller_plugin_id=caller_plugin_id,
+            caller_activated_manifest_digest=caller_activated_manifest_digest,
+            participant_ordinal=participant_ordinal,
+            participant_required=participant_required,
+            memory_scope_digest=memory_scope_digest,
+            recipient_digest=recipient_digest,
+            downstream_flow_digest=downstream_flow_digest,
+            policy_digest=policy_digest,
+            limits_digest=limits_digest,
+            operation_nonce=operation_nonce,
+        )
+        return _PreparedMemoryProfileActiveGenerationPinDatabase(
+            binding=binding,
+            _app_home=app_home,
+            _plugin_source_roots=source_roots,
+            _mounted_runtime=mounted_runtime,
+            _provider_currentness=provider_currentness,
+        )
+    except Exception:
+        raise _facet_unavailable() from None
+
+
+def _revalidate_prepared_memory_profile_active_generation_pin_database(
+    prepared: _PreparedMemoryProfileActiveGenerationPinDatabase,
+) -> None:
+    try:
+        if type(prepared) is not _PreparedMemoryProfileActiveGenerationPinDatabase:
+            raise ValueError
+        binding = prepared.binding
+        if type(binding) is not MemoryActiveGenerationPinDatabaseBinding:
+            raise ValueError
+        evidence = _resolve_current_memory_profile_provider_database_evidence(
+            app_home=prepared._app_home,
+            plugin_source_roots=prepared._plugin_source_roots,
+            mounted_runtime=prepared._mounted_runtime,
+            provider_currentness=prepared._provider_currentness,
+        )
+        current = _seal_memory_active_generation_pin_database_binding_from_current_evidence(
+            evidence=evidence,
+            caller_plugin_id=binding.caller_plugin_id,
+            caller_activated_manifest_digest=binding.caller_activated_manifest_digest,
+            participant_ordinal=binding.participant_ordinal,
+            participant_required=binding.participant_required,
+            memory_scope_digest=binding.memory_scope_digest,
+            recipient_digest=binding.recipient_digest,
+            downstream_flow_digest=binding.downstream_flow_digest,
+            policy_digest=binding.policy_digest,
+            limits_digest=binding.limits_digest,
+            operation_nonce=binding.operation_nonce,
+        )
+        if current != binding:
+            raise ValueError
+    except Exception:
+        raise _facet_unavailable() from None
 
 
 def _prepare_memory_revectorization_active_generation_pin_database(
@@ -660,6 +757,94 @@ def _resolve_current_memory_provider_database_evidence(
                 migration_path=migration.migration_path,
                 checksum=migration.checksum,
             )
+            for migration in migrations
+        ),
+    )
+
+
+def _resolve_current_memory_profile_provider_database_evidence(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+) -> _CurrentMemoryProviderDatabaseEvidence:
+    if type(mounted_runtime) is not MountedPluginRuntime or not (
+        mounted_runtime._matches_host_identity(
+            app_home=app_home,
+            source_roots=plugin_source_roots,
+        )
+    ):
+        raise ValueError
+    identity = _revalidate_memory_provider_runtime_currentness_for_host(
+        home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=mounted_runtime.loading_result,
+        currentness=provider_currentness,
+    )
+    memory_provider_database_mode_for_contract(
+        capability_name=identity.capability_name,
+        contract_steward_plugin_id=identity.contract_steward_plugin_id,
+        contract_id=identity.contract_id,
+        contract_digest=identity.contract_digest,
+    )
+
+    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    if lifecycle_error is not None or activation_error is not None:
+        raise ValueError
+    if (
+        sum(record.plugin_id == identity.provider_owner_plugin_id for record in lifecycle_records)
+        != 1
+    ):
+        raise ValueError
+
+    discovery = discover_source_plugins(plugin_source_roots)
+    activation_candidates = discover_activation_manifest_candidates(discovery)
+    current_activated = currently_activated_plugin_manifests(
+        lifecycle_records=lifecycle_records,
+        activation_candidates=activation_candidates,
+        activation_statuses=activation_statuses,
+    )
+    activated_matches = tuple(
+        activated
+        for activated in current_activated
+        if activated.plugin_id == identity.provider_owner_plugin_id
+    )
+    if len(activated_matches) != 1:
+        raise ValueError
+    activated = activated_matches[0]
+    status = activation_statuses.get(identity.provider_owner_plugin_id)
+    if (
+        status is None
+        or not status.activated
+        or status.plugin_id != identity.provider_owner_plugin_id
+    ):
+        raise ValueError
+    if (
+        activated.manifest_digest != identity.activated_manifest_digest
+        or activated.runtime_artifact_revision != identity.runtime_artifact_revision
+        or status.runtime_artifact_revision != identity.runtime_artifact_revision
+    ):
+        raise ValueError
+
+    migrations = load_plugin_migrations(
+        plugin_root=Path(activated.manifest_path).parent,
+        migration_paths=activated.manifest.migrations,
+    )
+    return _CurrentMemoryProviderDatabaseEvidence(
+        provider_id=identity.provider_id,
+        provider_plugin_id=identity.provider_owner_plugin_id,
+        capability_name=identity.capability_name,
+        contract_steward_plugin_id=identity.contract_steward_plugin_id,
+        contract_id=identity.contract_id,
+        contract_digest=identity.contract_digest,
+        plugin_version=activated.version,
+        activated_manifest_digest=activated.manifest_digest,
+        runtime_artifact_revision=identity.runtime_artifact_revision,
+        activation_event_id=status.event_id,
+        migrations=tuple(
+            MemoryProviderDatabaseMigration(migration.migration_path, migration.checksum)
             for migration in migrations
         ),
     )

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from inspect import getattr_static
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -35,6 +36,7 @@ from branespace.app.services.memory_operations.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,
     MemoryQueryEmbeddingDependency,
+    MemoryRetentionInferenceDependency,
     _profile_digest,
 )
 from branespace.app.services.memory_operations.dtos import (
@@ -56,9 +58,21 @@ from branespace.app.services.memory_operations.plans import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
+    _capture_memory_provider_runtime_currentness,
+    _capture_memory_retention_inference_currentness,
+    _compose_memory_runtime_evidence,
+    _memory_provider_runtime_evidence_from_currentness,
+    _MemoryProviderRuntimeCurrentness,
+    _MemoryRetentionInferenceCurrentness,
     _MemoryRuntimeEvidence,
+    _prepare_memory_observe_profile_participant,
+    _prepare_memory_recall_profile_participant,
+    _profile_memory_route_source_evidence,
+    _require_prepared_memory_profile_participant_current,
     _resolve_memory_prebinding_runtime_evidence,
+    _resolve_memory_provider_prebinding_runtime_evidence,
     _revalidate_memory_prebinding_runtime_evidence,
+    _revalidate_memory_retention_inference_currentness,
     _source_evidence,
     _source_roots,
     prepare_memory_observe_participant,
@@ -66,20 +80,30 @@ from branespace.app.services.memory_operations.plans import (
     prepare_memory_recall_participant,
     prepare_memory_recall_plan,
 )
+from branespace.app.services.memory_operations.profile_scoped_callers import (
+    _MemoryObserveProfilePlanAdmissionLease,
+    _MemoryRecallProfilePlanAdmissionLease,
+)
 from branespace.app.services.memory_provider_databases.pin_reads import (
     _read_prepared_memory_active_generation_pin_database,
+    _read_prepared_memory_profile_active_generation_pin_database,
 )
 from branespace.app.services.memory_provider_databases.queries import (
     _prepare_memory_active_generation_pin_database,
+    _prepare_memory_profile_active_generation_pin_database,
     _prepare_memory_revectorization_active_generation_pin_database,
     _PreparedMemoryActiveGenerationPinDatabase,
     _revalidate_prepared_memory_active_generation_pin_database,
 )
 from branespace.app.services.model_embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
+    _ProfileScopedModelEmbeddingBindingCurrentness,
+    _resolve_profile_scoped_model_embedding_operation_binding,
+    _revalidate_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
 from branespace.app.services.plugin_runtime import (
+    ActivatedPluginManifestDigest,
     MemoryActiveGenerationPinResolverReference,
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -92,6 +116,7 @@ from branespace.app.services.plugin_settings import (
 from branespace.app.services.plugin_settings.commands import (
     resolve_activated_plugin_settings_schema,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory_active_generation_pins import (
     MemoryActiveGenerationPinDatabaseBinding,
     MemoryRevectorizationActiveGenerationPinDatabaseBinding,
@@ -123,6 +148,148 @@ _AdmittedMemoryRecallLane = (
 _AdmittedMemoryObserveLane = (
     _MaterializedMemoryObserveParticipant | _CertifiedUnpinnedMemoryObserveParticipant
 )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryProfileLaneAdmission:
+    lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane = field(
+        repr=False,
+        compare=False,
+    )
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection
+    provider_currentness: _MemoryProviderRuntimeCurrentness = field(repr=False)
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None = field(repr=False)
+    embedding_currentness: tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...] = field(
+        repr=False
+    )
+    resolver_inspected: bool
+    selected_resolver: MemoryActiveGenerationPinResolverReference | None = field(
+        repr=False,
+        compare=False,
+    )
+    selected_resolver_callable: Callable[[Any, Any], Any] | None = field(
+        repr=False,
+        compare=False,
+    )
+
+    def __post_init__(self) -> None:
+        lane_type = type(self.lane)
+        selection_type = type(self.selection)
+        if selection_type is _MemoryRecallPrebindingSelection:
+            expected_lane_types = (
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            )
+        elif selection_type is _MemoryObservePrebindingSelection:
+            expected_lane_types = (
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            )
+        else:
+            raise _pin_unavailable()
+        if (
+            lane_type not in expected_lane_types
+            or type(self.provider_currentness) is not _MemoryProviderRuntimeCurrentness
+            or (
+                self.retention_currentness is not None
+                and type(self.retention_currentness) is not _MemoryRetentionInferenceCurrentness
+            )
+            or (
+                selection_type is _MemoryRecallPrebindingSelection
+                and self.retention_currentness is not None
+            )
+            or (
+                selection_type is _MemoryObservePrebindingSelection
+                and (self.selection.retention_inference is None)
+                is not (self.retention_currentness is None)
+            )
+            or type(self.embedding_currentness) is not tuple
+            or any(
+                type(seal) is not _ProfileScopedModelEmbeddingBindingCurrentness
+                for seal in self.embedding_currentness
+            )
+            or type(self.resolver_inspected) is not bool
+            or (
+                self.selected_resolver is not None
+                and type(self.selected_resolver) is not MemoryActiveGenerationPinResolverReference
+            )
+            or (not self.resolver_inspected and self.selected_resolver is not None)
+            or (not self.resolver_inspected and self.selected_resolver_callable is not None)
+            or ((self.selected_resolver is None) is not (self.selected_resolver_callable is None))
+            or (
+                self.selected_resolver is not None
+                and object.__getattribute__(self.selected_resolver, "resolver")
+                is not self.selected_resolver_callable
+            )
+            or self.lane.participant.selection.provider_id != self.selection.provider_id
+            or (
+                lane_type
+                in (
+                    _MaterializedMemoryRecallParticipant,
+                    _MaterializedMemoryObserveParticipant,
+                )
+                and (not self.resolver_inspected or self.selected_resolver is None)
+            )
+        ):
+            raise _pin_unavailable()
+        dependency = self.lane.participant.selection.dependency
+        embedding_bindings = tuple(
+            embedding.binding
+            for embedding in (dependency.query_embedding, dependency.document_embedding)
+            if embedding is not None
+        )
+        if len(embedding_bindings) != len(self.embedding_currentness) or any(
+            binding is not seal.binding
+            for binding, seal in zip(
+                embedding_bindings,
+                self.embedding_currentness,
+                strict=True,
+            )
+        ):
+            raise _pin_unavailable()
+
+
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
+class _MemoryProfileAdmissionFence:
+    """Exact host, loading generation, caller, and admission-lease custody."""
+
+    app_home: Path
+    plugin_source_roots: tuple[Path, ...]
+    mounted_runtime: MountedPluginRuntime = field(repr=False)
+    runtime: PluginRuntimeLoadingResult = field(repr=False)
+    caller_activation: ActivatedPluginManifestDigest = field(repr=False)
+    admission_lease: _MemoryRecallProfilePlanAdmissionLease | (
+        _MemoryObserveProfilePlanAdmissionLease
+    ) = field(repr=False)
+
+    def __repr__(self) -> str:
+        return "<Memory profile admission fence>"
+
+    def revalidate(self) -> None:
+        try:
+            if (
+                type(self.mounted_runtime) is not MountedPluginRuntime
+                or type(self.runtime) is not PluginRuntimeLoadingResult
+                or type(self.caller_activation) is not ActivatedPluginManifestDigest
+                or type(self.admission_lease)
+                not in (
+                    _MemoryRecallProfilePlanAdmissionLease,
+                    _MemoryObserveProfilePlanAdmissionLease,
+                )
+            ):
+                raise ValueError
+            current = self.admission_lease._revalidate_exact_mounted_runtime(
+                mounted_runtime=self.mounted_runtime,
+                app_home=self.app_home,
+                source_roots=self.plugin_source_roots,
+            )
+            if (
+                current is not self.caller_activation
+                or self.mounted_runtime.loading_result is not self.runtime
+            ):
+                raise ValueError
+        except Exception:
+            raise _pin_unavailable() from None
 
 
 class _VolatileMemoryPlanAdmissionClaim:
@@ -697,6 +864,609 @@ def _admit_memory_observe_plan(
         raise
 
 
+def _admit_memory_recall_profile_plan(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    prebinding_plan: _MemoryRecallPrebindingPlan,
+    admission_lease: _MemoryRecallProfilePlanAdmissionLease,
+) -> _AdmittedMemoryRecallPlan:
+    """Admit one exact Memory-aware Recall plan without generic caller authority."""
+
+    admitted: list[_AdmittedMemoryRecallLane] = []
+    lane_admissions: list[_MemoryProfileLaneAdmission] = []
+    lease = (
+        admission_lease if type(admission_lease) is _MemoryRecallProfilePlanAdmissionLease else None
+    )
+    try:
+        if type(prebinding_plan) is not _MemoryRecallPrebindingPlan or lease is None:
+            raise _pin_unavailable()
+        prebinding_plan.__post_init__()
+        fence = _open_memory_profile_admission_fence(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            admission_lease=lease,
+            caller_plugin_id=prebinding_plan.caller_plugin_id,
+        )
+        lease._revalidate_exact_selections(selections=prebinding_plan.selections)
+        fence.revalidate()
+        operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
+        for selection, operation_nonce in zip(
+            prebinding_plan.selections,
+            operation_nonces,
+            strict=True,
+        ):
+            sealed_selection = lease._claim_selection_once(selection=selection)
+            lane_admission = _admit_memory_recall_profile_participant(
+                fence=fence,
+                selection=sealed_selection,
+                operation_nonce=operation_nonce,
+            )
+            lane = lane_admission.lane
+            if type(lane) not in (
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            ):
+                raise _pin_unavailable()
+            admitted.append(lane)
+            lane_admissions.append(lane_admission)
+            _resolve_memory_recall_execution_profile(participant=lane.participant)
+        _seal_memory_profile_admitted_lanes_without_callbacks(
+            fence=fence,
+            admissions=tuple(lane_admissions),
+        )
+        plan = PreparedMemoryRecallPlan(
+            caller_activation=fence.caller_activation,
+            participants=tuple(lane.participant for lane in admitted),
+        )
+        lease._complete(plan=plan)
+        return _AdmittedMemoryRecallPlan(
+            plan=plan,
+            lanes=tuple(admitted),
+            _claim=_VolatileMemoryPlanAdmissionClaim(),
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        raise
+    except Exception:
+        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        raise _pin_unavailable() from None
+    except BaseException:
+        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        raise
+
+
+def _admit_memory_observe_profile_plan(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    prebinding_plan: _MemoryObservePrebindingPlan,
+    admission_lease: _MemoryObserveProfilePlanAdmissionLease,
+) -> _AdmittedMemoryObservePlan:
+    """Admit one exact Memory-aware Observe plan without generic caller authority."""
+
+    admitted: list[_AdmittedMemoryObserveLane] = []
+    lane_admissions: list[_MemoryProfileLaneAdmission] = []
+    lease = (
+        admission_lease
+        if type(admission_lease) is _MemoryObserveProfilePlanAdmissionLease
+        else None
+    )
+    try:
+        if type(prebinding_plan) is not _MemoryObservePrebindingPlan or lease is None:
+            raise _pin_unavailable()
+        prebinding_plan.__post_init__()
+        fence = _open_memory_profile_admission_fence(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            admission_lease=lease,
+            caller_plugin_id=prebinding_plan.caller_plugin_id,
+        )
+        lease._revalidate_exact_selections(selections=prebinding_plan.selections)
+        fence.revalidate()
+        operation_nonces = _new_operation_nonces(len(prebinding_plan.selections))
+        for selection, operation_nonce in zip(
+            prebinding_plan.selections,
+            operation_nonces,
+            strict=True,
+        ):
+            sealed_selection = lease._claim_selection_once(selection=selection)
+            lane_admission = _admit_memory_observe_profile_participant(
+                fence=fence,
+                selection=sealed_selection,
+                operation_nonce=operation_nonce,
+            )
+            lane = lane_admission.lane
+            if type(lane) not in (
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            ):
+                raise _pin_unavailable()
+            admitted.append(lane)
+            lane_admissions.append(lane_admission)
+            profile = _resolve_memory_observe_execution_profile(participant=lane.participant)
+            if (
+                sealed_selection.policy.policy_id == _NO_PERSISTENCE_POLICY_ID
+                and profile.persistence_admitted
+            ):
+                raise _pin_unavailable()
+        _seal_memory_profile_admitted_lanes_without_callbacks(
+            fence=fence,
+            admissions=tuple(lane_admissions),
+        )
+        plan = PreparedMemoryObservePlan(
+            caller_activation=fence.caller_activation,
+            participants=tuple(lane.participant for lane in admitted),
+        )
+        lease._complete(plan=plan)
+        return _AdmittedMemoryObservePlan(
+            plan=plan,
+            lanes=tuple(admitted),
+            _claim=_VolatileMemoryPlanAdmissionClaim(),
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        raise
+    except Exception:
+        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        raise _pin_unavailable() from None
+    except BaseException:
+        _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
+        raise
+
+
+def _open_memory_profile_admission_fence(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    admission_lease: _MemoryRecallProfilePlanAdmissionLease
+    | _MemoryObserveProfilePlanAdmissionLease,
+    caller_plugin_id: str,
+) -> _MemoryProfileAdmissionFence:
+    if type(mounted_runtime) is not MountedPluginRuntime or type(admission_lease) not in (
+        _MemoryRecallProfilePlanAdmissionLease,
+        _MemoryObserveProfilePlanAdmissionLease,
+    ):
+        raise _pin_unavailable()
+    roots = _source_roots(plugin_source_roots)
+    canonical_roots = tuple(root.resolve() for root in roots)
+    if (
+        not roots
+        or len(canonical_roots) != len(set(canonical_roots))
+        or any(not root.is_dir() for root in canonical_roots)
+    ):
+        raise _pin_unavailable()
+    app_home = resolve_home(home)
+    caller_activation = admission_lease._bind_exact_mounted_runtime(
+        mounted_runtime=mounted_runtime,
+        app_home=app_home,
+        source_roots=roots,
+    )
+    runtime = mounted_runtime.loading_result
+    if (
+        caller_activation.plugin_id != caller_plugin_id
+        or type(runtime) is not PluginRuntimeLoadingResult
+    ):
+        raise _pin_unavailable()
+    fence = _MemoryProfileAdmissionFence(
+        app_home=app_home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted_runtime,
+        runtime=runtime,
+        caller_activation=caller_activation,
+        admission_lease=admission_lease,
+    )
+    fence.revalidate()
+    return fence
+
+
+def _admit_memory_recall_profile_participant(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryRecallPrebindingSelection,
+    operation_nonce: str,
+) -> _MemoryProfileLaneAdmission:
+    lane: _AdmittedMemoryRecallLane | None = None
+    try:
+        if (
+            type(fence) is not _MemoryProfileAdmissionFence
+            or type(fence.admission_lease) is not _MemoryRecallProfilePlanAdmissionLease
+            or type(selection) is not _MemoryRecallPrebindingSelection
+        ):
+            raise _pin_unavailable()
+        _validate_operation_nonce(operation_nonce)
+        provider_currentness, evidence, retention_currentness = (
+            _resolve_memory_profile_lane_currentness(
+                fence=fence,
+                selection=selection,
+                capability_name=MEMORY_RECALL_CAPABILITY_NAME,
+                contract_identity=_recall_contract_identity(),
+                retention_inference=None,
+            )
+        )
+        resolver = _exact_memory_profile_pin_resolver_or_none(fence.runtime, evidence)
+        resolver_callable = (
+            None if resolver is None else object.__getattribute__(resolver, "resolver")
+        )
+        fence.revalidate()
+        if resolver is not None:
+            lane, embedding_currentness = _materialize_memory_recall_profile_participant(
+                fence=fence,
+                selection=selection,
+                operation_nonce=operation_nonce,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                evidence=evidence,
+                selected_resolver=resolver,
+                selected_resolver_callable=resolver_callable,
+            )
+        else:
+            lane = _certify_unpinned_memory_recall_profile_participant(
+                fence=fence,
+                selection=selection,
+                operation_nonce=operation_nonce,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                evidence=evidence,
+            )
+            embedding_currentness = ()
+        _current_memory_profile_runtime_evidence(fence, provider_currentness)
+        return _MemoryProfileLaneAdmission(
+            lane=lane,
+            selection=selection,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            embedding_currentness=embedding_currentness,
+            resolver_inspected=True,
+            selected_resolver=resolver,
+            selected_resolver_callable=resolver_callable,
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        if lane is not None:
+            _revoke_admitted_lanes_no_raise((lane,))
+        raise
+    except Exception:
+        if lane is not None:
+            _revoke_admitted_lanes_no_raise((lane,))
+        raise _pin_unavailable() from None
+    except BaseException:
+        if lane is not None:
+            _revoke_admitted_lanes_no_raise((lane,))
+        raise
+
+
+def _admit_memory_observe_profile_participant(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryObservePrebindingSelection,
+    operation_nonce: str,
+) -> _MemoryProfileLaneAdmission:
+    lane: _AdmittedMemoryObserveLane | None = None
+    try:
+        if (
+            type(fence) is not _MemoryProfileAdmissionFence
+            or type(fence.admission_lease) is not _MemoryObserveProfilePlanAdmissionLease
+            or type(selection) is not _MemoryObservePrebindingSelection
+        ):
+            raise _pin_unavailable()
+        _validate_operation_nonce(operation_nonce)
+        provider_currentness, evidence, retention_currentness = (
+            _resolve_memory_profile_lane_currentness(
+                fence=fence,
+                selection=selection,
+                capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+                contract_identity=_observe_contract_identity(),
+                retention_inference=selection.retention_inference,
+            )
+        )
+        persistence_denied = selection.policy.policy_id == _NO_PERSISTENCE_POLICY_ID
+        resolver: MemoryActiveGenerationPinResolverReference | None = None
+        if not persistence_denied:
+            fence.revalidate()
+            resolver = _exact_memory_profile_pin_resolver_or_none(fence.runtime, evidence)
+            resolver_callable = (
+                None if resolver is None else object.__getattribute__(resolver, "resolver")
+            )
+            fence.revalidate()
+            if resolver is not None:
+                lane, embedding_currentness = _materialize_memory_observe_profile_participant(
+                    fence=fence,
+                    selection=selection,
+                    operation_nonce=operation_nonce,
+                    provider_currentness=provider_currentness,
+                    retention_currentness=retention_currentness,
+                    evidence=evidence,
+                    selected_resolver=resolver,
+                    selected_resolver_callable=resolver_callable,
+                )
+            else:
+                lane = _certify_unpinned_memory_observe_profile_participant(
+                    fence=fence,
+                    selection=selection,
+                    operation_nonce=operation_nonce,
+                    provider_currentness=provider_currentness,
+                    retention_currentness=retention_currentness,
+                    evidence=evidence,
+                    require_resolver_absent=True,
+                )
+                embedding_currentness = ()
+        else:
+            resolver_callable = None
+            lane = _certify_unpinned_memory_observe_profile_participant(
+                fence=fence,
+                selection=selection,
+                operation_nonce=operation_nonce,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                evidence=evidence,
+                require_resolver_absent=False,
+            )
+            embedding_currentness = ()
+        _current_memory_profile_runtime_evidence(fence, provider_currentness)
+        return _MemoryProfileLaneAdmission(
+            lane=lane,
+            selection=selection,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            embedding_currentness=embedding_currentness,
+            resolver_inspected=not persistence_denied,
+            selected_resolver=resolver,
+            selected_resolver_callable=resolver_callable,
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        if lane is not None:
+            _revoke_admitted_lanes_no_raise((lane,))
+        raise
+    except Exception:
+        if lane is not None:
+            _revoke_admitted_lanes_no_raise((lane,))
+        raise _pin_unavailable() from None
+    except BaseException:
+        if lane is not None:
+            _revoke_admitted_lanes_no_raise((lane,))
+        raise
+
+
+def _resolve_memory_profile_lane_currentness(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
+    capability_name: str,
+    contract_identity: tuple[str, str, str],
+    retention_inference: MemoryRetentionInferenceDependency | None,
+) -> tuple[
+    _MemoryProviderRuntimeCurrentness,
+    _MemoryRuntimeEvidence,
+    _MemoryRetentionInferenceCurrentness | None,
+]:
+    fence.revalidate()
+    source = _profile_memory_route_source_evidence(
+        home=fence.app_home,
+        source_roots=fence.plugin_source_roots,
+        runtime_snapshot=fence.runtime,
+        capability_name=capability_name,
+        contract_identity=contract_identity,
+        provider_id=selection.provider_id,
+        retention_inference=retention_inference,
+    )
+    provider_evidence = _resolve_memory_provider_prebinding_runtime_evidence(
+        runtime_snapshot=fence.runtime,
+        capability_name=capability_name,
+        contract_identity=contract_identity,
+        provider_id=selection.provider_id,
+        source=source,
+    )
+    provider_currentness = _capture_memory_provider_runtime_currentness(
+        home=fence.app_home,
+        plugin_source_roots=fence.plugin_source_roots,
+        runtime_snapshot=fence.runtime,
+        source=source,
+        evidence=provider_evidence,
+    )
+    evidence = _current_memory_profile_runtime_evidence(
+        fence,
+        provider_currentness,
+    )
+    retention_currentness = (
+        None
+        if retention_inference is None
+        else _capture_memory_retention_inference_currentness(
+            runtime_snapshot=fence.runtime,
+            provider_currentness=provider_currentness,
+            owner_activation=evidence.provider_activation,
+            dependency=retention_inference,
+        )
+    )
+    fence.revalidate()
+    return provider_currentness, evidence, retention_currentness
+
+
+def _current_memory_profile_runtime_evidence(
+    fence: _MemoryProfileAdmissionFence,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+) -> _MemoryRuntimeEvidence:
+    fence.revalidate()
+    provider_evidence = _memory_provider_runtime_evidence_from_currentness(
+        runtime_snapshot=fence.runtime,
+        currentness=provider_currentness,
+    )
+    fence.revalidate()
+    return _compose_memory_runtime_evidence(
+        caller_activation=fence.caller_activation,
+        provider_evidence=provider_evidence,
+    )
+
+
+def _seal_memory_profile_admitted_lanes_without_callbacks(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    admissions: tuple[_MemoryProfileLaneAdmission, ...],
+) -> None:
+    """Final callback-free all-lane currentness sweep."""
+
+    if type(admissions) is not tuple:
+        raise _pin_unavailable()
+    for admission in admissions:
+        participant = _require_memory_profile_lane_matches_sealed_selection(admission)
+        embedding_seal = (
+            admission.embedding_currentness[0] if admission.embedding_currentness else None
+        )
+        _require_prepared_memory_profile_participant_current(
+            home=fence.app_home,
+            plugin_source_roots=fence.plugin_source_roots,
+            runtime_snapshot=fence.runtime,
+            caller_activation=fence.caller_activation,
+            provider_currentness=admission.provider_currentness,
+            retention_currentness=admission.retention_currentness,
+            participant=participant,
+            sealed_embedding_binding=(None if embedding_seal is None else embedding_seal.binding),
+        )
+        if embedding_seal is not None:
+            _revalidate_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                seal=embedding_seal,
+            )
+        current = _current_memory_profile_runtime_evidence(
+            fence,
+            admission.provider_currentness,
+        )
+        _require_memory_profile_resolver_current(
+            runtime=fence.runtime,
+            evidence=current,
+            admission=admission,
+        )
+        fence.revalidate()
+
+
+def _require_memory_profile_lane_matches_sealed_selection(
+    admission: _MemoryProfileLaneAdmission,
+) -> PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant:
+    if type(admission) is not _MemoryProfileLaneAdmission:
+        raise _pin_unavailable()
+    admission.__post_init__()
+    lane = admission.lane
+    lane.__post_init__()
+    participant = lane.participant
+    prepared = participant.selection
+    selection = admission.selection
+    if (
+        prepared.provider_id != selection.provider_id
+        or prepared.participant_ordinal != selection.participant_ordinal
+        or prepared.participant_required is not selection.participant_required
+        or prepared.memory_scope is not selection.memory_scope
+        or prepared.recipient is not selection.recipient
+        or prepared.downstream_flow is not selection.downstream_flow
+        or prepared.policy is not selection.policy
+        or prepared.limits is not selection.limits
+        or prepared.dependency.dependency_id != selection.dependency_id
+    ):
+        raise _pin_unavailable()
+    if type(selection) is _MemoryRecallPrebindingSelection:
+        if (
+            type(participant) is not PreparedMemoryRecallParticipant
+            or type(prepared) is not MemoryRecallParticipantSelection
+            or prepared.dependency.memory_capability_name != MEMORY_RECALL_CAPABILITY_NAME
+        ):
+            raise _pin_unavailable()
+    elif type(selection) is _MemoryObservePrebindingSelection:
+        if (
+            type(participant) is not PreparedMemoryObserveParticipant
+            or type(prepared) is not MemoryObserveParticipantSelection
+            or prepared.dependency.memory_capability_name != MEMORY_OBSERVE_CAPABILITY_NAME
+            or prepared.dependency.retention_inference is not selection.retention_inference
+        ):
+            raise _pin_unavailable()
+    else:
+        raise _pin_unavailable()
+    return participant
+
+
+def _require_memory_profile_resolver_current(
+    *,
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+    admission: _MemoryProfileLaneAdmission,
+) -> None:
+    if not admission.resolver_inspected:
+        return
+    current_resolver = _exact_memory_profile_pin_resolver_or_none(runtime, evidence)
+    selected_resolver = admission.selected_resolver
+    selected_resolver_callable = admission.selected_resolver_callable
+    if selected_resolver is None:
+        if current_resolver is not None or selected_resolver_callable is not None:
+            raise _pin_unavailable()
+        return
+    _require_memory_profile_selected_resolver_current(
+        runtime=runtime,
+        evidence=evidence,
+        selected_resolver=selected_resolver,
+        selected_resolver_callable=selected_resolver_callable,
+    )
+
+
+def _require_memory_profile_selected_resolver_current(
+    *,
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+    selected_resolver: MemoryActiveGenerationPinResolverReference,
+    selected_resolver_callable: Callable[[Any, Any], Any] | None,
+) -> None:
+    current_resolver = _exact_memory_profile_pin_resolver(runtime, evidence)
+    if (
+        current_resolver is not selected_resolver
+        or object.__getattribute__(current_resolver, "resolver") is not selected_resolver_callable
+    ):
+        raise _pin_unavailable()
+
+
+def _revalidate_memory_profile_callback_host(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None,
+    evidence: _MemoryRuntimeEvidence,
+    selected_resolver: MemoryActiveGenerationPinResolverReference,
+    selected_resolver_callable: Callable[[Any, Any], Any],
+) -> None:
+    """Revalidate the complete callback-free host route at a plugin boundary."""
+
+    current = _current_memory_profile_runtime_evidence(fence, provider_currentness)
+    if current != evidence:
+        raise _pin_unavailable()
+    _require_memory_profile_selected_resolver_current(
+        runtime=fence.runtime,
+        evidence=current,
+        selected_resolver=selected_resolver,
+        selected_resolver_callable=selected_resolver_callable,
+    )
+    if type(selection) is _MemoryRecallPrebindingSelection:
+        if retention_currentness is not None:
+            raise _pin_unavailable()
+    elif type(selection) is _MemoryObservePrebindingSelection:
+        dependency = selection.retention_inference
+        if dependency is None:
+            if retention_currentness is not None:
+                raise _pin_unavailable()
+        else:
+            _revalidate_memory_retention_inference_currentness(
+                runtime_snapshot=fence.runtime,
+                provider_currentness=provider_currentness,
+                owner_activation=current.provider_activation,
+                dependency=dependency,
+                currentness=retention_currentness,
+            )
+    else:
+        raise _pin_unavailable()
+    fence.revalidate()
+
+
 def _admit_memory_recall_participant(
     *,
     home: Path | None,
@@ -792,6 +1562,485 @@ def _admit_memory_observe_participant(
         raise
     except Exception:
         raise _pin_unavailable() from None
+
+
+def _materialize_memory_recall_profile_participant(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryRecallPrebindingSelection,
+    operation_nonce: str,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None,
+    evidence: _MemoryRuntimeEvidence,
+    selected_resolver: MemoryActiveGenerationPinResolverReference,
+    selected_resolver_callable: Callable[[Any, Any], Any],
+) -> tuple[
+    _MaterializedMemoryRecallParticipant,
+    tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...],
+]:
+    resolved: _ResolvedMemoryActiveGenerationPin | None = None
+    try:
+        if type(evidence) is not _MemoryRuntimeEvidence:
+            raise _pin_unavailable()
+        resolved = _resolve_memory_profile_active_generation_pin(
+            fence=fence,
+            selection=selection,
+            operation_nonce=operation_nonce,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+        )
+        evidence = _current_memory_profile_runtime_evidence(
+            fence,
+            provider_currentness,
+        )
+        _require_memory_profile_selected_resolver_current(
+            runtime=fence.runtime,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+        )
+        query_embedding = None
+        embedding_currentness: tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...] = ()
+        if resolved.state is _MemoryActiveGenerationPinState.ACTIVE:
+            fence.revalidate()
+
+            def revalidate_embedding_host() -> None:
+                _revalidate_memory_profile_callback_host(
+                    fence=fence,
+                    selection=selection,
+                    provider_currentness=provider_currentness,
+                    retention_currentness=retention_currentness,
+                    evidence=evidence,
+                    selected_resolver=selected_resolver,
+                    selected_resolver_callable=selected_resolver_callable,
+                )
+
+            embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
+                home=fence.app_home,
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                evidence=evidence,
+                resolved=resolved,
+                host_revalidate=revalidate_embedding_host,
+            )
+            query_embedding = MemoryQueryEmbeddingDependency(embedding_binding)
+            embedding_currentness = (embedding_seal,)
+            _require_memory_profile_selected_resolver_current(
+                runtime=fence.runtime,
+                evidence=evidence,
+                selected_resolver=selected_resolver,
+                selected_resolver_callable=selected_resolver_callable,
+            )
+            fence.revalidate()
+        dependency = MemoryDependencyProfile.for_recall(
+            selection.dependency_id,
+            evidence.provider_activation,
+            query_embedding=query_embedding,
+        )
+        participant = _prepare_memory_recall_profile_participant(
+            home=fence.app_home,
+            plugin_source_roots=fence.plugin_source_roots,
+            runtime_snapshot=fence.runtime,
+            caller_activation=fence.caller_activation,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            selection=MemoryRecallParticipantSelection(
+                provider_id=selection.provider_id,
+                participant_ordinal=selection.participant_ordinal,
+                participant_required=selection.participant_required,
+                memory_scope=selection.memory_scope,
+                recipient=selection.recipient,
+                downstream_flow=selection.downstream_flow,
+                policy=selection.policy,
+                limits=selection.limits,
+                dependency=dependency,
+            ),
+            sealed_embedding_binding=(
+                None if not embedding_currentness else embedding_currentness[0].binding
+            ),
+        )
+        fence.revalidate()
+        for embedding_seal in embedding_currentness:
+            _revalidate_profile_scoped_model_embedding_operation_binding(
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                seal=embedding_seal,
+            )
+        return (
+            _MaterializedMemoryRecallParticipant(
+                participant=participant,
+                operation_nonce=_validate_operation_nonce(operation_nonce),
+                pin_state=resolved.state,
+                _active_pin=resolved._active_pin,
+            ),
+            embedding_currentness,
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        _revoke_resolved_pin_no_raise(resolved)
+        raise
+    except Exception:
+        _revoke_resolved_pin_no_raise(resolved)
+        raise _pin_unavailable() from None
+    except BaseException:
+        _revoke_resolved_pin_no_raise(resolved)
+        raise
+
+
+def _materialize_memory_observe_profile_participant(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryObservePrebindingSelection,
+    operation_nonce: str,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None,
+    evidence: _MemoryRuntimeEvidence,
+    selected_resolver: MemoryActiveGenerationPinResolverReference,
+    selected_resolver_callable: Callable[[Any, Any], Any],
+) -> tuple[
+    _MaterializedMemoryObserveParticipant,
+    tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...],
+]:
+    resolved: _ResolvedMemoryActiveGenerationPin | None = None
+    try:
+        if type(evidence) is not _MemoryRuntimeEvidence:
+            raise _pin_unavailable()
+        resolved = _resolve_memory_profile_active_generation_pin(
+            fence=fence,
+            selection=selection,
+            operation_nonce=operation_nonce,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+        )
+        evidence = _current_memory_profile_runtime_evidence(
+            fence,
+            provider_currentness,
+        )
+        _require_memory_profile_selected_resolver_current(
+            runtime=fence.runtime,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+        )
+        fence.revalidate()
+
+        def revalidate_embedding_host() -> None:
+            _revalidate_memory_profile_callback_host(
+                fence=fence,
+                selection=selection,
+                provider_currentness=provider_currentness,
+                retention_currentness=retention_currentness,
+                evidence=evidence,
+                selected_resolver=selected_resolver,
+                selected_resolver_callable=selected_resolver_callable,
+            )
+
+        if resolved.state is _MemoryActiveGenerationPinState.ACTIVE:
+            embedding_binding, embedding_seal = _resolve_active_embedding_binding_profile(
+                home=fence.app_home,
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                evidence=evidence,
+                resolved=resolved,
+                host_revalidate=revalidate_embedding_host,
+            )
+            desired_embedding_settings_revision = None
+        else:
+            (
+                embedding_binding,
+                desired_embedding_settings_revision,
+                embedding_seal,
+            ) = _resolve_desired_embedding_binding_profile(
+                home=fence.app_home,
+                plugin_source_roots=fence.plugin_source_roots,
+                runtime_snapshot=fence.runtime,
+                evidence=evidence,
+                host_revalidate=revalidate_embedding_host,
+            )
+        _require_memory_profile_selected_resolver_current(
+            runtime=fence.runtime,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+        )
+        fence.revalidate()
+        dependency = MemoryDependencyProfile.for_observe(
+            selection.dependency_id,
+            evidence.provider_activation,
+            retention_inference=selection.retention_inference,
+            document_embedding=MemoryDocumentEmbeddingDependency(embedding_binding),
+            desired_embedding_settings_revision=desired_embedding_settings_revision,
+        )
+        participant = _prepare_memory_observe_profile_participant(
+            home=fence.app_home,
+            plugin_source_roots=fence.plugin_source_roots,
+            runtime_snapshot=fence.runtime,
+            caller_activation=fence.caller_activation,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            selection=MemoryObserveParticipantSelection(
+                provider_id=selection.provider_id,
+                participant_ordinal=selection.participant_ordinal,
+                participant_required=selection.participant_required,
+                memory_scope=selection.memory_scope,
+                recipient=selection.recipient,
+                downstream_flow=selection.downstream_flow,
+                policy=selection.policy,
+                limits=selection.limits,
+                dependency=dependency,
+            ),
+            sealed_embedding_binding=embedding_seal.binding,
+        )
+        fence.revalidate()
+        _revalidate_profile_scoped_model_embedding_operation_binding(
+            plugin_source_roots=fence.plugin_source_roots,
+            runtime_snapshot=fence.runtime,
+            seal=embedding_seal,
+        )
+        return (
+            _MaterializedMemoryObserveParticipant(
+                participant=participant,
+                operation_nonce=_validate_operation_nonce(operation_nonce),
+                pin_state=resolved.state,
+                _active_pin=resolved._active_pin,
+            ),
+            (embedding_seal,),
+        )
+    except _MemoryActiveGenerationPinUnavailable:
+        _revoke_resolved_pin_no_raise(resolved)
+        raise
+    except Exception:
+        _revoke_resolved_pin_no_raise(resolved)
+        raise _pin_unavailable() from None
+    except BaseException:
+        _revoke_resolved_pin_no_raise(resolved)
+        raise
+
+
+def _certify_unpinned_memory_recall_profile_participant(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryRecallPrebindingSelection,
+    operation_nonce: str,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None,
+    evidence: _MemoryRuntimeEvidence,
+) -> _CertifiedUnpinnedMemoryRecallParticipant:
+    dependency = MemoryDependencyProfile.for_recall(
+        selection.dependency_id,
+        evidence.provider_activation,
+        query_embedding=None,
+    )
+    participant = _prepare_memory_recall_profile_participant(
+        home=fence.app_home,
+        plugin_source_roots=fence.plugin_source_roots,
+        runtime_snapshot=fence.runtime,
+        caller_activation=fence.caller_activation,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        selection=MemoryRecallParticipantSelection(
+            provider_id=selection.provider_id,
+            participant_ordinal=selection.participant_ordinal,
+            participant_required=selection.participant_required,
+            memory_scope=selection.memory_scope,
+            recipient=selection.recipient,
+            downstream_flow=selection.downstream_flow,
+            policy=selection.policy,
+            limits=selection.limits,
+            dependency=dependency,
+        ),
+        sealed_embedding_binding=None,
+    )
+    current = _current_memory_profile_runtime_evidence(
+        fence,
+        provider_currentness,
+    )
+    if _exact_memory_profile_pin_resolver_or_none(fence.runtime, current) is not None:
+        raise _pin_unavailable()
+    _require_prepared_memory_profile_participant_current(
+        home=fence.app_home,
+        plugin_source_roots=fence.plugin_source_roots,
+        runtime_snapshot=fence.runtime,
+        caller_activation=fence.caller_activation,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        participant=participant,
+        sealed_embedding_binding=None,
+    )
+    return _CertifiedUnpinnedMemoryRecallParticipant(
+        participant=participant,
+        operation_nonce=_validate_operation_nonce(operation_nonce),
+    )
+
+
+def _certify_unpinned_memory_observe_profile_participant(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryObservePrebindingSelection,
+    operation_nonce: str,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None,
+    evidence: _MemoryRuntimeEvidence,
+    require_resolver_absent: bool,
+) -> _CertifiedUnpinnedMemoryObserveParticipant:
+    if type(require_resolver_absent) is not bool:
+        raise _pin_unavailable()
+    dependency = MemoryDependencyProfile.for_observe(
+        selection.dependency_id,
+        evidence.provider_activation,
+        retention_inference=selection.retention_inference,
+        document_embedding=None,
+    )
+    participant = _prepare_memory_observe_profile_participant(
+        home=fence.app_home,
+        plugin_source_roots=fence.plugin_source_roots,
+        runtime_snapshot=fence.runtime,
+        caller_activation=fence.caller_activation,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        selection=MemoryObserveParticipantSelection(
+            provider_id=selection.provider_id,
+            participant_ordinal=selection.participant_ordinal,
+            participant_required=selection.participant_required,
+            memory_scope=selection.memory_scope,
+            recipient=selection.recipient,
+            downstream_flow=selection.downstream_flow,
+            policy=selection.policy,
+            limits=selection.limits,
+            dependency=dependency,
+        ),
+        sealed_embedding_binding=None,
+    )
+    current = _current_memory_profile_runtime_evidence(
+        fence,
+        provider_currentness,
+    )
+    if (
+        require_resolver_absent
+        and _exact_memory_profile_pin_resolver_or_none(fence.runtime, current) is not None
+    ):
+        raise _pin_unavailable()
+    _require_prepared_memory_profile_participant_current(
+        home=fence.app_home,
+        plugin_source_roots=fence.plugin_source_roots,
+        runtime_snapshot=fence.runtime,
+        caller_activation=fence.caller_activation,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        participant=participant,
+        sealed_embedding_binding=None,
+    )
+    return _CertifiedUnpinnedMemoryObserveParticipant(
+        participant=participant,
+        operation_nonce=_validate_operation_nonce(operation_nonce),
+    )
+
+
+def _resolve_memory_profile_active_generation_pin(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
+    operation_nonce: str,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None,
+    evidence: _MemoryRuntimeEvidence,
+    selected_resolver: MemoryActiveGenerationPinResolverReference,
+    selected_resolver_callable: Callable[[Any, Any], Any],
+) -> _ResolvedMemoryActiveGenerationPin:
+    if (
+        type(selected_resolver) is not MemoryActiveGenerationPinResolverReference
+        or object.__getattribute__(selected_resolver, "resolver") is not selected_resolver_callable
+    ):
+        raise _pin_unavailable()
+    _revalidate_memory_profile_callback_host(
+        fence=fence,
+        selection=selection,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        evidence=evidence,
+        selected_resolver=selected_resolver,
+        selected_resolver_callable=selected_resolver_callable,
+    )
+    query = _MemoryActiveGenerationPinQuery(
+        memory_scope_id=selection.memory_scope.memory_scope_id,
+        operation_nonce=operation_nonce,
+    )
+
+    def resolve_with_database(provider_database: Any) -> Any:
+        context = _MemoryActiveGenerationPinResolverContext(provider_database)
+        try:
+            return selected_resolver_callable(query, context)
+        finally:
+            context._revoke()
+
+    (
+        memory_scope_digest,
+        recipient_digest,
+        downstream_flow_digest,
+        policy_digest,
+        limits_digest,
+    ) = _preflight_profile_digests(selection)
+    prepared_database = _prepare_memory_profile_active_generation_pin_database(
+        home=fence.app_home,
+        plugin_source_roots=fence.plugin_source_roots,
+        mounted_runtime=fence.mounted_runtime,
+        caller_plugin_id=fence.caller_activation.plugin_id,
+        caller_activated_manifest_digest=fence.caller_activation.manifest_digest,
+        provider_currentness=provider_currentness,
+        participant_ordinal=selection.participant_ordinal,
+        participant_required=selection.participant_required,
+        memory_scope_digest=memory_scope_digest,
+        recipient_digest=recipient_digest,
+        downstream_flow_digest=downstream_flow_digest,
+        policy_digest=policy_digest,
+        limits_digest=limits_digest,
+        operation_nonce=query.operation_nonce,
+    )
+
+    def revalidate() -> None:
+        _revalidate_memory_profile_callback_host(
+            fence=fence,
+            selection=selection,
+            provider_currentness=provider_currentness,
+            retention_currentness=retention_currentness,
+            evidence=evidence,
+            selected_resolver=selected_resolver,
+            selected_resolver_callable=selected_resolver_callable,
+        )
+        _require_preflight_inputs_current(
+            selection=selection,
+            query=query,
+            evidence=evidence,
+            binding=prepared_database.binding,
+        )
+
+    raw_result = _read_prepared_memory_profile_active_generation_pin_database(
+        prepared=prepared_database,
+        revalidate=revalidate,
+        work=resolve_with_database,
+    )
+    _revalidate_memory_profile_callback_host(
+        fence=fence,
+        selection=selection,
+        provider_currentness=provider_currentness,
+        retention_currentness=retention_currentness,
+        evidence=evidence,
+        selected_resolver=selected_resolver,
+        selected_resolver_callable=selected_resolver_callable,
+    )
+    _require_preflight_inputs_current(
+        selection=selection,
+        query=query,
+        evidence=evidence,
+        binding=prepared_database.binding,
+    )
+    fence.revalidate()
+    return _validate_pin_result(raw_result)
 
 
 def _resolve_prebinding_runtime_evidence(
@@ -1271,6 +2520,76 @@ def _exact_pin_resolver_or_none(
     return _exact_pin_resolver_for_typed_evidence_or_none(runtime, evidence)
 
 
+def _exact_memory_profile_pin_resolver(
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+) -> MemoryActiveGenerationPinResolverReference:
+    resolver = _exact_memory_profile_pin_resolver_or_none(runtime, evidence)
+    if resolver is None:
+        raise _pin_unavailable()
+    return resolver
+
+
+def _exact_memory_profile_pin_resolver_or_none(
+    runtime: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+) -> MemoryActiveGenerationPinResolverReference | None:
+    """Inspect only the exact selected route; unrelated resolver noise is irrelevant."""
+
+    if (
+        type(runtime) is not PluginRuntimeLoadingResult
+        or type(evidence) is not _MemoryRuntimeEvidence
+    ):
+        raise _pin_unavailable()
+    selected_identity = (
+        evidence.provider.provider_id,
+        evidence.provider.provider_plugin_id,
+        evidence.provider.capability_name,
+    )
+    references = runtime.memory_active_generation_pin_resolvers
+    if type(references) is not tuple:
+        raise _pin_unavailable()
+    matches: list[MemoryActiveGenerationPinResolverReference] = []
+    for reference in references:
+        if type(reference) is not MemoryActiveGenerationPinResolverReference:
+            if _static_memory_profile_resolver_identity(reference) == selected_identity:
+                raise _pin_unavailable()
+            continue
+        provider_id = object.__getattribute__(reference, "provider_id")
+        provider_plugin_id = object.__getattribute__(reference, "provider_plugin_id")
+        capability_name = object.__getattribute__(reference, "capability_name")
+        if any(
+            type(value) is not str for value in (provider_id, provider_plugin_id, capability_name)
+        ):
+            continue
+        raw_identity = (provider_id, provider_plugin_id, capability_name)
+        if raw_identity != selected_identity:
+            continue
+        MemoryActiveGenerationPinResolverReference(
+            provider_id=raw_identity[0],
+            provider_plugin_id=raw_identity[1],
+            capability_name=raw_identity[2],
+            resolver=object.__getattribute__(reference, "resolver"),
+        )
+        matches.append(reference)
+    if len(matches) > 1:
+        raise _pin_unavailable()
+    return matches[0] if matches else None
+
+
+def _static_memory_profile_resolver_identity(value: object) -> tuple[str, str, str] | None:
+    identity: list[str] = []
+    for field_name in ("provider_id", "provider_plugin_id", "capability_name"):
+        try:
+            field_value = getattr_static(value, field_name)
+        except Exception:
+            return None
+        if type(field_value) is not str:
+            return None
+        identity.append(field_value)
+    return identity[0], identity[1], identity[2]
+
+
 def _exact_pin_resolver_for_provider(
     runtime: PluginRuntimeLoadingResult,
     *,
@@ -1362,6 +2681,42 @@ def _resolve_active_embedding_binding(
     return binding
 
 
+def _resolve_active_embedding_binding_profile(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+    resolved: _ResolvedMemoryActiveGenerationPin,
+    host_revalidate: Callable[[], None],
+) -> tuple[
+    ModelEmbeddingOperationBindingContext,
+    _ProfileScopedModelEmbeddingBindingCurrentness,
+]:
+    if (
+        resolved.state is not _MemoryActiveGenerationPinState.ACTIVE
+        or type(resolved.embedding_provider_id) is not str
+        or type(resolved.embedding_model_id) is not str
+        or type(resolved.vector_space_digest) is not str
+    ):
+        raise _pin_unavailable()
+    binding, seal = _resolve_profile_scoped_model_embedding_operation_binding(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        caller_plugin_id=evidence.provider_activation.plugin_id,
+        provider_id=resolved.embedding_provider_id,
+        model_id=resolved.embedding_model_id,
+        host_revalidate=host_revalidate,
+    )
+    if (
+        type(binding) is not ModelEmbeddingOperationBindingContext
+        or binding.vector_space_digest != resolved.vector_space_digest
+    ):
+        raise _pin_unavailable()
+    return binding, seal
+
+
 def _resolve_desired_embedding_binding(
     *,
     home: Path | None,
@@ -1369,6 +2724,61 @@ def _resolve_desired_embedding_binding(
     runtime_snapshot: PluginRuntimeLoadingResult,
     evidence: _MemoryRuntimeEvidence,
 ) -> tuple[ModelEmbeddingOperationBindingContext, str]:
+    provider_id, model_id, settings_revision = _resolve_desired_embedding_selection(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        evidence=evidence,
+    )
+    binding = resolve_model_embedding_operation_binding(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        caller_plugin_id=evidence.provider_activation.plugin_id,
+        provider_id=provider_id,
+        model_id=model_id,
+    )
+    if type(binding) is not ModelEmbeddingOperationBindingContext:
+        raise _pin_unavailable()
+    return binding, settings_revision
+
+
+def _resolve_desired_embedding_binding_profile(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    evidence: _MemoryRuntimeEvidence,
+    host_revalidate: Callable[[], None],
+) -> tuple[
+    ModelEmbeddingOperationBindingContext,
+    str,
+    _ProfileScopedModelEmbeddingBindingCurrentness,
+]:
+    provider_id, model_id, settings_revision = _resolve_desired_embedding_selection(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        evidence=evidence,
+    )
+    binding, seal = _resolve_profile_scoped_model_embedding_operation_binding(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        caller_plugin_id=evidence.provider_activation.plugin_id,
+        provider_id=provider_id,
+        model_id=model_id,
+        host_revalidate=host_revalidate,
+    )
+    if type(binding) is not ModelEmbeddingOperationBindingContext:
+        raise _pin_unavailable()
+    return binding, settings_revision, seal
+
+
+def _resolve_desired_embedding_selection(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    evidence: _MemoryRuntimeEvidence,
+) -> tuple[str, str, str]:
     artifact = resolve_activated_plugin_settings_schema(
         home=home,
         plugin_source_roots=plugin_source_roots,
@@ -1407,17 +2817,7 @@ def _resolve_desired_embedding_binding(
     if len(selectors) != 1:
         raise _pin_unavailable()
     selector = selectors[0]
-    binding = resolve_model_embedding_operation_binding(
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        runtime_snapshot=runtime_snapshot,
-        caller_plugin_id=evidence.provider_activation.plugin_id,
-        provider_id=selector.provider_id,
-        model_id=selector.model_id,
-    )
-    if type(binding) is not ModelEmbeddingOperationBindingContext:
-        raise _pin_unavailable()
-    return binding, snapshot.revision
+    return selector.provider_id, selector.model_id, snapshot.revision
 
 
 def _require_final_participant_matches_evidence(
@@ -1493,6 +2893,22 @@ def _revoke_admitted_lanes_no_raise(lanes: tuple[object, ...]) -> None:
             claim = object.__getattribute__(lane, "_claim")
             if type(claim) is _VolatileMemorySemanticInvocationClaim:
                 claim._revoke()
+
+
+def _revoke_memory_profile_admission_no_raise(
+    admission_lease: _MemoryRecallProfilePlanAdmissionLease
+    | _MemoryObserveProfilePlanAdmissionLease
+    | None,
+    lanes: tuple[object, ...],
+) -> None:
+    _revoke_admitted_lanes_no_raise(lanes)
+    if type(admission_lease) not in (
+        _MemoryRecallProfilePlanAdmissionLease,
+        _MemoryObserveProfilePlanAdmissionLease,
+    ):
+        return
+    with suppress(BaseException):
+        admission_lease._revoke()
 
 
 def _observe_contract_identity() -> tuple[str, str, str]:

@@ -527,11 +527,44 @@ class _ProfilePlanAdmissionLease:
             self._revoke()
             _raise_admission_failure(error)
 
+    def _revalidate_exact_selections(
+        self,
+        *,
+        selections: tuple[_MemoryRecallPrebindingSelection, ...]
+        | tuple[_MemoryObservePrebindingSelection, ...],
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is None:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+                caller_activation = self.__caller_activation
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            _revalidate_caller_evidence(
+                evidence=evidence,
+                outer_prebinding=evidence.outer_prebinding,
+                selections=selections,
+            )
+            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not caller_activation
+                ):
+                    raise _unavailable()
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
     def _claim_selection_once(
         self,
         *,
         selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection,
-    ) -> None:
+    ) -> _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection:
         try:
             with self.__lock:
                 if self.__state != "live" or self.__caller_activation is None:
@@ -553,6 +586,16 @@ class _ProfilePlanAdmissionLease:
                 or selection.participant_ordinal != ordinal
             ):
                 raise _unavailable()
+            baseline_selection = evidence.selection_snapshots[ordinal]
+            from branespace.app.services.memory_operations.active_generation_pin_values import (
+                _snapshot_prebinding_selection,
+            )
+
+            sealed_selection = _snapshot_prebinding_selection(baseline_selection)
+            if sealed_selection is baseline_selection or type(sealed_selection) is not type(
+                baseline_selection
+            ):
+                raise _unavailable()
             with self.__lock:
                 if (
                     self.__state != "live"
@@ -564,6 +607,7 @@ class _ProfilePlanAdmissionLease:
                     raise _unavailable()
                 self.__next_ordinal = ordinal + 1
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            return sealed_selection
         except BaseException as error:
             self._revoke()
             _raise_admission_failure(error)
@@ -701,8 +745,16 @@ class _MemoryRecallProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
         self,
         *,
         selection: _MemoryRecallPrebindingSelection,
-    ) -> None:
-        super()._claim_selection_once(selection=selection)
+    ) -> _MemoryRecallPrebindingSelection:
+        from branespace.app.services.memory_operations.active_generation_pin_values import (
+            _MemoryRecallPrebindingSelection,
+        )
+
+        sealed_selection = super()._claim_selection_once(selection=selection)
+        if type(sealed_selection) is not _MemoryRecallPrebindingSelection:
+            self._revoke()
+            raise _unavailable()
+        return sealed_selection
 
     def _complete(self, *, plan: PreparedMemoryRecallPlan) -> None:
         super()._complete(plan=plan)
@@ -715,8 +767,16 @@ class _MemoryObserveProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
         self,
         *,
         selection: _MemoryObservePrebindingSelection,
-    ) -> None:
-        super()._claim_selection_once(selection=selection)
+    ) -> _MemoryObservePrebindingSelection:
+        from branespace.app.services.memory_operations.active_generation_pin_values import (
+            _MemoryObservePrebindingSelection,
+        )
+
+        sealed_selection = super()._claim_selection_once(selection=selection)
+        if type(sealed_selection) is not _MemoryObservePrebindingSelection:
+            self._revoke()
+            raise _unavailable()
+        return sealed_selection
 
     def _complete(self, *, plan: PreparedMemoryObservePlan) -> None:
         super()._complete(plan=plan)

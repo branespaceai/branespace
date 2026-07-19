@@ -1,0 +1,463 @@
+"""Private callback-free inspection of exact plugin runtime provider routes."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from inspect import getattr_static
+from typing import Any
+
+from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+    ActiveCapabilityRegistry,
+)
+
+from .commands import PluginRuntimeLoadingResult
+from .dtos import (
+    ActivatedPluginManifestDigest,
+    PluginRuntimeLoadResult,
+    PluginRuntimeLoadState,
+    ProviderContractSidecarResult,
+    ProviderHandlerReference,
+    require_non_empty,
+    validate_sha256_digest,
+)
+
+_EXACT_PROVIDER_RUNTIME_ROUTE_UNAVAILABLE_REASON = "exact provider runtime route unavailable."
+
+
+class _ExactProviderRuntimeRouteUnavailable(RuntimeError):
+    """Fixed internal failure for one exact callback-free runtime route."""
+
+
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
+class _ExactProviderRuntimeRouteSeal:
+    """Opaque custody of five exact selected runtime references."""
+
+    _identity: tuple[str, str, str, RiskClass, str, str, str, bool] = field(repr=False)
+    _provider: ActiveCapabilityProviderDescriptor = field(repr=False)
+    _activation: ActivatedPluginManifestDigest = field(repr=False)
+    _sidecar: ProviderContractSidecarResult = field(repr=False)
+    _load_result: PluginRuntimeLoadResult = field(repr=False)
+    _handler: ProviderHandlerReference = field(repr=False)
+    _handler_callable: Any = field(repr=False, compare=False)
+    _provider_snapshot: tuple[str, str, str, RiskClass] = field(repr=False)
+    _activation_snapshot: tuple[str, str, str] = field(repr=False)
+    _sidecar_snapshot: tuple[str, str, str, str, str, str, str, str] = field(repr=False)
+    _load_result_snapshot: tuple[str, PluginRuntimeLoadState, int, int, int] = field(repr=False)
+    _handler_snapshot: tuple[str, str, str, bool] = field(repr=False)
+
+    def __repr__(self) -> str:
+        return "<exact provider runtime route seal>"
+
+
+def _seal_exact_provider_runtime_route(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    provider_id: str,
+    provider_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+    contract_steward_plugin_id: str,
+    contract_id: str,
+    contract_digest: str,
+    require_context: bool,
+) -> _ExactProviderRuntimeRouteSeal:
+    """Seal the selected provider route without invoking plugin code."""
+
+    try:
+        if type(risk_class) is not RiskClass or type(require_context) is not bool:
+            raise ValueError
+        identity = (
+            require_non_empty("provider_id", provider_id),
+            require_non_empty("provider_plugin_id", provider_plugin_id),
+            require_non_empty("capability_name", capability_name),
+            risk_class,
+            require_non_empty("contract_steward_plugin_id", contract_steward_plugin_id),
+            require_non_empty("contract_id", contract_id),
+            validate_sha256_digest("contract_digest", contract_digest),
+            require_context,
+        )
+        return _resolve_exact_provider_runtime_route(
+            runtime_snapshot=runtime_snapshot,
+            identity=identity,
+        )
+    except _ExactProviderRuntimeRouteUnavailable:
+        raise
+    except Exception:
+        raise _route_unavailable() from None
+
+
+def _revalidate_exact_provider_runtime_route(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    seal: _ExactProviderRuntimeRouteSeal,
+) -> None:
+    """Require the same five references and selected facts without callbacks."""
+
+    try:
+        if type(seal) is not _ExactProviderRuntimeRouteSeal:
+            raise ValueError
+        current = _resolve_exact_provider_runtime_route(
+            runtime_snapshot=runtime_snapshot,
+            identity=seal._identity,
+        )
+        if (
+            current._provider is not seal._provider
+            or current._activation is not seal._activation
+            or current._sidecar is not seal._sidecar
+            or current._load_result is not seal._load_result
+            or current._handler is not seal._handler
+            or current._handler_callable is not seal._handler_callable
+            or current._provider_snapshot != seal._provider_snapshot
+            or current._activation_snapshot != seal._activation_snapshot
+            or current._sidecar_snapshot != seal._sidecar_snapshot
+            or current._load_result_snapshot != seal._load_result_snapshot
+            or current._handler_snapshot != seal._handler_snapshot
+        ):
+            raise ValueError
+    except _ExactProviderRuntimeRouteUnavailable:
+        raise
+    except Exception:
+        raise _route_unavailable() from None
+
+
+def _require_exact_provider_runtime_route_identity(
+    *,
+    seal: _ExactProviderRuntimeRouteSeal,
+    provider_id: str,
+    provider_plugin_id: str,
+    capability_name: str,
+    risk_class: RiskClass,
+    contract_steward_plugin_id: str,
+    contract_id: str,
+    contract_digest: str,
+    require_context: bool,
+) -> None:
+    """Join an opaque route seal to one caller-owned value identity."""
+
+    try:
+        if type(seal) is not _ExactProviderRuntimeRouteSeal:
+            raise ValueError
+        expected = (
+            require_non_empty("provider_id", provider_id),
+            require_non_empty("provider_plugin_id", provider_plugin_id),
+            require_non_empty("capability_name", capability_name),
+            risk_class,
+            require_non_empty("contract_steward_plugin_id", contract_steward_plugin_id),
+            require_non_empty("contract_id", contract_id),
+            validate_sha256_digest("contract_digest", contract_digest),
+            require_context,
+        )
+        if (
+            type(risk_class) is not RiskClass
+            or type(require_context) is not bool
+            or seal._identity != expected
+        ):
+            raise ValueError
+    except _ExactProviderRuntimeRouteUnavailable:
+        raise
+    except Exception:
+        raise _route_unavailable() from None
+
+
+def _require_exact_provider_runtime_route_values(
+    *,
+    seal: _ExactProviderRuntimeRouteSeal,
+    provider: ActiveCapabilityProviderDescriptor,
+    activation: ActivatedPluginManifestDigest,
+    sidecar: ProviderContractSidecarResult,
+) -> None:
+    """Join rematerialized dependency evidence to one exact runtime route."""
+
+    try:
+        if (
+            type(seal) is not _ExactProviderRuntimeRouteSeal
+            or type(provider) is not ActiveCapabilityProviderDescriptor
+            or type(activation) is not ActivatedPluginManifestDigest
+            or type(sidecar) is not ProviderContractSidecarResult
+            or (
+                provider.provider_id,
+                provider.provider_plugin_id,
+                provider.capability_name,
+                provider.risk_class,
+            )
+            != seal._provider_snapshot
+            or (
+                activation.plugin_id,
+                validate_sha256_digest("manifest_digest", activation.manifest_digest),
+                validate_sha256_digest(
+                    "runtime_artifact_revision",
+                    activation.runtime_artifact_revision,
+                ),
+            )
+            != seal._activation_snapshot
+            or _sidecar_snapshot(sidecar) != seal._sidecar_snapshot
+        ):
+            raise ValueError
+    except _ExactProviderRuntimeRouteUnavailable:
+        raise
+    except Exception:
+        raise _route_unavailable() from None
+
+
+def _resolve_exact_provider_runtime_route(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    identity: tuple[str, str, str, RiskClass, str, str, str, bool],
+) -> _ExactProviderRuntimeRouteSeal:
+    if type(runtime_snapshot) is not PluginRuntimeLoadingResult or type(identity) is not tuple:
+        raise _route_unavailable()
+    (
+        provider_id,
+        provider_plugin_id,
+        capability_name,
+        risk_class,
+        steward_plugin_id,
+        contract_id,
+        contract_digest,
+        require_context,
+    ) = identity
+    registry = object.__getattribute__(runtime_snapshot, "active_capabilities")
+    if type(registry) is not ActiveCapabilityRegistry or not registry.sealed:
+        raise _route_unavailable()
+
+    provider = _exact_selected_entry(
+        registry.descriptors_for(capability_name),
+        selected_identity=(provider_id,),
+        expected_type=ActiveCapabilityProviderDescriptor,
+        identity_fields=("provider_id",),
+    )
+    provider_snapshot = (
+        _field(provider, "provider_id"),
+        _field(provider, "provider_plugin_id"),
+        _field(provider, "capability_name"),
+        _field(provider, "risk_class"),
+    )
+    if provider_snapshot != (provider_id, provider_plugin_id, capability_name, risk_class):
+        raise _route_unavailable()
+
+    activation = _exact_selected_entry(
+        _runtime_tuple(runtime_snapshot, "activated_manifest_digests"),
+        selected_identity=(provider_plugin_id,),
+        expected_type=ActivatedPluginManifestDigest,
+        identity_fields=("plugin_id",),
+    )
+    activation_snapshot = (
+        _field(activation, "plugin_id"),
+        validate_sha256_digest("manifest_digest", _field(activation, "manifest_digest")),
+        validate_sha256_digest(
+            "runtime_artifact_revision",
+            _field(activation, "runtime_artifact_revision"),
+        ),
+    )
+
+    selected_sidecar_identity = (
+        provider_id,
+        provider_plugin_id,
+        capability_name,
+        steward_plugin_id,
+        contract_id,
+        contract_digest,
+    )
+    sidecar = _exact_selected_entry(
+        _runtime_tuple(runtime_snapshot, "provider_contract_sidecars"),
+        selected_identity=selected_sidecar_identity,
+        expected_type=ProviderContractSidecarResult,
+        identity_fields=_SIDECAR_SELECTION_FIELDS,
+    )
+    sidecar_snapshot = _sidecar_snapshot(sidecar)
+    if (
+        sidecar_snapshot[:3] != (provider_id, provider_plugin_id, capability_name)
+        or sidecar_snapshot[3:5] != activation_snapshot[1:]
+        or sidecar_snapshot[5:] != (steward_plugin_id, contract_id, contract_digest)
+    ):
+        raise _route_unavailable()
+
+    load_result = _exact_selected_entry(
+        _runtime_tuple(runtime_snapshot, "plugin_results"),
+        selected_identity=(provider_plugin_id,),
+        expected_type=PluginRuntimeLoadResult,
+        identity_fields=("plugin_id",),
+    )
+    load_result_snapshot = _selected_load_result_snapshot(
+        load_result,
+        provider_id=provider_id,
+        selected_sidecar=sidecar,
+        selected_sidecar_snapshot=sidecar_snapshot,
+    )
+    if load_result_snapshot != (
+        provider_plugin_id,
+        PluginRuntimeLoadState.LOADED,
+        1,
+        1,
+        1,
+    ):
+        raise _route_unavailable()
+
+    handler = _exact_selected_entry(
+        _runtime_tuple(runtime_snapshot, "provider_handlers"),
+        selected_identity=(provider_id, provider_plugin_id, capability_name),
+        expected_type=ProviderHandlerReference,
+        identity_fields=("provider_id", "provider_plugin_id", "capability_name"),
+    )
+    handler_callable = object.__getattribute__(handler, "handler")
+    handler_snapshot = (
+        _field(handler, "provider_id"),
+        _field(handler, "provider_plugin_id"),
+        _field(handler, "capability_name"),
+        _field(handler, "accepts_context"),
+    )
+    if (
+        handler_snapshot[:3] != (provider_id, provider_plugin_id, capability_name)
+        or type(handler_snapshot[3]) is not bool
+        or (require_context and not handler_snapshot[3])
+        or not callable(handler_callable)
+    ):
+        raise _route_unavailable()
+
+    return _ExactProviderRuntimeRouteSeal(
+        _identity=identity,
+        _provider=provider,
+        _activation=activation,
+        _sidecar=sidecar,
+        _load_result=load_result,
+        _handler=handler,
+        _handler_callable=handler_callable,
+        _provider_snapshot=provider_snapshot,
+        _activation_snapshot=activation_snapshot,
+        _sidecar_snapshot=sidecar_snapshot,
+        _load_result_snapshot=load_result_snapshot,
+        _handler_snapshot=handler_snapshot,
+    )
+
+
+def _selected_load_result_snapshot(
+    result: PluginRuntimeLoadResult,
+    *,
+    provider_id: str,
+    selected_sidecar: ProviderContractSidecarResult,
+    selected_sidecar_snapshot: tuple[str, str, str, str, str, str, str, str],
+) -> tuple[str, PluginRuntimeLoadState, int, int, int]:
+    provider_ids = object.__getattribute__(result, "provider_ids")
+    provider_handler_ids = object.__getattribute__(result, "provider_handler_ids")
+    sidecars = object.__getattribute__(result, "provider_contract_sidecars")
+    if (
+        type(provider_ids) is not tuple
+        or type(provider_handler_ids) is not tuple
+        or type(sidecars) is not tuple
+    ):
+        raise _route_unavailable()
+    selected_value_count = 0
+    selected_identity_count = 0
+    for candidate in sidecars:
+        if candidate is selected_sidecar:
+            selected_identity_count += 1
+        if type(candidate) is ProviderContractSidecarResult:
+            if _sidecar_snapshot(candidate) == selected_sidecar_snapshot:
+                selected_value_count += 1
+            continue
+        static_identity = _static_identity(candidate, _SIDECAR_SELECTION_FIELDS)
+        if static_identity == (
+            selected_sidecar_snapshot[0],
+            selected_sidecar_snapshot[1],
+            selected_sidecar_snapshot[2],
+            selected_sidecar_snapshot[5],
+            selected_sidecar_snapshot[6],
+            selected_sidecar_snapshot[7],
+        ):
+            raise _route_unavailable()
+    if selected_identity_count != 1 or selected_value_count != 1:
+        raise _route_unavailable()
+    return (
+        _field(result, "plugin_id"),
+        _field(result, "state"),
+        sum(type(value) is str and value == provider_id for value in provider_ids),
+        sum(type(value) is str and value == provider_id for value in provider_handler_ids),
+        selected_value_count,
+    )
+
+
+def _sidecar_snapshot(
+    sidecar: ProviderContractSidecarResult,
+) -> tuple[str, str, str, str, str, str, str, str]:
+    return (
+        require_non_empty("provider_id", _field(sidecar, "provider_id")),
+        require_non_empty("provider_plugin_id", _field(sidecar, "provider_plugin_id")),
+        require_non_empty("capability_name", _field(sidecar, "capability_name")),
+        validate_sha256_digest(
+            "activated_manifest_digest",
+            _field(sidecar, "activated_manifest_digest"),
+        ),
+        validate_sha256_digest(
+            "runtime_artifact_revision",
+            _field(sidecar, "runtime_artifact_revision"),
+        ),
+        require_non_empty("steward_plugin_id", _field(sidecar, "steward_plugin_id")),
+        require_non_empty("contract_id", _field(sidecar, "contract_id")),
+        validate_sha256_digest("contract_digest", _field(sidecar, "contract_digest")),
+    )
+
+
+_SIDECAR_SELECTION_FIELDS = (
+    "provider_id",
+    "provider_plugin_id",
+    "capability_name",
+    "steward_plugin_id",
+    "contract_id",
+    "contract_digest",
+)
+
+
+def _exact_selected_entry(
+    values: Iterable[Any],
+    *,
+    selected_identity: tuple[Any, ...],
+    expected_type: type[Any],
+    identity_fields: tuple[str, ...],
+) -> Any:
+    matches: list[Any] = []
+    for candidate in values:
+        if type(candidate) is expected_type:
+            if tuple(_field(candidate, name) for name in identity_fields) == selected_identity:
+                matches.append(candidate)
+            continue
+        if _static_identity(candidate, identity_fields) == selected_identity:
+            raise _route_unavailable()
+    if len(matches) != 1:
+        raise _route_unavailable()
+    return matches[0]
+
+
+def _runtime_tuple(
+    runtime_snapshot: PluginRuntimeLoadingResult, field_name: str
+) -> tuple[Any, ...]:
+    value = object.__getattribute__(runtime_snapshot, field_name)
+    if type(value) is not tuple:
+        raise _route_unavailable()
+    return value
+
+
+def _field(value: Any, field_name: str) -> Any:
+    try:
+        return object.__getattribute__(value, field_name)
+    except AttributeError, TypeError:
+        raise _route_unavailable() from None
+
+
+def _static_identity(value: Any, field_names: tuple[str, ...]) -> tuple[Any, ...] | None:
+    identity: list[Any] = []
+    for field_name in field_names:
+        try:
+            field_value = getattr_static(value, field_name)
+        except Exception:
+            return None
+        if type(field_value) not in {str, bool, int, type(None), RiskClass, PluginRuntimeLoadState}:
+            return None
+        identity.append(field_value)
+    return tuple(identity)
+
+
+def _route_unavailable() -> _ExactProviderRuntimeRouteUnavailable:
+    return _ExactProviderRuntimeRouteUnavailable(_EXACT_PROVIDER_RUNTIME_ROUTE_UNAVAILABLE_REASON)
