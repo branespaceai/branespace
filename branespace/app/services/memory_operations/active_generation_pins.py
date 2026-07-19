@@ -6,10 +6,11 @@ from dataclasses import dataclass, field
 from inspect import getattr_static
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import Any, NoReturn
 from uuid import uuid4
 
 from branespace.app.services.memory_operations.active_generation_pin_values import (
+    MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
     _CertifiedUnpinnedMemoryObserveParticipant,
     _CertifiedUnpinnedMemoryRecallParticipant,
     _MaterializedMemoryObserveParticipant,
@@ -141,6 +142,7 @@ from branespace.kernel.domain.plugin_settings import (
 )
 
 _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
+_MEMORY_PROFILE_PLAN_COORDINATION_CAPSULE_GUARD = object()
 
 _AdmittedMemoryRecallLane = (
     _MaterializedMemoryRecallParticipant | _CertifiedUnpinnedMemoryRecallParticipant
@@ -250,6 +252,34 @@ class _MemoryProfileLaneAdmission:
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
+class _MemoryProfileLaneAdmissionCustody:
+    admission: _MemoryProfileLaneAdmission = field(repr=False)
+    lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane = field(repr=False)
+    participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant = field(
+        repr=False
+    )
+    selection: _MemoryRecallPrebindingSelection | _MemoryObservePrebindingSelection = field(
+        repr=False
+    )
+    provider_currentness: _MemoryProviderRuntimeCurrentness = field(repr=False)
+    retention_currentness: _MemoryRetentionInferenceCurrentness | None = field(repr=False)
+    embedding_currentness: tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...] = field(
+        repr=False
+    )
+    embedding_seals: tuple[_ProfileScopedModelEmbeddingBindingCurrentness, ...] = field(repr=False)
+    resolver_inspected: bool
+    selected_resolver: MemoryActiveGenerationPinResolverReference | None = field(repr=False)
+    selected_resolver_callable: Callable[[Any, Any], Any] | None = field(repr=False)
+    operation_nonce: str = field(repr=False)
+    pin_state: _MemoryActiveGenerationPinState | None = field(repr=False)
+    active_pin: _VolatileMemoryActiveGenerationPin | None = field(repr=False)
+    semantic_claim: _VolatileMemorySemanticInvocationClaim = field(repr=False)
+
+    def __repr__(self) -> str:
+        return "<Memory profile lane-admission custody>"
+
+
+@dataclass(frozen=True, slots=True, repr=False, eq=False)
 class _MemoryProfileAdmissionFence:
     """Exact host, loading generation, caller, and admission-lease custody."""
 
@@ -290,6 +320,404 @@ class _MemoryProfileAdmissionFence:
                 raise ValueError
         except Exception:
             raise _pin_unavailable() from None
+
+
+def _snapshot_memory_profile_lane_admission_custody(
+    admission: _MemoryProfileLaneAdmission,
+) -> _MemoryProfileLaneAdmissionCustody:
+    if type(admission) is not _MemoryProfileLaneAdmission:
+        raise _pin_unavailable()
+    admission.__post_init__()
+    lane = admission.lane
+    lane.__post_init__()
+    if type(lane) in (
+        _MaterializedMemoryRecallParticipant,
+        _MaterializedMemoryObserveParticipant,
+    ):
+        pin_state = lane.pin_state
+        active_pin = lane._active_pin
+    elif type(lane) in (
+        _CertifiedUnpinnedMemoryRecallParticipant,
+        _CertifiedUnpinnedMemoryObserveParticipant,
+    ):
+        pin_state = None
+        active_pin = None
+    else:
+        raise _pin_unavailable()
+    return _MemoryProfileLaneAdmissionCustody(
+        admission=admission,
+        lane=lane,
+        participant=lane.participant,
+        selection=admission.selection,
+        provider_currentness=admission.provider_currentness,
+        retention_currentness=admission.retention_currentness,
+        embedding_currentness=admission.embedding_currentness,
+        embedding_seals=tuple(admission.embedding_currentness),
+        resolver_inspected=admission.resolver_inspected,
+        selected_resolver=admission.selected_resolver,
+        selected_resolver_callable=admission.selected_resolver_callable,
+        operation_nonce=lane.operation_nonce,
+        pin_state=pin_state,
+        active_pin=active_pin,
+        semantic_claim=lane._claim,
+    )
+
+
+def _require_memory_profile_lane_admission_custody_current(
+    *,
+    admission: _MemoryProfileLaneAdmission,
+    custody: _MemoryProfileLaneAdmissionCustody,
+) -> PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant:
+    if (
+        type(admission) is not _MemoryProfileLaneAdmission
+        or type(custody) is not _MemoryProfileLaneAdmissionCustody
+        or admission is not custody.admission
+        or admission.lane is not custody.lane
+        or admission.selection is not custody.selection
+        or admission.provider_currentness is not custody.provider_currentness
+        or admission.retention_currentness is not custody.retention_currentness
+        or admission.embedding_currentness is not custody.embedding_currentness
+        or len(admission.embedding_currentness) != len(custody.embedding_seals)
+        or any(
+            current is not sealed
+            for current, sealed in zip(
+                admission.embedding_currentness,
+                custody.embedding_seals,
+                strict=True,
+            )
+        )
+        or admission.resolver_inspected is not custody.resolver_inspected
+        or admission.selected_resolver is not custody.selected_resolver
+        or admission.selected_resolver_callable is not custody.selected_resolver_callable
+    ):
+        raise _pin_unavailable()
+    lane = admission.lane
+    if (
+        lane.participant is not custody.participant
+        or lane.operation_nonce != custody.operation_nonce
+        or lane._claim is not custody.semantic_claim
+    ):
+        raise _pin_unavailable()
+    if type(lane) in (
+        _MaterializedMemoryRecallParticipant,
+        _MaterializedMemoryObserveParticipant,
+    ):
+        if lane.pin_state is not custody.pin_state or lane._active_pin is not custody.active_pin:
+            raise _pin_unavailable()
+    elif type(lane) in (
+        _CertifiedUnpinnedMemoryRecallParticipant,
+        _CertifiedUnpinnedMemoryObserveParticipant,
+    ):
+        if custody.pin_state is not None or custody.active_pin is not None:
+            raise _pin_unavailable()
+    else:
+        raise _pin_unavailable()
+    participant = _require_memory_profile_lane_matches_sealed_selection(admission)
+    if participant is not custody.participant:
+        raise _pin_unavailable()
+    participant.__post_init__()
+    return participant
+
+
+class _VolatileMemoryProfilePlanCoordinationCapsule:
+    """One-shot custody transfer for one exact profile-admitted Memory plan."""
+
+    __slots__ = (
+        "__admission_custody",
+        "__admissions",
+        "__app_home",
+        "__caller_activation",
+        "__final_plan",
+        "__lanes",
+        "__lock",
+        "__mounted_runtime",
+        "__owner",
+        "__plugin_source_roots",
+        "__runtime",
+        "__state",
+    )
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        runtime: PluginRuntimeLoadingResult,
+        caller_activation: ActivatedPluginManifestDigest,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        admissions: tuple[_MemoryProfileLaneAdmission, ...],
+    ) -> None:
+        if _guard is not _MEMORY_PROFILE_PLAN_COORDINATION_CAPSULE_GUARD:
+            raise _pin_unavailable()
+        self.__app_home = app_home
+        self.__plugin_source_roots = plugin_source_roots
+        self.__mounted_runtime = mounted_runtime
+        self.__runtime = runtime
+        self.__caller_activation = caller_activation
+        self.__final_plan = final_plan
+        self.__admissions = admissions
+        self.__admission_custody = tuple(
+            _snapshot_memory_profile_lane_admission_custody(admission) for admission in admissions
+        )
+        self.__owner: object | None = None
+        self.__lanes: object | None = None
+        self.__state = "unbound"
+        self.__lock = RLock()
+        self.__validate_static_custody()
+
+    def _bind(
+        self,
+        *,
+        admitted_plan: object,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+    ) -> None:
+        try:
+            with self.__lock:
+                if (
+                    self.__state != "unbound"
+                    or type(admitted_plan)
+                    not in (
+                        _AdmittedMemoryRecallProfilePlan,
+                        _AdmittedMemoryObserveProfilePlan,
+                    )
+                    or self.__owner is not None
+                    or self.__lanes is not None
+                    or final_plan is not self.__final_plan
+                ):
+                    self.__state = "revoked"
+                    raise _pin_unavailable()
+                self.__validate_static_custody()
+                if len(lanes) != len(self.__admissions) or any(
+                    lane is not admission.lane
+                    for lane, admission in zip(lanes, self.__admissions, strict=True)
+                ):
+                    self.__state = "revoked"
+                    raise _pin_unavailable()
+                self.__owner = admitted_plan
+                self.__lanes = lanes
+                self.__state = "ready"
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _take_for_profile_coordination(
+        self,
+        *,
+        admitted_plan: object,
+        lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        runtime: PluginRuntimeLoadingResult,
+        caller_activation: ActivatedPluginManifestDigest,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+        try:
+            with self.__lock:
+                if (
+                    self.__state != "ready"
+                    or self.__owner is not admitted_plan
+                    or type(lanes) is not tuple
+                    or lanes is not self.__lanes
+                    or object.__getattribute__(admitted_plan, "plan") is not final_plan
+                    or object.__getattribute__(admitted_plan, "lanes") is not lanes
+                    or app_home != self.__app_home
+                    or plugin_source_roots != self.__plugin_source_roots
+                    or mounted_runtime is not self.__mounted_runtime
+                    or runtime is not self.__runtime
+                    or caller_activation is not self.__caller_activation
+                    or final_plan is not self.__final_plan
+                ):
+                    self.__state = "revoked"
+                    raise _pin_unavailable()
+                self.__validate_static_custody()
+                self.__state = "transferred"
+                return self
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            self.__state = "revoked"
+            lanes = tuple(custody.lane for custody in self.__admission_custody)
+        _revoke_admitted_lanes_no_raise(lanes)
+
+    def __validate_static_custody(self) -> None:
+        final_plan = self.__final_plan
+        if type(final_plan) is PreparedMemoryRecallPlan:
+            participant_type = PreparedMemoryRecallParticipant
+            lane_types = (
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            )
+            selection_type = _MemoryRecallPrebindingSelection
+        elif type(final_plan) is PreparedMemoryObservePlan:
+            participant_type = PreparedMemoryObserveParticipant
+            lane_types = (
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            )
+            selection_type = _MemoryObservePrebindingSelection
+        else:
+            raise _pin_unavailable()
+        if (
+            not isinstance(self.__app_home, Path)
+            or resolve_home(self.__app_home) != self.__app_home
+            or type(self.__plugin_source_roots) is not tuple
+            or any(not isinstance(root, Path) for root in self.__plugin_source_roots)
+            or type(self.__mounted_runtime) is not MountedPluginRuntime
+            or type(self.__runtime) is not PluginRuntimeLoadingResult
+            or self.__mounted_runtime.loading_result is not self.__runtime
+            or type(self.__caller_activation) is not ActivatedPluginManifestDigest
+            or final_plan.caller_activation is not self.__caller_activation
+            or type(self.__admissions) is not tuple
+            or type(self.__admission_custody) is not tuple
+            or len(final_plan.participants) != len(self.__admissions)
+            or len(self.__admissions) != len(self.__admission_custody)
+        ):
+            raise _pin_unavailable()
+        final_plan.__post_init__()
+        for participant, admission, custody in zip(
+            final_plan.participants,
+            self.__admissions,
+            self.__admission_custody,
+            strict=True,
+        ):
+            sealed_participant = _require_memory_profile_lane_admission_custody_current(
+                admission=admission,
+                custody=custody,
+            )
+            if (
+                type(participant) is not participant_type
+                or type(admission) is not _MemoryProfileLaneAdmission
+                or type(admission.selection) is not selection_type
+                or type(admission.lane) not in lane_types
+                or admission.lane.participant is not participant
+                or sealed_participant is not participant
+                or participant.caller_activation is not self.__caller_activation
+            ):
+                raise _pin_unavailable()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<volatile Memory profile plan-coordination capsule>"
+
+
+class _VolatileMemoryProfilePlanAdmissionClaim:
+    """Exact owner of one profile plan and its coordination capsule."""
+
+    __slots__ = ("__capsule", "__lock", "__owner", "__state")
+
+    def __init__(self, capsule: _VolatileMemoryProfilePlanCoordinationCapsule) -> None:
+        if type(capsule) is not _VolatileMemoryProfilePlanCoordinationCapsule:
+            raise _pin_unavailable()
+        self.__capsule = capsule
+        self.__lock = RLock()
+        self.__owner: object | None = None
+        self.__state = "unbound"
+
+    def _bind(
+        self,
+        *,
+        admitted_plan: object,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+        lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "unbound" or self.__owner is not None:
+                    self.__state = "revoked"
+                    raise _pin_unavailable()
+                self.__capsule._bind(
+                    admitted_plan=admitted_plan,
+                    final_plan=final_plan,
+                    lanes=lanes,
+                )
+                self.__owner = admitted_plan
+                self.__state = "ready"
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _take_for_profile_coordination(
+        self,
+        *,
+        admitted_plan: object,
+        lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        runtime: PluginRuntimeLoadingResult,
+        caller_activation: ActivatedPluginManifestDigest,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+        try:
+            with self.__lock:
+                if self.__state != "ready" or self.__owner is not admitted_plan:
+                    raise _pin_unavailable()
+                capsule = self.__capsule._take_for_profile_coordination(
+                    admitted_plan=admitted_plan,
+                    lanes=lanes,
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    runtime=runtime,
+                    caller_activation=caller_activation,
+                    final_plan=final_plan,
+                )
+                self.__state = "transferred"
+                return capsule
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _revoke(self) -> None:
+        with self.__lock:
+            self.__state = "revoked"
+            capsule = self.__capsule
+        capsule._revoke()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<volatile Memory profile plan-admission claim>"
 
 
 class _VolatileMemoryPlanAdmissionClaim:
@@ -395,6 +823,136 @@ class _AdmittedMemoryObservePlan:
     def _revoke(self) -> None:
         _revoke_admitted_lanes_no_raise(self.lanes)
         self._claim._revoke()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _AdmittedMemoryRecallProfilePlan:
+    plan: PreparedMemoryRecallPlan
+    lanes: tuple[_AdmittedMemoryRecallLane, ...]
+    _claim: _VolatileMemoryProfilePlanAdmissionClaim
+
+    def __post_init__(self) -> None:
+        if type(self._claim) is not _VolatileMemoryProfilePlanAdmissionClaim:
+            raise _pin_unavailable()
+        _validate_admitted_plan(
+            plan=self.plan,
+            plan_type=PreparedMemoryRecallPlan,
+            lanes=self.lanes,
+            lane_types=(
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            ),
+        )
+        self._claim._bind(
+            admitted_plan=self,
+            final_plan=self.plan,
+            lanes=self.lanes,
+        )
+
+    def _take_for_profile_coordination(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        runtime: PluginRuntimeLoadingResult,
+        caller_activation: ActivatedPluginManifestDigest,
+        final_plan: PreparedMemoryRecallPlan,
+    ) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+        return self._claim._take_for_profile_coordination(
+            admitted_plan=self,
+            lanes=self.lanes,
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            runtime=runtime,
+            caller_activation=caller_activation,
+            final_plan=final_plan,
+        )
+
+    def _revoke(self) -> None:
+        _revoke_admitted_lanes_no_raise(self.lanes)
+        self._claim._revoke()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<admitted Memory Recall profile plan>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _AdmittedMemoryObserveProfilePlan:
+    plan: PreparedMemoryObservePlan
+    lanes: tuple[_AdmittedMemoryObserveLane, ...]
+    _claim: _VolatileMemoryProfilePlanAdmissionClaim
+
+    def __post_init__(self) -> None:
+        if type(self._claim) is not _VolatileMemoryProfilePlanAdmissionClaim:
+            raise _pin_unavailable()
+        _validate_admitted_plan(
+            plan=self.plan,
+            plan_type=PreparedMemoryObservePlan,
+            lanes=self.lanes,
+            lane_types=(
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            ),
+        )
+        self._claim._bind(
+            admitted_plan=self,
+            final_plan=self.plan,
+            lanes=self.lanes,
+        )
+
+    def _take_for_profile_coordination(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        runtime: PluginRuntimeLoadingResult,
+        caller_activation: ActivatedPluginManifestDigest,
+        final_plan: PreparedMemoryObservePlan,
+    ) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+        return self._claim._take_for_profile_coordination(
+            admitted_plan=self,
+            lanes=self.lanes,
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            runtime=runtime,
+            caller_activation=caller_activation,
+            final_plan=final_plan,
+        )
+
+    def _revoke(self) -> None:
+        _revoke_admitted_lanes_no_raise(self.lanes)
+        self._claim._revoke()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<admitted Memory Observe profile plan>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -871,7 +1429,7 @@ def _admit_memory_recall_profile_plan(
     mounted_runtime: MountedPluginRuntime,
     prebinding_plan: _MemoryRecallPrebindingPlan,
     admission_lease: _MemoryRecallProfilePlanAdmissionLease,
-) -> _AdmittedMemoryRecallPlan:
+) -> _AdmittedMemoryRecallProfilePlan:
     """Admit one exact Memory-aware Recall plan without generic caller authority."""
 
     admitted: list[_AdmittedMemoryRecallLane] = []
@@ -921,11 +1479,16 @@ def _admit_memory_recall_profile_plan(
             caller_activation=fence.caller_activation,
             participants=tuple(lane.participant for lane in admitted),
         )
+        claim = _new_memory_profile_plan_admission_claim(
+            fence=fence,
+            final_plan=plan,
+            admissions=tuple(lane_admissions),
+        )
         lease._complete(plan=plan)
-        return _AdmittedMemoryRecallPlan(
+        return _AdmittedMemoryRecallProfilePlan(
             plan=plan,
             lanes=tuple(admitted),
-            _claim=_VolatileMemoryPlanAdmissionClaim(),
+            _claim=claim,
         )
     except _MemoryActiveGenerationPinUnavailable:
         _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
@@ -945,7 +1508,7 @@ def _admit_memory_observe_profile_plan(
     mounted_runtime: MountedPluginRuntime,
     prebinding_plan: _MemoryObservePrebindingPlan,
     admission_lease: _MemoryObserveProfilePlanAdmissionLease,
-) -> _AdmittedMemoryObservePlan:
+) -> _AdmittedMemoryObserveProfilePlan:
     """Admit one exact Memory-aware Observe plan without generic caller authority."""
 
     admitted: list[_AdmittedMemoryObserveLane] = []
@@ -1002,11 +1565,16 @@ def _admit_memory_observe_profile_plan(
             caller_activation=fence.caller_activation,
             participants=tuple(lane.participant for lane in admitted),
         )
+        claim = _new_memory_profile_plan_admission_claim(
+            fence=fence,
+            final_plan=plan,
+            admissions=tuple(lane_admissions),
+        )
         lease._complete(plan=plan)
-        return _AdmittedMemoryObservePlan(
+        return _AdmittedMemoryObserveProfilePlan(
             plan=plan,
             lanes=tuple(admitted),
-            _claim=_VolatileMemoryPlanAdmissionClaim(),
+            _claim=claim,
         )
     except _MemoryActiveGenerationPinUnavailable:
         _revoke_memory_profile_admission_no_raise(lease, tuple(admitted))
@@ -1063,6 +1631,32 @@ def _open_memory_profile_admission_fence(
     )
     fence.revalidate()
     return fence
+
+
+def _new_memory_profile_plan_admission_claim(
+    *,
+    fence: _MemoryProfileAdmissionFence,
+    final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    admissions: tuple[_MemoryProfileLaneAdmission, ...],
+) -> _VolatileMemoryProfilePlanAdmissionClaim:
+    if (
+        type(fence) is not _MemoryProfileAdmissionFence
+        or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
+        or type(admissions) is not tuple
+    ):
+        raise _pin_unavailable()
+    return _VolatileMemoryProfilePlanAdmissionClaim(
+        _VolatileMemoryProfilePlanCoordinationCapsule(
+            _guard=_MEMORY_PROFILE_PLAN_COORDINATION_CAPSULE_GUARD,
+            app_home=fence.app_home,
+            plugin_source_roots=fence.plugin_source_roots,
+            mounted_runtime=fence.mounted_runtime,
+            runtime=fence.runtime,
+            caller_activation=fence.caller_activation,
+            final_plan=final_plan,
+            admissions=admissions,
+        )
+    )
 
 
 def _admit_memory_recall_profile_participant(
