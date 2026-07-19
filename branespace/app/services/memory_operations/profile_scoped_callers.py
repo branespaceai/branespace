@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING, NoReturn
 
@@ -33,7 +34,10 @@ if TYPE_CHECKING:
         PreparedMemoryRecallParticipant,
         PreparedMemoryRecallPlan,
     )
-    from branespace.app.services.plugin_runtime import ActivatedPluginManifestDigest
+    from branespace.app.services.plugin_runtime import (
+        ActivatedPluginManifestDigest,
+        MountedPluginRuntime,
+    )
 
 __all__: tuple[str, ...] = ()
 
@@ -423,6 +427,42 @@ class _ProfilePlanAdmissionLease:
             self._revoke()
             _raise_admission_failure(error)
 
+    def _bind_exact_mounted_runtime(
+        self,
+        *,
+        mounted_runtime: MountedPluginRuntime,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+    ) -> ActivatedPluginManifestDigest:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is not None:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            caller_activation = (
+                evidence.outer_prebinding._caller_activation_for_exact_mounted_runtime(
+                    mounted_runtime=mounted_runtime,
+                    app_home=app_home,
+                    source_roots=source_roots,
+                )
+            )
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not None
+                ):
+                    raise _unavailable()
+                self.__caller_activation = caller_activation
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            return caller_activation
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
     def _revalidate_bound_caller_activation(
         self,
         *,
@@ -445,6 +485,44 @@ class _ProfilePlanAdmissionLease:
                 ):
                     raise _unavailable()
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
+        except BaseException as error:
+            self._revoke()
+            _raise_admission_failure(error)
+
+    def _revalidate_exact_mounted_runtime(
+        self,
+        *,
+        mounted_runtime: MountedPluginRuntime,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+    ) -> ActivatedPluginManifestDigest:
+        try:
+            with self.__lock:
+                if self.__state != "live" or self.__caller_activation is None:
+                    raise _unavailable()
+                owner = self.__owner
+                evidence = self.__evidence
+                caller_activation = self.__caller_activation
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            current_activation = (
+                evidence.outer_prebinding._caller_activation_for_exact_mounted_runtime(
+                    mounted_runtime=mounted_runtime,
+                    app_home=app_home,
+                    source_roots=source_roots,
+                )
+            )
+            if current_activation is not caller_activation:
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__owner is not owner
+                    or self.__evidence is not evidence
+                    or self.__caller_activation is not caller_activation
+                ):
+                    raise _unavailable()
+            owner._revalidate_admission_lease(lease=self, evidence=evidence)
+            return caller_activation
         except BaseException as error:
             self._revoke()
             _raise_admission_failure(error)

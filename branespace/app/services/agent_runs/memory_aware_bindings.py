@@ -168,6 +168,36 @@ class _AgentRunMemoryAwareOuterPrebinding:
         except Exception:
             raise _unavailable() from None
 
+    def _caller_activation_for_exact_mounted_runtime(
+        self,
+        *,
+        mounted_runtime: MountedPluginRuntime,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+    ) -> ActivatedPluginManifestDigest:
+        """Return the sealed agent activation for this exact mounted generation."""
+        try:
+            with self.__lock:
+                evidence = self.__live_evidence()
+                _require_exact_outer_mounted_runtime(
+                    evidence=evidence,
+                    mounted_runtime=mounted_runtime,
+                    app_home=app_home,
+                    source_roots=source_roots,
+                )
+                _require_current_outer_evidence(evidence)
+                _require_exact_outer_mounted_runtime(
+                    evidence=evidence,
+                    mounted_runtime=mounted_runtime,
+                    app_home=app_home,
+                    source_roots=source_roots,
+                )
+                return evidence.agent.activation
+        except _AgentRunMemoryAwareOuterPrebindingUnavailable:
+            raise
+        except Exception:
+            raise _unavailable() from None
+
     def _revalidate_memory_plan_caller_activation(
         self,
         caller_activation: ActivatedPluginManifestDigest,
@@ -453,6 +483,35 @@ def _require_current_outer_evidence(evidence: _AgentRunMemoryAwareOuterEvidence)
         model_id=evidence.model.model_id,
     )
     _require_same_outer_evidence(current=current, expected=evidence)
+
+
+def _require_exact_outer_mounted_runtime(
+    *,
+    evidence: _AgentRunMemoryAwareOuterEvidence,
+    mounted_runtime: MountedPluginRuntime,
+    app_home: Path,
+    source_roots: tuple[Path, ...],
+) -> None:
+    if type(source_roots) is not tuple:
+        raise _unavailable()
+    canonical_home = resolve_home(app_home)
+    canonical_source_roots = _canonical_source_roots(source_roots)
+    if (
+        type(mounted_runtime) is not MountedPluginRuntime
+        or mounted_runtime is not evidence.mounted_runtime
+        or canonical_home != evidence.app_home
+        or canonical_source_roots != evidence.source_roots
+    ):
+        raise _unavailable()
+    loading_result = mounted_runtime.loading_result_for_host(
+        app_home=canonical_home,
+        source_roots=canonical_source_roots,
+    )
+    if (
+        loading_result is not evidence.loading_result
+        or mounted_runtime.loading_result is not evidence.loading_result
+    ):
+        raise _unavailable()
 
 
 def _require_same_outer_evidence(

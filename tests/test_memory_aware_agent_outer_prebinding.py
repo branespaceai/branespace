@@ -191,6 +191,79 @@ class MemoryAwareAgentOuterPrebindingTests(unittest.TestCase):
             finally:
                 fixture.mounted_runtime._loading_result = original_loading_result
 
+    def test_exact_mounted_runtime_seam_returns_sealed_agent_activation_by_identity(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            fixture = _build_fixture(root)
+            prebinding = _prepare(fixture)
+            roots = (fixture.source_root,)
+
+            activation = prebinding._caller_activation_for_exact_mounted_runtime(
+                mounted_runtime=fixture.mounted_runtime,
+                app_home=fixture.app_home,
+                source_roots=roots,
+            )
+            self.assertIs(activation, _activation(fixture, AGENT_PLUGIN_ID))
+            source_alias = root / "source_alias"
+            source_alias.symlink_to(fixture.source_root, target_is_directory=True)
+            self.assertIs(
+                prebinding._caller_activation_for_exact_mounted_runtime(
+                    mounted_runtime=fixture.mounted_runtime,
+                    app_home=fixture.app_home,
+                    source_roots=(source_alias,),
+                ),
+                activation,
+            )
+
+            equivalent_mount = mount_plugin_runtime(
+                home=fixture.app_home,
+                loading_result=fixture.runtime,
+                source_roots=roots,
+            )
+            cases = (
+                {
+                    "mounted_runtime": equivalent_mount,
+                    "app_home": fixture.app_home,
+                    "source_roots": roots,
+                },
+                {
+                    "mounted_runtime": fixture.mounted_runtime,
+                    "app_home": root / "other_home",
+                    "source_roots": roots,
+                },
+                {
+                    "mounted_runtime": fixture.mounted_runtime,
+                    "app_home": fixture.app_home,
+                    "source_roots": (root / "other_plugins",),
+                },
+            )
+            for arguments in cases:
+                with (
+                    self.subTest(arguments=tuple(arguments)),
+                    self.assertRaisesRegex(
+                        _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                        f"^{UNAVAILABLE}$",
+                    ),
+                ):
+                    prebinding._caller_activation_for_exact_mounted_runtime(**arguments)
+
+            original_loading_result = fixture.mounted_runtime._loading_result
+            fixture.mounted_runtime._loading_result = replace(fixture.runtime)
+            try:
+                with self.assertRaisesRegex(
+                    _AgentRunMemoryAwareOuterPrebindingUnavailable,
+                    f"^{UNAVAILABLE}$",
+                ):
+                    prebinding._caller_activation_for_exact_mounted_runtime(
+                        mounted_runtime=fixture.mounted_runtime,
+                        app_home=fixture.app_home,
+                        source_roots=roots,
+                    )
+            finally:
+                fixture.mounted_runtime._loading_result = original_loading_result
+
     def test_exact_mounted_generation_accepts_more_than_sixty_four_source_roots(
         self,
     ) -> None:

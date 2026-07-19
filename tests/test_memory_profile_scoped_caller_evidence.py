@@ -192,6 +192,226 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
             observe_lease._claim_selection_once(selection=fixture.observe_prebinding[0])
 
+    def test_plan_admission_binds_only_the_exact_outer_mounted_runtime(self) -> None:
+        fixture = self.fixture
+        roots = (fixture.memory.source_root,)
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+
+        activation = lease._bind_exact_mounted_runtime(
+            mounted_runtime=fixture.mounted_runtime,
+            app_home=fixture.memory.app_home,
+            source_roots=roots,
+        )
+        self.assertIs(activation, fixture.agent_activation)
+        self.assertIs(
+            lease._revalidate_exact_mounted_runtime(
+                mounted_runtime=fixture.mounted_runtime,
+                app_home=fixture.memory.app_home,
+                source_roots=roots,
+            ),
+            fixture.agent_activation,
+        )
+
+        equivalent_mount = mount_plugin_runtime(
+            home=fixture.memory.app_home,
+            loading_result=fixture.runtime,
+            source_roots=roots,
+        )
+        invalid_hosts = (
+            (equivalent_mount, fixture.memory.app_home, roots),
+            (fixture.mounted_runtime, fixture.memory.app_home / "other", roots),
+            (
+                fixture.mounted_runtime,
+                fixture.memory.app_home,
+                (fixture.memory.source_root / "other",),
+            ),
+        )
+        for mounted_runtime, app_home, source_roots in invalid_hosts:
+            with self.subTest(
+                same_mount=mounted_runtime is fixture.mounted_runtime,
+                same_home=app_home == fixture.memory.app_home,
+                same_roots=source_roots == roots,
+            ):
+                rejected_claim = _begin_recall(fixture)
+                rejected_lease = rejected_claim._begin_plan_admission(
+                    selections=fixture.recall_prebinding
+                )
+                with self.assertRaisesRegex(
+                    _MemoryProfileScopedCallerUnavailable,
+                    f"^{_UNAVAILABLE}$",
+                ):
+                    rejected_lease._bind_exact_mounted_runtime(
+                        mounted_runtime=mounted_runtime,
+                        app_home=app_home,
+                        source_roots=source_roots,
+                    )
+                with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+                    rejected_lease._bind_caller_activation(
+                        caller_activation=fixture.agent_activation
+                    )
+
+    def test_exact_mounted_runtime_revalidation_drift_revokes_the_lease(self) -> None:
+        fixture = self.fixture
+        roots = (fixture.memory.source_root,)
+
+        outer = _new_outer_prebinding(fixture)
+        outer_claim = _begin_memory_recall_profile_caller_construction(
+            outer_prebinding=outer,
+            selections=fixture.recall_prebinding,
+        )
+        outer_lease = outer_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        outer_lease._bind_exact_mounted_runtime(
+            mounted_runtime=fixture.mounted_runtime,
+            app_home=fixture.memory.app_home,
+            source_roots=roots,
+        )
+        outer._revoke()
+        with self.assertRaisesRegex(
+            _MemoryProfileScopedCallerUnavailable,
+            f"^{_UNAVAILABLE}$",
+        ):
+            outer_lease._revalidate_exact_mounted_runtime(
+                mounted_runtime=fixture.mounted_runtime,
+                app_home=fixture.memory.app_home,
+                source_roots=roots,
+            )
+
+        runtime_claim = _begin_recall(fixture)
+        runtime_lease = runtime_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        runtime_lease._bind_exact_mounted_runtime(
+            mounted_runtime=fixture.mounted_runtime,
+            app_home=fixture.memory.app_home,
+            source_roots=roots,
+        )
+        original_loading_result = fixture.mounted_runtime._loading_result
+        fixture.mounted_runtime._loading_result = replace(fixture.runtime)
+        try:
+            with self.assertRaisesRegex(
+                _MemoryProfileScopedCallerUnavailable,
+                f"^{_UNAVAILABLE}$",
+            ):
+                runtime_lease._revalidate_exact_mounted_runtime(
+                    mounted_runtime=fixture.mounted_runtime,
+                    app_home=fixture.memory.app_home,
+                    source_roots=roots,
+                )
+        finally:
+            fixture.mounted_runtime._loading_result = original_loading_result
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            runtime_lease._revalidate_bound_caller_activation(
+                caller_activation=fixture.agent_activation
+            )
+
+        source_claim = _begin_recall(fixture)
+        source_lease = source_claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        source_lease._bind_exact_mounted_runtime(
+            mounted_runtime=fixture.mounted_runtime,
+            app_home=fixture.memory.app_home,
+            source_roots=roots,
+        )
+        manifest_path = fixture.memory.source_root / "memory_profile_agent" / "plugin.json"
+        original_manifest = manifest_path.read_text(encoding="utf-8")
+        drifted_manifest = json.loads(original_manifest)
+        drifted_manifest["version"] = "1.0.1"
+        _write_json(manifest_path, drifted_manifest)
+        try:
+            with self.assertRaisesRegex(
+                _MemoryProfileScopedCallerUnavailable,
+                f"^{_UNAVAILABLE}$",
+            ):
+                source_lease._revalidate_exact_mounted_runtime(
+                    mounted_runtime=fixture.mounted_runtime,
+                    app_home=fixture.memory.app_home,
+                    source_roots=roots,
+                )
+        finally:
+            manifest_path.write_text(original_manifest, encoding="utf-8")
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            source_lease._revalidate_bound_caller_activation(
+                caller_activation=fixture.agent_activation
+            )
+
+    def test_exact_mounted_runtime_binding_preserves_base_exception_behavior(self) -> None:
+        fixture = self.fixture
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        with (
+            patch.object(
+                _AgentRunMemoryAwareOuterPrebinding,
+                "_caller_activation_for_exact_mounted_runtime",
+                side_effect=KeyboardInterrupt,
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            lease._bind_exact_mounted_runtime(
+                mounted_runtime=fixture.mounted_runtime,
+                app_home=fixture.memory.app_home,
+                source_roots=(fixture.memory.source_root,),
+            )
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            lease._bind_caller_activation(caller_activation=fixture.agent_activation)
+
+    def test_exact_mounted_runtime_revalidation_racing_revocation_fails_closed(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        claim = _begin_recall(fixture)
+        lease = claim._begin_plan_admission(selections=fixture.recall_prebinding)
+        roots = (fixture.memory.source_root,)
+        lease._bind_exact_mounted_runtime(
+            mounted_runtime=fixture.mounted_runtime,
+            app_home=fixture.memory.app_home,
+            source_roots=roots,
+        )
+        barrier = Barrier(2, timeout=10)
+        errors: list[BaseException] = []
+        exact_runtime_activation = (
+            _AgentRunMemoryAwareOuterPrebinding._caller_activation_for_exact_mounted_runtime
+        )
+
+        def pause_revalidation(
+            outer: _AgentRunMemoryAwareOuterPrebinding,
+            *,
+            mounted_runtime: MountedPluginRuntime,
+            app_home: Path,
+            source_roots: tuple[Path, ...],
+        ) -> ActivatedPluginManifestDigest:
+            barrier.wait()
+            barrier.wait()
+            return exact_runtime_activation(
+                outer,
+                mounted_runtime=mounted_runtime,
+                app_home=app_home,
+                source_roots=source_roots,
+            )
+
+        def revalidate_in_thread() -> None:
+            try:
+                lease._revalidate_exact_mounted_runtime(
+                    mounted_runtime=fixture.mounted_runtime,
+                    app_home=fixture.memory.app_home,
+                    source_roots=roots,
+                )
+            except BaseException as error:
+                errors.append(error)
+
+        thread = Thread(target=revalidate_in_thread, daemon=True)
+        with patch.object(
+            _AgentRunMemoryAwareOuterPrebinding,
+            "_caller_activation_for_exact_mounted_runtime",
+            new=pause_revalidation,
+        ):
+            thread.start()
+            barrier.wait()
+            lease._revoke()
+            barrier.wait()
+            thread.join(timeout=10)
+
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIs(type(errors[0]), _MemoryProfileScopedCallerUnavailable)
+
     def test_plan_admission_rejects_activation_and_selection_replacements(self) -> None:
         fixture = self.fixture
         claim = _begin_recall(fixture)
@@ -1009,7 +1229,10 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         allowed_activation_type_import = activation_type_imports[0]
         self.assertEqual(
             tuple((alias.name, alias.asname) for alias in allowed_activation_type_import.names),
-            (("ActivatedPluginManifestDigest", None),),
+            (
+                ("ActivatedPluginManifestDigest", None),
+                ("MountedPluginRuntime", None),
+            ),
         )
 
         functions = {
@@ -1096,9 +1319,25 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 (("caller_activation", "ActivatedPluginManifestDigest"),),
                 "None",
             ),
+            ("_ProfilePlanAdmissionLease", "_bind_exact_mounted_runtime"): (
+                (
+                    ("mounted_runtime", "MountedPluginRuntime"),
+                    ("app_home", "Path"),
+                    ("source_roots", "tuple[Path, ...]"),
+                ),
+                "ActivatedPluginManifestDigest",
+            ),
             ("_ProfilePlanAdmissionLease", "_revalidate_bound_caller_activation"): (
                 (("caller_activation", "ActivatedPluginManifestDigest"),),
                 "None",
+            ),
+            ("_ProfilePlanAdmissionLease", "_revalidate_exact_mounted_runtime"): (
+                (
+                    ("mounted_runtime", "MountedPluginRuntime"),
+                    ("app_home", "Path"),
+                    ("source_roots", "tuple[Path, ...]"),
+                ),
+                "ActivatedPluginManifestDigest",
             ),
             ("_ProfilePlanAdmissionLease", "_revoke"): ((), "None"),
             ("_MemoryRecallProfilePlanAdmissionLease", "_claim_selection_once"): (
@@ -1180,6 +1419,16 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
             "resolve_secret",
             "rollback",
         }
+        exact_mounted_runtime_method_lines = {
+            line
+            for method_name in (
+                "_bind_exact_mounted_runtime",
+                "_revalidate_exact_mounted_runtime",
+            )
+            for method in classes["_ProfilePlanAdmissionLease"].body
+            if isinstance(method, ast.FunctionDef) and method.name == method_name
+            for line in range(method.lineno, (method.end_lineno or method.lineno) + 1)
+        }
         offenders: list[str] = []
         for node in ast.walk(tree):
             imported_names: tuple[str, ...] = ()
@@ -1199,10 +1448,18 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
                 identifier = node.attr
             elif isinstance(node, ast.arg):
                 identifier = node.arg
-            if identifier is not None and any(
-                fragment in identifier.casefold() for fragment in forbidden_identifier_fragments
-            ):
-                offenders.append(f"references {identifier} on line {node.lineno}")
+            if identifier is not None:
+                matched_fragments = tuple(
+                    fragment
+                    for fragment in forbidden_identifier_fragments
+                    if fragment in identifier.casefold()
+                )
+                if not (
+                    matched_fragments == ("mounted_runtime",)
+                    and node.lineno in exact_mounted_runtime_method_lines
+                ):
+                    for _fragment in matched_fragments:
+                        offenders.append(f"references {identifier} on line {node.lineno}")
             if isinstance(node, ast.Call):
                 callee_name = (
                     node.func.id
