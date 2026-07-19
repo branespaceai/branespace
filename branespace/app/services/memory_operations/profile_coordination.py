@@ -6,9 +6,12 @@ from threading import RLock
 from typing import NoReturn
 
 from branespace.app.services.memory_operations.active_generation_pins import (
+    _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
     _AdmittedMemoryObserveProfilePlan,
     _AdmittedMemoryRecallProfilePlan,
+    _MemoryObserveProfileLaneExecutionCustody,
+    _MemoryRecallProfileLaneExecutionCustody,
     _VolatileMemoryProfilePlanCoordinationCapsule,
 )
 from branespace.app.services.memory_operations.plans import (
@@ -178,6 +181,94 @@ class _PreparedMemoryProfileCoordination:
             if self.__state != "claimed":
                 raise _unavailable()
             return self.__participant_seals
+
+    def _ordered_lane_execution_custodies_for_fanout(
+        self,
+    ) -> (
+        tuple[_MemoryRecallProfileLaneExecutionCustody, ...]
+        | tuple[_MemoryObserveProfileLaneExecutionCustody, ...]
+    ):
+        try:
+            self._revalidate_for_fanout()
+            with self.__lock:
+                if self.__state != "claimed":
+                    raise _unavailable()
+                capsule = self.__capsule
+                caller_seal = self.__caller_seal
+                participant_seals = self.__participant_seals
+                binding = self.__binding
+                authority_scope = self.__authority_scope
+            lane_custodies = capsule._ordered_profile_lane_execution_custodies(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=self,
+                binding=binding,
+                authority_scope=authority_scope,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+            if type(self) is _PreparedMemoryRecallProfileCoordination:
+                lane_type = _MemoryRecallProfileLaneExecutionCustody
+            elif type(self) is _PreparedMemoryObserveProfileCoordination:
+                lane_type = _MemoryObserveProfileLaneExecutionCustody
+            else:
+                raise _unavailable()
+            if (
+                type(lane_custodies) is not tuple
+                or any(type(lane) is not lane_type for lane in lane_custodies)
+                or len(lane_custodies) != len(participant_seals)
+            ):
+                raise _unavailable()
+            self._revalidate_for_fanout()
+            return lane_custodies
+        except _MemoryProfileCoordinationUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _revalidate_profile_lane_execution_owner(
+        self,
+        *,
+        _guard: object,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+    ) -> None:
+        try:
+            if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+                raise _unavailable()
+            if (
+                type(self) is _PreparedMemoryRecallProfileCoordination
+                and type(lane_custody) is not _MemoryRecallProfileLaneExecutionCustody
+            ) or (
+                type(self) is _PreparedMemoryObserveProfileCoordination
+                and type(lane_custody) is not _MemoryObserveProfileLaneExecutionCustody
+            ):
+                raise _unavailable()
+            with self.__lock:
+                if self.__state != "claimed":
+                    raise _unavailable()
+                capsule = self.__capsule
+            capsule._revalidate_profile_lane_execution_owner_link(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=self,
+                lane_custody=lane_custody,
+            )
+            with self.__lock:
+                if self.__state != "claimed" or self.__capsule is not capsule:
+                    raise _unavailable()
+        except _MemoryProfileCoordinationUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
 
     def _revoke(self) -> None:
         with self.__lock:

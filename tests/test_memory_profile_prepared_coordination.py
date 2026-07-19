@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from threading import Barrier, Lock, Thread
+from threading import Barrier, Event, Lock, Thread
 from typing import Any
 from unittest.mock import patch
 
@@ -46,6 +46,7 @@ from tests.test_memory_profile_scoped_plan_admission import (
 )
 
 _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
+_PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"
 
 
@@ -64,6 +65,9 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                     admitted = _admit_recall(fixture, count=count)
                     self.assertIs(type(admitted), _AdmittedMemoryRecallProfilePlan)
                     self.assertEqual(len(admitted.lanes), count)
+                    if admitted.lanes:
+                        with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
+                            admitted.lanes[0]._claim._claim_for_semantic_invocation()
                     capsule = admitted._take_for_profile_coordination(
                         **_recall_transfer_arguments(fixture, admitted)
                     )
@@ -75,9 +79,6 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
                         admitted._take_for_profile_coordination(
                             **_recall_transfer_arguments(fixture, admitted)
                         )
-                    if admitted.lanes:
-                        with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                            admitted.lanes[0]._claim._claim_for_semantic_invocation()
                     capsule._revoke()
 
     def test_transfer_rejects_every_equal_or_wrong_custody_identity_and_revokes_lane(
@@ -369,6 +370,8 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             self.assertIs(type(admitted), _AdmittedMemoryObserveProfilePlan)
             self.assertEqual(len(admitted.lanes), 1)
             self.assertFalse(hasattr(admitted, "_claim_for_fanout"))
+            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
+                admitted.lanes[0]._claim._claim_for_semantic_invocation()
             capsule = admitted._take_for_profile_coordination(
                 app_home=fixture.memory.app_home,
                 plugin_source_roots=(fixture.memory.source_root,),
@@ -380,6 +383,44 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             capsule._revoke()
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted.lanes[0]._claim._claim_for_semantic_invocation()
+
+    def test_persistence_admitted_observe_consumes_raw_claim_before_transfer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = profile_fixtures._build_fixture(Path(tmpdir))
+            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+            selections = (
+                replace(
+                    fixture.observe_prebinding[0],
+                    policy=MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
+                    limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+                ),
+            )
+            claim = _begin_memory_observe_profile_caller_construction(
+                outer_prebinding=fixture.outer_prebinding,
+                selections=selections,
+            )
+            admitted = _admit_memory_observe_profile_plan(
+                home=fixture.memory.app_home,
+                plugin_source_roots=(fixture.memory.source_root,),
+                mounted_runtime=fixture.mounted_runtime,
+                prebinding_plan=_MemoryObservePrebindingPlan(
+                    caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
+                    selections=selections,
+                ),
+                admission_lease=claim._begin_plan_admission(selections=selections),
+            )
+
+            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
+                admitted.lanes[0]._claim._claim_for_semantic_invocation()
+            capsule = admitted._take_for_profile_coordination(
+                app_home=fixture.memory.app_home,
+                plugin_source_roots=(fixture.memory.source_root,),
+                mounted_runtime=fixture.mounted_runtime,
+                runtime=fixture.runtime,
+                caller_activation=fixture.agent_activation,
+                final_plan=admitted.plan,
+            )
+            capsule._revoke()
 
     def test_capsule_revocation_also_revokes_an_exact_active_pin(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -461,6 +502,79 @@ class MemoryProfilePreparedCoordinationTests(unittest.TestCase):
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted.lanes[0]._claim._claim_for_semantic_invocation()
             capsules[0]._revoke()
+
+    def test_raw_claim_winning_bind_race_prevents_profile_admission_publication(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = profile_fixtures._build_fixture(Path(tmpdir))
+            self.addCleanup(lambda: asyncio.run(fixture.mounted_runtime.stop()))
+            selections = _profile_recall_selections(fixture, count=1)
+            caller_claim = _begin_memory_recall_profile_caller_construction(
+                outer_prebinding=fixture.outer_prebinding,
+                selections=selections,
+            )
+            admission_lease = caller_claim._begin_plan_admission(selections=selections)
+            bind_entered = Event()
+            release_bind = Event()
+            captured_lanes: list[Any] = []
+            admitted_plans: list[_AdmittedMemoryRecallProfilePlan] = []
+            failures: list[BaseException] = []
+            original_admit = active_generation_pins._admit_memory_recall_profile_participant
+            capsule_type = _VolatileMemoryProfilePlanCoordinationCapsule
+            original_bind = capsule_type._bind
+
+            def capture_lane(**kwargs: Any) -> Any:
+                admission = original_admit(**kwargs)
+                captured_lanes.append(admission.lane)
+                return admission
+
+            def blocked_bind(capsule: object, **kwargs: Any) -> None:
+                bind_entered.set()
+                if not release_bind.wait(timeout=5):
+                    raise AssertionError("profile bind was not released")
+                original_bind(capsule, **kwargs)  # type: ignore[arg-type]
+
+            def admit() -> None:
+                try:
+                    admitted_plans.append(
+                        _admit_memory_recall_profile_plan(
+                            home=fixture.memory.app_home,
+                            plugin_source_roots=(fixture.memory.source_root,),
+                            mounted_runtime=fixture.mounted_runtime,
+                            prebinding_plan=_MemoryRecallPrebindingPlan(
+                                caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
+                                selections=selections,
+                            ),
+                            admission_lease=admission_lease,
+                        )
+                    )
+                except BaseException as error:
+                    failures.append(error)
+
+            try:
+                with (
+                    patch.object(
+                        active_generation_pins,
+                        "_admit_memory_recall_profile_participant",
+                        side_effect=capture_lane,
+                    ),
+                    patch.object(capsule_type, "_bind", new=blocked_bind),
+                ):
+                    thread = Thread(target=admit)
+                    thread.start()
+                    self.assertTrue(bind_entered.wait(timeout=5))
+                    self.assertEqual(len(captured_lanes), 1)
+                    captured_lanes[0]._claim._claim_for_semantic_invocation()
+                    release_bind.set()
+                    thread.join(timeout=5)
+                    self.assertFalse(thread.is_alive())
+            finally:
+                release_bind.set()
+
+            self.assertEqual(admitted_plans, [])
+            self.assertEqual(len(failures), 1)
+            self.assertIs(type(failures[0]), _MemoryActiveGenerationPinUnavailable)
+            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
+                captured_lanes[0]._claim._claim_for_semantic_invocation()
 
     def test_profile_admission_owners_and_capsule_are_opaque_and_nonserializable(
         self,
