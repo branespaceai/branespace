@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -12,11 +14,23 @@ from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agent_runs import (
+    AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_JOB_TYPE,
     AGENT_RUN_MOVE_TYPE,
     AgentRunInitiator,
     agent_run_job_metadata_payload_for_initiator,
     agent_run_move_metadata_payload,
+    parse_agent_run_job_metadata_payload,
+    parse_agent_run_move_metadata_payload,
+)
+from branespace.kernel.domain.memory_aware_agent_runs import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AgentRunMemoryAwareAuthorityScope,
+    AgentRunMemoryAwareBinding,
+    agent_run_memory_aware_job_metadata_payload,
+    agent_run_memory_aware_move_metadata_payload,
+    parse_agent_run_memory_aware_job_metadata_payload,
+    parse_agent_run_memory_aware_move_metadata_payload,
 )
 from branespace.kernel.domain.runtime import (
     Job,
@@ -69,10 +83,89 @@ def initialize_agent_run_lifecycle(
         initiator=initiator,
         caller_plugin_id=caller_plugin_id,
     )
+    try:
+        job_payload = agent_run_job_metadata_payload_for_initiator(
+            agent_run_invocation_id=agent_run_invocation_id,
+            initiator=resolved_initiator,
+            agent_provider_id=agent_provider_id,
+            agent_provider_plugin_id=agent_provider_plugin_id,
+            binding_digest=binding_digest,
+            agent_authority_scope_digest=agent_authority_scope_digest,
+        )
+        move_payload = agent_run_move_metadata_payload(
+            agent_run_invocation_id=agent_run_invocation_id,
+            agent_provider_id=agent_provider_id,
+            agent_provider_plugin_id=agent_provider_plugin_id,
+            model_provider_id=model_provider_id,
+            model_provider_plugin_id=model_provider_plugin_id,
+            selected_model_id=selected_model_id,
+            binding_digest=binding_digest,
+            model_authority_scope_digest=model_authority_scope_digest,
+        )
+    except Exception:
+        return AgentRunInitializationResult(
+            state="unavailable",
+            reason=INITIALIZATION_UNAVAILABLE_REASON,
+            lifecycle=None,
+        )
+    return _initialize_agent_run_lifecycle_with_payloads(
+        app_home=app_home,
+        job_payload=job_payload,
+        move_payload=move_payload,
+    )
+
+
+def initialize_memory_aware_agent_run_lifecycle(
+    *,
+    app_home: Path,
+    agent_run_invocation_id: str,
+    initiator: AgentRunInitiator,
+    binding: AgentRunMemoryAwareBinding,
+    authority_scope: AgentRunMemoryAwareAuthorityScope,
+) -> AgentRunInitializationResult:
+    """Initialize the exact Memory-aware single-Move lifecycle."""
+    try:
+        job_payload = agent_run_memory_aware_job_metadata_payload(
+            agent_run_invocation_id=agent_run_invocation_id,
+            initiator=initiator,
+            binding=binding,
+            authority_scope=authority_scope,
+        )
+        move_payload = agent_run_memory_aware_move_metadata_payload(
+            agent_run_invocation_id=agent_run_invocation_id,
+            binding=binding,
+            authority_scope=authority_scope,
+        )
+    except Exception:
+        return AgentRunInitializationResult(
+            state="unavailable",
+            reason=INITIALIZATION_UNAVAILABLE_REASON,
+            lifecycle=None,
+        )
+    return _initialize_agent_run_lifecycle_with_payloads(
+        app_home=app_home,
+        job_payload=job_payload,
+        move_payload=move_payload,
+    )
+
+
+def _initialize_agent_run_lifecycle_with_payloads(
+    *,
+    app_home: Path,
+    job_payload: Mapping[str, Any],
+    move_payload: Mapping[str, Any],
+) -> AgentRunInitializationResult:
+    """Initialize one single-Move agent lifecycle from closed profile payloads."""
     job: Job | None = None
     run: Run | None = None
     move: Move | None = None
     try:
+        (
+            job_payload,
+            move_payload,
+            initiator_actor_id,
+            agent_provider_plugin_id,
+        ) = _validate_agent_run_lifecycle_payload_pair(job_payload, move_payload)
         with closing(connect_existing_database(database_path(app_home))) as connection:
             transactions = SQLiteUnitOfWork(connection)
             service = RuntimeService(
@@ -84,21 +177,14 @@ def initialize_agent_run_lifecycle(
                 job = service.create_job_in_current_transaction(
                     scope=scope,
                     job_type=AGENT_RUN_JOB_TYPE,
-                    payload=agent_run_job_metadata_payload_for_initiator(
-                        agent_run_invocation_id=agent_run_invocation_id,
-                        initiator=resolved_initiator,
-                        agent_provider_id=agent_provider_id,
-                        agent_provider_plugin_id=agent_provider_plugin_id,
-                        binding_digest=binding_digest,
-                        agent_authority_scope_digest=agent_authority_scope_digest,
-                    ),
-                    actor_id=resolved_initiator.actor_id,
+                    payload=job_payload,
+                    actor_id=initiator_actor_id,
                 )
                 service.transition_job_in_current_transaction(
                     scope=scope,
                     job_id=job.id,
                     state=JobState.RUNNING,
-                    actor_id=resolved_initiator.actor_id,
+                    actor_id=initiator_actor_id,
                 )
                 run = service.create_run_in_current_transaction(
                     scope=scope,
@@ -115,16 +201,7 @@ def initialize_agent_run_lifecycle(
                     scope=scope,
                     run_id=run.id,
                     move_type=AGENT_RUN_MOVE_TYPE,
-                    payload=agent_run_move_metadata_payload(
-                        agent_run_invocation_id=agent_run_invocation_id,
-                        agent_provider_id=agent_provider_id,
-                        agent_provider_plugin_id=agent_provider_plugin_id,
-                        model_provider_id=model_provider_id,
-                        model_provider_plugin_id=model_provider_plugin_id,
-                        selected_model_id=selected_model_id,
-                        binding_digest=binding_digest,
-                        model_authority_scope_digest=model_authority_scope_digest,
-                    ),
+                    payload=move_payload,
                     actor_id=agent_provider_plugin_id,
                 )
                 service.transition_move_in_current_transaction(
@@ -156,6 +233,42 @@ def initialize_agent_run_lifecycle(
         state="initialized",
         reason="agent lifecycle initialized.",
         lifecycle=AgentRunLifecycle(job_id=job.id, run_id=run.id, move_id=move.id),
+    )
+
+
+def _validate_agent_run_lifecycle_payload_pair(
+    job_payload: Any,
+    move_payload: Any,
+) -> tuple[Mapping[str, Any], Mapping[str, Any], str, str]:
+    if not isinstance(job_payload, Mapping):
+        raise ValueError("agent Job payload is invalid.")
+    execution_profile = job_payload.get("execution_profile")
+    if execution_profile == AGENT_RUN_EXECUTION_PROFILE:
+        parsed_job = parse_agent_run_job_metadata_payload(job_payload)
+        parsed_move = parse_agent_run_move_metadata_payload(move_payload)
+    elif execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        parsed_job = parse_agent_run_memory_aware_job_metadata_payload(job_payload)
+        parsed_move = parse_agent_run_memory_aware_move_metadata_payload(move_payload)
+    else:
+        raise ValueError("agent execution profile is unsupported.")
+    for field_name in (
+        "agent_run_invocation_id",
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "execution_profile",
+        "binding_digest",
+    ):
+        if parsed_job[field_name] != parsed_move[field_name]:
+            raise ValueError("agent lifecycle payload lineage is inconsistent.")
+    if "initiator" in parsed_job:
+        initiator_actor_id = AgentRunInitiator.from_payload(parsed_job["initiator"]).actor_id
+    else:
+        initiator_actor_id = parsed_job["caller_plugin_id"]
+    return (
+        parsed_job,
+        parsed_move,
+        initiator_actor_id,
+        parsed_job["agent_provider_plugin_id"],
     )
 
 
