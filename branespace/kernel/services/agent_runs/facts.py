@@ -451,6 +451,47 @@ def agent_run_initialized_prefix_matches(
     )
 
 
+def agent_run_memory_selection_prefix_matches(
+    facts: AgentRunFactValidationResult,
+    *,
+    identity: AgentRunLifecycleIdentity,
+    expected_selection_event: Event | None,
+) -> bool:
+    """Match the exact running prefix immediately around Memory selection."""
+
+    if expected_selection_event is not None and type(expected_selection_event) is not Event:
+        return False
+    selection_matches = (
+        facts.memory_selection_event is None
+        if expected_selection_event is None
+        else facts.memory_selection_event == expected_selection_event
+    )
+    return (
+        facts.validation_state == "interrupted"
+        and facts.reason_code == AGENT_RUN_INTERRUPTED_REASON
+        and not facts.errors
+        and facts.job is not None
+        and facts.run is not None
+        and facts.move is not None
+        and facts.job.id == identity.job_id
+        and facts.run.id == identity.run_id
+        and facts.move.id == identity.move_id
+        and facts.agent_run_invocation_id == identity.agent_run_invocation_id
+        and facts.job.payload.get("execution_profile") == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+        and facts.move.payload.get("execution_profile") == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+        and facts.child_model_invocation_id is None
+        and facts.intent_event is None
+        and facts.started_event is None
+        and facts.terminal_event is None
+        and facts.child_trace_event is None
+        and selection_matches
+        and facts.relation is None
+        and facts.relation_source_event is None
+        and facts.outer_trace_event is None
+        and facts.failure_closure_event is None
+    )
+
+
 def require_agent_run_relation_targets_unused(
     relations: AgentRunRelationReader,
     *,

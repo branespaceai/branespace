@@ -5032,6 +5032,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "memory_aware_bindings.py",
                 "memory_aware_context.py",
                 "memory_aware_execution.py",
+                "memory_aware_selection.py",
                 "model_child.py",
             },
             Path("app/services/conversations"): {
