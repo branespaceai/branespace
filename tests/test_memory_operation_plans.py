@@ -758,18 +758,51 @@ class MemoryOperationPlanTests(unittest.TestCase):
             self.assertEqual(_total_calls(fixture), 0)
 
 
-def _build_fixture(root: Path) -> _Fixture:
+def _build_fixture(
+    root: Path,
+    *,
+    activate_steward: bool = False,
+    with_provider_databases: bool = False,
+) -> _Fixture:
     app_home = initialized_home(root)
     source_root = root / "plugins"
     steward_dir = source_root / "core.memory"
     steward_dir.mkdir(parents=True)
-    shutil.copy2(CORE_MEMORY_MANIFEST, steward_dir / "plugin.json")
+    if activate_steward:
+        steward_manifest = json.loads(CORE_MEMORY_MANIFEST.read_text(encoding="utf-8"))
+        steward_manifest["entrypoints"] = {"python": "runtime:register"}
+        steward_manifest["runtime_artifacts"] = ["runtime.py"]
+        _write_json(steward_dir / "plugin.json", steward_manifest)
+        (steward_dir / "runtime.py").write_text(
+            "def register(_context):\n    pass\n",
+            encoding="utf-8",
+        )
+    else:
+        shutil.copy2(CORE_MEMORY_MANIFEST, steward_dir / "plugin.json")
     _write_caller(source_root)
     logs = (
-        _write_provider(source_root, provider_number=1),
-        _write_provider(source_root, provider_number=2),
+        _write_provider(
+            source_root,
+            provider_number=1,
+            with_private_database=with_provider_databases,
+        ),
+        _write_provider(
+            source_root,
+            provider_number=2,
+            with_private_database=with_provider_databases,
+        ),
     )
-    for plugin_id in (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID):
+    plugin_ids = (
+        (
+            MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+            PROVIDER_ONE_PLUGIN_ID,
+            PROVIDER_TWO_PLUGIN_ID,
+            CALLER_PLUGIN_ID,
+        )
+        if activate_steward
+        else (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID)
+    )
+    for plugin_id in plugin_ids:
         install_enable_activate_plugin(app_home, plugin_id, source_root)
     runtime = load_plugin_runtime_providers(
         home=app_home,
@@ -809,35 +842,46 @@ def _write_caller(source_root: Path) -> None:
     )
 
 
-def _write_provider(source_root: Path, *, provider_number: int) -> Path:
+def _write_provider(
+    source_root: Path,
+    *,
+    provider_number: int,
+    with_private_database: bool = False,
+) -> Path:
     plugin_id = _provider_plugin_id(provider_number)
     plugin_dir = source_root / f"memory_plan_provider_{provider_number}"
     plugin_dir.mkdir(parents=True)
     log_path = plugin_dir / "calls.log"
-    _write_json(
-        plugin_dir / "plugin.json",
-        _base_manifest(
-            plugin_id=plugin_id,
-            plugin_type="provider",
-            entrypoints={"python": "runtime:register"},
-            capabilities={
-                "provides": [
-                    {
-                        "name": MEMORY_OBSERVE_CAPABILITY_NAME,
-                        "risk_class": "high",
-                        "contract_references": [_contract_reference("observe")],
-                    },
-                    {
-                        "name": MEMORY_RECALL_CAPABILITY_NAME,
-                        "risk_class": "high",
-                        "contract_references": [_contract_reference("recall")],
-                    },
-                ],
-                "requires": [],
-            },
-            runtime_artifacts=["runtime.py"],
-        ),
+    manifest = _base_manifest(
+        plugin_id=plugin_id,
+        plugin_type="provider",
+        entrypoints={"python": "runtime:register"},
+        capabilities={
+            "provides": [
+                {
+                    "name": MEMORY_OBSERVE_CAPABILITY_NAME,
+                    "risk_class": "high",
+                    "contract_references": [_contract_reference("observe")],
+                },
+                {
+                    "name": MEMORY_RECALL_CAPABILITY_NAME,
+                    "risk_class": "high",
+                    "contract_references": [_contract_reference("recall")],
+                },
+            ],
+            "requires": [],
+        },
+        runtime_artifacts=["runtime.py"],
     )
+    if with_private_database:
+        migration_path = plugin_dir / "migrations" / "001_memory.sql"
+        migration_path.parent.mkdir()
+        migration_path.write_text(
+            "CREATE TABLE memory_items (item_key TEXT PRIMARY KEY NOT NULL);\n",
+            encoding="utf-8",
+        )
+        manifest["migrations"] = ["migrations/001_memory.sql"]
+    _write_json(plugin_dir / "plugin.json", manifest)
     (plugin_dir / "runtime.py").write_text(
         _runtime_source(provider_number=provider_number, log_path=log_path),
         encoding="utf-8",

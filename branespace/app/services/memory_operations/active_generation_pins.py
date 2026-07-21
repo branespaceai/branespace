@@ -33,6 +33,10 @@ from branespace.app.services.memory_operations.active_generation_pin_values impo
     _VolatileMemoryActiveGenerationPin,
     _VolatileMemorySemanticInvocationClaim,
 )
+from branespace.app.services.memory_operations.authority_checks import (
+    _require_current_memory_observe_authority,
+    _require_current_memory_recall_authority,
+)
 from branespace.app.services.memory_operations.bindings import (
     MemoryDependencyProfile,
     MemoryDocumentEmbeddingDependency,
@@ -89,6 +93,13 @@ from branespace.app.services.memory_operations.profile_scoped_callers import (
     _MemoryRecallParticipantCallerSeal,
     _MemoryRecallProfilePlanAdmissionLease,
 )
+from branespace.app.services.memory_provider_databases.commands import (
+    _MemoryProfileProviderDatabaseOperation,
+    _open_memory_profile_provider_database,
+)
+from branespace.app.services.memory_provider_databases.dtos import (
+    MemoryProviderDatabaseOperationSnapshot,
+)
 from branespace.app.services.memory_provider_databases.pin_reads import (
     _read_prepared_memory_active_generation_pin_database,
     _read_prepared_memory_profile_active_generation_pin_database,
@@ -96,9 +107,12 @@ from branespace.app.services.memory_provider_databases.pin_reads import (
 from branespace.app.services.memory_provider_databases.queries import (
     _prepare_memory_active_generation_pin_database,
     _prepare_memory_profile_active_generation_pin_database,
+    _prepare_memory_profile_provider_database,
     _prepare_memory_revectorization_active_generation_pin_database,
     _PreparedMemoryActiveGenerationPinDatabase,
+    _PreparedMemoryProfileProviderDatabase,
     _revalidate_prepared_memory_active_generation_pin_database,
+    _revalidate_prepared_memory_profile_provider_database,
 )
 from branespace.app.services.model_embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
@@ -137,10 +151,14 @@ from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CONTRACT_DIGEST,
     MEMORY_OBSERVE_CONTRACT_ID,
     MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+    MEMORY_PROVIDER_DATABASE_FACET_ID,
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_RECALL_CONTRACT_DIGEST,
     MEMORY_RECALL_CONTRACT_ID,
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
+    MemoryProviderDatabaseBinding,
+    MemoryProviderDatabaseMode,
+    revalidate_memory_provider_database_binding,
 )
 from branespace.kernel.domain.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.plugin_settings import (
@@ -153,6 +171,9 @@ _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 _MEMORY_PROFILE_PLAN_COORDINATION_CAPSULE_GUARD = object()
 _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD = object()
 _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD = object()
+_MEMORY_PROFILE_PROVIDER_DATABASE_ADMISSION_GUARD = object()
+_MEMORY_PROFILE_PROVIDER_DATABASE_ACTIVATION_GUARD = object()
+_MEMORY_PROFILE_PROVIDER_DATABASE_TRANSACTION_GUARD = object()
 
 _AdmittedMemoryRecallLane = (
     _MaterializedMemoryRecallParticipant | _CertifiedUnpinnedMemoryRecallParticipant
@@ -299,6 +320,97 @@ class _MemoryProfileLaneAdmissionCustody:
         return "<Memory profile lane-admission custody>"
 
 
+class _PreparedMemoryProfileProviderDatabaseAdmission:
+    """Fieldless token registered to one capsule-owned database preparation."""
+
+    __slots__ = ()
+
+    def __init__(self, *, _guard: object) -> None:
+        if _guard is not _MEMORY_PROFILE_PROVIDER_DATABASE_ADMISSION_GUARD:
+            raise _pin_unavailable()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<prepared Memory profile provider-database admission>"
+
+
+class _MemoryProfileProviderDatabaseActivationAttempt:
+    """Winning activation identity retained only for terminal evidence."""
+
+    __slots__ = ()
+
+    def __init__(self, *, _guard: object) -> None:
+        if _guard is not _MEMORY_PROFILE_PROVIDER_DATABASE_ACTIVATION_GUARD:
+            raise _pin_unavailable()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<Memory profile provider-database terminal claim>"
+
+
+class _MemoryProfileProviderDatabaseTransactionAttempt:
+    """Opaque identity for one delegated Task-7 transaction unwind."""
+
+    __slots__ = ()
+
+    def __init__(self, *, _guard: object) -> None:
+        if _guard is not _MEMORY_PROFILE_PROVIDER_DATABASE_TRANSACTION_GUARD:
+            raise _pin_unavailable()
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<Memory profile provider-database transaction attempt>"
+
+
+@dataclass(slots=True, repr=False, eq=False)
+class _MemoryProfileProviderDatabaseCustody:
+    """Mutable database lifecycle retained exclusively by the plan capsule."""
+
+    token: _PreparedMemoryProfileProviderDatabaseAdmission
+    activation_attempt: _MemoryProfileProviderDatabaseActivationAttempt | None
+    prepared: _PreparedMemoryProfileProviderDatabase | None
+    state: str
+    operation: _MemoryProfileProviderDatabaseOperation | None
+    snapshot: MemoryProviderDatabaseOperationSnapshot | None
+    transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt | None
+
+    def __repr__(self) -> str:
+        return "<Memory profile provider-database custody>"
+
+
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
 class _MemoryProfileAdmissionFence:
     """Exact host, loading generation, caller, and admission-lease custody."""
@@ -437,6 +549,160 @@ def _require_memory_profile_lane_admission_custody_current(
         raise _pin_unavailable()
     participant.__post_init__()
     return participant
+
+
+def _require_memory_profile_database_lane_eligible(
+    *,
+    custody: _MemoryProfileLaneAdmissionCustody,
+    lane_custody: _MemoryRecallProfileLaneExecutionCustody
+    | _MemoryObserveProfileLaneExecutionCustody,
+    admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+) -> PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant:
+    if (
+        type(custody) is not _MemoryProfileLaneAdmissionCustody
+        or admitted_lane is not custody.lane
+        or admitted_lane.operation_nonce != custody.operation_nonce
+    ):
+        raise _pin_unavailable()
+    participant = _require_memory_profile_lane_admission_custody_current(
+        admission=custody.admission,
+        custody=custody,
+    )
+    if type(lane_custody) is _MemoryRecallProfileLaneExecutionCustody:
+        if (
+            type(participant) is not PreparedMemoryRecallParticipant
+            or type(admitted_lane)
+            not in (
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            )
+            or (
+                type(admitted_lane) is _MaterializedMemoryRecallParticipant
+                and admitted_lane.pin_state is not _MemoryActiveGenerationPinState.ACTIVE
+            )
+        ):
+            raise _pin_unavailable()
+    elif type(lane_custody) is _MemoryObserveProfileLaneExecutionCustody:
+        if (
+            type(participant) is not PreparedMemoryObserveParticipant
+            or type(admitted_lane)
+            not in (
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            )
+            or not _resolve_memory_observe_execution_profile(
+                participant=participant
+            ).persistence_admitted
+        ):
+            raise _pin_unavailable()
+    else:
+        raise _pin_unavailable()
+    return participant
+
+
+def _require_memory_profile_database_cleanup_lane_identity(
+    *,
+    custody: _MemoryProfileLaneAdmissionCustody,
+    lane_custody: _MemoryRecallProfileLaneExecutionCustody
+    | _MemoryObserveProfileLaneExecutionCustody,
+    admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+) -> None:
+    """Validate immutable lane identity without reviving semantic authority."""
+
+    if (
+        type(custody) is not _MemoryProfileLaneAdmissionCustody
+        or admitted_lane is not custody.lane
+        or admitted_lane.participant is not custody.participant
+        or admitted_lane.operation_nonce != custody.operation_nonce
+    ):
+        raise _pin_unavailable()
+    participant = custody.participant
+    if type(lane_custody) is _MemoryRecallProfileLaneExecutionCustody:
+        if type(participant) is not PreparedMemoryRecallParticipant or type(admitted_lane) not in (
+            _MaterializedMemoryRecallParticipant,
+            _CertifiedUnpinnedMemoryRecallParticipant,
+        ):
+            raise _pin_unavailable()
+    elif type(lane_custody) is _MemoryObserveProfileLaneExecutionCustody:
+        if (
+            type(participant) is not PreparedMemoryObserveParticipant
+            or type(admitted_lane)
+            not in (
+                _MaterializedMemoryObserveParticipant,
+                _CertifiedUnpinnedMemoryObserveParticipant,
+            )
+            or not _resolve_memory_observe_execution_profile(
+                participant=participant
+            ).persistence_admitted
+        ):
+            raise _pin_unavailable()
+    else:
+        raise _pin_unavailable()
+
+
+def _validate_memory_profile_provider_database_link(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
+    prepared: _PreparedMemoryProfileProviderDatabase,
+) -> None:
+    if type(participant) is PreparedMemoryRecallParticipant:
+        capability_name = MEMORY_RECALL_CAPABILITY_NAME
+        mode = MemoryProviderDatabaseMode.READ
+    elif type(participant) is PreparedMemoryObserveParticipant:
+        capability_name = MEMORY_OBSERVE_CAPABILITY_NAME
+        mode = MemoryProviderDatabaseMode.WRITE
+    else:
+        raise _pin_unavailable()
+    if (
+        type(prepared) is not _PreparedMemoryProfileProviderDatabase
+        or type(provider_currentness) is not _MemoryProviderRuntimeCurrentness
+        or prepared._app_home != app_home
+        or prepared._plugin_source_roots != plugin_source_roots
+        or prepared._mounted_runtime is not mounted_runtime
+        or prepared._provider_currentness is not provider_currentness
+        or prepared._operation_binding_digest != participant.binding.digest
+    ):
+        raise _pin_unavailable()
+    database_binding = prepared.binding
+    if type(database_binding) is not MemoryProviderDatabaseBinding:
+        raise _pin_unavailable()
+    try:
+        revalidate_memory_provider_database_binding(database_binding)
+    except Exception:
+        raise _pin_unavailable() from None
+    memory_binding = participant.binding
+    provider = memory_binding.payload["provider"]
+    contract = memory_binding.payload["contract"]
+    if (
+        memory_binding.capability_name != capability_name
+        or memory_binding.provider_id != participant.provider.provider_id
+        or memory_binding.provider_plugin_id != participant.provider.provider_plugin_id
+        or memory_binding.payload["provider_database_facet_id"] != MEMORY_PROVIDER_DATABASE_FACET_ID
+        or provider["activated_manifest_digest"] != participant.provider_activation.manifest_digest
+        or provider["runtime_artifact_revision"]
+        != participant.provider_activation.runtime_artifact_revision
+        or contract["steward_plugin_id"] != participant.provider_contract.steward_plugin_id
+        or contract["contract_id"] != participant.provider_contract.contract_id
+        or contract["contract_digest"] != participant.provider_contract.contract_digest
+        or database_binding.facet_id != MEMORY_PROVIDER_DATABASE_FACET_ID
+        or database_binding.provider_id != memory_binding.provider_id
+        or database_binding.provider_plugin_id != memory_binding.provider_plugin_id
+        or database_binding.capability_name != capability_name
+        or database_binding.contract_steward_plugin_id != contract["steward_plugin_id"]
+        or database_binding.contract_id != contract["contract_id"]
+        or database_binding.contract_digest != contract["contract_digest"]
+        or database_binding.activated_manifest_digest
+        != participant.provider_activation.manifest_digest
+        or database_binding.runtime_artifact_revision
+        != participant.provider_activation.runtime_artifact_revision
+        or database_binding.operation_binding_digest != memory_binding.digest
+        or database_binding.mode is not mode
+    ):
+        raise _pin_unavailable()
 
 
 class _MemoryProfileLaneExecutionCustody:
@@ -594,6 +860,806 @@ class _MemoryProfileLaneExecutionCustody:
                 prepared_owner=prepared_owner,
             )
             return lane
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _prepare_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+    ) -> _PreparedMemoryProfileProviderDatabaseAdmission:
+        """Mint one opaque database admission under this exact effect custody."""
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+        admission = _PreparedMemoryProfileProviderDatabaseAdmission(
+            _guard=_MEMORY_PROFILE_PROVIDER_DATABASE_ADMISSION_GUARD,
+        )
+        try:
+            prepared_result = capsule._prepare_profile_provider_database_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+            )
+            if prepared_result is not None:
+                raise _pin_unavailable()
+            capsule._revalidate_profile_provider_database_admission_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+            )
+            capsule._require_current_profile_database_authority_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            current_identity = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            if (
+                current_identity[0] is not capsule
+                or current_identity[1] is not bound_owner
+                or current_identity[2] is not participant_seal
+                or current_identity[3] != ordinal
+            ):
+                raise _pin_unavailable()
+            return admission
+        except _MemoryActiveGenerationPinUnavailable:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("preparing", "prepared"),
+            )
+            raise
+        except Exception:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("preparing", "prepared"),
+            )
+            raise _pin_unavailable() from None
+        except BaseException:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("preparing", "prepared"),
+            )
+            raise
+
+    def _revalidate_profile_provider_database_admission_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> None:
+        """Revalidate one registered token without exposing database preparation."""
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+        try:
+            capsule._revalidate_profile_provider_database_admission_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+            )
+            capsule._require_current_profile_database_authority_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            current_identity = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            if (
+                current_identity[0] is not capsule
+                or current_identity[1] is not bound_owner
+                or current_identity[2] is not participant_seal
+                or current_identity[3] != ordinal
+            ):
+                raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("prepared",),
+            )
+            raise
+        except Exception:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("prepared",),
+            )
+            raise _pin_unavailable() from None
+        except BaseException:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("prepared",),
+            )
+            raise
+
+    def _activate_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> None:
+        self._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+            admitted_lane=admitted_lane,
+            admission=admission,
+        )
+
+    def _activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> _MemoryProfileProviderDatabaseActivationAttempt:
+        """Consume one token while the capsule retains the Task-7 operation."""
+
+        activation_attempt = _MemoryProfileProviderDatabaseActivationAttempt(
+            _guard=_MEMORY_PROFILE_PROVIDER_DATABASE_ACTIVATION_GUARD,
+        )
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+        try:
+            capsule._activate_profile_provider_database_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                activation_attempt=activation_attempt,
+            )
+            return activation_attempt
+        except _MemoryActiveGenerationPinUnavailable:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("consuming",),
+                activation_attempt=activation_attempt,
+            )
+            raise
+        except Exception:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("consuming",),
+                activation_attempt=activation_attempt,
+            )
+            raise _pin_unavailable() from None
+        except BaseException:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("consuming",),
+                activation_attempt=activation_attempt,
+            )
+            raise
+
+    def _revalidate_active_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> None:
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+        try:
+            capsule._require_current_profile_database_authority_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            capsule._revalidate_active_profile_provider_database_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+            )
+            current_identity = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            if (
+                current_identity[0] is not capsule
+                or current_identity[1] is not bound_owner
+                or current_identity[2] is not participant_seal
+                or current_identity[3] != ordinal
+            ):
+                raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("active",),
+            )
+            raise
+        except Exception:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("active",),
+            )
+            raise _pin_unavailable() from None
+        except BaseException:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("active",),
+            )
+            raise
+
+    def _reserve_profile_provider_database_transaction_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> _MemoryProfileProviderDatabaseTransactionAttempt:
+        """Atomically reserve one transaction before the outer facet can close."""
+
+        transaction_attempt = _MemoryProfileProviderDatabaseTransactionAttempt(
+            _guard=_MEMORY_PROFILE_PROVIDER_DATABASE_TRANSACTION_GUARD,
+        )
+        exact_cancellation = False
+
+        try:
+            self.__require_guard(_guard)
+            self.__require_prepared_owner(prepared_owner)
+            expected_claim_mode = (
+                "recall" if type(self) is _MemoryRecallProfileLaneExecutionCustody else "observe"
+            )
+            with self.__lock:
+                if self.__claim_mode != expected_claim_mode:
+                    raise _pin_unavailable()
+                if self.__state in ("releasing", "spent"):
+                    exact_cancellation = True
+                    raise _pin_unavailable()
+                if self.__state != "effect_taken":
+                    raise _pin_unavailable()
+                capsule = self.__capsule
+                bound_owner = self.__prepared_owner
+                participant_seal = self.__participant_seal
+                ordinal = self.__ordinal
+                reserved = (
+                    capsule._reserve_profile_provider_database_transaction_for_claimed_effect(
+                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                        prepared_owner=bound_owner,
+                        lane_custody=self,
+                        participant_seal=participant_seal,
+                        ordinal=ordinal,
+                        admitted_lane=admitted_lane,
+                        admission=admission,
+                        transaction_attempt=transaction_attempt,
+                    )
+                )
+                if not reserved:
+                    exact_cancellation = True
+                    raise _pin_unavailable()
+            return transaction_attempt
+        except _MemoryActiveGenerationPinUnavailable:
+            if not exact_cancellation:
+                self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _with_profile_provider_database_transaction_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        work: Callable[[Any], Any],
+    ) -> Any:
+        """Reserve and run one transaction for compatibility with direct hosts."""
+
+        transaction_attempt = (
+            self._reserve_profile_provider_database_transaction_for_claimed_effect(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                admitted_lane=admitted_lane,
+                admission=admission,
+            )
+        )
+        return self._with_reserved_profile_provider_database_transaction_for_claimed_effect(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+            admitted_lane=admitted_lane,
+            admission=admission,
+            transaction_attempt=transaction_attempt,
+            work=work,
+        )
+
+    def _with_reserved_profile_provider_database_transaction_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt,
+        work: Callable[[Any], Any],
+    ) -> Any:
+        """Run provider work only under an exact capsule-registered reservation."""
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_reserved_transaction_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                transaction_attempt=transaction_attempt,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+        # Task 7 records known commit/read/rollback/unknown before this call
+        # returns or raises. Keep the capsule live on delegated failure so the
+        # profile facet can freeze and retain that terminal evidence first.
+        try:
+            return capsule._with_reserved_profile_provider_database_transaction_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                transaction_attempt=transaction_attempt,
+                work=work,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=(
+                    "active",
+                    "closing",
+                    "closed",
+                    "releasing",
+                    "spent_pending_transaction",
+                ),
+                transaction_attempt=transaction_attempt,
+            )
+            raise
+        except Exception:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=(
+                    "active",
+                    "closing",
+                    "closed",
+                    "releasing",
+                    "spent_pending_transaction",
+                ),
+                transaction_attempt=transaction_attempt,
+            )
+            raise _pin_unavailable() from None
+        except BaseException:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=(
+                    "active",
+                    "closing",
+                    "closed",
+                    "releasing",
+                    "spent_pending_transaction",
+                ),
+                transaction_attempt=transaction_attempt,
+            )
+            raise
+
+    def _profile_provider_database_failure_is_release_owned_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> bool:
+        """Classify exact cleanup custody without reviving database authority."""
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_profile_database_failure_cleanup_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            return capsule._profile_provider_database_failure_is_release_owned_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _close_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        interrupt: bool,
+        terminal_claim: _MemoryProfileProviderDatabaseActivationAttempt | None = None,
+    ) -> MemoryProviderDatabaseOperationSnapshot | None:
+        """Close the capsule-owned Task-7 operation and return content-free evidence."""
+
+        try:
+            self.__require_guard(_guard)
+            if type(interrupt) is not bool or (
+                terminal_claim is not None
+                and type(terminal_claim) is not _MemoryProfileProviderDatabaseActivationAttempt
+            ):
+                raise _pin_unavailable()
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_profile_database_cleanup_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+        try:
+            snapshot = capsule._close_profile_provider_database_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                interrupt=interrupt,
+                terminal_claim=terminal_claim,
+            )
+            if snapshot is None:
+                return None
+            return _validate_memory_profile_provider_database_snapshot(snapshot)
+        except _MemoryActiveGenerationPinUnavailable:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("active", "closing"),
+                terminal_claim=terminal_claim,
+            )
+            raise
+        except Exception:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("active", "closing"),
+                terminal_claim=terminal_claim,
+            )
+            raise _pin_unavailable() from None
+        except BaseException:
+            self.__preserve_lane_local_database_failure_or_revoke(
+                capsule=capsule,
+                prepared_owner=bound_owner,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                admitted_lane=admitted_lane,
+                admission=admission,
+                allowed_states=("active", "closing"),
+                terminal_claim=terminal_claim,
+            )
+            raise
+
+    def _require_current_profile_database_authority_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+    ) -> None:
+        try:
+            self.__require_guard(_guard)
+            self.__require_prepared_owner(prepared_owner)
+            self._revalidate_claimed_for_effect(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            with self.__lock:
+                capsule = self.__capsule
+                bound_owner = self.__prepared_owner
+                participant_seal = self.__participant_seal
+                ordinal = self.__ordinal
+            capsule._require_current_profile_database_authority_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            self._revalidate_claimed_for_effect(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _revalidate_claimed_execution_host(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+    ) -> None:
+        """Join caller-supplied composition inputs to the capsule-owned host."""
+
+        try:
+            self.__require_guard(_guard)
+            self.__require_prepared_owner(prepared_owner)
+            with self.__lock:
+                claim_mode = self.__claim_mode
+                if claim_mode in ("recall", "observe"):
+                    expected_state = "effect_taken"
+                elif claim_mode == "persistence_denied":
+                    expected_state = "outcome_taken"
+                else:
+                    raise _pin_unavailable()
+            self.__revalidate_snapshot(
+                expected_state=expected_state,
+                expected_claim_mode=claim_mode,
+            )
+            with self.__lock:
+                capsule = self.__capsule
+                bound_owner = self.__prepared_owner
+                participant_seal = self.__participant_seal
+                ordinal = self.__ordinal
+            capsule._revalidate_profile_lane_execution_host(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+            self.__revalidate_snapshot(
+                expected_state=expected_state,
+                expected_claim_mode=claim_mode,
+            )
         except _MemoryActiveGenerationPinUnavailable:
             self._revoke()
             raise
@@ -820,6 +1886,159 @@ class _MemoryProfileLaneExecutionCustody:
             ):
                 raise _pin_unavailable()
 
+    def __local_claimed_effect_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+    ) -> tuple[
+        _VolatileMemoryProfilePlanCoordinationCapsule,
+        _MemoryProfilePreparedCoordinationOwner,
+        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        int,
+    ]:
+        """Validate exact local custody without making a new semantic admission."""
+
+        self.__require_guard(_guard)
+        self.__require_prepared_owner(prepared_owner)
+        expected_claim_mode = (
+            "recall" if type(self) is _MemoryRecallProfileLaneExecutionCustody else "observe"
+        )
+        with self.__lock:
+            if self.__state != "effect_taken" or self.__claim_mode != expected_claim_mode:
+                raise _pin_unavailable()
+            return (
+                self.__capsule,
+                self.__prepared_owner,
+                self.__participant_seal,
+                self.__ordinal,
+            )
+
+    def __local_reserved_transaction_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt,
+    ) -> tuple[
+        _VolatileMemoryProfilePlanCoordinationCapsule,
+        _MemoryProfilePreparedCoordinationOwner,
+        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        int,
+    ]:
+        """Retain only the exact identity of a capsule-registered transaction."""
+
+        self.__require_guard(_guard)
+        self.__require_prepared_owner(prepared_owner)
+        if type(transaction_attempt) is not _MemoryProfileProviderDatabaseTransactionAttempt:
+            raise _pin_unavailable()
+        expected_claim_mode = (
+            "recall" if type(self) is _MemoryRecallProfileLaneExecutionCustody else "observe"
+        )
+        with self.__lock:
+            if (
+                self.__state not in ("effect_taken", "releasing", "spent", "revoked")
+                or self.__claim_mode != expected_claim_mode
+            ):
+                raise _pin_unavailable()
+            return (
+                self.__capsule,
+                self.__prepared_owner,
+                self.__participant_seal,
+                self.__ordinal,
+            )
+
+    def __local_profile_database_failure_cleanup_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+    ) -> tuple[
+        _VolatileMemoryProfilePlanCoordinationCapsule,
+        _MemoryProfilePreparedCoordinationOwner,
+        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        int,
+    ]:
+        """Retain exact cleanup ownership without granting a provider operation."""
+
+        self.__require_guard(_guard)
+        self.__require_prepared_owner(prepared_owner)
+        expected_claim_mode = (
+            "recall" if type(self) is _MemoryRecallProfileLaneExecutionCustody else "observe"
+        )
+        with self.__lock:
+            if (
+                self.__state not in ("effect_taken", "releasing", "spent", "revoked")
+                or self.__claim_mode != expected_claim_mode
+            ):
+                raise _pin_unavailable()
+            return (
+                self.__capsule,
+                self.__prepared_owner,
+                self.__participant_seal,
+                self.__ordinal,
+            )
+
+    def __local_profile_database_cleanup_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+    ) -> tuple[
+        _VolatileMemoryProfilePlanCoordinationCapsule,
+        _MemoryProfilePreparedCoordinationOwner,
+        _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        int,
+    ]:
+        """Retain only exact terminal-evidence retrieval after capsule revocation."""
+
+        self.__require_guard(_guard)
+        self.__require_prepared_owner(prepared_owner)
+        expected_claim_mode = (
+            "recall" if type(self) is _MemoryRecallProfileLaneExecutionCustody else "observe"
+        )
+        with self.__lock:
+            if (
+                self.__state not in ("effect_taken", "releasing", "spent", "revoked")
+                or self.__claim_mode != expected_claim_mode
+            ):
+                raise _pin_unavailable()
+            return (
+                self.__capsule,
+                self.__prepared_owner,
+                self.__participant_seal,
+                self.__ordinal,
+            )
+
+    def __preserve_lane_local_database_failure_or_revoke(
+        self,
+        *,
+        capsule: _VolatileMemoryProfilePlanCoordinationCapsule,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        allowed_states: tuple[str, ...],
+        activation_attempt: _MemoryProfileProviderDatabaseActivationAttempt | None = None,
+        terminal_claim: _MemoryProfileProviderDatabaseActivationAttempt | None = None,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt | None = None,
+    ) -> None:
+        if not capsule._settle_exact_profile_provider_database_failure_custody(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=prepared_owner,
+            lane_custody=self,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+            admitted_lane=admitted_lane,
+            admission=admission,
+            allowed_states=allowed_states,
+            activation_attempt=activation_attempt,
+            terminal_claim=terminal_claim,
+            transaction_attempt=transaction_attempt,
+        ):
+            self._revoke()
+
     @staticmethod
     def __require_guard(_guard: object) -> None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
@@ -912,6 +2131,7 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
         "__owner",
         "__plugin_source_roots",
         "__prepared_owner",
+        "__profile_provider_database_custody",
         "__participant_seals",
         "__runtime",
         "__state",
@@ -946,6 +2166,9 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
         )
         self.__owner: object | None = None
         self.__prepared_owner: _MemoryProfilePreparedCoordinationOwner | None = None
+        self.__profile_provider_database_custody: list[
+            _MemoryProfileProviderDatabaseCustody | None
+        ] = [None] * len(admissions)
         self.__participant_seals: object | None = None
         self.__lanes: object | None = None
         self.__lane_execution_custodies: object | None = None
@@ -1315,6 +2538,72 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
         )
         self.__validate_static_custody()
 
+    def _revalidate_profile_lane_execution_host(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+    ) -> None:
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        _require_memory_profile_lane_admission_custody_current(
+            admission=custody.admission,
+            custody=custody,
+        )
+        try:
+            resolved_home = resolve_home(app_home)
+            if (
+                type(plugin_source_roots) is not tuple
+                or not plugin_source_roots
+                or any(not isinstance(root, Path) for root in plugin_source_roots)
+            ):
+                raise ValueError
+            resolved_roots = tuple(root.resolve() for root in plugin_source_roots)
+        except Exception:
+            raise _pin_unavailable() from None
+        with self.__lock:
+            owned_roots = tuple(root.resolve() for root in self.__plugin_source_roots)
+            if (
+                resolved_home != self.__app_home
+                or resolved_roots != owned_roots
+                or mounted_runtime is not self.__mounted_runtime
+                or mounted_runtime.loading_result is not self.__runtime
+            ):
+                raise _pin_unavailable()
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        current_custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        if current_custody is not custody:
+            raise _pin_unavailable()
+        with self.__lock:
+            if (
+                resolved_home != self.__app_home
+                or resolved_roots != owned_roots
+                or mounted_runtime is not self.__mounted_runtime
+                or mounted_runtime.loading_result is not self.__runtime
+            ):
+                raise _pin_unavailable()
+
     def _profile_lane_fanout_identity(
         self,
         *,
@@ -1416,6 +2705,942 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
             raise _pin_unavailable()
         return custody.lane
 
+    def _prepare_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> None:
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        participant = _require_memory_profile_database_lane_eligible(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        if type(admission) is not _PreparedMemoryProfileProviderDatabaseAdmission:
+            raise _pin_unavailable()
+        database_custody = _MemoryProfileProviderDatabaseCustody(
+            token=admission,
+            activation_attempt=None,
+            prepared=None,
+            state="preparing",
+            operation=None,
+            snapshot=None,
+            transaction_attempt=None,
+        )
+        with self.__lock:
+            if (
+                self.__state != "prepared"
+                or self.__profile_provider_database_custody[ordinal] is not None
+            ):
+                raise _pin_unavailable()
+            self.__profile_provider_database_custody[ordinal] = database_custody
+            app_home = self.__app_home
+            plugin_source_roots = self.__plugin_source_roots
+            mounted_runtime = self.__mounted_runtime
+            runtime = self.__runtime
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        if mounted_runtime.loading_result is not runtime:
+            raise _pin_unavailable()
+        prepared = _prepare_memory_profile_provider_database(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_currentness=custody.provider_currentness,
+            operation_binding_digest=participant.binding.digest,
+        )
+        _revalidate_prepared_memory_profile_provider_database(prepared)
+        _validate_memory_profile_provider_database_link(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_currentness=custody.provider_currentness,
+            participant=participant,
+            prepared=prepared,
+        )
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        current_custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        if current_custody is not custody or mounted_runtime.loading_result is not runtime:
+            raise _pin_unavailable()
+        with self.__lock:
+            if (
+                self.__state != "prepared"
+                or self.__profile_provider_database_custody[ordinal] is not database_custody
+                or database_custody.token is not admission
+                or database_custody.activation_attempt is not None
+                or database_custody.prepared is not None
+                or database_custody.state != "preparing"
+                or database_custody.operation is not None
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not None
+            ):
+                raise _pin_unavailable()
+            database_custody.prepared = prepared
+            database_custody.state = "prepared"
+        self._revalidate_profile_provider_database_admission_for_claimed_effect(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+            admitted_lane=admitted_lane,
+            admission=admission,
+        )
+
+    def _revalidate_profile_provider_database_admission_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> None:
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        participant = _require_memory_profile_database_lane_eligible(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                self.__state != "prepared"
+                or type(admission) is not _PreparedMemoryProfileProviderDatabaseAdmission
+                or type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+                or database_custody.activation_attempt is not None
+                or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                or database_custody.state != "prepared"
+                or database_custody.operation is not None
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not None
+            ):
+                raise _pin_unavailable()
+            prepared = database_custody.prepared
+            app_home = self.__app_home
+            plugin_source_roots = self.__plugin_source_roots
+            mounted_runtime = self.__mounted_runtime
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        _revalidate_prepared_memory_profile_provider_database(prepared)
+        _validate_memory_profile_provider_database_link(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_currentness=custody.provider_currentness,
+            participant=participant,
+            prepared=prepared,
+        )
+        current_custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        if current_custody is not custody:
+            raise _pin_unavailable()
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        with self.__lock:
+            if (
+                self.__state != "prepared"
+                or self.__profile_provider_database_custody[ordinal] is not database_custody
+                or database_custody.token is not admission
+                or database_custody.activation_attempt is not None
+                or database_custody.prepared is not prepared
+                or database_custody.state != "prepared"
+                or database_custody.operation is not None
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not None
+            ):
+                raise _pin_unavailable()
+
+    def _activate_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        activation_attempt: _MemoryProfileProviderDatabaseActivationAttempt,
+    ) -> None:
+        if (
+            _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
+            or type(activation_attempt) is not _MemoryProfileProviderDatabaseActivationAttempt
+        ):
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        participant = _require_memory_profile_database_lane_eligible(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                self.__state != "prepared"
+                or type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+                or database_custody.activation_attempt is not None
+                or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                or database_custody.state != "prepared"
+                or database_custody.operation is not None
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not None
+            ):
+                raise _pin_unavailable()
+            prepared = database_custody.prepared
+            database_custody.activation_attempt = activation_attempt
+            database_custody.state = "consuming"
+            app_home = self.__app_home
+            plugin_source_roots = self.__plugin_source_roots
+            mounted_runtime = self.__mounted_runtime
+        operation: _MemoryProfileProviderDatabaseOperation | None = None
+        try:
+            self._require_current_profile_database_authority_for_claimed_effect(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            self.__validate_profile_lane_runtime_currentness(
+                custody=custody,
+                ordinal=ordinal,
+            )
+            _revalidate_prepared_memory_profile_provider_database(prepared)
+            _validate_memory_profile_provider_database_link(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+                provider_currentness=custody.provider_currentness,
+                participant=participant,
+                prepared=prepared,
+            )
+            operation = _open_memory_profile_provider_database(prepared)
+            operation.__enter__()
+            current_custody = self.__profile_lane_admission_custody(
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            self.__validate_profile_lane_runtime_currentness(
+                custody=custody,
+                ordinal=ordinal,
+            )
+            if current_custody is not custody:
+                raise _pin_unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "prepared"
+                    or self.__profile_provider_database_custody[ordinal] is not database_custody
+                    or database_custody.token is not admission
+                    or database_custody.activation_attempt is not activation_attempt
+                    or database_custody.prepared is not prepared
+                    or database_custody.state != "consuming"
+                    or database_custody.operation is not None
+                    or database_custody.snapshot is not None
+                    or database_custody.transaction_attempt is not None
+                ):
+                    raise _pin_unavailable()
+                database_custody.operation = operation
+                database_custody.state = "active"
+        except BaseException:
+            _interrupt_profile_provider_database_operation_no_raise(operation)
+            raise
+
+    def _revalidate_active_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt | None = None,
+    ) -> None:
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD or (
+            transaction_attempt is not None
+            and type(transaction_attempt) is not _MemoryProfileProviderDatabaseTransactionAttempt
+        ):
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        participant = _require_memory_profile_database_lane_eligible(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                self.__state != "prepared"
+                or type(admission) is not _PreparedMemoryProfileProviderDatabaseAdmission
+                or type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+                or type(database_custody.activation_attempt)
+                is not _MemoryProfileProviderDatabaseActivationAttempt
+                or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                or database_custody.state != "active"
+                or type(database_custody.operation) is not _MemoryProfileProviderDatabaseOperation
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not transaction_attempt
+            ):
+                raise _pin_unavailable()
+            prepared = database_custody.prepared
+            operation = database_custody.operation
+            app_home = self.__app_home
+            plugin_source_roots = self.__plugin_source_roots
+            mounted_runtime = self.__mounted_runtime
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        _revalidate_prepared_memory_profile_provider_database(prepared)
+        _validate_memory_profile_provider_database_link(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_currentness=custody.provider_currentness,
+            participant=participant,
+            prepared=prepared,
+        )
+        current_custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        if current_custody is not custody:
+            raise _pin_unavailable()
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        with self.__lock:
+            if (
+                self.__state != "prepared"
+                or self.__profile_provider_database_custody[ordinal] is not database_custody
+                or database_custody.token is not admission
+                or type(database_custody.activation_attempt)
+                is not _MemoryProfileProviderDatabaseActivationAttempt
+                or database_custody.prepared is not prepared
+                or database_custody.state != "active"
+                or database_custody.operation is not operation
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not transaction_attempt
+            ):
+                raise _pin_unavailable()
+
+    def _reserve_profile_provider_database_transaction_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt,
+    ) -> bool:
+        """Register an exact attempt or prove that terminal cleanup already won."""
+
+        if (
+            _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
+            or type(transaction_attempt) is not _MemoryProfileProviderDatabaseTransactionAttempt
+        ):
+            raise _pin_unavailable()
+        with self.__lock:
+            custody = self.__profile_lane_admission_custody(
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            _require_memory_profile_database_lane_eligible(
+                custody=custody,
+                lane_custody=lane_custody,
+                admitted_lane=admitted_lane,
+            )
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                self.__state != "prepared"
+                or type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+                or type(database_custody.activation_attempt)
+                is not _MemoryProfileProviderDatabaseActivationAttempt
+            ):
+                raise _pin_unavailable()
+            current_transaction_attempt = database_custody.transaction_attempt
+            if current_transaction_attempt is not None and (
+                type(current_transaction_attempt)
+                is not _MemoryProfileProviderDatabaseTransactionAttempt
+            ):
+                raise _pin_unavailable()
+            if database_custody.state in ("active", "closing"):
+                if (
+                    type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or type(database_custody.operation)
+                    is not _MemoryProfileProviderDatabaseOperation
+                    or database_custody.snapshot is not None
+                ):
+                    raise _pin_unavailable()
+                if database_custody.state == "closing" or current_transaction_attempt is not None:
+                    return False
+                database_custody.transaction_attempt = transaction_attempt
+                return True
+            if database_custody.state == "closed":
+                if (
+                    database_custody.prepared is not None
+                    or database_custody.operation is not None
+                    or type(database_custody.snapshot)
+                    is not MemoryProviderDatabaseOperationSnapshot
+                ):
+                    raise _pin_unavailable()
+                _validate_memory_profile_provider_database_snapshot(database_custody.snapshot)
+                return False
+            raise _pin_unavailable()
+
+    def _with_reserved_profile_provider_database_transaction_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt,
+        work: Callable[[Any], Any],
+    ) -> Any:
+        if (
+            _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
+            or type(transaction_attempt) is not _MemoryProfileProviderDatabaseTransactionAttempt
+        ):
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        _require_memory_profile_database_lane_eligible(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                self.__state != "prepared"
+                or type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+                or type(database_custody.activation_attempt)
+                is not _MemoryProfileProviderDatabaseActivationAttempt
+                or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                or database_custody.state != "active"
+                or type(database_custody.operation) is not _MemoryProfileProviderDatabaseOperation
+                or database_custody.snapshot is not None
+                or database_custody.transaction_attempt is not transaction_attempt
+            ):
+                raise _pin_unavailable()
+            operation = database_custody.operation
+        self._require_current_profile_database_authority_for_claimed_effect(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        self._revalidate_active_profile_provider_database_for_claimed_effect(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+            admitted_lane=admitted_lane,
+            admission=admission,
+            transaction_attempt=transaction_attempt,
+        )
+        result = operation.provider_context.with_transaction(work)
+        with self.__lock:
+            if (
+                self.__state != "prepared"
+                or self.__profile_provider_database_custody[ordinal] is not database_custody
+                or database_custody.token is not admission
+                or database_custody.transaction_attempt is not transaction_attempt
+            ):
+                raise _pin_unavailable()
+            if database_custody.state == "active":
+                if (
+                    type(database_custody.activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                    or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or database_custody.operation is not operation
+                    or database_custody.snapshot is not None
+                ):
+                    raise _pin_unavailable()
+            elif database_custody.state == "closing":
+                if (
+                    type(database_custody.activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                    or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or database_custody.operation is not operation
+                    or database_custody.snapshot is not None
+                ):
+                    raise _pin_unavailable()
+                # A concurrent close may already have frozen this session as
+                # rolled back or outcome-unknown. Terminal evidence wins over
+                # a provider callback result until close publication settles.
+                raise _pin_unavailable()
+            elif database_custody.state == "closed":
+                if (
+                    type(database_custody.activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                    or database_custody.prepared is not None
+                    or database_custody.operation is not None
+                    or type(database_custody.snapshot)
+                    is not MemoryProviderDatabaseOperationSnapshot
+                ):
+                    raise _pin_unavailable()
+                _validate_memory_profile_provider_database_snapshot(database_custody.snapshot)
+                raise _pin_unavailable()
+            else:
+                raise _pin_unavailable()
+            database_custody.transaction_attempt = None
+        return result
+
+    def _profile_provider_database_failure_is_release_owned_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+    ) -> bool:
+        """Return whether exact lane release, rather than the facet, owns cleanup."""
+
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        custody = self.__profile_lane_database_cleanup_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        _require_memory_profile_database_cleanup_lane_identity(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+            ):
+                raise _pin_unavailable()
+            activation_attempt = database_custody.activation_attempt
+            prepared = database_custody.prepared
+            operation = database_custody.operation
+            snapshot = database_custody.snapshot
+            transaction_attempt = database_custody.transaction_attempt
+            if transaction_attempt is not None and (
+                type(transaction_attempt) is not _MemoryProfileProviderDatabaseTransactionAttempt
+            ):
+                raise _pin_unavailable()
+            if self.__state == "prepared":
+                if database_custody.state in ("active", "closing"):
+                    if (
+                        type(activation_attempt)
+                        is not _MemoryProfileProviderDatabaseActivationAttempt
+                        or type(prepared) is not _PreparedMemoryProfileProviderDatabase
+                        or type(operation) is not _MemoryProfileProviderDatabaseOperation
+                        or snapshot is not None
+                    ):
+                        raise _pin_unavailable()
+                    return False
+                if database_custody.state == "closed":
+                    if (
+                        type(activation_attempt)
+                        is not _MemoryProfileProviderDatabaseActivationAttempt
+                        or prepared is not None
+                        or operation is not None
+                        or type(snapshot) is not MemoryProviderDatabaseOperationSnapshot
+                    ):
+                        raise _pin_unavailable()
+                    _validate_memory_profile_provider_database_snapshot(snapshot)
+                    return False
+                if database_custody.state == "releasing":
+                    if type(
+                        activation_attempt
+                    ) is not _MemoryProfileProviderDatabaseActivationAttempt or not (
+                        (
+                            type(prepared) is _PreparedMemoryProfileProviderDatabase
+                            and type(operation) is _MemoryProfileProviderDatabaseOperation
+                            and snapshot is None
+                        )
+                        or (
+                            prepared is None
+                            and operation is None
+                            and type(snapshot) is MemoryProviderDatabaseOperationSnapshot
+                        )
+                    ):
+                        raise _pin_unavailable()
+                    if snapshot is not None:
+                        _validate_memory_profile_provider_database_snapshot(snapshot)
+                    return True
+                if database_custody.state == "spent_pending_transaction":
+                    if (
+                        activation_attempt is not None
+                        or prepared is not None
+                        or operation is not None
+                        or type(snapshot) is not MemoryProviderDatabaseOperationSnapshot
+                        or type(transaction_attempt)
+                        is not _MemoryProfileProviderDatabaseTransactionAttempt
+                    ):
+                        raise _pin_unavailable()
+                    _validate_memory_profile_provider_database_snapshot(snapshot)
+                    return True
+                if database_custody.state == "spent":
+                    if any(
+                        item is not None
+                        for item in (
+                            activation_attempt,
+                            prepared,
+                            operation,
+                            snapshot,
+                            transaction_attempt,
+                        )
+                    ):
+                        raise _pin_unavailable()
+                    return True
+                raise _pin_unavailable()
+            if self.__state in ("revoking", "revoked"):
+                if database_custody.state == "revoking":
+                    if (
+                        type(activation_attempt)
+                        is not _MemoryProfileProviderDatabaseActivationAttempt
+                        or prepared is not None
+                        or type(operation) is not _MemoryProfileProviderDatabaseOperation
+                        or snapshot is not None
+                        or transaction_attempt is not None
+                    ):
+                        raise _pin_unavailable()
+                    return False
+                if database_custody.state == "revoked_closed":
+                    if (
+                        type(activation_attempt)
+                        is not _MemoryProfileProviderDatabaseActivationAttempt
+                        or prepared is not None
+                        or operation is not None
+                        or type(snapshot) is not MemoryProviderDatabaseOperationSnapshot
+                        or transaction_attempt is not None
+                    ):
+                        raise _pin_unavailable()
+                    _validate_memory_profile_provider_database_snapshot(snapshot)
+                    return False
+            raise _pin_unavailable()
+
+    def _close_profile_provider_database_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        interrupt: bool,
+        terminal_claim: _MemoryProfileProviderDatabaseActivationAttempt | None,
+    ) -> MemoryProviderDatabaseOperationSnapshot | None:
+        if (
+            type(interrupt) is not bool
+            or _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
+            or (
+                terminal_claim is not None
+                and type(terminal_claim) is not _MemoryProfileProviderDatabaseActivationAttempt
+            )
+        ):
+            raise _pin_unavailable()
+        custody = self.__profile_lane_database_cleanup_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        _require_memory_profile_database_cleanup_lane_identity(
+            custody=custody,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if (
+                type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                or database_custody.token is not admission
+            ):
+                raise _pin_unavailable()
+            capsule_state = self.__state
+            winning_claim = database_custody.activation_attempt
+            current_transaction_attempt = database_custody.transaction_attempt
+            if (
+                current_transaction_attempt is not None
+                and type(current_transaction_attempt)
+                is not _MemoryProfileProviderDatabaseTransactionAttempt
+            ):
+                raise _pin_unavailable()
+            if capsule_state == "prepared":
+                if database_custody.state == "releasing":
+                    if (
+                        type(winning_claim) is not _MemoryProfileProviderDatabaseActivationAttempt
+                        or (terminal_claim is not None and terminal_claim is not winning_claim)
+                        or not (
+                            (
+                                type(database_custody.prepared)
+                                is _PreparedMemoryProfileProviderDatabase
+                                and type(database_custody.operation)
+                                is _MemoryProfileProviderDatabaseOperation
+                                and database_custody.snapshot is None
+                            )
+                            or (
+                                database_custody.prepared is None
+                                and database_custody.operation is None
+                                and type(database_custody.snapshot)
+                                is MemoryProviderDatabaseOperationSnapshot
+                            )
+                        )
+                    ):
+                        raise _pin_unavailable()
+                    if database_custody.snapshot is not None:
+                        _validate_memory_profile_provider_database_snapshot(
+                            database_custody.snapshot
+                        )
+                    return None
+                if database_custody.state == "spent_pending_transaction":
+                    if (
+                        winning_claim is not None
+                        or database_custody.prepared is not None
+                        or database_custody.operation is not None
+                        or type(database_custody.snapshot)
+                        is not MemoryProviderDatabaseOperationSnapshot
+                        or type(current_transaction_attempt)
+                        is not _MemoryProfileProviderDatabaseTransactionAttempt
+                    ):
+                        raise _pin_unavailable()
+                    _validate_memory_profile_provider_database_snapshot(database_custody.snapshot)
+                    return None
+                if database_custody.state == "spent":
+                    if any(
+                        item is not None
+                        for item in (
+                            winning_claim,
+                            database_custody.prepared,
+                            database_custody.operation,
+                            database_custody.snapshot,
+                            current_transaction_attempt,
+                        )
+                    ):
+                        raise _pin_unavailable()
+                    return None
+                if type(winning_claim) is not _MemoryProfileProviderDatabaseActivationAttempt:
+                    raise _pin_unavailable()
+                if (terminal_claim is not None and terminal_claim is not winning_claim) or (
+                    type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or database_custody.state not in ("active", "closing")
+                    or type(database_custody.operation)
+                    is not _MemoryProfileProviderDatabaseOperation
+                    or database_custody.snapshot is not None
+                ):
+                    raise _pin_unavailable()
+                database_custody.state = "closing"
+            elif capsule_state in ("revoking", "revoked"):
+                if terminal_claim is not winning_claim:
+                    raise _pin_unavailable()
+                if database_custody.state == "revoked_closed":
+                    if (
+                        database_custody.prepared is not None
+                        or database_custody.operation is not None
+                        or database_custody.transaction_attempt is not None
+                    ):
+                        raise _pin_unavailable()
+                    return _validate_memory_profile_provider_database_snapshot(
+                        database_custody.snapshot
+                    )
+                if (
+                    database_custody.state != "revoking"
+                    or database_custody.prepared is not None
+                    or type(database_custody.operation)
+                    is not _MemoryProfileProviderDatabaseOperation
+                    or database_custody.snapshot is not None
+                    or database_custody.transaction_attempt is not None
+                ):
+                    raise _pin_unavailable()
+            else:
+                raise _pin_unavailable()
+            operation = database_custody.operation
+        try:
+            validated: MemoryProviderDatabaseOperationSnapshot | None = None
+            if capsule_state != "prepared":
+                with suppress(BaseException):
+                    validated = _validate_memory_profile_provider_database_snapshot(
+                        operation.snapshot
+                    )
+            if validated is None:
+                snapshot = (
+                    operation.interrupt_and_revoke()
+                    if interrupt or capsule_state != "prepared"
+                    else operation.freeze_and_revoke()
+                )
+                validated = _validate_memory_profile_provider_database_snapshot(snapshot)
+            with self.__lock:
+                if (
+                    self.__profile_provider_database_custody[ordinal] is database_custody
+                    and database_custody.token is admission
+                    and database_custody.activation_attempt is winning_claim
+                    and database_custody.state in ("closing", "revoking")
+                    and database_custody.operation is operation
+                    and database_custody.snapshot is None
+                ):
+                    database_custody.prepared = None
+                    database_custody.operation = None
+                    database_custody.snapshot = validated
+                    database_custody.state = (
+                        "closed" if self.__state == "prepared" else "revoked_closed"
+                    )
+                elif (
+                    self.__profile_provider_database_custody[ordinal] is database_custody
+                    and database_custody.token is admission
+                    and database_custody.activation_attempt is winning_claim
+                    and database_custody.state in ("closed", "revoked_closed")
+                    and database_custody.prepared is None
+                    and database_custody.operation is None
+                ):
+                    validated = _validate_memory_profile_provider_database_snapshot(
+                        database_custody.snapshot
+                    )
+            return validated
+        except BaseException:
+            _interrupt_profile_provider_database_operation_no_raise(operation)
+            raise
+
+    def _require_current_profile_database_authority_for_claimed_effect(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+    ) -> None:
+        if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
+            raise _pin_unavailable()
+        custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        participant = _require_memory_profile_lane_admission_custody_current(
+            admission=custody.admission,
+            custody=custody,
+        )
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+        if type(participant) is PreparedMemoryRecallParticipant:
+            _require_current_memory_recall_authority(
+                app_home=self.__app_home,
+                participant=participant,
+            )
+        elif type(participant) is PreparedMemoryObserveParticipant:
+            _require_current_memory_observe_authority(
+                app_home=self.__app_home,
+                participant=participant,
+            )
+        else:
+            raise _pin_unavailable()
+        current_custody = self.__profile_lane_admission_custody(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
+        )
+        if current_custody is not custody:
+            raise _pin_unavailable()
+        self.__validate_profile_lane_runtime_currentness(
+            custody=custody,
+            ordinal=ordinal,
+        )
+
     def _profile_lane_persistence_denied_identity(
         self,
         *,
@@ -1462,7 +3687,318 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
             participant_seal=participant_seal,
             ordinal=ordinal,
         )
+        self.__release_profile_provider_database_custody(ordinal=ordinal)
         _revoke_admitted_lanes_no_raise((custody.lane,))
+
+    def _settle_exact_profile_provider_database_failure_custody(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+        admitted_lane: _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane,
+        admission: _PreparedMemoryProfileProviderDatabaseAdmission,
+        allowed_states: tuple[str, ...],
+        activation_attempt: _MemoryProfileProviderDatabaseActivationAttempt | None,
+        terminal_claim: _MemoryProfileProviderDatabaseActivationAttempt | None,
+        transaction_attempt: _MemoryProfileProviderDatabaseTransactionAttempt | None,
+    ) -> bool:
+        """Atomically classify a lane-local failure and consume unwind custody."""
+
+        try:
+            if (
+                _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD
+                or type(admission) is not _PreparedMemoryProfileProviderDatabaseAdmission
+                or (
+                    activation_attempt is not None
+                    and type(activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                )
+                or (
+                    terminal_claim is not None
+                    and type(terminal_claim) is not _MemoryProfileProviderDatabaseActivationAttempt
+                )
+                or (
+                    transaction_attempt is not None
+                    and type(transaction_attempt)
+                    is not _MemoryProfileProviderDatabaseTransactionAttempt
+                )
+                or sum(
+                    item is not None
+                    for item in (activation_attempt, terminal_claim, transaction_attempt)
+                )
+                > 1
+                or type(allowed_states) is not tuple
+                or not allowed_states
+                or any(
+                    type(state) is not str
+                    or state
+                    not in (
+                        "preparing",
+                        "prepared",
+                        "consuming",
+                        "active",
+                        "closing",
+                        "closed",
+                        "releasing",
+                        "spent_pending_transaction",
+                    )
+                    for state in allowed_states
+                )
+            ):
+                return False
+            custody = self.__profile_lane_database_cleanup_custody(
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            _require_memory_profile_database_cleanup_lane_identity(
+                custody=custody,
+                lane_custody=lane_custody,
+                admitted_lane=admitted_lane,
+            )
+            with self.__lock:
+                database_custody = self.__profile_provider_database_custody[ordinal]
+                if (
+                    self.__state != "prepared"
+                    or type(database_custody) is not _MemoryProfileProviderDatabaseCustody
+                    or database_custody.token is not admission
+                    or database_custody.state not in allowed_states
+                ):
+                    return False
+                state = database_custody.state
+                current_activation_attempt = database_custody.activation_attempt
+                prepared = database_custody.prepared
+                operation = database_custody.operation
+                snapshot = database_custody.snapshot
+                current_transaction_attempt = database_custody.transaction_attempt
+                if state == "preparing":
+                    return (
+                        activation_attempt is None
+                        and terminal_claim is None
+                        and transaction_attempt is None
+                        and current_activation_attempt is None
+                        and current_transaction_attempt is None
+                        and prepared is None
+                        and operation is None
+                        and snapshot is None
+                    )
+                if state == "prepared":
+                    return (
+                        activation_attempt is None
+                        and terminal_claim is None
+                        and transaction_attempt is None
+                        and current_activation_attempt is None
+                        and current_transaction_attempt is None
+                        and type(prepared) is _PreparedMemoryProfileProviderDatabase
+                        and operation is None
+                        and snapshot is None
+                    )
+                if state == "consuming":
+                    return (
+                        terminal_claim is None
+                        and transaction_attempt is None
+                        and type(activation_attempt)
+                        is _MemoryProfileProviderDatabaseActivationAttempt
+                        and current_activation_attempt is activation_attempt
+                        and current_transaction_attempt is None
+                        and type(prepared) is _PreparedMemoryProfileProviderDatabase
+                        and operation is None
+                        and snapshot is None
+                    )
+                if state in ("active", "closing"):
+                    if transaction_attempt is not None:
+                        transaction_is_exact = current_transaction_attempt is transaction_attempt
+                    elif terminal_claim is not None:
+                        transaction_is_exact = (
+                            current_transaction_attempt is None
+                            or type(current_transaction_attempt)
+                            is _MemoryProfileProviderDatabaseTransactionAttempt
+                        )
+                    else:
+                        transaction_is_exact = current_transaction_attempt is None
+                    valid = (
+                        activation_attempt is None
+                        and type(current_activation_attempt)
+                        is _MemoryProfileProviderDatabaseActivationAttempt
+                        and (terminal_claim is None or terminal_claim is current_activation_attempt)
+                        and transaction_is_exact
+                        and type(prepared) is _PreparedMemoryProfileProviderDatabase
+                        and type(operation) is _MemoryProfileProviderDatabaseOperation
+                        and snapshot is None
+                    )
+                    if valid and transaction_attempt is not None:
+                        database_custody.transaction_attempt = None
+                    return valid
+                if state == "releasing":
+                    valid = (
+                        activation_attempt is None
+                        and terminal_claim is None
+                        and type(transaction_attempt)
+                        is _MemoryProfileProviderDatabaseTransactionAttempt
+                        and current_transaction_attempt is transaction_attempt
+                        and type(current_activation_attempt)
+                        is _MemoryProfileProviderDatabaseActivationAttempt
+                        and (
+                            (
+                                type(prepared) is _PreparedMemoryProfileProviderDatabase
+                                and type(operation) is _MemoryProfileProviderDatabaseOperation
+                                and snapshot is None
+                            )
+                            or (
+                                prepared is None
+                                and operation is None
+                                and type(snapshot) is MemoryProviderDatabaseOperationSnapshot
+                            )
+                        )
+                    )
+                    if valid:
+                        if snapshot is not None:
+                            _validate_memory_profile_provider_database_snapshot(snapshot)
+                        database_custody.transaction_attempt = None
+                    return valid
+                if state == "closed":
+                    valid = (
+                        activation_attempt is None
+                        and terminal_claim is None
+                        and type(transaction_attempt)
+                        is _MemoryProfileProviderDatabaseTransactionAttempt
+                        and current_transaction_attempt is transaction_attempt
+                        and type(current_activation_attempt)
+                        is _MemoryProfileProviderDatabaseActivationAttempt
+                        and prepared is None
+                        and operation is None
+                        and type(snapshot) is MemoryProviderDatabaseOperationSnapshot
+                    )
+                    if valid:
+                        _validate_memory_profile_provider_database_snapshot(snapshot)
+                        database_custody.transaction_attempt = None
+                    return valid
+                if state != "spent_pending_transaction":
+                    return False
+                valid = (
+                    activation_attempt is None
+                    and terminal_claim is None
+                    and type(transaction_attempt)
+                    is _MemoryProfileProviderDatabaseTransactionAttempt
+                    and current_transaction_attempt is transaction_attempt
+                    and current_activation_attempt is None
+                    and prepared is None
+                    and operation is None
+                    and type(snapshot) is MemoryProviderDatabaseOperationSnapshot
+                )
+                if valid:
+                    _validate_memory_profile_provider_database_snapshot(snapshot)
+                    database_custody.transaction_attempt = None
+                    database_custody.snapshot = None
+                    database_custody.state = "spent"
+                return valid
+        except BaseException:
+            return False
+
+    def __release_profile_provider_database_custody(self, *, ordinal: int) -> None:
+        with self.__lock:
+            database_custody = self.__profile_provider_database_custody[ordinal]
+            if database_custody is None:
+                return
+            if type(database_custody) is not _MemoryProfileProviderDatabaseCustody:
+                raise _pin_unavailable()
+            transaction_attempt = database_custody.transaction_attempt
+            if (
+                transaction_attempt is not None
+                and type(transaction_attempt)
+                is not _MemoryProfileProviderDatabaseTransactionAttempt
+            ):
+                raise _pin_unavailable()
+            if database_custody.state == "preparing":
+                if (
+                    database_custody.activation_attempt is not None
+                    or database_custody.prepared is not None
+                    or database_custody.operation is not None
+                    or database_custody.snapshot is not None
+                    or transaction_attempt is not None
+                ):
+                    raise _pin_unavailable()
+            elif database_custody.state == "prepared":
+                if (
+                    database_custody.activation_attempt is not None
+                    or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or database_custody.operation is not None
+                    or database_custody.snapshot is not None
+                    or transaction_attempt is not None
+                ):
+                    raise _pin_unavailable()
+            elif database_custody.state == "consuming":
+                if (
+                    type(database_custody.activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                    or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or database_custody.operation is not None
+                    or database_custody.snapshot is not None
+                    or transaction_attempt is not None
+                ):
+                    raise _pin_unavailable()
+            elif database_custody.state in ("active", "closing"):
+                if (
+                    type(database_custody.activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                    or type(database_custody.prepared) is not _PreparedMemoryProfileProviderDatabase
+                    or type(database_custody.operation)
+                    is not _MemoryProfileProviderDatabaseOperation
+                    or database_custody.snapshot is not None
+                ):
+                    raise _pin_unavailable()
+            elif database_custody.state == "closed":
+                if (
+                    type(database_custody.activation_attempt)
+                    is not _MemoryProfileProviderDatabaseActivationAttempt
+                    or database_custody.prepared is not None
+                    or database_custody.operation is not None
+                    or type(database_custody.snapshot)
+                    is not MemoryProviderDatabaseOperationSnapshot
+                ):
+                    raise _pin_unavailable()
+            else:
+                raise _pin_unavailable()
+            operation = database_custody.operation
+            snapshot = database_custody.snapshot
+            database_custody.state = "releasing"
+        terminal_snapshot: MemoryProviderDatabaseOperationSnapshot | None = None
+        if operation is not None:
+            terminal_snapshot = _validate_memory_profile_provider_database_snapshot(
+                operation.interrupt_and_revoke()
+            )
+        elif snapshot is not None:
+            terminal_snapshot = _validate_memory_profile_provider_database_snapshot(snapshot)
+        with self.__lock:
+            current_transaction_attempt = database_custody.transaction_attempt
+            if (
+                self.__profile_provider_database_custody[ordinal] is not database_custody
+                or database_custody.state != "releasing"
+                or database_custody.operation is not operation
+                or database_custody.snapshot is not snapshot
+                or (
+                    current_transaction_attempt is not transaction_attempt
+                    and current_transaction_attempt is not None
+                )
+            ):
+                raise _pin_unavailable()
+            database_custody.prepared = None
+            database_custody.activation_attempt = None
+            database_custody.operation = None
+            if current_transaction_attempt is None:
+                database_custody.transaction_attempt = None
+                database_custody.snapshot = None
+                database_custody.state = "spent"
+            else:
+                if type(terminal_snapshot) is not MemoryProviderDatabaseOperationSnapshot:
+                    raise _pin_unavailable()
+                database_custody.snapshot = terminal_snapshot
+                database_custody.state = "spent_pending_transaction"
 
     def _revalidate_prepared_profile_coordination(
         self,
@@ -1498,10 +4034,79 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
 
     def _revoke(self) -> None:
         with self.__lock:
-            self.__state = "revoked"
             lanes = tuple(custody.lane for custody in self.__admission_custody)
             caller_seal = self.__caller_seal
             lane_execution_custodies = self.__lane_execution_custodies
+            database_operations: list[
+                tuple[
+                    _MemoryProfileProviderDatabaseCustody,
+                    _MemoryProfileProviderDatabaseOperation,
+                    _MemoryProfileProviderDatabaseActivationAttempt,
+                ]
+            ] = []
+            for item in self.__profile_provider_database_custody:
+                if type(item) is not _MemoryProfileProviderDatabaseCustody:
+                    continue
+                operation = item.operation
+                winning_claim = item.activation_attempt
+                if (
+                    item.state in ("active", "closing", "releasing", "revoking")
+                    and type(operation) is _MemoryProfileProviderDatabaseOperation
+                    and type(winning_claim) is _MemoryProfileProviderDatabaseActivationAttempt
+                    and item.snapshot is None
+                ):
+                    item.state = "revoking"
+                    item.prepared = None
+                    item.transaction_attempt = None
+                    database_operations.append((item, operation, winning_claim))
+                elif (
+                    item.state in ("closed", "revoked_closed")
+                    and type(winning_claim) is _MemoryProfileProviderDatabaseActivationAttempt
+                    and item.prepared is None
+                    and item.operation is None
+                    and type(item.snapshot) is MemoryProviderDatabaseOperationSnapshot
+                ):
+                    item.state = "revoked_closed"
+                    item.transaction_attempt = None
+                else:
+                    item.state = "revoked"
+                    item.activation_attempt = None
+                    item.prepared = None
+                    item.operation = None
+                    item.snapshot = None
+                    item.transaction_attempt = None
+            self.__state = "revoking" if database_operations else "revoked"
+        for database_custody, operation, winning_claim in database_operations:
+            validated: MemoryProviderDatabaseOperationSnapshot | None = None
+            try:
+                validated = _validate_memory_profile_provider_database_snapshot(
+                    operation.interrupt_and_revoke()
+                )
+            except BaseException:
+                with suppress(BaseException):
+                    validated = _validate_memory_profile_provider_database_snapshot(
+                        operation.snapshot
+                    )
+                _interrupt_profile_provider_database_operation_no_raise(operation)
+            with self.__lock:
+                if (
+                    database_custody.state == "revoking"
+                    and database_custody.activation_attempt is winning_claim
+                    and database_custody.operation is operation
+                    and database_custody.snapshot is None
+                    and database_custody.transaction_attempt is None
+                ):
+                    database_custody.prepared = None
+                    database_custody.operation = None
+                    if validated is None:
+                        database_custody.activation_attempt = None
+                        database_custody.snapshot = None
+                        database_custody.state = "revoked"
+                    else:
+                        database_custody.snapshot = validated
+                        database_custody.state = "revoked_closed"
+        with self.__lock:
+            self.__state = "revoked"
         if type(lane_execution_custodies) is tuple:
             for lane_custody in lane_execution_custodies:
                 with suppress(BaseException):
@@ -1566,6 +4171,46 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
             participant_seals = self.__participant_seals
             if (
                 self.__state != "prepared"
+                or self.__prepared_owner is not prepared_owner
+                or type(lane_custodies) is not tuple
+                or type(participant_seals) is not tuple
+                or type(ordinal) is not int
+                or ordinal < 0
+                or ordinal >= len(self.__admission_custody)
+                or len(lane_custodies) != len(self.__admission_custody)
+                or len(participant_seals) != len(self.__admission_custody)
+                or lane_custodies[ordinal] is not lane_custody
+                or participant_seals[ordinal] is not participant_seal
+                or not lane_custody._is_exact_capsule_link(
+                    capsule=self,
+                    prepared_owner=prepared_owner,
+                    participant_seal=participant_seal,
+                    ordinal=ordinal,
+                )
+            ):
+                raise _pin_unavailable()
+            custody = self.__admission_custody[ordinal]
+            final_plan = self.__final_plan
+        if final_plan.participants[ordinal] is not custody.participant:
+            raise _pin_unavailable()
+        return custody
+
+    def __profile_lane_database_cleanup_custody(
+        self,
+        *,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        lane_custody: _MemoryRecallProfileLaneExecutionCustody
+        | _MemoryObserveProfileLaneExecutionCustody,
+        participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
+        ordinal: int,
+    ) -> _MemoryProfileLaneAdmissionCustody:
+        """Validate immutable cleanup identity after live authority is gone."""
+
+        with self.__lock:
+            lane_custodies = self.__lane_execution_custodies
+            participant_seals = self.__participant_seals
+            if (
+                self.__state not in ("prepared", "revoking", "revoked")
                 or self.__prepared_owner is not prepared_owner
                 or type(lane_custodies) is not tuple
                 or type(participant_seals) is not tuple
@@ -1707,48 +4352,91 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
 
     def __validate_runtime_currentness(self) -> None:
         self.__validate_static_custody()
-        for custody in self.__admission_custody:
-            admission = custody.admission
-            participant = _require_memory_profile_lane_admission_custody_current(
-                admission=admission,
+        for ordinal, custody in enumerate(self.__admission_custody):
+            self.__validate_profile_lane_runtime_currentness_after_static(
                 custody=custody,
+                ordinal=ordinal,
             )
-            if len(admission.embedding_currentness) > 1:
-                raise _pin_unavailable()
-            embedding_seal = (
-                admission.embedding_currentness[0] if admission.embedding_currentness else None
+
+    def __validate_profile_lane_runtime_currentness(
+        self,
+        *,
+        custody: _MemoryProfileLaneAdmissionCustody,
+        ordinal: int,
+    ) -> None:
+        """Revalidate only one claimed lane's dynamic dependency generation."""
+
+        try:
+            self.__validate_static_custody()
+            self.__validate_profile_lane_runtime_currentness_after_static(
+                custody=custody,
+                ordinal=ordinal,
             )
-            _require_prepared_memory_profile_participant_current(
-                home=self.__app_home,
+        except BaseException:
+            try:
+                self.__validate_static_custody()
+            except BaseException:
+                self._revoke_no_raise()
+            raise
+        try:
+            self.__validate_static_custody()
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
+    def __validate_profile_lane_runtime_currentness_after_static(
+        self,
+        *,
+        custody: _MemoryProfileLaneAdmissionCustody,
+        ordinal: int,
+    ) -> None:
+        if (
+            type(custody) is not _MemoryProfileLaneAdmissionCustody
+            or type(ordinal) is not int
+            or ordinal < 0
+            or ordinal >= len(self.__admission_custody)
+            or self.__admission_custody[ordinal] is not custody
+        ):
+            raise _pin_unavailable()
+        admission = custody.admission
+        participant = _require_memory_profile_lane_admission_custody_current(
+            admission=admission,
+            custody=custody,
+        )
+        if len(admission.embedding_currentness) > 1:
+            raise _pin_unavailable()
+        embedding_seal = (
+            admission.embedding_currentness[0] if admission.embedding_currentness else None
+        )
+        _require_prepared_memory_profile_participant_current(
+            home=self.__app_home,
+            plugin_source_roots=self.__plugin_source_roots,
+            runtime_snapshot=self.__runtime,
+            caller_activation=self.__caller_activation,
+            provider_currentness=admission.provider_currentness,
+            retention_currentness=admission.retention_currentness,
+            participant=participant,
+            sealed_embedding_binding=None if embedding_seal is None else embedding_seal.binding,
+        )
+        if embedding_seal is not None:
+            _revalidate_profile_scoped_model_embedding_operation_binding(
                 plugin_source_roots=self.__plugin_source_roots,
                 runtime_snapshot=self.__runtime,
-                caller_activation=self.__caller_activation,
-                provider_currentness=admission.provider_currentness,
-                retention_currentness=admission.retention_currentness,
-                participant=participant,
-                sealed_embedding_binding=(
-                    None if embedding_seal is None else embedding_seal.binding
-                ),
+                seal=embedding_seal,
             )
-            if embedding_seal is not None:
-                _revalidate_profile_scoped_model_embedding_operation_binding(
-                    plugin_source_roots=self.__plugin_source_roots,
-                    runtime_snapshot=self.__runtime,
-                    seal=embedding_seal,
-                )
-            provider_evidence = _memory_provider_runtime_evidence_from_currentness(
-                runtime_snapshot=self.__runtime,
-                currentness=admission.provider_currentness,
-            )
-            evidence = _compose_memory_runtime_evidence(
-                caller_activation=self.__caller_activation,
-                provider_evidence=provider_evidence,
-            )
-            _require_memory_profile_resolver_current(
-                runtime=self.__runtime,
-                evidence=evidence,
-                admission=admission,
-            )
+        provider_evidence = _memory_provider_runtime_evidence_from_currentness(
+            runtime_snapshot=self.__runtime,
+            currentness=admission.provider_currentness,
+        )
+        evidence = _compose_memory_runtime_evidence(
+            caller_activation=self.__caller_activation,
+            provider_evidence=provider_evidence,
+        )
+        _require_memory_profile_resolver_current(
+            runtime=self.__runtime,
+            evidence=evidence,
+            admission=admission,
+        )
 
     def __validate_static_custody(self) -> None:
         final_plan = self.__final_plan
@@ -1782,8 +4470,14 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
             or final_plan.caller_activation is not self.__caller_activation
             or type(self.__admissions) is not tuple
             or type(self.__admission_custody) is not tuple
+            or type(self.__profile_provider_database_custody) is not list
             or len(final_plan.participants) != len(self.__admissions)
             or len(self.__admissions) != len(self.__admission_custody)
+            or len(self.__admission_custody) != len(self.__profile_provider_database_custody)
+            or any(
+                item is not None and type(item) is not _MemoryProfileProviderDatabaseCustody
+                for item in self.__profile_provider_database_custody
+            )
             or (
                 self.__state == "prepared"
                 and (
@@ -4699,6 +7393,26 @@ def _new_operation_nonces(count: int) -> tuple[str, ...]:
     if len(nonces) != count:
         raise _pin_unavailable()
     return tuple(nonces)
+
+
+def _validate_memory_profile_provider_database_snapshot(
+    snapshot: MemoryProviderDatabaseOperationSnapshot | None,
+) -> MemoryProviderDatabaseOperationSnapshot:
+    if type(snapshot) is not MemoryProviderDatabaseOperationSnapshot:
+        raise _pin_unavailable()
+    try:
+        snapshot.__post_init__()
+    except Exception:
+        raise _pin_unavailable() from None
+    return snapshot
+
+
+def _interrupt_profile_provider_database_operation_no_raise(
+    operation: _MemoryProfileProviderDatabaseOperation | None,
+) -> None:
+    if operation is not None:
+        with suppress(BaseException):
+            operation.interrupt_and_revoke()
 
 
 def _revoke_admitted_lanes_no_raise(lanes: tuple[object, ...]) -> None:

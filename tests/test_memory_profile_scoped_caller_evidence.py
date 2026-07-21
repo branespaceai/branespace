@@ -1509,8 +1509,17 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
 
-def _build_fixture(root: Path) -> _Fixture:
-    memory = _build_memory_plan_fixture(root)
+def _build_fixture(
+    root: Path,
+    *,
+    activate_memory_steward: bool = False,
+    with_memory_provider_databases: bool = False,
+) -> _Fixture:
+    memory = _build_memory_plan_fixture(
+        root,
+        activate_steward=activate_memory_steward,
+        with_provider_databases=with_memory_provider_databases,
+    )
     _write_outer_plugins(memory.source_root)
     for plugin_id in (_MODEL_PLUGIN_ID, _AGENT_PLUGIN_ID):
         install_enable_activate_plugin(memory.app_home, plugin_id, memory.source_root)

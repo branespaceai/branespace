@@ -108,6 +108,21 @@ class _PreparedMemoryProviderDatabase:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class _PreparedMemoryProfileProviderDatabase:
+    """Exact provider-currentness custody for one Memory-profile database facet."""
+
+    binding: MemoryProviderDatabaseBinding
+    _app_home: Path = field(repr=False)
+    _plugin_source_roots: tuple[Path, ...] = field(repr=False)
+    _mounted_runtime: Any = field(repr=False)
+    _provider_currentness: _MemoryProviderRuntimeCurrentness = field(repr=False)
+    _operation_binding_digest: str = field(repr=False)
+
+    def __repr__(self) -> str:
+        return "<prepared Memory profile provider database>"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class _PreparedMemoryActiveGenerationPinDatabase:
     """Internal custody inputs for one exact preflight-purpose database read."""
 
@@ -202,6 +217,89 @@ def _revalidate_prepared_memory_provider_database(
     else:
         valid = True
     if not valid:
+        raise _facet_unavailable() from None
+
+
+def _prepare_memory_profile_provider_database(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    provider_currentness: _MemoryProviderRuntimeCurrentness,
+    operation_binding_digest: str,
+) -> _PreparedMemoryProfileProviderDatabase:
+    """Seal one Task-7 database binding from an exact Memory-profile route."""
+
+    try:
+        app_home = resolve_home(home)
+        source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
+        evidence = _resolve_current_memory_profile_provider_database_evidence(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            provider_currentness=provider_currentness,
+        )
+        binding = seal_memory_provider_database_binding(
+            provider_id=evidence.provider_id,
+            provider_plugin_id=evidence.provider_plugin_id,
+            capability_name=evidence.capability_name,
+            contract_steward_plugin_id=evidence.contract_steward_plugin_id,
+            contract_id=evidence.contract_id,
+            contract_digest=evidence.contract_digest,
+            plugin_version=evidence.plugin_version,
+            activated_manifest_digest=evidence.activated_manifest_digest,
+            runtime_artifact_revision=evidence.runtime_artifact_revision,
+            activation_event_id=evidence.activation_event_id,
+            operation_binding_digest=operation_binding_digest,
+            migrations=evidence.migrations,
+        )
+        return _PreparedMemoryProfileProviderDatabase(
+            binding=binding,
+            _app_home=app_home,
+            _plugin_source_roots=source_roots,
+            _mounted_runtime=mounted_runtime,
+            _provider_currentness=provider_currentness,
+            _operation_binding_digest=binding.operation_binding_digest,
+        )
+    except Exception:
+        raise _facet_unavailable() from None
+
+
+def _revalidate_prepared_memory_profile_provider_database(
+    prepared: _PreparedMemoryProfileProviderDatabase,
+) -> None:
+    """Re-seal the exact profile-owned database binding from current evidence."""
+
+    try:
+        if (
+            type(prepared) is not _PreparedMemoryProfileProviderDatabase
+            or type(prepared.binding) is not MemoryProviderDatabaseBinding
+            or prepared.binding.operation_binding_digest != prepared._operation_binding_digest
+        ):
+            raise ValueError
+        evidence = _resolve_current_memory_profile_provider_database_evidence(
+            app_home=prepared._app_home,
+            plugin_source_roots=prepared._plugin_source_roots,
+            mounted_runtime=prepared._mounted_runtime,
+            provider_currentness=prepared._provider_currentness,
+        )
+        current = seal_memory_provider_database_binding(
+            provider_id=evidence.provider_id,
+            provider_plugin_id=evidence.provider_plugin_id,
+            capability_name=evidence.capability_name,
+            contract_steward_plugin_id=evidence.contract_steward_plugin_id,
+            contract_id=evidence.contract_id,
+            contract_digest=evidence.contract_digest,
+            plugin_version=evidence.plugin_version,
+            activated_manifest_digest=evidence.activated_manifest_digest,
+            runtime_artifact_revision=evidence.runtime_artifact_revision,
+            activation_event_id=evidence.activation_event_id,
+            operation_binding_digest=prepared._operation_binding_digest,
+            migrations=evidence.migrations,
+        )
+        if current != prepared.binding:
+            raise ValueError
+    except Exception:
         raise _facet_unavailable() from None
 
 
@@ -822,9 +920,75 @@ def _resolve_current_memory_profile_provider_database_evidence(
     ):
         raise ValueError
     if (
+        activated.plugin_id,
+        activated.version,
+        activated.manifest_path,
+        activated.manifest_digest,
+        activated.runtime_artifact_revision,
+    ) != (
+        status.plugin_id,
+        status.version,
+        status.manifest_path,
+        status.manifest_digest,
+        status.runtime_artifact_revision,
+    ):
+        raise ValueError
+    if (
         activated.manifest_digest != identity.activated_manifest_digest
         or activated.runtime_artifact_revision != identity.runtime_artifact_revision
         or status.runtime_artifact_revision != identity.runtime_artifact_revision
+    ):
+        raise ValueError
+
+    steward_matches = tuple(
+        current
+        for current in current_activated
+        if current.plugin_id == identity.contract_steward_plugin_id
+    )
+    steward_lifecycle_matches = tuple(
+        record
+        for record in lifecycle_records
+        if record.plugin_id == identity.contract_steward_plugin_id
+    )
+    if len(steward_matches) != 1 or len(steward_lifecycle_matches) != 1:
+        raise ValueError
+    steward = steward_matches[0]
+    steward_status = activation_statuses.get(identity.contract_steward_plugin_id)
+    if steward_status is None or not steward_status.activated:
+        raise ValueError
+    if (
+        steward.plugin_id,
+        steward.version,
+        steward.manifest_path,
+        steward.manifest_digest,
+        steward.runtime_artifact_revision,
+    ) != (
+        steward_status.plugin_id,
+        steward_status.version,
+        steward_status.manifest_path,
+        steward_status.manifest_digest,
+        steward_status.runtime_artifact_revision,
+    ):
+        raise ValueError
+    _require_current_memory_contract_package_and_reference(
+        provider_manifest=activated.manifest,
+        steward_manifest=steward.manifest,
+        provider_capability_name=identity.capability_name,
+        steward_plugin_id=identity.contract_steward_plugin_id,
+        contract_id=identity.contract_id,
+        contract_digest=identity.contract_digest,
+    )
+
+    runtime_artifact_revision = activated.runtime_artifact_revision
+    if runtime_artifact_revision is None or not activated.manifest.runtime_artifacts:
+        raise ValueError
+    staged = verify_plugin_runtime_artifact_stage(
+        app_home=app_home,
+        plugin_id=activated.plugin_id,
+        runtime_artifact_revision=runtime_artifact_revision,
+    )
+    if tuple(artifact.path for artifact in staged.artifacts) != (
+        activated.manifest.runtime_artifacts
     ):
         raise ValueError
 
@@ -841,7 +1005,7 @@ def _resolve_current_memory_profile_provider_database_evidence(
         contract_digest=identity.contract_digest,
         plugin_version=activated.version,
         activated_manifest_digest=activated.manifest_digest,
-        runtime_artifact_revision=identity.runtime_artifact_revision,
+        runtime_artifact_revision=runtime_artifact_revision,
         activation_event_id=status.event_id,
         migrations=tuple(
             MemoryProviderDatabaseMigration(migration.migration_path, migration.checksum)

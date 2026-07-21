@@ -35,7 +35,9 @@ from .dtos import (
 from .queries import (
     MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON,
     MemoryProviderDatabaseFacetUnavailable,
+    _PreparedMemoryProfileProviderDatabase,
     _PreparedMemoryProviderDatabase,
+    _revalidate_prepared_memory_profile_provider_database,
     _revalidate_prepared_memory_provider_database,
 )
 
@@ -263,12 +265,141 @@ class MemoryProviderDatabaseOperation:
         return "<memory provider database operation>"
 
 
+class _MemoryProfileProviderDatabaseOperation(MemoryProviderDatabaseOperation):
+    """Task-7 lifetime bound to exact Memory-profile provider currentness."""
+
+    __slots__ = ()
+
+    def _run_host_work_while_runtime_active(
+        self,
+        *,
+        prepared: _PreparedMemoryProfileProviderDatabase,
+        work: Callable[[], Any],
+    ) -> Any:
+        if (
+            type(prepared) is not _PreparedMemoryProfileProviderDatabase
+            or not callable(work)
+            or _is_async_callable(work)
+        ):
+            raise MemoryProviderDatabaseFacetUnavailable(
+                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+            ) from None
+        with self._lock:
+            scope = self._runtime_scope
+            if (
+                not self._entered
+                or self._closed
+                or prepared is not self._prepared
+                or type(scope) is not PluginRuntimeOperationScope
+            ):
+                raise MemoryProviderDatabaseFacetUnavailable(
+                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+                ) from None
+            work_started = False
+
+            def guarded_work() -> Any:
+                nonlocal work_started
+                work_started = True
+                return work()
+
+            try:
+                return scope._run_while_active(guarded_work)
+            except PluginRuntimeOperationScopeUnavailable:
+                if work_started:
+                    raise
+                raise MemoryProviderDatabaseFacetUnavailable(
+                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+                ) from None
+
+    def __enter__(self) -> Self:
+        with self._lock:
+            if self._entered or self._closed:
+                raise MemoryProviderDatabaseFacetUnavailable(
+                    MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+                ) from None
+            self._entered = True
+        scope: PluginRuntimeOperationScope | None = None
+        controller: SQLiteMemoryProviderDatabaseController | None = None
+        context: MemoryProviderDatabaseContext | None = None
+        try:
+            if type(self._prepared) is not _PreparedMemoryProfileProviderDatabase:
+                raise ValueError
+            scope = self._prepared._mounted_runtime.open_operation_scope()
+            scope.ensure_active()
+            _revalidate_prepared_memory_profile_provider_database(self._prepared)
+            sqlite_binding = seal_existing_memory_provider_database(
+                app_home=self._prepared._app_home,
+                binding=self._prepared.binding,
+            )
+
+            def revalidate() -> None:
+                scope.ensure_active()
+                _revalidate_prepared_memory_profile_provider_database(self._prepared)
+
+            controller = SQLiteMemoryProviderDatabaseController(
+                binding=sqlite_binding,
+                cancelled=lambda: not scope.active,
+                revalidate=revalidate,
+            )
+
+            def invoke(work: Callable[[Any], Any]) -> Any:
+                if context is None:
+                    raise MemoryProviderDatabaseUnavailable(
+                        MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON
+                    ) from None
+                return _invoke_provider_transaction(
+                    controller=controller,
+                    context=context,
+                    work=work,
+                )
+
+            context = MemoryProviderDatabaseContext(invoke)
+            with self._lock:
+                if self._closed:
+                    raise ValueError
+                self._runtime_scope = scope
+                self._controller = controller
+                self._provider_context = context
+        except Exception:
+            admitted = False
+        except BaseException:
+            _revoke_context_no_raise(context)
+            _interrupt_controller_no_raise(controller)
+            _revoke_scope_no_raise(scope)
+            with self._lock:
+                self._closed = True
+            raise
+        else:
+            admitted = True
+        if not admitted:
+            _revoke_context_no_raise(context)
+            _interrupt_controller_no_raise(controller)
+            _revoke_scope_no_raise(scope)
+            with self._lock:
+                self._closed = True
+            raise MemoryProviderDatabaseFacetUnavailable(
+                MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON
+            ) from None
+        return self
+
+    def __repr__(self) -> str:
+        return "<Memory profile provider database operation>"
+
+
 def _open_memory_provider_database(
     prepared: _PreparedMemoryProviderDatabase,
 ) -> MemoryProviderDatabaseOperation:
     """Create an unentered host operation around one sealed preparation."""
 
     return MemoryProviderDatabaseOperation(prepared)
+
+
+def _open_memory_profile_provider_database(
+    prepared: _PreparedMemoryProfileProviderDatabase,
+) -> _MemoryProfileProviderDatabaseOperation:
+    """Create an unentered Task-7 operation for one exact profile preparation."""
+
+    return _MemoryProfileProviderDatabaseOperation(prepared)
 
 
 def _invoke_provider_transaction(

@@ -4266,6 +4266,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_paths = {
             Path("app") / "services" / "memory_operations" / "database_facets.py",
             Path("app") / "services" / "memory_operations" / "active_generation_pins.py",
+            Path("app") / "services" / "memory_operations" / "profile_database_facets.py",
             Path("app") / "services" / "memory_revectorizations" / "provider_context.py",
             Path("app") / "services" / "memory_revectorizations" / "reacquisition.py",
             # ADR-121 gives one operation-specific runner the exact private facet.
@@ -4320,6 +4321,96 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     ("branespace.app.services.memory_operations.database_facets",),
                 )
             )
+
+        self.assertEqual(offenders, [])
+
+    def test_memory_profile_database_bridge_never_owns_lower_task_7_authority(self) -> None:
+        path = (
+            PACKAGE_ROOT / "app" / "services" / "memory_operations" / "profile_database_facets.py"
+        )
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        forbidden_package = "branespace.app.services.memory_provider_databases"
+        forbidden_modules = {
+            f"{forbidden_package}.commands",
+            f"{forbidden_package}.queries",
+        }
+        forbidden_module_members = {
+            "commands",
+            "memory_provider_databases",
+            "queries",
+        }
+        forbidden_names = {
+            "MemoryProviderDatabaseContext",
+            "MemoryProviderDatabaseOperation",
+            "_MemoryProfileProviderDatabaseOperation",
+            "_PreparedMemoryProviderDatabase",
+            "_PreparedMemoryProfileProviderDatabase",
+            "_open_memory_provider_database",
+            "_open_memory_profile_provider_database",
+            "_prepare_memory_provider_database",
+            "_prepare_memory_profile_provider_database",
+            "_revalidate_prepared_memory_provider_database",
+            "_revalidate_prepared_memory_profile_provider_database",
+            "_profile_provider_database_for_claimed_effect",
+        }
+        offenders = []
+        for node in ast.walk(tree):
+            forbidden_reference = False
+            if isinstance(node, ast.Import):
+                forbidden_reference = any(
+                    alias.name == forbidden_package or alias.name in forbidden_modules
+                    for alias in node.names
+                )
+            elif isinstance(node, ast.ImportFrom):
+                imported_names = {alias.name for alias in node.names}
+                forbidden_reference = (
+                    node.module in forbidden_modules
+                    or (
+                        node.module == forbidden_package
+                        and bool(imported_names & (forbidden_module_members | forbidden_names))
+                    )
+                    or bool(imported_names & forbidden_names)
+                    or (
+                        node.module == "branespace.app.services"
+                        and "memory_provider_databases" in imported_names
+                    )
+                )
+            elif isinstance(node, ast.Name):
+                forbidden_reference = node.id in forbidden_names
+            elif isinstance(node, ast.Attribute):
+                forbidden_reference = node.attr in (forbidden_module_members | forbidden_names)
+            if forbidden_reference:
+                offenders.append(f"{path.relative_to(PACKAGE_ROOT)}:{node.lineno}")
+
+        self.assertEqual(offenders, [])
+
+    def test_lower_profile_database_authority_is_confined_to_capsule_composition(self) -> None:
+        allowed_prefix = ("app", "services", "memory_provider_databases")
+        allowed_path = Path("app") / "services" / "memory_operations" / "active_generation_pins.py"
+        forbidden_names = {
+            "_MemoryProfileProviderDatabaseOperation",
+            "_PreparedMemoryProfileProviderDatabase",
+            "_open_memory_profile_provider_database",
+            "_prepare_memory_profile_provider_database",
+            "_revalidate_prepared_memory_profile_provider_database",
+        }
+        offenders = []
+
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:3] == allowed_prefix or relative_path == allowed_path:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                referenced_names: tuple[str, ...] = ()
+                if isinstance(node, ast.ImportFrom):
+                    referenced_names = tuple(alias.name for alias in node.names)
+                elif isinstance(node, ast.Name):
+                    referenced_names = (node.id,)
+                elif isinstance(node, ast.Attribute):
+                    referenced_names = (node.attr,)
+                if any(name in forbidden_names for name in referenced_names):
+                    offenders.append(f"{relative_path}:{node.lineno}")
 
         self.assertEqual(offenders, [])
 
@@ -4987,6 +5078,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "observe_invocations.py",
                 "plans.py",
                 "profile_coordination.py",
+                "profile_database_facets.py",
                 "profile_scoped_callers.py",
                 "recall_invocations.py",
             },
