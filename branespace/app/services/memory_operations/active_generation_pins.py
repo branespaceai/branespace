@@ -870,6 +870,195 @@ class _MemoryProfileLaneExecutionCustody:
             self._revoke()
             raise
 
+    def _take_semantic_effect_for_profile_fanout(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
+        operation_nonce: str,
+    ) -> _AdmittedMemoryRecallLane | _AdmittedMemoryObserveLane:
+        """Take one pre-snapshotted lane without revalidating its siblings."""
+
+        try:
+            self.__require_guard(_guard)
+            self.__require_prepared_owner(prepared_owner)
+            _validate_operation_nonce(operation_nonce)
+            if type(self) is _MemoryRecallProfileLaneExecutionCustody:
+                claim_mode = "recall"
+                participant_type = PreparedMemoryRecallParticipant
+            elif type(self) is _MemoryObserveProfileLaneExecutionCustody:
+                claim_mode = "observe"
+                participant_type = PreparedMemoryObserveParticipant
+            else:
+                raise _pin_unavailable()
+            if type(participant) is not participant_type:
+                raise _pin_unavailable()
+            with self.__lock:
+                if self.__state != "ready" or self.__claim_mode is not None:
+                    raise _pin_unavailable()
+                capsule = self.__capsule
+                bound_owner = self.__prepared_owner
+                participant_seal = self.__participant_seal
+                ordinal = self.__ordinal
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            current_participant, current_nonce = capsule._profile_lane_fanout_identity(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            if current_participant is not participant or current_nonce != operation_nonce:
+                raise _pin_unavailable()
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            with self.__lock:
+                if (
+                    self.__state != "ready"
+                    or self.__claim_mode is not None
+                    or self.__capsule is not capsule
+                    or self.__prepared_owner is not bound_owner
+                    or self.__participant_seal is not participant_seal
+                    or self.__ordinal != ordinal
+                ):
+                    raise _pin_unavailable()
+                self.__state = "claiming"
+                self.__claim_mode = claim_mode
+            capsule._claim_profile_lane_execution(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                claim_mode=claim_mode,
+            )
+            with self.__lock:
+                if self.__state != "claiming" or self.__claim_mode != claim_mode:
+                    raise _pin_unavailable()
+                self.__state = "taking_effect"
+            admitted_lane = capsule._profile_lane_for_claimed_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            with self.__lock:
+                if self.__state != "taking_effect" or self.__claim_mode != claim_mode:
+                    raise _pin_unavailable()
+                self.__state = "effect_taken"
+            if (
+                admitted_lane.participant is not participant
+                or admitted_lane.operation_nonce != operation_nonce
+            ):
+                raise _pin_unavailable()
+            return admitted_lane
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _take_persistence_denied_outcome_for_profile_fanout(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        participant: PreparedMemoryObserveParticipant,
+        operation_nonce: str,
+    ) -> None:
+        """Take one pre-snapshotted no-persistence outcome lane."""
+
+        try:
+            self.__require_guard(_guard)
+            self.__require_prepared_owner(prepared_owner)
+            _validate_operation_nonce(operation_nonce)
+            if (
+                type(self) is not _MemoryObserveProfileLaneExecutionCustody
+                or type(participant) is not PreparedMemoryObserveParticipant
+            ):
+                raise _pin_unavailable()
+            with self.__lock:
+                if self.__state != "ready" or self.__claim_mode is not None:
+                    raise _pin_unavailable()
+                capsule = self.__capsule
+                bound_owner = self.__prepared_owner
+                participant_seal = self.__participant_seal
+                ordinal = self.__ordinal
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            current_participant, current_nonce = capsule._profile_lane_fanout_identity(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            if current_participant is not participant or current_nonce != operation_nonce:
+                raise _pin_unavailable()
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            with self.__lock:
+                if (
+                    self.__state != "ready"
+                    or self.__claim_mode is not None
+                    or self.__capsule is not capsule
+                    or self.__prepared_owner is not bound_owner
+                    or self.__participant_seal is not participant_seal
+                    or self.__ordinal != ordinal
+                ):
+                    raise _pin_unavailable()
+                self.__state = "claiming"
+                self.__claim_mode = "persistence_denied"
+            capsule._claim_profile_lane_execution(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                claim_mode="persistence_denied",
+            )
+            with self.__lock:
+                if self.__state != "claiming" or self.__claim_mode != "persistence_denied":
+                    raise _pin_unavailable()
+                self.__state = "taking_outcome"
+            outcome_participant, outcome_nonce = capsule._profile_lane_persistence_denied_identity(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+            with self.__lock:
+                if self.__state != "taking_outcome" or self.__claim_mode != "persistence_denied":
+                    raise _pin_unavailable()
+                self.__state = "outcome_taken"
+            if outcome_participant is not participant or outcome_nonce != operation_nonce:
+                raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
     def _prepare_profile_provider_database_for_claimed_effect(
         self,
         *,
@@ -1670,6 +1859,120 @@ class _MemoryProfileLaneExecutionCustody:
             self._revoke()
             raise
 
+    def _revalidate_claimed_semantic_currentness(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+    ) -> None:
+        """Recheck one claimed semantic lane without sweeping its siblings."""
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            capsule._revalidate_profile_lane_execution_host(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            current_identity = self.__local_claimed_effect_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            if (
+                current_identity[0] is not capsule
+                or current_identity[1] is not bound_owner
+                or current_identity[2] is not participant_seal
+                or current_identity[3] != ordinal
+            ):
+                raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            raise
+        except Exception:
+            raise _pin_unavailable() from None
+        except BaseException:
+            raise
+
+    def _revalidate_claimed_persistence_denied_host(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        app_home: Path,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+    ) -> None:
+        """Join one claimed omission outcome to its exact profile host."""
+
+        try:
+            (
+                capsule,
+                bound_owner,
+                participant_seal,
+                ordinal,
+            ) = self.__local_persistence_denied_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            capsule._revalidate_profile_lane_execution_host(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=bound_owner,
+                lane_custody=self,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+            )
+            bound_owner._revalidate_profile_lane_execution_owner(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                lane_custody=self,
+            )
+            current_identity = self.__local_persistence_denied_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+            )
+            if (
+                current_identity[0] is not capsule
+                or current_identity[1] is not bound_owner
+                or current_identity[2] is not participant_seal
+                or current_identity[3] != ordinal
+            ):
+                raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            raise
+        except Exception:
+            raise _pin_unavailable() from None
+        except BaseException:
+            raise
+
     def _participant_and_operation_nonce_for_persistence_denied_outcome(
         self,
         *,
@@ -1906,6 +2209,37 @@ class _MemoryProfileLaneExecutionCustody:
         )
         with self.__lock:
             if self.__state != "effect_taken" or self.__claim_mode != expected_claim_mode:
+                raise _pin_unavailable()
+            return (
+                self.__capsule,
+                self.__prepared_owner,
+                self.__participant_seal,
+                self.__ordinal,
+            )
+
+    def __local_persistence_denied_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+    ) -> tuple[
+        _VolatileMemoryProfilePlanCoordinationCapsule,
+        _MemoryProfilePreparedCoordinationOwner,
+        _MemoryObserveParticipantCallerSeal,
+        int,
+    ]:
+        """Validate the exact local custody of one omission outcome."""
+
+        self.__require_guard(_guard)
+        self.__require_prepared_owner(prepared_owner)
+        if type(self) is not _MemoryObserveProfileLaneExecutionCustody:
+            raise _pin_unavailable()
+        with self.__lock:
+            if (
+                self.__state != "outcome_taken"
+                or self.__claim_mode != "persistence_denied"
+                or type(self.__participant_seal) is not _MemoryObserveParticipantCallerSeal
+            ):
                 raise _pin_unavailable()
             return (
                 self.__capsule,
@@ -2553,6 +2887,14 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
     ) -> None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
+        binding, authority_scope, caller_seal, participant_seals = (
+            self.__profile_lane_outer_evidence(
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant_seal=participant_seal,
+                ordinal=ordinal,
+            )
+        )
         custody = self.__profile_lane_admission_custody(
             prepared_owner=prepared_owner,
             lane_custody=lane_custody,
@@ -2576,6 +2918,7 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
             raise _pin_unavailable() from None
         with self.__lock:
             owned_roots = tuple(root.resolve() for root in self.__plugin_source_roots)
+            final_plan = self.__final_plan
             if (
                 resolved_home != self.__app_home
                 or resolved_roots != owned_roots
@@ -2583,9 +2926,23 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
                 or mounted_runtime.loading_result is not self.__runtime
             ):
                 raise _pin_unavailable()
+        self.__validate_finalized_profile_caller(
+            final_plan=final_plan,
+            binding=binding,
+            authority_scope=authority_scope,
+            caller_seal=caller_seal,
+            participant_seals=participant_seals,
+        )
         self.__validate_profile_lane_runtime_currentness(
             custody=custody,
             ordinal=ordinal,
+        )
+        self.__validate_finalized_profile_caller(
+            final_plan=final_plan,
+            binding=binding,
+            authority_scope=authority_scope,
+            caller_seal=caller_seal,
+            participant_seals=participant_seals,
         )
         current_custody = self.__profile_lane_admission_custody(
             prepared_owner=prepared_owner,
@@ -2601,6 +2958,7 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
                 or resolved_roots != owned_roots
                 or mounted_runtime is not self.__mounted_runtime
                 or mounted_runtime.loading_result is not self.__runtime
+                or self.__final_plan is not final_plan
             ):
                 raise _pin_unavailable()
 

@@ -8,8 +8,11 @@ from pathlib import Path
 from uuid import UUID
 
 from branespace.app.services.memory_operations.active_generation_pins import (
+    _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
     _AdmittedMemoryObservePlan,
     _AdmittedMemoryRecallPlan,
+    _MemoryObserveProfileLaneExecutionCustody,
+    _MemoryRecallProfileLaneExecutionCustody,
 )
 from branespace.app.services.memory_operations.execution_profiles import (
     _resolve_memory_observe_execution_profile,
@@ -19,6 +22,7 @@ from branespace.app.services.memory_operations.observations import (
 )
 from branespace.app.services.memory_operations.observe_invocations import (
     _invoke_memory_observe_participant,
+    _invoke_memory_observe_profile_participant,
     _MemoryObserveParticipantInvocationResult,
 )
 from branespace.app.services.memory_operations.plans import (
@@ -29,8 +33,13 @@ from branespace.app.services.memory_operations.plans import (
     revalidate_prepared_memory_observe_plan,
     revalidate_prepared_memory_recall_plan,
 )
+from branespace.app.services.memory_operations.profile_coordination import (
+    _PreparedMemoryObserveProfileCoordination,
+    _PreparedMemoryRecallProfileCoordination,
+)
 from branespace.app.services.memory_operations.recall_invocations import (
     _invoke_memory_recall_participant,
+    _invoke_memory_recall_profile_participant,
     _MemoryRecallParticipantInvocationResult,
 )
 from branespace.app.services.plugin_runtime import MountedPluginRuntime
@@ -395,6 +404,44 @@ class _MemoryPlanFlowGate:
         return "<Memory plan flow gate>"
 
 
+class _MemoryProfileOuterFlowGate:
+    """Sticky outer-flow checkpoint that never rederives a profile Memory plan."""
+
+    __slots__ = ("_failure_state", "_outer_revalidation")
+
+    def __init__(self, outer_revalidation: Callable[[], str | None]) -> None:
+        if not callable(outer_revalidation):
+            raise ValueError("Memory profile fan-out unavailable.")
+        self._outer_revalidation = outer_revalidation
+        self._failure_state: str | None = None
+
+    @property
+    def failure_state(self) -> str | None:
+        return self._failure_state
+
+    def __call__(self) -> str | None:
+        if self._failure_state is not None:
+            return self._failure_state
+        try:
+            state = self._outer_revalidation()
+        except Exception:
+            self._failure_state = "unavailable"
+            return self._failure_state
+        if inspect.isawaitable(state) or inspect.isgenerator(state) or inspect.isasyncgen(state):
+            _close_escaped_callback_result(state)
+            self._failure_state = "unavailable"
+        elif state is None:
+            return None
+        elif type(state) is str and state == _OUTER_AUTHORITY_DENIED:
+            self._failure_state = "authority_denied"
+        else:
+            self._failure_state = "unavailable"
+        return self._failure_state
+
+    def __repr__(self) -> str:
+        return "<Memory profile outer-flow gate>"
+
+
 def _invoke_memory_recall_plan(
     *,
     app_home: Path,
@@ -626,6 +673,408 @@ def _invoke_memory_observe_plan(
     finally:
         if cleanup_plan is not None:
             cleanup_plan._revoke()
+
+
+def _invoke_memory_recall_profile_plan(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_owner: _PreparedMemoryRecallProfileCoordination,
+    text_inputs: tuple[str, ...],
+    parent_operation_id: str,
+    command_origin: str,
+    vault: SecretVault | None,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> _MemoryRecallFanoutResult:
+    """Invoke one exact profile Recall plan without generic caller admission."""
+
+    cleanup_owner = (
+        prepared_owner if type(prepared_owner) is _PreparedMemoryRecallProfileCoordination else None
+    )
+    try:
+        try:
+            if cleanup_owner is None:
+                raise ValueError
+            cleanup_owner._claim_for_fanout()
+            resolved_home, source_roots, final_plan, lane_custodies, lane_identities = (
+                _validate_profile_structural_inputs(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    prepared_owner=cleanup_owner,
+                    command_origin=command_origin,
+                    revalidate_outer_flow=revalidate_outer_flow,
+                )
+            )
+            if type(text_inputs) is not tuple or not _is_canonical_uuid(parent_operation_id):
+                raise ValueError
+        except Exception:
+            return _recall_result("unavailable", lanes=(), items=())
+        if not final_plan.participants:
+            return _recall_result("succeeded", lanes=(), items=())
+
+        gate = _MemoryProfileOuterFlowGate(revalidate_outer_flow)
+        lanes: list[_MemoryRecallFanoutLaneResult] = []
+        items: list[_MemoryRecallAttributedItem] = []
+
+        for index, (lane_custody, lane_identity) in enumerate(
+            zip(lane_custodies, lane_identities, strict=True)
+        ):
+            participant, operation_id = lane_identity
+            if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index:],
+                )
+                return _recall_result("unavailable", lanes=tuple(lanes), items=())
+            gate_state = gate()
+            if gate_state is not None:
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index:],
+                )
+                return _recall_result(gate_state, lanes=tuple(lanes), items=())
+
+            try:
+                result = _invoke_memory_recall_profile_participant(
+                    app_home=resolved_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    prepared_owner=cleanup_owner,
+                    lane_custody=lane_custody,
+                    participant=participant,
+                    operation_id=operation_id,
+                    text_inputs=text_inputs,
+                    parent_operation_id=parent_operation_id,
+                    command_origin=command_origin,
+                    vault=vault,
+                    revalidate_outer_flow=gate,
+                )
+                invocation_state, text_items = _validated_recall_invocation_result(result)
+            except Exception:
+                invocation_state, text_items = "unavailable", ()
+
+            lane = _recall_attempted_lane(
+                participant=participant,
+                operation_id=operation_id,
+                invocation_state=invocation_state,
+                text_items=text_items,
+            )
+            lanes.append(lane)
+            if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _recall_result(
+                    "outcome_unknown" if invocation_state == "outcome_unknown" else "unavailable",
+                    lanes=tuple(lanes),
+                    items=(),
+                )
+
+            if invocation_state == "succeeded":
+                gate_state = gate()
+                if gate_state is not None:
+                    _append_unattempted_recall_lanes(
+                        lanes,
+                        final_plan.participants[index + 1 :],
+                    )
+                    return _recall_result(
+                        gate_state,
+                        lanes=tuple(lanes),
+                        items=(),
+                    )
+                if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
+                    _append_unattempted_recall_lanes(
+                        lanes,
+                        final_plan.participants[index + 1 :],
+                    )
+                    return _recall_result(
+                        "unavailable",
+                        lanes=tuple(lanes),
+                        items=(),
+                    )
+                items.extend(
+                    _attributed_recall_items(
+                        participant=participant,
+                        operation_id=operation_id,
+                        text_items=text_items,
+                    )
+                )
+                continue
+
+            if gate.failure_state is not None:
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _recall_result(
+                    gate.failure_state,
+                    lanes=tuple(lanes),
+                    items=(),
+                )
+            if participant.selection.participant_required:
+                _append_unattempted_recall_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _recall_result(
+                    _required_recall_failure_state(invocation_state),
+                    lanes=tuple(lanes),
+                    items=(),
+                )
+
+        gate_state = gate()
+        if gate_state is not None:
+            return _recall_result(gate_state, lanes=tuple(lanes), items=())
+        if not _profile_lane_owner_is_live(cleanup_owner, lane_custodies[-1]):
+            return _recall_result("unavailable", lanes=tuple(lanes), items=())
+        return _recall_result(
+            "succeeded",
+            lanes=tuple(lanes),
+            items=tuple(items),
+        )
+    finally:
+        if cleanup_owner is not None:
+            cleanup_owner._revoke()
+
+
+def _invoke_memory_observe_profile_plan(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_owner: _PreparedMemoryObserveProfileCoordination,
+    envelope: _SealedMemoryObserveEnvelope,
+    command_origin: str,
+    vault: SecretVault | None,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> _MemoryObserveFanoutResult:
+    """Invoke every exact profile Observe lane unless the owning flow fails."""
+
+    cleanup_owner = (
+        prepared_owner
+        if type(prepared_owner) is _PreparedMemoryObserveProfileCoordination
+        else None
+    )
+    try:
+        try:
+            if cleanup_owner is None:
+                raise ValueError
+            cleanup_owner._claim_for_fanout()
+            resolved_home, source_roots, final_plan, lane_custodies, lane_identities = (
+                _validate_profile_structural_inputs(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    prepared_owner=cleanup_owner,
+                    command_origin=command_origin,
+                    revalidate_outer_flow=revalidate_outer_flow,
+                )
+            )
+            if type(envelope) is not _SealedMemoryObserveEnvelope:
+                raise ValueError
+            envelope.__post_init__()
+        except Exception:
+            return _observe_result("unavailable", lanes=())
+        if not final_plan.participants:
+            return _observe_result("completed", lanes=())
+
+        gate = _MemoryProfileOuterFlowGate(revalidate_outer_flow)
+        lanes: list[_MemoryObserveFanoutLaneResult] = []
+        outcome_unknown = False
+
+        for index, (lane_custody, lane_identity) in enumerate(
+            zip(lane_custodies, lane_identities, strict=True)
+        ):
+            participant, operation_id = lane_identity
+            if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
+                _append_unattempted_observe_lanes(
+                    lanes,
+                    final_plan.participants[index:],
+                )
+                return _observe_result(
+                    "outcome_unknown" if outcome_unknown else "unavailable",
+                    lanes=tuple(lanes),
+                )
+            persistence_denied = _observe_participant_omits_persistence(participant)
+            if not persistence_denied:
+                gate_state = gate()
+                if gate_state is not None:
+                    _append_unattempted_observe_lanes(
+                        lanes,
+                        final_plan.participants[index:],
+                    )
+                    return _observe_result(
+                        "outcome_unknown" if outcome_unknown else gate_state,
+                        lanes=tuple(lanes),
+                    )
+
+            try:
+                result = _invoke_memory_observe_profile_participant(
+                    app_home=resolved_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    prepared_owner=cleanup_owner,
+                    lane_custody=lane_custody,
+                    participant=participant,
+                    operation_id=operation_id,
+                    envelope=envelope,
+                    command_origin=command_origin,
+                    vault=vault,
+                    revalidate_outer_flow=gate,
+                )
+                invocation_state, disposition = _validated_observe_invocation_result(result)
+            except Exception:
+                invocation_state, disposition = (
+                    ("unavailable", None) if persistence_denied else ("outcome_unknown", None)
+                )
+            if persistence_denied and invocation_state not in {
+                "persistence_denied",
+                "outcome_unknown",
+                "unavailable",
+            }:
+                invocation_state, disposition = "unavailable", None
+
+            lane = _observe_attempted_lane(
+                participant=participant,
+                operation_id=operation_id,
+                invocation_state=invocation_state,
+                disposition=disposition,
+            )
+            lanes.append(lane)
+            outcome_unknown = outcome_unknown or invocation_state == "outcome_unknown"
+            if not _profile_lane_owner_is_live(cleanup_owner, lane_custody):
+                _append_unattempted_observe_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _observe_result(
+                    "outcome_unknown" if outcome_unknown else "unavailable",
+                    lanes=tuple(lanes),
+                )
+            if gate.failure_state is not None:
+                _append_unattempted_observe_lanes(
+                    lanes,
+                    final_plan.participants[index + 1 :],
+                )
+                return _observe_result(
+                    "outcome_unknown" if outcome_unknown else gate.failure_state,
+                    lanes=tuple(lanes),
+                )
+
+        return _observe_result(
+            "outcome_unknown" if outcome_unknown else "completed",
+            lanes=tuple(lanes),
+        )
+    finally:
+        if cleanup_owner is not None:
+            cleanup_owner._revoke()
+
+
+def _validate_profile_structural_inputs(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_owner: _PreparedMemoryRecallProfileCoordination
+    | _PreparedMemoryObserveProfileCoordination,
+    command_origin: str,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> tuple[
+    Path,
+    tuple[Path, ...],
+    PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    tuple[
+        _MemoryRecallProfileLaneExecutionCustody | _MemoryObserveProfileLaneExecutionCustody,
+        ...,
+    ],
+    tuple[
+        tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str],
+        ...,
+    ],
+]:
+    if not isinstance(app_home, Path):
+        raise ValueError
+    resolved_home = resolve_home(app_home)
+    if (
+        type(plugin_source_roots) is not tuple
+        or not plugin_source_roots
+        or any(not isinstance(root, Path) or not root.is_dir() for root in plugin_source_roots)
+        or len({root.resolve() for root in plugin_source_roots}) != len(plugin_source_roots)
+        or type(mounted_runtime) is not MountedPluginRuntime
+        or type(command_origin) is not str
+        or command_origin not in _COMMAND_ORIGINS
+        or not callable(revalidate_outer_flow)
+    ):
+        raise ValueError
+
+    final_plan = prepared_owner._plan_for_fanout()
+    lane_custodies = prepared_owner._ordered_lane_execution_custodies_for_fanout()
+    if type(prepared_owner) is _PreparedMemoryRecallProfileCoordination:
+        plan_type = PreparedMemoryRecallPlan
+        participant_type = PreparedMemoryRecallParticipant
+        lane_type = _MemoryRecallProfileLaneExecutionCustody
+    elif type(prepared_owner) is _PreparedMemoryObserveProfileCoordination:
+        plan_type = PreparedMemoryObservePlan
+        participant_type = PreparedMemoryObserveParticipant
+        lane_type = _MemoryObserveProfileLaneExecutionCustody
+    else:
+        raise ValueError
+    if (
+        type(final_plan) is not plan_type
+        or type(lane_custodies) is not tuple
+        or len(lane_custodies) != len(final_plan.participants)
+        or any(type(lane) is not lane_type for lane in lane_custodies)
+    ):
+        raise ValueError
+    plan_type.__post_init__(final_plan)
+
+    identities: list[
+        tuple[PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant, str]
+    ] = []
+    for participant, lane_custody in zip(
+        final_plan.participants,
+        lane_custodies,
+        strict=True,
+    ):
+        lane_participant, operation_id = lane_custody._participant_and_operation_nonce_for_fanout(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=prepared_owner,
+        )
+        if (
+            type(lane_participant) is not participant_type
+            or lane_participant is not participant
+            or not _is_canonical_uuid(operation_id)
+        ):
+            raise ValueError
+        identities.append((lane_participant, operation_id))
+    return (
+        resolved_home,
+        tuple(Path(root) for root in plugin_source_roots),
+        final_plan,
+        lane_custodies,
+        tuple(identities),
+    )
+
+
+def _profile_lane_owner_is_live(
+    prepared_owner: _PreparedMemoryRecallProfileCoordination
+    | _PreparedMemoryObserveProfileCoordination,
+    lane_custody: _MemoryRecallProfileLaneExecutionCustody
+    | _MemoryObserveProfileLaneExecutionCustody,
+) -> bool:
+    """Check plan-wide static ownership without sweeping sibling currentness."""
+
+    try:
+        prepared_owner._revalidate_profile_lane_execution_owner(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            lane_custody=lane_custody,
+        )
+        return True
+    except Exception:
+        return False
 
 
 def _validate_structural_inputs(

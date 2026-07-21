@@ -17,6 +17,10 @@ from branespace.app.services.memory_operations.active_generation_pin_values impo
     _VolatileMemoryActiveGenerationPin,
     _VolatileMemorySemanticInvocationClaim,
 )
+from branespace.app.services.memory_operations.active_generation_pins import (
+    _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+    _MemoryRecallProfileLaneExecutionCustody,
+)
 from branespace.app.services.memory_operations.authority_checks import (
     _inspect_current_memory_recall_authority,
     _MemoryOperationAuthorityInspectionState,
@@ -43,6 +47,13 @@ from branespace.app.services.memory_operations.invocation_events import (
 from branespace.app.services.memory_operations.plans import (
     PreparedMemoryRecallParticipant,
     rederive_prepared_memory_recall_participant,
+)
+from branespace.app.services.memory_operations.profile_coordination import (
+    _PreparedMemoryRecallProfileCoordination,
+)
+from branespace.app.services.memory_operations.profile_database_facets import (
+    _open_memory_profile_operation_database_facet,
+    _prepare_memory_recall_profile_database_facet,
 )
 from branespace.app.services.model_embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
@@ -313,6 +324,7 @@ class _MemoryRecallContextController:
         "_owner_thread_id",
         "_participant",
         "_plugin_source_roots",
+        "_profile_revalidation",
         "_provider_database",
         "_runtime_scope",
         "_snapshot",
@@ -334,7 +346,10 @@ class _MemoryRecallContextController:
         command_origin: str,
         vault: SecretVault | None,
         outer_revalidation: Callable[[], str | None],
+        profile_revalidation: Callable[[], str | None] | None = None,
     ) -> None:
+        if profile_revalidation is not None and not callable(profile_revalidation):
+            raise ValueError(_RECALL_CONTEXT_UNAVAILABLE_REASON)
         self._active = True
         self._active_generation_confirmation_in_transaction = False
         self._active_generation_confirmed_since_embedding = False
@@ -354,6 +369,7 @@ class _MemoryRecallContextController:
         self._owner_thread_id = get_ident()
         self._participant = participant
         self._plugin_source_roots = plugin_source_roots
+        self._profile_revalidation = profile_revalidation
         self._provider_database = provider_database
         runtime_scope = mounted_runtime.open_operation_scope()
         try:
@@ -550,6 +566,19 @@ class _MemoryRecallContextController:
             self._runtime_scope.ensure_active()
         except Exception:
             return "unavailable"
+        if self._profile_revalidation is not None:
+            profile_state = _inspect_profile_revalidation(self._profile_revalidation)
+            if profile_state is not _CurrentMemoryRecallState.READY:
+                return (
+                    "authority_denied"
+                    if profile_state is _CurrentMemoryRecallState.DENIED
+                    else "unavailable"
+                )
+            with self._lock:
+                existing = self._failure_state
+            if existing is not None:
+                return existing
+            return "provider_failed" if provider_work_failed else "unavailable"
         current = _inspect_current_participant(
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
@@ -653,6 +682,35 @@ class _MemoryRecallContextController:
             ):
                 self._mark_failure_locked("unavailable")
                 return "unavailable"
+        if self._profile_revalidation is not None:
+            profile_state = _inspect_profile_revalidation(self._profile_revalidation)
+            if profile_state is not _CurrentMemoryRecallState.READY:
+                return (
+                    _OUTER_AUTHORITY_DENIED
+                    if profile_state is _CurrentMemoryRecallState.DENIED
+                    else "unavailable"
+                )
+            try:
+                self._runtime_scope.ensure_active()
+            except Exception:
+                with self._lock:
+                    self._mark_failure_locked("unavailable")
+                return "unavailable"
+            with self._lock:
+                if (
+                    not self._active
+                    or get_ident() != self._owner_thread_id
+                    or self._failure_state is not None
+                    or self._database_in_flight
+                    or not self._embedding_in_flight
+                    or (
+                        self._active_generation_pin is not None
+                        and not self._active_generation_confirmation_bound_to_embedding
+                    )
+                ):
+                    self._mark_failure_locked("unavailable")
+                    return "unavailable"
+            return None
         current = _inspect_current_participant(
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
@@ -808,6 +866,334 @@ def _invoke_memory_recall_participant(
         if type(claim) is _VolatileMemorySemanticInvocationClaim:
             with suppress(BaseException):
                 claim._revoke()
+
+
+def _invoke_memory_recall_profile_participant(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_owner: _PreparedMemoryRecallProfileCoordination,
+    lane_custody: _MemoryRecallProfileLaneExecutionCustody,
+    participant: PreparedMemoryRecallParticipant,
+    operation_id: str,
+    text_inputs: tuple[str, ...],
+    parent_operation_id: str,
+    command_origin: str,
+    vault: SecretVault | None,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> _MemoryRecallParticipantInvocationResult:
+    """Consume one exact profile lane through its capsule-owned custody."""
+
+    effect_taken = False
+    result = _result("unavailable")
+    try:
+        if (
+            type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination
+            or type(lane_custody) is not _MemoryRecallProfileLaneExecutionCustody
+            or type(participant) is not PreparedMemoryRecallParticipant
+        ):
+            raise ValueError
+        _validate_structural_inputs(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=participant,
+            text_inputs=text_inputs,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            command_origin=command_origin,
+            revalidate_outer_flow=revalidate_outer_flow,
+        )
+        admitted_lane = lane_custody._take_semantic_effect_for_profile_fanout(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=prepared_owner,
+            participant=participant,
+            operation_nonce=operation_id,
+        )
+        effect_taken = True
+        if (
+            type(admitted_lane)
+            not in (
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            )
+            or admitted_lane.participant is not participant
+            or admitted_lane.operation_nonce != operation_id
+        ):
+            raise ValueError
+
+        def profile_revalidation() -> str | None:
+            return _revalidate_memory_recall_profile_lane(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+                prepared_owner=prepared_owner,
+                lane_custody=lane_custody,
+                participant=participant,
+                revalidate_outer_flow=revalidate_outer_flow,
+            )
+
+        result = _run_memory_recall_profile_participant(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+            participant=participant,
+            text_inputs=text_inputs,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            command_origin=command_origin,
+            vault=vault,
+            revalidate_outer_flow=revalidate_outer_flow,
+            profile_revalidation=profile_revalidation,
+        )
+    except Exception:
+        result = _result("unavailable")
+    except BaseException:
+        if effect_taken:
+            with suppress(BaseException):
+                lane_custody._release_after_invocation(
+                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                    prepared_owner=prepared_owner,
+                )
+        raise
+
+    if effect_taken:
+        try:
+            lane_custody._release_after_invocation(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=prepared_owner,
+            )
+        except Exception:
+            if result.invocation_state == "outcome_unknown":
+                return result
+            return _result("unavailable")
+    return result
+
+
+def _run_memory_recall_profile_participant(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_owner: _PreparedMemoryRecallProfileCoordination,
+    lane_custody: _MemoryRecallProfileLaneExecutionCustody,
+    admitted_lane: _MaterializedMemoryRecallParticipant | _CertifiedUnpinnedMemoryRecallParticipant,
+    participant: PreparedMemoryRecallParticipant,
+    text_inputs: tuple[str, ...],
+    operation_id: str,
+    parent_operation_id: str,
+    command_origin: str,
+    vault: SecretVault | None,
+    revalidate_outer_flow: Callable[[], str | None],
+    profile_revalidation: Callable[[], str | None],
+) -> _MemoryRecallParticipantInvocationResult:
+    """Run one already-claimed profile Recall effect without generic rederivation."""
+
+    try:
+        resolved_home, source_roots = _validate_structural_inputs(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=participant,
+            text_inputs=text_inputs,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            command_origin=command_origin,
+            revalidate_outer_flow=revalidate_outer_flow,
+        )
+        if (
+            type(prepared_owner) is not _PreparedMemoryRecallProfileCoordination
+            or type(lane_custody) is not _MemoryRecallProfileLaneExecutionCustody
+            or type(admitted_lane)
+            not in (
+                _MaterializedMemoryRecallParticipant,
+                _CertifiedUnpinnedMemoryRecallParticipant,
+            )
+            or admitted_lane.participant is not participant
+            or admitted_lane.operation_nonce != operation_id
+            or not callable(profile_revalidation)
+        ):
+            raise ValueError
+        _resolve_memory_recall_execution_profile(participant=participant)
+    except Exception:
+        return _result("unavailable")
+
+    initial_state = _inspect_profile_revalidation(profile_revalidation)
+    if initial_state is not _CurrentMemoryRecallState.READY:
+        return _result(
+            "authority_denied"
+            if initial_state is _CurrentMemoryRecallState.DENIED
+            else "unavailable"
+        )
+
+    materialized = (
+        admitted_lane if type(admitted_lane) is _MaterializedMemoryRecallParticipant else None
+    )
+    active_generation_pin = (
+        materialized._active_pin
+        if materialized is not None
+        and type(materialized._active_pin) is _VolatileMemoryActiveGenerationPin
+        else None
+    )
+    empty_materialized = (
+        materialized is not None and materialized.pin_state is _MemoryActiveGenerationPinState.EMPTY
+    )
+    if materialized is not None:
+        if materialized.pin_state is _MemoryActiveGenerationPinState.ACTIVE:
+            if type(active_generation_pin) is not _VolatileMemoryActiveGenerationPin:
+                return _result("unavailable")
+        elif not empty_materialized or materialized._active_pin is not None:
+            return _result("unavailable")
+
+    if empty_materialized:
+        if (
+            active_generation_pin is not None
+            or participant.selection.dependency.query_embedding is not None
+        ):
+            return _result("unavailable")
+        try:
+            response = MemoryRecallResponse.from_payload(
+                {
+                    "schema_version": MEMORY_OPERATION_SCHEMA_VERSION,
+                    "items": [],
+                }
+            )
+            intent = _record_memory_operation_intent(
+                app_home=resolved_home,
+                operation_id=operation_id,
+                parent_operation_id=parent_operation_id,
+                participant=participant,
+            )
+        except TransactionOutcomeUnknownError:
+            return _result("outcome_unknown")
+        except Exception:
+            return _result("unavailable")
+        final_state = _profile_revalidation_result_state(profile_revalidation)
+        if final_state is not None:
+            return _record_terminal_result(intent=intent, state=final_state)
+        return _record_terminal_result(intent=intent, state="succeeded", response=response)
+
+    try:
+        request = _host_authored_request(text_inputs)
+    except Exception:
+        return _result("request_invalid")
+    try:
+        prepared_database = _prepare_memory_recall_profile_database_facet(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            admitted_lane=admitted_lane,
+        )
+        child = _query_embedding_child(participant)
+    except Exception:
+        return _result("unavailable")
+    if active_generation_pin is not None and type(child) is not _PresealedModelEmbeddingChild:
+        return _result("unavailable")
+
+    try:
+        intent = _record_memory_operation_intent(
+            app_home=resolved_home,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            participant=participant,
+        )
+    except TransactionOutcomeUnknownError:
+        return _result("outcome_unknown")
+    except Exception:
+        return _result("unavailable")
+
+    try:
+        operation = _open_memory_profile_operation_database_facet(prepared_database)
+        operation.__enter__()
+    except Exception:
+        return _record_terminal_result(
+            intent=intent,
+            state=_profile_revalidation_result_state(profile_revalidation) or "unavailable",
+        )
+    except BaseException:
+        raise
+
+    controller: _MemoryRecallContextController | None = None
+    try:
+        gate_state = _profile_revalidation_result_state(profile_revalidation)
+        if gate_state is not None:
+            _freeze_database_after_gate(operation)
+            return _record_terminal_result(intent=intent, state=gate_state)
+
+        controller = _MemoryRecallContextController(
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            participant=participant,
+            provider_database=operation.provider_context,
+            child=child,
+            active_generation_pin=active_generation_pin,
+            text_inputs=request.text_inputs,
+            command_origin=command_origin,
+            vault=vault,
+            outer_revalidation=revalidate_outer_flow,
+            profile_revalidation=profile_revalidation,
+        )
+        provider_context = _MemoryRecallProviderContext(
+            controller=controller,
+            memory_scope_id=participant.selection.memory_scope.memory_scope_id,
+            causal_exclusion_id=parent_operation_id,
+        )
+        handler_failed = False
+        try:
+            raw_response = participant.handler.handler(request, provider_context)
+        except Exception:
+            handler_failed = True
+            raw_response = None
+        except BaseException:
+            _interrupt_no_raise(controller, operation)
+            raise
+
+        fatal = controller.fatal_base_exception
+        if fatal is not None:
+            _interrupt_no_raise(controller, operation)
+            raise fatal
+
+        context_snapshot = controller.freeze()
+        try:
+            database_snapshot = operation.freeze_and_revoke()
+        except Exception:
+            database_snapshot = None
+        except BaseException:
+            _interrupt_no_raise(controller, operation)
+            raise
+
+        database_evidence = _classify_memory_recall_database_snapshot(database_snapshot)
+        state = _provider_attempt_state(
+            handler_failed=handler_failed,
+            raw_response=raw_response,
+            context_snapshot=context_snapshot,
+            database_state=database_evidence.state,
+        )
+        if state is not None:
+            _close_escaped_callable_result(raw_response)
+            return _record_terminal_result(intent=intent, state=state)
+
+        try:
+            response = _validated_response(raw_response)
+        except Exception:
+            return _record_terminal_result(intent=intent, state="response_invalid")
+        if response.text_items and database_evidence.session_count == 0:
+            return _record_terminal_result(intent=intent, state="response_invalid")
+
+        reveal_state = _profile_reveal_result_state(profile_revalidation)
+        if reveal_state is not None:
+            return _record_terminal_result(intent=intent, state=reveal_state)
+        return _record_terminal_result(intent=intent, state="succeeded", response=response)
+    except Exception:
+        _interrupt_no_raise(controller, operation)
+        return _record_terminal_result(intent=intent, state="unavailable")
+    except BaseException:
+        _interrupt_no_raise(controller, operation)
+        raise
 
 
 def _run_memory_recall_participant(
@@ -1161,6 +1547,92 @@ def _inspect_outer_revalidation(
     if type(state) is str and state == _OUTER_AUTHORITY_DENIED:
         return _CurrentMemoryRecallState.DENIED
     return _CurrentMemoryRecallState.UNAVAILABLE
+
+
+def _inspect_profile_revalidation(
+    callback: Callable[[], str | None],
+) -> _CurrentMemoryRecallState:
+    """Normalize one host-owned exact profile-currentness checkpoint."""
+
+    return _inspect_outer_revalidation(callback)
+
+
+def _revalidate_memory_recall_profile_lane(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    prepared_owner: _PreparedMemoryRecallProfileCoordination,
+    lane_custody: _MemoryRecallProfileLaneExecutionCustody,
+    participant: PreparedMemoryRecallParticipant,
+    revalidate_outer_flow: Callable[[], str | None],
+) -> str | None:
+    """Recheck one exact profile lane, its grant, and the owning agent flow."""
+
+    try:
+        lane_custody._revalidate_claimed_semantic_currentness(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=prepared_owner,
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+        )
+    except Exception:
+        return "unavailable"
+    grant_state = _inspect_current_memory_recall_authority(
+        app_home=app_home,
+        participant=participant,
+    )
+    if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
+        return _OUTER_AUTHORITY_DENIED
+    if grant_state is not _MemoryOperationAuthorityInspectionState.READY:
+        return "unavailable"
+    outer_state = _inspect_outer_revalidation(revalidate_outer_flow)
+    if outer_state is _CurrentMemoryRecallState.DENIED:
+        return _OUTER_AUTHORITY_DENIED
+    if outer_state is not _CurrentMemoryRecallState.READY:
+        return "unavailable"
+    try:
+        lane_custody._revalidate_claimed_semantic_currentness(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=prepared_owner,
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+        )
+    except Exception:
+        return "unavailable"
+    final_grant = _inspect_current_memory_recall_authority(
+        app_home=app_home,
+        participant=participant,
+    )
+    if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
+        return _OUTER_AUTHORITY_DENIED
+    if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
+        return "unavailable"
+    return None
+
+
+def _profile_revalidation_result_state(
+    callback: Callable[[], str | None],
+) -> str | None:
+    state = _inspect_profile_revalidation(callback)
+    if state is _CurrentMemoryRecallState.READY:
+        return None
+    if state is _CurrentMemoryRecallState.DENIED:
+        return "authority_denied"
+    return "unavailable"
+
+
+def _profile_reveal_result_state(
+    callback: Callable[[], str | None],
+) -> str | None:
+    state = _inspect_profile_revalidation(callback)
+    if state is _CurrentMemoryRecallState.READY:
+        return None
+    if state is _CurrentMemoryRecallState.DENIED:
+        return "reveal_denied"
+    return "unavailable"
 
 
 def _host_authored_request(text_inputs: tuple[str, ...]) -> MemoryRecallRequest:
