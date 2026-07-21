@@ -264,6 +264,7 @@ class _AgentRunMemorySelectionSlotEvidence:
 @dataclass(frozen=True, slots=True, repr=False)
 class _AgentRunMemorySelectionEvidence:
     schema_version: int
+    recall_attempted: bool
     base_block_count: int
     recall_slot_count: int
     recalled_memory_item_count: int
@@ -668,6 +669,7 @@ class _AgentRunMemoryAwareInvocationController:
             base_blocks = dict(self._base_blocks)
             memory_items = dict(self._memory_items)
             recall_slots = self._recall_slots
+            recall_attempted = self._recall_callback_completed
 
         selected_ids: set[int] = set()
         selected_blocks: list[dict[str, str]] = []
@@ -724,6 +726,7 @@ class _AgentRunMemoryAwareInvocationController:
         )
         evidence = _AgentRunMemorySelectionEvidence(
             schema_version=1,
+            recall_attempted=recall_attempted,
             base_block_count=self._base_block_count,
             recall_slot_count=len(recall_slots),
             recalled_memory_item_count=self._recalled_memory_item_count,

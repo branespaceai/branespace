@@ -862,6 +862,7 @@ class MemoryAwareAgentModelLayoutTests(unittest.TestCase):
                 "metadata": {},
             },
         )
+        self.assertTrue(evidence.recall_attempted)
         self.assertEqual(evidence.base_block_count, 2)
         self.assertEqual(evidence.recall_slot_count, 1)
         self.assertEqual(evidence.recalled_memory_item_count, 2)
@@ -909,6 +910,9 @@ class MemoryAwareAgentModelLayoutTests(unittest.TestCase):
         self.assertEqual(snapshot.recall_callback_attempt_count, 0)
         self.assertTrue(snapshot.model_callback_completed)
         self.assertFalse(snapshot.poisoned)
+        self.assertIsNotNone(snapshot.selection_evidence)
+        assert snapshot.selection_evidence is not None
+        self.assertFalse(snapshot.selection_evidence.recall_attempted)
 
     def test_distinct_equal_text_memory_handles_are_both_valid(self) -> None:
         context, _controller, model_calls, _recall_calls = build_context(

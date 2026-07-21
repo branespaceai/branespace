@@ -343,6 +343,10 @@ class MemoryProfileFinalizedCoordinationTests(unittest.TestCase):
                         f"_PreparedMemoryProfileCoordination__{name}",
                     )
                     for name in (
+                        "app_home",
+                        "source_roots",
+                        "mounted_runtime",
+                        "pair_identity",
                         "capsule",
                         "caller_seal",
                         "participant_seals",

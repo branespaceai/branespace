@@ -53,6 +53,7 @@ from tests.test_memory_profile_provider_database_admission import (
 )
 
 _ORIGINAL_RUNTIME_SOURCE = plan_fixtures._runtime_source
+_ORIGINAL_OUTER_PLUGIN_WRITER = profile_fixtures._write_outer_plugins
 _PROMPT_SENTINEL = "profile Memory prompt sentinel 8cb7f"
 _INTENT_FIELDS = frozenset(
     {
@@ -918,6 +919,7 @@ def _build_profile_fixture(
     no_persistence_observe: bool = False,
     recall_behaviors: dict[int, str] | None = None,
     observe_behaviors: dict[int, str] | None = None,
+    agent_runtime_source: str | None = None,
 ):
     recall_modes = {} if recall_behaviors is None else dict(recall_behaviors)
     observe_modes = {} if observe_behaviors is None else dict(observe_behaviors)
@@ -930,7 +932,22 @@ def _build_profile_fixture(
             observe_behavior=observe_modes.get(provider_number, "success"),
         )
 
-    with patch.object(plan_fixtures, "_runtime_source", side_effect=runtime_source):
+    def write_outer_plugins(source_root: Path) -> None:
+        _ORIGINAL_OUTER_PLUGIN_WRITER(source_root)
+        if agent_runtime_source is not None:
+            (source_root / "memory_profile_agent" / "runtime.py").write_text(
+                agent_runtime_source,
+                encoding="utf-8",
+            )
+
+    with (
+        patch.object(plan_fixtures, "_runtime_source", side_effect=runtime_source),
+        patch.object(
+            profile_fixtures,
+            "_write_outer_plugins",
+            side_effect=write_outer_plugins,
+        ),
+    ):
         return _build_join_fixture(
             root,
             recall_count=recall_count,

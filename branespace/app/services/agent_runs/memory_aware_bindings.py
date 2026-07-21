@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import RLock
-from typing import NoReturn
+from threading import RLock, get_ident
+from typing import Any, NoReturn
 
 from branespace.app.runtime.plugin_runtime_artifacts import (
     verify_plugin_runtime_artifact_stage,
@@ -17,21 +17,27 @@ from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
+    PluginRuntimeOperationScope,
     ProviderContractSidecarResult,
     ProviderHandler,
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agent_runs import AGENT_RUN_CAPABILITY_NAME
+from branespace.kernel.domain.agent_runs import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AgentRunInitiator,
+)
 from branespace.kernel.domain.capability_contracts import (
     IDENTIFIER_PATTERN,
     CapabilityContractReferenceDirection,
 )
 from branespace.kernel.domain.memory_aware_agent_runs import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AgentRunMemoryAwareAuthorityScope,
     AgentRunMemoryAwareBinding,
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+    validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -66,6 +72,8 @@ AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON = (
 _MAXIMUM_IDENTIFIER_UTF8_BYTES = 255
 _MAXIMUM_MODEL_ID_UTF8_BYTES = 255
 _OUTER_PREBINDING_GUARD = object()
+_OUTER_INVOCATION_CUSTODY_GUARD = object()
+_OUTER_EXECUTION_OWNER_GUARD = object()
 _MODEL_INFER_CONTRACT_IDENTITY = (
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_INFER_CONTRACT_ID,
@@ -75,6 +83,221 @@ _MODEL_INFER_CONTRACT_IDENTITY = (
 
 class _AgentRunMemoryAwareOuterPrebindingUnavailable(RuntimeError):
     """Fixed host-only failure for unavailable outer-role evidence."""
+
+
+class _AgentRunMemoryAwareOuterInvocationCustody:
+    """One-use custody of the exact prebound agent handler and outer roles."""
+
+    __slots__ = (
+        "__authority_scope",
+        "__binding",
+        "__execution_owner",
+        "__initiator",
+        "__lock",
+        "__owner",
+        "__owner_thread_id",
+        "__runtime_scope",
+        "__state",
+    )
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        owner: _AgentRunMemoryAwareOuterPrebinding,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        initiator: AgentRunInitiator,
+        runtime_scope: PluginRuntimeOperationScope,
+    ) -> None:
+        if (
+            _guard is not _OUTER_INVOCATION_CUSTODY_GUARD
+            or type(owner) is not _AgentRunMemoryAwareOuterPrebinding
+            or type(binding) is not AgentRunMemoryAwareBinding
+            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            or type(initiator) is not AgentRunInitiator
+            or type(runtime_scope) is not PluginRuntimeOperationScope
+        ):
+            raise _unavailable()
+        self.__authority_scope = authority_scope
+        self.__binding = binding
+        self.__execution_owner: object | None = None
+        self.__initiator = initiator
+        self.__lock = RLock()
+        self.__owner = owner
+        self.__owner_thread_id = get_ident()
+        self.__runtime_scope = runtime_scope
+        self.__state = "ready"
+
+    def _bind_execution_owner(self, *, _guard: object, execution_owner: object) -> None:
+        from branespace.app.services.agent_runs.memory_aware_execution import (
+            _PreparedAgentRunMemoryAwareExecution,
+        )
+
+        with self.__lock:
+            if (
+                _guard is not _OUTER_EXECUTION_OWNER_GUARD
+                or type(execution_owner) is not _PreparedAgentRunMemoryAwareExecution
+                or self.__state != "ready"
+                or self.__execution_owner is not None
+                or get_ident() != self.__owner_thread_id
+            ):
+                self.__state = "revoked"
+                self.__runtime_scope.revoke()
+                self.__owner._release_outer_invocation_custody(self)
+                raise _unavailable()
+            self.__execution_owner = execution_owner
+
+    def _invoke_agent_handler(
+        self,
+        *,
+        _guard: object,
+        execution_owner: object,
+        request: object,
+        context: object,
+    ) -> Any:
+        """Invoke the exact sealed agent handler once without exposing it."""
+        from branespace.app.services.agent_runs.memory_aware_context import (
+            AgentRunMemoryAwareProviderInvocationContext,
+        )
+        from branespace.kernel.domain.agent_runs import AgentRunRequest
+
+        with self.__lock:
+            if (
+                self.__state != "ready"
+                or _guard is not _OUTER_EXECUTION_OWNER_GUARD
+                or execution_owner is not self.__execution_owner
+                or get_ident() != self.__owner_thread_id
+                or type(request) is not AgentRunRequest
+                or type(context) is not AgentRunMemoryAwareProviderInvocationContext
+            ):
+                self.__state = "revoked"
+                self.__owner._release_outer_invocation_custody(self)
+                raise _unavailable()
+            self.__state = "invoking"
+
+        try:
+            result = self.__owner._invoke_agent_handler_for_outer_invocation_custody(
+                custody=self,
+                binding=self.__binding,
+                authority_scope=self.__authority_scope,
+                initiator=self.__initiator,
+                runtime_scope=self.__runtime_scope,
+                request=request,
+                context=context,
+            )
+        except BaseException:
+            with self.__lock:
+                if self.__state == "invoking":
+                    self.__state = "invoked"
+            raise
+
+        try:
+            self.__owner._revalidate_outer_invocation_custody(
+                custody=self,
+                binding=self.__binding,
+                authority_scope=self.__authority_scope,
+                initiator=self.__initiator,
+                runtime_scope=self.__runtime_scope,
+            )
+        except BaseException:
+            with self.__lock:
+                self.__state = "revoked"
+            self.__owner._release_outer_invocation_custody(self)
+            raise
+
+        with self.__lock:
+            if self.__state != "invoking" or get_ident() != self.__owner_thread_id:
+                self.__state = "revoked"
+                self.__owner._release_outer_invocation_custody(self)
+                raise _unavailable()
+            self.__state = "invoked"
+        return result
+
+    def _run_while_runtime_active(
+        self,
+        *,
+        _guard: object,
+        execution_owner: object,
+        work: Callable[[], Any],
+    ) -> Any:
+        with self.__lock:
+            if (
+                _guard is not _OUTER_EXECUTION_OWNER_GUARD
+                or execution_owner is not self.__execution_owner
+                or self.__state not in {"ready", "invoked"}
+                or get_ident() != self.__owner_thread_id
+                or not callable(work)
+            ):
+                self.__state = "revoked"
+                self.__runtime_scope.revoke()
+                self.__owner._release_outer_invocation_custody(self)
+                raise _unavailable()
+            runtime_scope = self.__runtime_scope
+        try:
+            return runtime_scope._run_while_active(work)
+        except _AgentRunMemoryAwareOuterPrebindingUnavailable:
+            raise
+        except Exception:
+            raise _unavailable() from None
+
+    def _revalidate_currentness(self) -> None:
+        """Require this exact live custody and the same current outer roles."""
+        with self.__lock:
+            if (
+                self.__state not in {"ready", "invoking", "invoked"}
+                or get_ident() != self.__owner_thread_id
+            ):
+                self.__state = "revoked"
+                self.__owner._release_outer_invocation_custody(self)
+                raise _unavailable()
+        self.__owner._revalidate_outer_invocation_custody(
+            custody=self,
+            binding=self.__binding,
+            authority_scope=self.__authority_scope,
+            initiator=self.__initiator,
+            runtime_scope=self.__runtime_scope,
+        )
+
+    def _release(self) -> None:
+        with self.__lock:
+            if self.__state == "released":
+                return
+            self.__state = "released"
+            runtime_scope = self.__runtime_scope
+        runtime_scope.revoke()
+        self.__owner._release_outer_invocation_custody(self)
+
+    def _matches_exact_owner_evidence(
+        self,
+        *,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        initiator: AgentRunInitiator,
+        runtime_scope: PluginRuntimeOperationScope,
+    ) -> bool:
+        with self.__lock:
+            return (
+                binding is self.__binding
+                and authority_scope is self.__authority_scope
+                and initiator is self.__initiator
+                and runtime_scope is self.__runtime_scope
+            )
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError(AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: object) -> NoReturn:
+        raise TypeError(AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError(AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON)
+
+    def __reduce_ex__(self, _protocol: int) -> NoReturn:
+        raise TypeError(AGENT_RUN_MEMORY_AWARE_OUTER_PREBINDING_UNAVAILABLE_REASON)
+
+    def __repr__(self) -> str:
+        return "<Memory-aware agent run outer invocation custody>"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -132,7 +355,7 @@ class _AgentRunMemoryAwareOuterEvidence:
 class _AgentRunMemoryAwareOuterPrebinding:
     """Revocable exact agent/model evidence before Memory participant binding."""
 
-    __slots__ = ("__evidence", "__lock", "__state")
+    __slots__ = ("__custody", "__evidence", "__lock", "__state")
 
     def __init__(
         self,
@@ -145,6 +368,7 @@ class _AgentRunMemoryAwareOuterPrebinding:
             or type(evidence) is not _AgentRunMemoryAwareOuterEvidence
         ):
             raise _unavailable()
+        self.__custody: _AgentRunMemoryAwareOuterInvocationCustody | None = None
         self.__evidence = evidence
         self.__lock = RLock()
         self.__state = "live"
@@ -229,12 +453,181 @@ class _AgentRunMemoryAwareOuterPrebinding:
         except Exception:
             raise _unavailable() from None
 
+    def _claim_outer_invocation_custody(
+        self,
+        *,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        initiator: AgentRunInitiator,
+    ) -> _AgentRunMemoryAwareOuterInvocationCustody:
+        """Transfer this exact prebinding into one live invocation custody."""
+        runtime_scope: PluginRuntimeOperationScope | None = None
+        try:
+            with self.__lock:
+                if (
+                    self.__state != "live"
+                    or self.__custody is not None
+                    or type(binding) is not AgentRunMemoryAwareBinding
+                    or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+                    or type(initiator) is not AgentRunInitiator
+                ):
+                    raise _unavailable()
+                evidence = self.__live_evidence()
+                current = _resolve_outer_evidence(
+                    app_home=evidence.app_home,
+                    source_roots=evidence.source_roots,
+                    mounted_runtime=evidence.mounted_runtime,
+                    agent_provider_id=evidence.agent.provider_snapshot.provider_id,
+                    model_provider_id=evidence.model.provider_snapshot.provider_id,
+                    model_id=evidence.model.model_id,
+                )
+                _require_same_outer_evidence(current=current, expected=evidence)
+                _require_binding_roles_match(binding=binding, evidence=evidence)
+                _require_current_initiator(evidence=evidence, initiator=initiator)
+                validate_agent_run_memory_aware_authority_scope_matches_binding(
+                    authority_scope,
+                    binding,
+                )
+                runtime_scope = evidence.mounted_runtime.open_operation_scope()
+                runtime_scope.ensure_active()
+                custody = _AgentRunMemoryAwareOuterInvocationCustody(
+                    _guard=_OUTER_INVOCATION_CUSTODY_GUARD,
+                    owner=self,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    initiator=initiator,
+                    runtime_scope=runtime_scope,
+                )
+                self.__custody = custody
+                self.__state = "claimed"
+                return custody
+        except _AgentRunMemoryAwareOuterPrebindingUnavailable:
+            if runtime_scope is not None:
+                runtime_scope.revoke()
+            self._revoke()
+            raise
+        except Exception:
+            if runtime_scope is not None:
+                runtime_scope.revoke()
+            self._revoke()
+            raise _unavailable() from None
+        except BaseException:
+            if runtime_scope is not None:
+                runtime_scope.revoke()
+            self._revoke()
+            raise
+
+    def _invoke_agent_handler_for_outer_invocation_custody(
+        self,
+        *,
+        custody: _AgentRunMemoryAwareOuterInvocationCustody,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        initiator: AgentRunInitiator,
+        runtime_scope: PluginRuntimeOperationScope,
+        request: object,
+        context: object,
+    ) -> Any:
+        """Invoke the sealed handler inside the exact live runtime fence."""
+        with self.__lock:
+            evidence = self.__require_exact_invocation_custody(
+                custody=custody,
+                binding=binding,
+                authority_scope=authority_scope,
+                initiator=initiator,
+                runtime_scope=runtime_scope,
+            )
+            _require_current_outer_evidence(evidence)
+            _require_binding_roles_match(binding=binding, evidence=evidence)
+            _require_current_initiator(evidence=evidence, initiator=initiator)
+            handler = evidence.agent.handler_callable
+        return runtime_scope._run_while_active(lambda: handler(request, context))
+
+    def _revalidate_outer_invocation_custody(
+        self,
+        *,
+        custody: _AgentRunMemoryAwareOuterInvocationCustody,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        initiator: AgentRunInitiator,
+        runtime_scope: PluginRuntimeOperationScope,
+    ) -> None:
+        """Revalidate one exact live invocation without exposing role evidence."""
+        try:
+            with self.__lock:
+                evidence = self.__require_exact_invocation_custody(
+                    custody=custody,
+                    binding=binding,
+                    authority_scope=authority_scope,
+                    initiator=initiator,
+                    runtime_scope=runtime_scope,
+                )
+                runtime_scope.ensure_active()
+                current = _resolve_outer_evidence(
+                    app_home=evidence.app_home,
+                    source_roots=evidence.source_roots,
+                    mounted_runtime=evidence.mounted_runtime,
+                    agent_provider_id=evidence.agent.provider_snapshot.provider_id,
+                    model_provider_id=evidence.model.provider_snapshot.provider_id,
+                    model_id=evidence.model.model_id,
+                )
+                _require_same_outer_evidence(current=current, expected=evidence)
+                _require_binding_roles_match(binding=binding, evidence=evidence)
+                _require_current_initiator(evidence=evidence, initiator=initiator)
+                runtime_scope.ensure_active()
+        except _AgentRunMemoryAwareOuterPrebindingUnavailable:
+            raise
+        except Exception:
+            raise _unavailable() from None
+
+    def _release_outer_invocation_custody(
+        self,
+        custody: _AgentRunMemoryAwareOuterInvocationCustody,
+    ) -> None:
+        with self.__lock:
+            if custody is self.__custody:
+                self.__state = "revoked"
+
+    def __require_exact_invocation_custody(
+        self,
+        *,
+        custody: _AgentRunMemoryAwareOuterInvocationCustody,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        initiator: AgentRunInitiator,
+        runtime_scope: PluginRuntimeOperationScope,
+    ) -> _AgentRunMemoryAwareOuterEvidence:
+        if (
+            self.__state != "claimed"
+            or type(custody) is not _AgentRunMemoryAwareOuterInvocationCustody
+            or custody is not self.__custody
+            or type(binding) is not AgentRunMemoryAwareBinding
+            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            or type(initiator) is not AgentRunInitiator
+            or type(runtime_scope) is not PluginRuntimeOperationScope
+            or not custody._matches_exact_owner_evidence(
+                binding=binding,
+                authority_scope=authority_scope,
+                initiator=initiator,
+                runtime_scope=runtime_scope,
+            )
+        ):
+            raise _unavailable()
+        validate_agent_run_memory_aware_authority_scope_matches_binding(
+            authority_scope,
+            binding,
+        )
+        return self.__live_evidence()
+
     def _revoke(self) -> None:
         with self.__lock:
             self.__state = "revoked"
+            custody = self.__custody
+        if custody is not None:
+            custody._release()
 
     def __live_evidence(self) -> _AgentRunMemoryAwareOuterEvidence:
-        if self.__state != "live":
+        if self.__state not in {"live", "claimed"}:
             raise _unavailable()
         return self.__evidence
 
@@ -483,6 +876,62 @@ def _require_current_outer_evidence(evidence: _AgentRunMemoryAwareOuterEvidence)
         model_id=evidence.model.model_id,
     )
     _require_same_outer_evidence(current=current, expected=evidence)
+
+
+def _require_current_initiator(
+    *,
+    evidence: _AgentRunMemoryAwareOuterEvidence,
+    initiator: AgentRunInitiator,
+) -> None:
+    if type(initiator) is not AgentRunInitiator:
+        raise _unavailable()
+    caller_plugin_id = initiator.caller_plugin_id
+    if caller_plugin_id is None:
+        return
+    runtime = evidence.loading_result
+    if runtime_admission_unavailable_reason(runtime, caller_plugin_id=caller_plugin_id) is not None:
+        raise _unavailable()
+    registry = runtime.active_capabilities
+    if (
+        type(registry) is not ActiveCapabilityRegistry
+        or not registry.sealed
+        or not registry.has_plugin(caller_plugin_id)
+        or not registry.plugin_requires(caller_plugin_id, AGENT_RUN_CAPABILITY_NAME)
+    ):
+        raise _unavailable()
+    activation = _exact_activation(
+        runtime,
+        plugin_id=caller_plugin_id,
+        require_artifact=False,
+    )
+    source = _source_evidence(
+        app_home=evidence.app_home,
+        source_roots=evidence.source_roots,
+        selected_plugin_ids=(caller_plugin_id,),
+    )
+    matches = tuple(record for record in source.records if record.manifest.id == caller_plugin_id)
+    if len(matches) != 1 or type(matches[0]) is not SourcePluginRecord:
+        raise _unavailable()
+    record = matches[0]
+    if (
+        manifest_contract_digest(record.manifest) != activation.manifest_digest
+        or AGENT_RUN_CAPABILITY_NAME not in record.manifest.capabilities.requires
+    ):
+        raise _unavailable()
+    artifact_revision = activation.runtime_artifact_revision
+    if artifact_revision is None:
+        if record.manifest.runtime_artifacts:
+            raise _unavailable()
+        return
+    if not record.manifest.runtime_artifacts:
+        raise _unavailable()
+    stage = verify_plugin_runtime_artifact_stage(
+        app_home=evidence.app_home,
+        plugin_id=caller_plugin_id,
+        runtime_artifact_revision=artifact_revision,
+    )
+    if tuple(artifact.path for artifact in stage.artifacts) != record.manifest.runtime_artifacts:
+        raise _unavailable()
 
 
 def _require_exact_outer_mounted_runtime(

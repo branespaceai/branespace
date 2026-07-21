@@ -4419,8 +4419,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "plugin_runtime" / "mount.py",
             # The Memory-aware outer seal binds agent/model roles to one exact host.
             Path("app") / "services" / "agent_runs" / "memory_aware_bindings.py",
+            # The composite owner revalidates that exact host before each effect.
+            Path("app") / "services" / "agent_runs" / "memory_aware_execution.py",
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             Path("app") / "services" / "memory_operations" / "database_facets.py",
+            # Finalized profile coordination is sealed to one mounted host.
+            Path("app") / "services" / "memory_operations" / "profile_coordination.py",
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
             Path("app") / "services" / "memory_revectorizations" / "context_checkpoints.py",
             # ADR-121 validates the exact mounted host before reacquiring a context.
@@ -5024,8 +5028,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "context.py",
                 "inspection.py",
                 "lifecycle.py",
+                "memory_aware_authority.py",
                 "memory_aware_bindings.py",
                 "memory_aware_context.py",
+                "memory_aware_execution.py",
                 "model_child.py",
             },
             Path("app/services/conversations"): {

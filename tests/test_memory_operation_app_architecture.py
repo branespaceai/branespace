@@ -1113,6 +1113,7 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         self.assertIn("__all__: tuple[str, ...] = ()", source)
         self.assertNotIn("recall_invocations", package_source)
         self.assertNotIn("_invoke_memory_recall_participant", package_source)
+        self.assertNotIn("_invoke_memory_recall_profile_participant", package_source)
         self.assertEqual(
             tuple(
                 node.name
@@ -1131,9 +1132,16 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(entrypoint.name for entrypoint in entrypoints),
-            ("_invoke_memory_recall_participant",),
+            (
+                "_invoke_memory_recall_participant",
+                "_invoke_memory_recall_profile_participant",
+            ),
         )
-        entrypoint = entrypoints[0]
+        entrypoint = next(
+            candidate
+            for candidate in entrypoints
+            if candidate.name == "_invoke_memory_recall_participant"
+        )
         expected_parameters = (
             "app_home",
             "plugin_source_roots",
@@ -1159,6 +1167,44 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         assert entrypoint.returns is not None
         self.assertEqual(
             ast.unparse(entrypoint.returns),
+            "_MemoryRecallParticipantInvocationResult",
+        )
+
+        profile_entrypoint = next(
+            candidate
+            for candidate in entrypoints
+            if candidate.name == "_invoke_memory_recall_profile_participant"
+        )
+        expected_profile_parameters = (
+            "app_home",
+            "plugin_source_roots",
+            "mounted_runtime",
+            "prepared_owner",
+            "lane_custody",
+            "participant",
+            "operation_id",
+            "text_inputs",
+            "parent_operation_id",
+            "command_origin",
+            "vault",
+            "revalidate_outer_flow",
+        )
+        self.assertEqual(profile_entrypoint.args.posonlyargs, [])
+        self.assertEqual(profile_entrypoint.args.args, [])
+        self.assertIsNone(profile_entrypoint.args.vararg)
+        self.assertIsNone(profile_entrypoint.args.kwarg)
+        self.assertEqual(
+            tuple(argument.arg for argument in profile_entrypoint.args.kwonlyargs),
+            expected_profile_parameters,
+        )
+        self.assertEqual(
+            profile_entrypoint.args.kw_defaults,
+            [None] * len(expected_profile_parameters),
+        )
+        self.assertIsNotNone(profile_entrypoint.returns)
+        assert profile_entrypoint.returns is not None
+        self.assertEqual(
+            ast.unparse(profile_entrypoint.returns),
             "_MemoryRecallParticipantInvocationResult",
         )
 
@@ -1301,26 +1347,41 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
                 offenders.append(f"calls {callee_name} on line {node.lineno}")
         self.assertEqual(offenders, [])
 
-        handler_calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "handler"
-            and isinstance(node.func.value, ast.Attribute)
-            and node.func.value.attr == "handler"
-        ]
-        self.assertEqual(len(handler_calls), 1)
-        handler_call = handler_calls[0]
-        self.assertEqual(
-            ast.unparse(handler_call.func),
-            "provider_participant.handler.handler",
+        handler_call_sites = tuple(
+            sorted(
+                (
+                    function.name,
+                    ast.unparse(node.func),
+                    tuple(ast.unparse(argument) for argument in node.args),
+                    tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in node.keywords),
+                )
+                for function in tree.body
+                if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+                for node in ast.walk(function)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "handler"
+                and isinstance(node.func.value, ast.Attribute)
+                and node.func.value.attr == "handler"
+            )
         )
         self.assertEqual(
-            tuple(ast.unparse(argument) for argument in handler_call.args),
-            ("request", "provider_context"),
+            handler_call_sites,
+            (
+                (
+                    "_run_memory_recall_participant",
+                    "provider_participant.handler.handler",
+                    ("request", "provider_context"),
+                    (),
+                ),
+                (
+                    "_run_memory_recall_profile_participant",
+                    "participant.handler.handler",
+                    ("request", "provider_context"),
+                    (),
+                ),
+            ),
         )
-        self.assertEqual(handler_call.keywords, [])
 
     def test_observe_envelope_is_one_private_init_disabled_host_seal(self) -> None:
         source = MEMORY_OPERATION_OBSERVATIONS_PATH.read_text(encoding="utf-8")
@@ -1408,6 +1469,7 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         self.assertIn("__all__: tuple[str, ...] = ()", source)
         self.assertNotIn("observe_invocations", package_source)
         self.assertNotIn("_invoke_memory_observe_participant", package_source)
+        self.assertNotIn("_invoke_memory_observe_profile_participant", package_source)
         self.assertEqual(
             tuple(
                 node.name
@@ -1426,9 +1488,16 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(entrypoint.name for entrypoint in entrypoints),
-            ("_invoke_memory_observe_participant",),
+            (
+                "_invoke_memory_observe_participant",
+                "_invoke_memory_observe_profile_participant",
+            ),
         )
-        entrypoint = entrypoints[0]
+        entrypoint = next(
+            candidate
+            for candidate in entrypoints
+            if candidate.name == "_invoke_memory_observe_participant"
+        )
         expected_parameters = (
             "app_home",
             "plugin_source_roots",
@@ -1453,6 +1522,43 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
         assert entrypoint.returns is not None
         self.assertEqual(
             ast.unparse(entrypoint.returns),
+            "_MemoryObserveParticipantInvocationResult",
+        )
+
+        profile_entrypoint = next(
+            candidate
+            for candidate in entrypoints
+            if candidate.name == "_invoke_memory_observe_profile_participant"
+        )
+        expected_profile_parameters = (
+            "app_home",
+            "plugin_source_roots",
+            "mounted_runtime",
+            "prepared_owner",
+            "lane_custody",
+            "participant",
+            "operation_id",
+            "envelope",
+            "command_origin",
+            "vault",
+            "revalidate_outer_flow",
+        )
+        self.assertEqual(profile_entrypoint.args.posonlyargs, [])
+        self.assertEqual(profile_entrypoint.args.args, [])
+        self.assertIsNone(profile_entrypoint.args.vararg)
+        self.assertIsNone(profile_entrypoint.args.kwarg)
+        self.assertEqual(
+            tuple(argument.arg for argument in profile_entrypoint.args.kwonlyargs),
+            expected_profile_parameters,
+        )
+        self.assertEqual(
+            profile_entrypoint.args.kw_defaults,
+            [None] * len(expected_profile_parameters),
+        )
+        self.assertIsNotNone(profile_entrypoint.returns)
+        assert profile_entrypoint.returns is not None
+        self.assertEqual(
+            ast.unparse(profile_entrypoint.returns),
             "_MemoryObserveParticipantInvocationResult",
         )
 
@@ -1714,26 +1820,41 @@ class MemoryOperationAppArchitectureTests(unittest.TestCase):
 
     def test_observe_invocation_calls_one_exact_memory_handler_directly(self) -> None:
         tree = ast.parse(MEMORY_OBSERVE_INVOCATIONS_PATH.read_text(encoding="utf-8"))
-        handler_calls = [
-            node
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and (
-                (isinstance(node.func, ast.Name) and node.func.id == "handler")
-                or (isinstance(node.func, ast.Attribute) and node.func.attr == "handler")
+        handler_call_sites = tuple(
+            sorted(
+                (
+                    function.name,
+                    ast.unparse(node.func),
+                    tuple(ast.unparse(argument) for argument in node.args),
+                    tuple((keyword.arg, ast.unparse(keyword.value)) for keyword in node.keywords),
+                )
+                for function in tree.body
+                if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+                for node in ast.walk(function)
+                if isinstance(node, ast.Call)
+                and (
+                    (isinstance(node.func, ast.Name) and node.func.id == "handler")
+                    or (isinstance(node.func, ast.Attribute) and node.func.attr == "handler")
+                )
             )
-        ]
-        self.assertEqual(len(handler_calls), 1)
-        handler_call = handler_calls[0]
-        self.assertEqual(
-            ast.unparse(handler_call.func),
-            "provider_participant.handler.handler",
         )
         self.assertEqual(
-            tuple(ast.unparse(argument) for argument in handler_call.args),
-            ("request", "provider_context"),
+            handler_call_sites,
+            (
+                (
+                    "_run_memory_observe_participant",
+                    "provider_participant.handler.handler",
+                    ("request", "provider_context"),
+                    (),
+                ),
+                (
+                    "_run_memory_observe_profile_participant",
+                    "participant.handler.handler",
+                    ("envelope.request", "provider_context"),
+                    (),
+                ),
+            ),
         )
-        self.assertEqual(handler_call.keywords, [])
 
 
 class MemorySemanticAdmissionArchitectureTests(unittest.TestCase):
