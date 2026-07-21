@@ -12,6 +12,8 @@ from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_FAILURE_REASON_PRECEDENCE,
     AGENT_RUN_INVOKE_COMMAND,
+    AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+    AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
     AGENT_RUN_JOB_TYPE,
     AGENT_RUN_LIFECYCLE_INVALID_REASON,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
@@ -51,6 +53,32 @@ from branespace.kernel.domain.capability_invocation_traces import (
     parse_capability_invocation_trace_payload_union,
 )
 from branespace.kernel.domain.events import Event, EventValidationError
+from branespace.kernel.domain.memory_aware_agent_runs import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    AGENT_RUN_MEMORY_AWARE_FAILURE_REASON_PRECEDENCE,
+    AGENT_RUN_MEMORY_AWARE_JOB_METADATA_SCHEMA_ID,
+    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+    AgentRunMemoryAwareContractValidationError,
+    parse_agent_run_memory_aware_failure_closure_payload,
+    parse_agent_run_memory_aware_job_metadata_payload,
+    parse_agent_run_memory_aware_model_inference_intent_payload,
+    parse_agent_run_memory_aware_move_metadata_payload,
+    parse_agent_run_memory_selection_recorded_payload,
+)
+from branespace.kernel.domain.memory_operation_authority import (
+    MEMORY_RECALL_AUTHORITY_SCOPE_SCHEMA_ID,
+    MEMORY_RECALL_BINDING_SCHEMA_ID,
+)
+from branespace.kernel.domain.memory_operation_invocations import (
+    MEMORY_OPERATION_EVENT_SOURCE,
+    MEMORY_OPERATION_INTENT_PAYLOAD_FIELDS,
+    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+    MemoryOperationInvocationValidationError,
+    parse_memory_operation_intent_payload,
+    parse_memory_operation_outcome_payload,
+)
+from branespace.kernel.domain.memory_operations import MEMORY_RECALL_CAPABILITY_NAME
 from branespace.kernel.domain.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
     MODEL_INFER_REQUEST_SCHEMA_ID,
@@ -93,6 +121,7 @@ from branespace.kernel.domain.runtime import (
 from branespace.kernel.ports.runtime import RuntimeStore
 
 BOUND_MODEL_PROVENANCE_INVALID_REASON = "bound_model_provenance_invalid"
+MEMORY_SELECTION_PROVENANCE_INVALID_REASON = "memory_selection_provenance_invalid"
 AGENT_RUN_INTERRUPTED_REASON = "agent_run_interrupted"
 AGENT_RUN_COMPLETED_REASON = "agent_run_completed"
 AGENT_RUN_FACTS_UNAVAILABLE_REASON = "agent_run_facts_unavailable"
@@ -112,7 +141,7 @@ _RUNTIME_EVENT_TYPES = (
     MOVE_CREATED_EVENT_TYPE,
     MOVE_STATE_CHANGED_EVENT_TYPE,
 )
-_AGENT_FACT_EVENT_TYPES = (
+_MODEL_ONLY_AGENT_FACT_EVENT_TYPES = (
     *_RUNTIME_EVENT_TYPES,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
@@ -120,6 +149,12 @@ _AGENT_FACT_EVENT_TYPES = (
     *_MODEL_TERMINAL_EVENT_TYPES,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     RELATION_CREATED_EVENT_TYPE,
+)
+_MEMORY_AWARE_AGENT_FACT_EVENT_TYPES = (
+    *_MODEL_ONLY_AGENT_FACT_EVENT_TYPES,
+    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
 )
 
 
@@ -158,6 +193,8 @@ class AgentRunFactValidationResult:
     started_event: Event | None = None
     terminal_event: Event | None = None
     child_trace_event: Event | None = None
+    memory_recall_events: tuple[Event, ...] = ()
+    memory_selection_event: Event | None = None
     relation: Relation | None = None
     relation_source_event: Event | None = None
     outer_trace_event: Event | None = None
@@ -222,14 +259,19 @@ class CapturedAgentRunChildFacts:
 class AgentRunTerminalEligibility:
     state: str
     child_provenance_invalid: bool = False
+    memory_selection_provenance_invalid: bool = False
 
     def __post_init__(self) -> None:
         if self.state not in {"eligible", "structural_invalid", "unavailable"}:
             raise ValueError("agent run terminal eligibility state is unsupported.")
         if type(self.child_provenance_invalid) is not bool:
             raise ValueError("child_provenance_invalid must be a boolean.")
-        if self.state != "eligible" and self.child_provenance_invalid:
-            raise ValueError("only eligible terminal facts can carry invalid child provenance.")
+        if type(self.memory_selection_provenance_invalid) is not bool:
+            raise ValueError("memory_selection_provenance_invalid must be a boolean.")
+        if self.state != "eligible" and (
+            self.child_provenance_invalid or self.memory_selection_provenance_invalid
+        ):
+            raise ValueError("only eligible terminal facts can carry invalid provenance.")
 
 
 class AgentRunRelationTargetAlreadyUsed(RuntimeError):
@@ -244,6 +286,10 @@ def classify_agent_run_terminal_eligibility(
     if facts.validation_state == "invalid":
         if facts.reason_code == BOUND_MODEL_PROVENANCE_INVALID_REASON:
             child_invalid = True
+            memory_selection_invalid = False
+        elif facts.reason_code == MEMORY_SELECTION_PROVENANCE_INVALID_REASON:
+            child_invalid = False
+            memory_selection_invalid = True
         else:
             return AgentRunTerminalEligibility(state="structural_invalid")
     elif (
@@ -251,6 +297,7 @@ def classify_agent_run_terminal_eligibility(
         and facts.reason_code == AGENT_RUN_INTERRUPTED_REASON
     ):
         child_invalid = False
+        memory_selection_invalid = False
     else:
         return AgentRunTerminalEligibility(state="unavailable")
 
@@ -267,6 +314,7 @@ def classify_agent_run_terminal_eligibility(
     return AgentRunTerminalEligibility(
         state="eligible",
         child_provenance_invalid=child_invalid,
+        memory_selection_provenance_invalid=memory_selection_invalid,
     )
 
 
@@ -395,6 +443,8 @@ def agent_run_initialized_prefix_matches(
         and facts.started_event is None
         and facts.terminal_event is None
         and facts.child_trace_event is None
+        and not facts.memory_recall_events
+        and facts.memory_selection_event is None
         and facts.relation is None
         and facts.outer_trace_event is None
         and facts.failure_closure_event is None
@@ -425,6 +475,7 @@ class _ParentFacts:
     move: Move
     job_metadata: Mapping[str, Any]
     move_metadata: Mapping[str, Any]
+    execution_profile: str
     durable_state: str
     lifecycle_events: tuple[Event, ...]
 
@@ -507,6 +558,30 @@ class _RelationFacts:
     errors: tuple[str, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class _MemoryRecallOperationFacts:
+    slot: Mapping[str, Any]
+    intent_event: Event | None
+    intent_payload: Mapping[str, Any] | None
+    outcome_event: Event | None
+    outcome_payload: Mapping[str, Any] | None
+
+    @property
+    def events(self) -> tuple[Event, ...]:
+        return tuple(
+            event for event in (self.intent_event, self.outcome_event) if event is not None
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class _MemoryAwarePrefixFacts:
+    recall_candidates: tuple[Event, ...] = ()
+    recall_events: tuple[Event, ...] = ()
+    selection_candidates: tuple[Event, ...] = ()
+    selection_event: Event | None = None
+    errors: tuple[str, ...] = ()
+
+
 def validate_agent_run_facts(
     *,
     runtime: RuntimeStore,
@@ -539,14 +614,23 @@ def _classify_agent_run_facts(
     if parent is None:
         return _invalid_result(reason_code=AGENT_RUN_LIFECYCLE_INVALID_REASON, errors=parent_errors)
 
-    all_events = _read_agent_events(events)
+    all_events = _read_agent_events(
+        events,
+        execution_profile=parent.execution_profile,
+    )
 
-    child = _read_child_facts(parent=parent, all_events=all_events)
+    memory_prefix = _read_memory_aware_prefix_facts(parent=parent, all_events=all_events)
+    child = _read_child_facts(
+        parent=parent,
+        all_events=all_events,
+        memory_prefix=memory_prefix,
+    )
     outer_candidates = _outer_trace_candidates(parent=parent, all_events=all_events)
     closure_candidates = _failure_closure_candidates(parent=parent, all_events=all_events)
     relation_facts = _read_relation_facts(
         parent=parent,
         child=child,
+        memory_prefix=memory_prefix,
         events=events,
         relations=relations,
         all_events=all_events,
@@ -556,6 +640,7 @@ def _classify_agent_run_facts(
             parent,
             *relation_facts.errors,
             child=child,
+            memory_prefix=memory_prefix,
         )
 
     if parent.durable_state == "running":
@@ -569,6 +654,20 @@ def _classify_agent_run_facts(
                 parent,
                 *structural_errors,
                 child=child,
+                memory_prefix=memory_prefix,
+            )
+        memory_errors = _memory_selection_errors(
+            parent=parent,
+            memory_prefix=memory_prefix,
+            child=child,
+        )
+        if memory_errors:
+            return _invalid_from_parent(
+                parent,
+                *memory_errors,
+                reason_code=MEMORY_SELECTION_PROVENANCE_INVALID_REASON,
+                child=child,
+                memory_prefix=memory_prefix,
             )
         if child.errors:
             return _invalid_from_parent(
@@ -576,6 +675,7 @@ def _classify_agent_run_facts(
                 *child.errors,
                 reason_code=BOUND_MODEL_PROVENANCE_INVALID_REASON,
                 child=child,
+                memory_prefix=memory_prefix,
             )
         return _result_from_facts(
             validation_state="interrupted",
@@ -583,6 +683,7 @@ def _classify_agent_run_facts(
             parent=parent,
             child=child,
             relation_facts=relation_facts,
+            memory_prefix=memory_prefix,
         )
 
     if parent.durable_state == "completed":
@@ -592,6 +693,7 @@ def _classify_agent_run_facts(
             outer_candidates=outer_candidates,
             closure_candidates=closure_candidates,
             relation_facts=relation_facts,
+            memory_prefix=memory_prefix,
         )
 
     return _validate_failed_shape(
@@ -600,6 +702,7 @@ def _classify_agent_run_facts(
         outer_candidates=outer_candidates,
         closure_candidates=closure_candidates,
         relation_facts=relation_facts,
+        memory_prefix=memory_prefix,
     )
 
 
@@ -631,6 +734,8 @@ def validate_agent_run_running_prefix(
         started_event=result.started_event,
         terminal_event=result.terminal_event,
         child_trace_event=result.child_trace_event,
+        memory_recall_events=result.memory_recall_events,
+        memory_selection_event=result.memory_selection_event,
         relation=result.relation,
         relation_source_event=result.relation_source_event,
         outer_trace_event=result.outer_trace_event,
@@ -669,8 +774,8 @@ def _read_parent_facts(
         errors.append("job type is not the ADR-116 agent run type.")
 
     try:
-        job_metadata = parse_agent_run_job_metadata_payload(job.payload)
-    except AgentRunContractValidationError:
+        job_metadata = _parse_job_metadata_for_schema(job.payload)
+    except AgentRunContractValidationError, AgentRunMemoryAwareContractValidationError:
         return None, (*errors, "agent run job metadata is malformed.")
 
     invocation_id = job_metadata["agent_run_invocation_id"]
@@ -679,8 +784,8 @@ def _read_parent_facts(
         if candidate.job_type != AGENT_RUN_JOB_TYPE:
             continue
         try:
-            candidate_metadata = parse_agent_run_job_metadata_payload(candidate.payload)
-        except AgentRunContractValidationError:
+            candidate_metadata = _parse_job_metadata_for_schema(candidate.payload)
+        except AgentRunContractValidationError, AgentRunMemoryAwareContractValidationError:
             if (
                 candidate.id == job.id
                 or candidate.payload.get("agent_run_invocation_id") == invocation_id
@@ -717,8 +822,11 @@ def _read_parent_facts(
         errors.append("move type is not the ADR-116 model inference move type.")
 
     try:
-        move_metadata = parse_agent_run_move_metadata_payload(move.payload)
-    except AgentRunContractValidationError:
+        move_metadata = _parse_move_metadata_for_profile(
+            move.payload,
+            execution_profile=job_metadata["execution_profile"],
+        )
+    except AgentRunContractValidationError, AgentRunMemoryAwareContractValidationError:
         return None, (*errors, "agent run move metadata is malformed.")
 
     for field_name in (
@@ -773,11 +881,34 @@ def _read_parent_facts(
             move=move,
             job_metadata=job_metadata,
             move_metadata=move_metadata,
+            execution_profile=job_metadata["execution_profile"],
             durable_state=durable_state,
             lifecycle_events=lifecycle_events,
         ),
         (),
     )
+
+
+def _parse_job_metadata_for_schema(payload: Mapping[str, Any]) -> Mapping[str, Any]:
+    schema_id = payload.get("schema_id") if isinstance(payload, Mapping) else None
+    if schema_id == AGENT_RUN_MEMORY_AWARE_JOB_METADATA_SCHEMA_ID:
+        return parse_agent_run_memory_aware_job_metadata_payload(payload)
+    if schema_id in {
+        AGENT_RUN_JOB_METADATA_SCHEMA_ID,
+        AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
+    }:
+        return parse_agent_run_job_metadata_payload(payload)
+    raise AgentRunContractValidationError("agent run job metadata schema is unsupported.")
+
+
+def _parse_move_metadata_for_profile(
+    payload: Mapping[str, Any],
+    *,
+    execution_profile: str,
+) -> Mapping[str, Any]:
+    if execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        return parse_agent_run_memory_aware_move_metadata_payload(payload)
+    return parse_agent_run_move_metadata_payload(payload)
 
 
 def _initiator_from_job_metadata(
@@ -921,15 +1052,355 @@ def _validate_lifecycle_events(
     return tuple(selected), tuple(_deduplicate(errors))
 
 
-def _read_agent_events(events: AgentRunEventReader) -> tuple[Event, ...]:
+def _read_agent_events(
+    events: AgentRunEventReader,
+    *,
+    execution_profile: str,
+) -> tuple[Event, ...]:
+    event_types = (
+        _MEMORY_AWARE_AGENT_FACT_EVENT_TYPES
+        if execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+        else _MODEL_ONLY_AGENT_FACT_EVENT_TYPES
+    )
     try:
-        return events.list_events_by_type(event_types=_AGENT_FACT_EVENT_TYPES)
+        return events.list_events_by_type(event_types=event_types)
     except Exception as exc:
         # See _read_parent_facts: this API is global, not operation-scoped.
         raise _AgentRunFactReadUnavailable from exc
 
 
-def _read_child_facts(*, parent: _ParentFacts, all_events: tuple[Event, ...]) -> _ChildFacts:
+def _read_memory_aware_prefix_facts(
+    *,
+    parent: _ParentFacts,
+    all_events: tuple[Event, ...],
+) -> _MemoryAwarePrefixFacts:
+    if parent.execution_profile != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        return _MemoryAwarePrefixFacts()
+
+    invocation_id = parent.job_metadata["agent_run_invocation_id"]
+    memory_operation_events = tuple(
+        event
+        for event in all_events
+        if event.event_type
+        in {
+            MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+            MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+        }
+    )
+    raw_recall_candidates = tuple(
+        event
+        for event in memory_operation_events
+        if event.payload.get("parent_operation_id") == invocation_id
+        and (
+            event.payload.get("capability_name") == MEMORY_RECALL_CAPABILITY_NAME
+            or event.payload.get("binding_schema_id") == MEMORY_RECALL_BINDING_SCHEMA_ID
+            or event.payload.get("authority_scope_schema_id")
+            == MEMORY_RECALL_AUTHORITY_SCOPE_SCHEMA_ID
+        )
+    )
+    raw_recall_candidate_ids = {event.id for event in raw_recall_candidates}
+    seeded_operation_ids = {
+        operation_id
+        for event in raw_recall_candidates
+        if isinstance((operation_id := event.payload.get("operation_id")), str) and operation_id
+    }
+    recall_candidates = tuple(
+        sorted(
+            (
+                event
+                for event in memory_operation_events
+                if event.id in raw_recall_candidate_ids
+                or event.payload.get("operation_id") in seeded_operation_ids
+            ),
+            key=lambda event: event.sequence,
+        )
+    )
+    selection_candidates = tuple(
+        event
+        for event in all_events
+        if event.event_type == AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE
+        and _agent_event_touches(event, parent)
+    )
+    errors: list[str] = []
+    grouped: dict[
+        str,
+        dict[str, list[tuple[Event, Mapping[str, Any]]]],
+    ] = {}
+    bound_slots = tuple(parent.job_metadata["memory_recall_providers"])
+    slots_by_ordinal = {slot["participant_ordinal"]: slot for slot in bound_slots}
+
+    for event in recall_candidates:
+        try:
+            if event.event_type == MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE:
+                payload = parse_memory_operation_intent_payload(event.payload)
+                kind = "intent"
+            else:
+                payload = parse_memory_operation_outcome_payload(event.payload)
+                kind = "outcome"
+        except MemoryOperationInvocationValidationError:
+            errors.append("Memory Recall operation payload is malformed.")
+            continue
+        if (
+            payload["capability_name"] != MEMORY_RECALL_CAPABILITY_NAME
+            or payload["parent_operation_id"] != invocation_id
+        ):
+            errors.append("Memory Recall operation parent lineage is invalid.")
+            continue
+        event_valid = True
+        if event.source != MEMORY_OPERATION_EVENT_SOURCE:
+            errors.append("Memory Recall operation source is invalid.")
+            event_valid = False
+        if event.actor_id != parent.job_metadata["agent_provider_plugin_id"]:
+            errors.append("Memory Recall operation actor is invalid.")
+            event_valid = False
+        if event.sequence <= parent.move_running_event.sequence:
+            errors.append("Memory Recall facts must follow the Move-running event.")
+            event_valid = False
+        slot = slots_by_ordinal.get(payload["provider_ordinal"])
+        if slot is None or not _memory_recall_payload_matches_slot(payload, slot):
+            errors.append("Memory Recall operation does not match a bound provider slot.")
+            continue
+        if not event_valid:
+            continue
+        operation = grouped.setdefault(
+            payload["operation_id"],
+            {"intent": [], "outcome": []},
+        )
+        operation[kind].append((event, payload))
+
+    operations: list[_MemoryRecallOperationFacts] = []
+    slot_operation_counts: dict[int, int] = {}
+    for grouped_events in grouped.values():
+        intents = grouped_events["intent"]
+        outcomes = grouped_events["outcome"]
+        operation_valid = True
+        if len(intents) > 1:
+            errors.append(_exact_count_error("Memory Recall intent event", len(intents)))
+            operation_valid = False
+        if len(outcomes) > 1:
+            errors.append(_exact_count_error("Memory Recall outcome event", len(outcomes)))
+            operation_valid = False
+        intent_event, intent_payload = intents[0] if len(intents) == 1 else (None, None)
+        outcome_event, outcome_payload = outcomes[0] if len(outcomes) == 1 else (None, None)
+        if outcome_event is not None and intent_event is None:
+            errors.append("Memory Recall outcome exists without one canonical intent.")
+            operation_valid = False
+        if (
+            intent_event is not None
+            and outcome_event is not None
+            and (
+                not _memory_operation_identity_matches(intent_payload, outcome_payload)
+                or intent_event.sequence >= outcome_event.sequence
+            )
+        ):
+            errors.append("Memory Recall intent and outcome lineage is invalid.")
+            operation_valid = False
+        canonical_payload = intent_payload or outcome_payload
+        if canonical_payload is None or not operation_valid:
+            continue
+        slot = slots_by_ordinal[canonical_payload["provider_ordinal"]]
+        ordinal = slot["participant_ordinal"]
+        slot_operation_counts[ordinal] = slot_operation_counts.get(ordinal, 0) + 1
+        operations.append(
+            _MemoryRecallOperationFacts(
+                slot=slot,
+                intent_event=intent_event,
+                intent_payload=intent_payload,
+                outcome_event=outcome_event,
+                outcome_payload=outcome_payload,
+            )
+        )
+    if any(count > 1 for count in slot_operation_counts.values()):
+        errors.append("Memory Recall provider slot has multiple operation groups.")
+    operations.sort(key=lambda operation: operation.slot["participant_ordinal"])
+    operations_by_ordinal = {
+        operation.slot["participant_ordinal"]: operation for operation in operations
+    }
+    for current in operations:
+        current_ordinal = current.slot["participant_ordinal"]
+        if any(
+            slot["participant_required"]
+            and not _memory_recall_operation_succeeded(
+                operations_by_ordinal.get(slot["participant_ordinal"])
+            )
+            for slot in bound_slots[:current_ordinal]
+        ):
+            errors.append("Memory Recall facts continue after an incomplete required provider.")
+            break
+    for previous, current in zip(operations, operations[1:], strict=False):
+        if max(event.sequence for event in previous.events) >= min(
+            event.sequence for event in current.events
+        ):
+            errors.append("Memory Recall provider operations are not sequentially ordered.")
+            break
+
+    selection_event: Event | None = None
+    selection_payload: Mapping[str, Any] | None = None
+    if len(selection_candidates) > 1:
+        errors.append(_exact_count_error("Memory selection event", len(selection_candidates)))
+    elif len(selection_candidates) == 1:
+        candidate = selection_candidates[0]
+        try:
+            parsed = parse_agent_run_memory_selection_recorded_payload(candidate.payload)
+        except AgentRunMemoryAwareContractValidationError:
+            errors.append("Memory selection payload is malformed.")
+        else:
+            expected_fields = {
+                "agent_run_invocation_id": invocation_id,
+                "job_id": parent.job.id,
+                "run_id": parent.run.id,
+                "move_id": parent.move.id,
+                "agent_provider_id": parent.job_metadata["agent_provider_id"],
+                "agent_provider_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
+                "execution_profile": parent.execution_profile,
+                "binding_digest": parent.job_metadata["binding_digest"],
+                "agent_authority_scope_schema_id": parent.job_metadata[
+                    "agent_authority_scope_schema_id"
+                ],
+                "agent_authority_scope_digest": parent.job_metadata["agent_authority_scope_digest"],
+            }
+            if any(parsed[field] != value for field, value in expected_fields.items()):
+                errors.append("Memory selection identities do not match the parent lifecycle.")
+            elif candidate.source != AGENT_RUN_EVENT_SOURCE:
+                errors.append("Memory selection source is invalid.")
+            elif candidate.actor_id != parent.job_metadata["agent_provider_plugin_id"]:
+                errors.append("Memory selection actor is invalid.")
+            else:
+                selection_event = candidate
+                selection_payload = parsed
+        if candidate.sequence <= parent.move_running_event.sequence:
+            errors.append("Memory selection must follow the Move-running event.")
+        if any(event.sequence >= candidate.sequence for event in recall_candidates):
+            errors.append("Memory Recall facts must precede Memory selection.")
+
+    if selection_payload is not None:
+        errors.extend(
+            _memory_recall_selection_errors(
+                bound_slots=bound_slots,
+                operations=tuple(operations),
+                selection_payload=selection_payload,
+            )
+        )
+
+    return _MemoryAwarePrefixFacts(
+        recall_candidates=recall_candidates,
+        recall_events=tuple(
+            sorted(
+                (event for operation in operations for event in operation.events),
+                key=lambda event: event.sequence,
+            )
+        ),
+        selection_candidates=selection_candidates,
+        selection_event=selection_event,
+        errors=tuple(_deduplicate(errors)),
+    )
+
+
+def _memory_recall_payload_matches_slot(
+    payload: Mapping[str, Any],
+    slot: Mapping[str, Any],
+) -> bool:
+    return (
+        payload["selected_provider_id"] == slot["provider_id"]
+        and payload["selected_provider_plugin_id"] == slot["provider_plugin_id"]
+        and payload["provider_ordinal"] == slot["participant_ordinal"]
+        and payload["provider_required"] is slot["participant_required"]
+        and payload["binding_digest"] == slot["binding_digest"]
+        and payload["authority_scope_schema_id"] == slot["authority_scope_schema_id"]
+        and payload["authority_scope_digest"] == slot["authority_scope_digest"]
+    )
+
+
+def _memory_operation_identity_matches(
+    intent_payload: Mapping[str, Any] | None,
+    outcome_payload: Mapping[str, Any] | None,
+) -> bool:
+    if intent_payload is None or outcome_payload is None:
+        return False
+    return all(
+        intent_payload[field] == outcome_payload[field]
+        for field in MEMORY_OPERATION_INTENT_PAYLOAD_FIELDS
+    )
+
+
+def _memory_recall_operation_succeeded(
+    operation: _MemoryRecallOperationFacts | None,
+) -> bool:
+    return (
+        operation is not None
+        and operation.intent_event is not None
+        and operation.outcome_event is not None
+        and operation.outcome_payload is not None
+        and operation.outcome_payload["outcome_state"] == "success"
+    )
+
+
+def _memory_recall_selection_errors(
+    *,
+    bound_slots: tuple[Mapping[str, Any], ...],
+    operations: tuple[_MemoryRecallOperationFacts, ...],
+    selection_payload: Mapping[str, Any],
+) -> tuple[str, ...]:
+    errors: list[str] = []
+    selection_slots = tuple(selection_payload["memory_recall_slots"])
+    if not selection_payload["recall_attempted"]:
+        if selection_slots or operations:
+            errors.append("skipped Memory Recall must not have slots or operation facts.")
+        return tuple(errors)
+    if len(selection_slots) != len(bound_slots):
+        errors.append("Memory selection slots do not match the bound Recall plan.")
+        return tuple(errors)
+
+    operations_by_ordinal: dict[int, tuple[_MemoryRecallOperationFacts, ...]] = {}
+    for slot in bound_slots:
+        ordinal = slot["participant_ordinal"]
+        operations_by_ordinal[ordinal] = tuple(
+            operation
+            for operation in operations
+            if operation.slot["participant_ordinal"] == ordinal
+        )
+    for bound, selected in zip(bound_slots, selection_slots, strict=True):
+        if any(
+            selected[field] != bound[bound_field]
+            for field, bound_field in (
+                ("provider_id", "provider_id"),
+                ("provider_plugin_id", "provider_plugin_id"),
+                ("participant_ordinal", "participant_ordinal"),
+                ("participant_required", "participant_required"),
+            )
+        ):
+            errors.append("Memory selection slot does not match its bound Recall provider.")
+            continue
+        slot_operations = operations_by_ordinal[selected["participant_ordinal"]]
+        state = selected["slot_state"]
+        if state == "optional_failed":
+            if len(slot_operations) > 1:
+                errors.append("optional-failed Memory slot has multiple operation groups.")
+            continue
+        if len(slot_operations) != 1:
+            errors.append("successful Memory slot requires one Recall operation group.")
+            continue
+        operation = slot_operations[0]
+        outcome = operation.outcome_payload
+        if (
+            operation.intent_event is None
+            or outcome is None
+            or outcome["outcome_state"] != "success"
+        ):
+            errors.append("successful Memory slot requires one successful Recall outcome.")
+            continue
+        expected_count = selected["recalled_item_count"]
+        if outcome["recall_item_count"] != expected_count:
+            errors.append("Memory Recall outcome count does not match its selection slot.")
+    return tuple(_deduplicate(errors))
+
+
+def _read_child_facts(
+    *,
+    parent: _ParentFacts,
+    all_events: tuple[Event, ...],
+    memory_prefix: _MemoryAwarePrefixFacts,
+) -> _ChildFacts:
     parent_intent_candidates = tuple(
         event
         for event in all_events
@@ -957,7 +1428,11 @@ def _read_child_facts(*, parent: _ParentFacts, all_events: tuple[Event, ...]) ->
         errors.append(_exact_count_error("model intent event", len(intent_candidates)))
     elif len(intent_candidates) == 1:
         candidate = intent_candidates[0]
-        intent_errors, parsed = _intent_errors(candidate, parent=parent)
+        intent_errors, parsed = _intent_errors(
+            candidate,
+            parent=parent,
+            memory_prefix=memory_prefix,
+        )
         errors.extend(intent_errors)
         if not intent_errors and parsed is not None:
             intent_event = candidate
@@ -1065,35 +1540,96 @@ def _read_child_facts(*, parent: _ParentFacts, all_events: tuple[Event, ...]) ->
     )
 
 
+def _memory_selection_errors(
+    *,
+    parent: _ParentFacts,
+    memory_prefix: _MemoryAwarePrefixFacts,
+    child: _ChildFacts,
+) -> tuple[str, ...]:
+    if parent.execution_profile != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        return ()
+    errors = list(memory_prefix.errors)
+    for candidate in child.intent_candidates:
+        selection = memory_prefix.selection_event
+        if (
+            selection is None
+            or candidate.payload.get("memory_selection_event_id") != selection.id
+            or selection.sequence >= candidate.sequence
+        ):
+            errors.append("model intent does not name the canonical Memory selection event.")
+    return tuple(_deduplicate(errors))
+
+
 def _intent_errors(
     event: Event,
     *,
     parent: _ParentFacts,
+    memory_prefix: _MemoryAwarePrefixFacts,
 ) -> tuple[tuple[str, ...], Mapping[str, Any] | None]:
     errors: list[str] = []
-    try:
-        payload = parse_agent_run_model_inference_intent_payload(event.payload)
-    except AgentRunContractValidationError:
-        return ("model intent payload is malformed.",), None
-    initiator = _initiator_from_job_metadata(parent.job_metadata)
-    expected = agent_run_model_inference_intent_payload_for_initiator(
-        agent_run_invocation_id=parent.job_metadata["agent_run_invocation_id"],
-        child_model_invocation_id=payload["child_model_invocation_id"],
-        job_id=parent.job.id,
-        run_id=parent.run.id,
-        move_id=parent.move.id,
-        initiator=initiator,
-        agent_provider_id=parent.job_metadata["agent_provider_id"],
-        agent_provider_plugin_id=parent.job_metadata["agent_provider_plugin_id"],
-        model_provider_id=parent.move_metadata["model_provider_id"],
-        model_provider_plugin_id=parent.move_metadata["model_provider_plugin_id"],
-        selected_model_id=parent.move_metadata["selected_model_id"],
-        binding_digest=parent.job_metadata["binding_digest"],
-        agent_authority_scope_digest=parent.job_metadata["agent_authority_scope_digest"],
-        model_authority_scope_digest=parent.move_metadata["model_authority_scope_digest"],
-    )
-    if payload != expected:
-        errors.append("model intent identities do not match the parent lifecycle.")
+    if parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        try:
+            payload = parse_agent_run_memory_aware_model_inference_intent_payload(event.payload)
+        except AgentRunMemoryAwareContractValidationError:
+            return ("model intent payload is malformed.",), None
+        expected_fields = {
+            "agent_run_invocation_id": parent.job_metadata["agent_run_invocation_id"],
+            "job_id": parent.job.id,
+            "run_id": parent.run.id,
+            "move_id": parent.move.id,
+            "initiator": parent.job_metadata["initiator"],
+            "agent_provider_id": parent.job_metadata["agent_provider_id"],
+            "agent_provider_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
+            "model_provider_id": parent.move_metadata["model_provider_id"],
+            "model_provider_plugin_id": parent.move_metadata["model_provider_plugin_id"],
+            "selected_model_id": parent.move_metadata["selected_model_id"],
+            "execution_profile": parent.execution_profile,
+            "binding_digest": parent.job_metadata["binding_digest"],
+            "agent_authority_scope_schema_id": parent.job_metadata[
+                "agent_authority_scope_schema_id"
+            ],
+            "agent_authority_scope_digest": parent.job_metadata["agent_authority_scope_digest"],
+            "model_authority_scope_schema_id": parent.move_metadata[
+                "model_authority_scope_schema_id"
+            ],
+            "model_authority_scope_digest": parent.move_metadata["model_authority_scope_digest"],
+            "request_schema_id": MODEL_INFER_REQUEST_SCHEMA_ID,
+            "response_schema_id": MODEL_INFER_RESPONSE_SCHEMA_ID,
+            "payload_persisted": False,
+            "response_data_persisted": False,
+        }
+        if any(payload[field] != value for field, value in expected_fields.items()):
+            errors.append("model intent identities do not match the parent lifecycle.")
+        if (
+            memory_prefix.selection_event is None
+            or payload["memory_selection_event_id"] != memory_prefix.selection_event.id
+            or memory_prefix.selection_event.sequence >= event.sequence
+        ):
+            errors.append("model intent does not name the canonical Memory selection event.")
+    else:
+        try:
+            payload = parse_agent_run_model_inference_intent_payload(event.payload)
+        except AgentRunContractValidationError:
+            return ("model intent payload is malformed.",), None
+        initiator = _initiator_from_job_metadata(parent.job_metadata)
+        expected = agent_run_model_inference_intent_payload_for_initiator(
+            agent_run_invocation_id=parent.job_metadata["agent_run_invocation_id"],
+            child_model_invocation_id=payload["child_model_invocation_id"],
+            job_id=parent.job.id,
+            run_id=parent.run.id,
+            move_id=parent.move.id,
+            initiator=initiator,
+            agent_provider_id=parent.job_metadata["agent_provider_id"],
+            agent_provider_plugin_id=parent.job_metadata["agent_provider_plugin_id"],
+            model_provider_id=parent.move_metadata["model_provider_id"],
+            model_provider_plugin_id=parent.move_metadata["model_provider_plugin_id"],
+            selected_model_id=parent.move_metadata["selected_model_id"],
+            binding_digest=parent.job_metadata["binding_digest"],
+            agent_authority_scope_digest=parent.job_metadata["agent_authority_scope_digest"],
+            model_authority_scope_digest=parent.move_metadata["model_authority_scope_digest"],
+        )
+        if payload != expected:
+            errors.append("model intent identities do not match the parent lifecycle.")
     if event.source != AGENT_RUN_EVENT_SOURCE:
         errors.append("model intent source is invalid.")
     if event.actor_id != parent.job_metadata["agent_provider_plugin_id"]:
@@ -1373,6 +1909,7 @@ def _read_relation_facts(
     *,
     parent: _ParentFacts,
     child: _ChildFacts,
+    memory_prefix: _MemoryAwarePrefixFacts,
     events: AgentRunEventReader,
     relations: AgentRunRelationReader,
     all_events: tuple[Event, ...],
@@ -1380,6 +1917,13 @@ def _read_relation_facts(
     targets = {(RelationTargetType.MOVE.value, parent.move.id)}
     targets.update(
         (RelationTargetType.EVENT.value, event_id) for event_id in child.candidate_event_ids
+    )
+    targets.update(
+        (RelationTargetType.EVENT.value, event.id)
+        for event in (
+            *memory_prefix.recall_candidates,
+            *memory_prefix.selection_candidates,
+        )
     )
     found: dict[str, Relation] = {}
     try:
@@ -1451,8 +1995,21 @@ def _validate_completed_shape(
     outer_candidates: tuple[Event, ...],
     closure_candidates: tuple[Event, ...],
     relation_facts: _RelationFacts,
+    memory_prefix: _MemoryAwarePrefixFacts,
 ) -> AgentRunFactValidationResult:
-    errors = list(child.errors)
+    memory_errors = list(
+        _memory_selection_errors(
+            parent=parent,
+            memory_prefix=memory_prefix,
+            child=child,
+        )
+    )
+    if (
+        parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+        and memory_prefix.selection_event is None
+    ):
+        memory_errors.append("completed Memory-aware agent run requires one Memory selection.")
+    errors = [*memory_errors, *child.errors]
     if not child.complete:
         errors.append("completed agent run requires one complete canonical child fact chain.")
     elif child.terminal_event is not None:
@@ -1483,12 +2040,19 @@ def _validate_completed_shape(
         if not _strictly_increasing((child.trace_event, relation_source, outer, *terminal_suffix)):
             errors.append("completed terminal facts are not in canonical order.")
     if errors:
-        reason = (
-            BOUND_MODEL_PROVENANCE_INVALID_REASON
-            if child.errors or not child.complete
-            else AGENT_RUN_LIFECYCLE_INVALID_REASON
+        if memory_errors:
+            reason = MEMORY_SELECTION_PROVENANCE_INVALID_REASON
+        elif child.errors or not child.complete:
+            reason = BOUND_MODEL_PROVENANCE_INVALID_REASON
+        else:
+            reason = AGENT_RUN_LIFECYCLE_INVALID_REASON
+        return _invalid_from_parent(
+            parent,
+            *errors,
+            reason_code=reason,
+            child=child,
+            memory_prefix=memory_prefix,
         )
-        return _invalid_from_parent(parent, *errors, reason_code=reason, child=child)
     return _result_from_facts(
         validation_state="completed",
         reason_code=AGENT_RUN_COMPLETED_REASON,
@@ -1498,6 +2062,7 @@ def _validate_completed_shape(
         relation=relation,
         relation_source=relation_source,
         outer=outer,
+        memory_prefix=memory_prefix,
     )
 
 
@@ -1508,6 +2073,7 @@ def _validate_failed_shape(
     outer_candidates: tuple[Event, ...],
     closure_candidates: tuple[Event, ...],
     relation_facts: _RelationFacts,
+    memory_prefix: _MemoryAwarePrefixFacts,
 ) -> AgentRunFactValidationResult:
     errors: list[str] = []
     closure: Event | None = None
@@ -1516,39 +2082,14 @@ def _validate_failed_shape(
         errors.append(_exact_count_error("failure closure event", len(closure_candidates)))
     else:
         candidate = closure_candidates[0]
-        try:
-            parsed = parse_agent_run_failure_closure_payload(candidate.payload)
-        except AgentRunContractValidationError:
-            errors.append("failure closure payload is malformed.")
-        else:
-            expected = agent_run_failure_closure_payload_for_initiator(
-                agent_run_invocation_id=parent.job_metadata["agent_run_invocation_id"],
-                job_id=parent.job.id,
-                run_id=parent.run.id,
-                move_id=parent.move.id,
-                initiator=_initiator_from_job_metadata(parent.job_metadata),
-                agent_provider_id=parent.job_metadata["agent_provider_id"],
-                agent_provider_plugin_id=parent.job_metadata["agent_provider_plugin_id"],
-                model_provider_id=parent.move_metadata["model_provider_id"],
-                model_provider_plugin_id=parent.move_metadata["model_provider_plugin_id"],
-                selected_model_id=parent.move_metadata["selected_model_id"],
-                binding_digest=parent.job_metadata["binding_digest"],
-                agent_authority_scope_digest=parent.job_metadata["agent_authority_scope_digest"],
-                model_authority_scope_digest=parent.move_metadata["model_authority_scope_digest"],
-                failure_reason_code=parsed["failure_reason_code"],
-                model_intent_recorded=parsed["model_intent_recorded"],
-                model_relation_recorded=parsed["model_relation_recorded"],
-                outer_trace_recorded=parsed["outer_trace_recorded"],
-            )
-            if parsed != expected:
-                errors.append("failure closure identities do not match the lifecycle.")
-            elif candidate.source != AGENT_RUN_EVENT_SOURCE:
-                errors.append("failure closure source is invalid.")
-            elif candidate.actor_id != parent.job_metadata["agent_provider_plugin_id"]:
-                errors.append("failure closure actor is invalid.")
-            else:
-                closure = candidate
-                closure_payload = parsed
+        parsed, closure_errors = _failure_closure_payload_for_parent(
+            candidate,
+            parent=parent,
+        )
+        errors.extend(closure_errors)
+        if not closure_errors and parsed is not None:
+            closure = candidate
+            closure_payload = parsed
 
     relation_required = bool(
         closure_payload is not None and closure_payload["model_relation_recorded"]
@@ -1580,31 +2121,69 @@ def _validate_failed_shape(
             errors.append("failure closure model_relation_recorded requires outer_trace_recorded.")
         if closure_payload["model_intent_recorded"] is not child.intent_recorded:
             errors.append("failure closure model_intent_recorded flag is contradictory.")
+        if parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE and closure_payload[
+            "memory_selection_recorded"
+        ] is not (memory_prefix.selection_event is not None):
+            errors.append("failure closure memory_selection_recorded flag is contradictory.")
         if closure_payload["model_relation_recorded"] is not (relation is not None):
             errors.append("failure closure model_relation_recorded flag is contradictory.")
         if closure_payload["outer_trace_recorded"] is not (outer is not None):
             errors.append("failure closure outer_trace_recorded flag is contradictory.")
         if relation is not None and not child.complete:
             errors.append("failure relation reuses an incomplete or invalid child fact chain.")
+        if (
+            relation is not None
+            and parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+            and memory_prefix.selection_event is None
+        ):
+            errors.append("failure relation requires one canonical Memory selection.")
 
     child_provenance_errors = tuple(_deduplicate((*child.errors, *child.incomplete_errors)))
-    if closure_payload is not None and child_provenance_errors:
-        reason_precedence = tuple(AGENT_RUN_FAILURE_REASON_PRECEDENCE)
+    memory_provenance_errors = _memory_selection_errors(
+        parent=parent,
+        memory_prefix=memory_prefix,
+        child=child,
+    )
+    observable_provenance_errors = tuple(
+        _deduplicate((*memory_provenance_errors, *child_provenance_errors))
+    )
+    if closure_payload is not None and observable_provenance_errors:
+        reason_precedence = _failure_reason_precedence_for_parent(parent)
         selected_position = reason_precedence.index(closure_payload["failure_reason_code"])
-        provenance_position = reason_precedence.index(BOUND_MODEL_PROVENANCE_INVALID_REASON)
+        provenance_reason = (
+            MEMORY_SELECTION_PROVENANCE_INVALID_REASON
+            if memory_provenance_errors
+            else BOUND_MODEL_PROVENANCE_INVALID_REASON
+        )
+        provenance_position = reason_precedence.index(provenance_reason)
         if selected_position > provenance_position:
-            errors.append("failure closure reason violates observable child-fact precedence.")
-            errors.extend(child_provenance_errors)
+            errors.append(
+                "failure closure reason violates observable child-fact precedence."
+                if parent.execution_profile != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+                else "failure closure reason violates observable durable-fact precedence."
+            )
+            errors.extend(observable_provenance_errors)
 
     if closure is not None:
         first_terminal_sequence = min(
             event.sequence for event in (relation_source, outer, closure) if event is not None
         )
-        if any(event.sequence >= first_terminal_sequence for event in child.candidate_events):
-            errors.append("child model facts must precede failure terminal facts.")
+        prefix_candidates = (
+            *memory_prefix.recall_candidates,
+            *memory_prefix.selection_candidates,
+            *child.candidate_events,
+        )
+        if any(event.sequence >= first_terminal_sequence for event in prefix_candidates):
+            errors.append(
+                "child model facts must precede failure terminal facts."
+                if parent.execution_profile != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE
+                else "Memory and child model facts must precede failure terminal facts."
+            )
         ordered_prefix = tuple(
             event
             for event in (
+                *memory_prefix.recall_candidates,
+                memory_prefix.selection_event,
                 child.intent_event,
                 child.started_event,
                 child.terminal_event,
@@ -1626,6 +2205,7 @@ def _validate_failed_shape(
             *errors,
             reason_code=AGENT_RUN_LIFECYCLE_INVALID_REASON,
             child=child,
+            memory_prefix=memory_prefix,
         )
     assert closure is not None
     assert closure_payload is not None
@@ -1639,8 +2219,78 @@ def _validate_failed_shape(
         relation_source=relation_source,
         outer=outer,
         closure=closure,
-        errors=child_provenance_errors,
+        errors=observable_provenance_errors,
+        memory_prefix=memory_prefix,
     )
+
+
+def _failure_closure_payload_for_parent(
+    event: Event,
+    *,
+    parent: _ParentFacts,
+) -> tuple[Mapping[str, Any] | None, tuple[str, ...]]:
+    if parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        try:
+            parsed = parse_agent_run_memory_aware_failure_closure_payload(event.payload)
+        except AgentRunMemoryAwareContractValidationError:
+            return None, ("failure closure payload is malformed.",)
+        expected_fields = {
+            "agent_run_invocation_id": parent.job_metadata["agent_run_invocation_id"],
+            "job_id": parent.job.id,
+            "run_id": parent.run.id,
+            "move_id": parent.move.id,
+            "initiator": parent.job_metadata["initiator"],
+            "agent_provider_id": parent.job_metadata["agent_provider_id"],
+            "agent_provider_plugin_id": parent.job_metadata["agent_provider_plugin_id"],
+            "model_provider_id": parent.move_metadata["model_provider_id"],
+            "model_provider_plugin_id": parent.move_metadata["model_provider_plugin_id"],
+            "selected_model_id": parent.move_metadata["selected_model_id"],
+            "execution_profile": parent.execution_profile,
+            "binding_digest": parent.job_metadata["binding_digest"],
+            "agent_authority_scope_digest": parent.job_metadata["agent_authority_scope_digest"],
+            "model_authority_scope_digest": parent.move_metadata["model_authority_scope_digest"],
+            "payload_persisted": False,
+            "response_data_persisted": False,
+        }
+        if any(parsed[field] != value for field, value in expected_fields.items()):
+            return parsed, ("failure closure identities do not match the lifecycle.",)
+    else:
+        try:
+            parsed = parse_agent_run_failure_closure_payload(event.payload)
+        except AgentRunContractValidationError:
+            return None, ("failure closure payload is malformed.",)
+        expected = agent_run_failure_closure_payload_for_initiator(
+            agent_run_invocation_id=parent.job_metadata["agent_run_invocation_id"],
+            job_id=parent.job.id,
+            run_id=parent.run.id,
+            move_id=parent.move.id,
+            initiator=_initiator_from_job_metadata(parent.job_metadata),
+            agent_provider_id=parent.job_metadata["agent_provider_id"],
+            agent_provider_plugin_id=parent.job_metadata["agent_provider_plugin_id"],
+            model_provider_id=parent.move_metadata["model_provider_id"],
+            model_provider_plugin_id=parent.move_metadata["model_provider_plugin_id"],
+            selected_model_id=parent.move_metadata["selected_model_id"],
+            binding_digest=parent.job_metadata["binding_digest"],
+            agent_authority_scope_digest=parent.job_metadata["agent_authority_scope_digest"],
+            model_authority_scope_digest=parent.move_metadata["model_authority_scope_digest"],
+            failure_reason_code=parsed["failure_reason_code"],
+            model_intent_recorded=parsed["model_intent_recorded"],
+            model_relation_recorded=parsed["model_relation_recorded"],
+            outer_trace_recorded=parsed["outer_trace_recorded"],
+        )
+        if parsed != expected:
+            return parsed, ("failure closure identities do not match the lifecycle.",)
+    if event.source != AGENT_RUN_EVENT_SOURCE:
+        return parsed, ("failure closure source is invalid.",)
+    if event.actor_id != parent.job_metadata["agent_provider_plugin_id"]:
+        return parsed, ("failure closure actor is invalid.",)
+    return parsed, ()
+
+
+def _failure_reason_precedence_for_parent(parent: _ParentFacts) -> tuple[str, ...]:
+    if parent.execution_profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+        return tuple(AGENT_RUN_MEMORY_AWARE_FAILURE_REASON_PRECEDENCE)
+    return tuple(AGENT_RUN_FAILURE_REASON_PRECEDENCE)
 
 
 def _canonical_relation(
@@ -1783,6 +2433,7 @@ def _result_from_facts(
     outer: Event | None = None,
     closure: Event | None = None,
     errors: tuple[str, ...] = (),
+    memory_prefix: _MemoryAwarePrefixFacts | None = None,
 ) -> AgentRunFactValidationResult:
     if relation is None and len(relation_facts.relations) == 1:
         relation = relation_facts.relations[0]
@@ -1799,6 +2450,8 @@ def _result_from_facts(
         started_event=child.started_event,
         terminal_event=child.terminal_event,
         child_trace_event=child.trace_event,
+        memory_recall_events=(() if memory_prefix is None else memory_prefix.recall_events),
+        memory_selection_event=(None if memory_prefix is None else memory_prefix.selection_event),
         relation=relation,
         relation_source_event=relation_source,
         outer_trace_event=outer,
@@ -1811,6 +2464,7 @@ def _invalid_from_parent(
     *errors: str,
     reason_code: str = AGENT_RUN_LIFECYCLE_INVALID_REASON,
     child: _ChildFacts | None = None,
+    memory_prefix: _MemoryAwarePrefixFacts | None = None,
 ) -> AgentRunFactValidationResult:
     return AgentRunFactValidationResult(
         validation_state="invalid",
@@ -1825,6 +2479,8 @@ def _invalid_from_parent(
         started_event=None if child is None else child.started_event,
         terminal_event=None if child is None else child.terminal_event,
         child_trace_event=None if child is None else child.trace_event,
+        memory_recall_events=(() if memory_prefix is None else memory_prefix.recall_events),
+        memory_selection_event=(None if memory_prefix is None else memory_prefix.selection_event),
     )
 
 
