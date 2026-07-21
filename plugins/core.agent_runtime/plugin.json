@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.agent_runtime",
   "name": "Core Agent Runtime",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -14,6 +14,7 @@
   ],
   "event_types": [
     "kernel.agent.move.model_inference.intent_recorded",
+    "kernel.agent.move.memory_selection.recorded",
     "kernel.agent.run.failure_closed"
   ],
   "projections": [],

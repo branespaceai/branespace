@@ -9,6 +9,9 @@ from branespace.kernel.domain.agent_runs import (
     AGENT_RUN_MODEL_INFERENCE_INTENT_RECORDED_EVENT_TYPE,
     CORE_MOVE_ATTEMPTED_MODEL_INFERENCE_RELATION_TYPE,
 )
+from branespace.kernel.domain.memory_aware_agent_runs import (
+    AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
@@ -27,7 +30,7 @@ class AgentRuntimeContractStewardTests(unittest.TestCase):
         self.assertEqual(len(matching), 1)
         manifest = matching[0].manifest
         self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.version, "0.1.1")
+        self.assertEqual(manifest.version, "0.1.2")
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.capabilities.provides, ())
         self.assertEqual(manifest.capabilities.contracts, ())
@@ -35,6 +38,7 @@ class AgentRuntimeContractStewardTests(unittest.TestCase):
             manifest.event_types,
             (
                 AGENT_RUN_MODEL_INFERENCE_INTENT_RECORDED_EVENT_TYPE,
+                AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
                 AGENT_RUN_FAILURE_CLOSED_EVENT_TYPE,
             ),
         )
