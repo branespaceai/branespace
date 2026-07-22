@@ -10,6 +10,8 @@ Accepted on 2026-07-22 after review of the local-computer provider,
 agent-engine consumer, authority, cross-platform, and no-containment
 boundaries.
 
+Normative companion: docs/superpowers/specs/2026-07-22-direct-supervised-computer-execution-contract.md
+
 Amends: ADR-034, ADR-040
 
 Builds on ADR-004, ADR-010, ADR-016, ADR-023, ADR-028, ADR-065, ADR-097,
@@ -198,17 +200,19 @@ only a semantic role alias, an immutable safe descriptor projection, and an
 opaque operation-affine reference to an already-bound resource. The reference
 is neither a bearer token nor a provider selector.
 
-An OS upgrade, shell replacement, principal change, policy change, runtime
-artifact change, or relevant descriptor drift creates a new revision and
-invalidates stale operation authority. No platform or provider may substitute
-for another after binding.
+A change to safe planning facts—OS/platform facts, shell executable revision,
+affordances, or advertised limits—rotates the safe descriptor revision. A
+change to private principal, policy, selected provider, activated manifest or
+runtime artifact, or another private binding fact rotates the binding or
+mounted generation as applicable. Every such rotation invalidates stale
+operation authority. No platform or provider may substitute for another after
+binding.
 
-This ADR deliberately does not allocate versioned public identities for the
-resource descriptor, operation binding, authority record, supervised-consent
-challenge, delegation state, or idempotency state. Their exact closed schemas,
-digests, discriminants, and state transitions require a later Accepted ADR or
-normative companion before the composed Core execution service or HTTP route
-may ship. Prose categories in this ADR must not be claimed as a `v1` schema.
+The normative companion allocates the exact closed resource descriptor,
+private binding, challenge, supervised-authority, operation, digest, presenter,
+quarantine, and callback identities for the direct-supervised profile only. It
+does not allocate Run-delegation state or dynamic-agent roles. No prose
+category outside that companion may be claimed as a `v1` schema.
 
 ### Trusted-host claim
 
@@ -246,11 +250,14 @@ the durable plan digest binds it without making it reconstructible. A digest
 never replaces the scope record or acts as bearer authority. The engine cannot
 create, widen, renew, rebind, or retain a delegation.
 
-Revocation serializes with admission. If revocation wins, no intent or provider
-work occurs. If admission wins, the allowance remains consumed and revocation
-blocks later operations; in-flight cancellation remains a separate
-operation-affine signal. Uncertain dispatch never refunds authority and never
-permits automatic retry.
+For the second authority form, Run-delegation revocation serializes with
+admission. If revocation wins, no intent or provider work occurs. If admission
+wins, the allowance remains consumed and revocation blocks later operations;
+in-flight cancellation remains a separate operation-affine signal. The first
+direct-supervised profile has no independently mutable authority-revocation
+state; its challenge expires, is invalidated, or is consumed under the
+normative companion's exact state machine. Uncertain dispatch never refunds
+authority and never permits automatic retry.
 
 ### Effect ordering, cancellation, and durable facts
 
@@ -289,6 +296,14 @@ service. The HTTP bearer establishes only the local HTTP origin and authority
 scope; it is not user consent or computer-execution authority. Duplicate
 suppression is scoped to the exact origin, authority, binding, and request and
 must never redispatch an uncertain effect.
+
+The first accepted direct-supervised profile uses a durable one-use challenge,
+an out-of-band `local.cli` controlling-terminal presenter, a token-keyed plan
+commitment whose token and token hash are never persisted, and an
+alias-collapsed durable physical-resource quarantine. Raw HTTP cannot assert
+confirmation. The normative companion fixes the exact effect ordering,
+identities, limits, CLI/HTTP commands, and dedicated provider-supervisor
+registration gate.
 
 This ADR does not add a computer role to either accepted ADR-116 profile. A
 later computer-capable dynamic agent profile must seal a finite set of exact

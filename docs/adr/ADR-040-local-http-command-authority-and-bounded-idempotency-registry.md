@@ -22,6 +22,11 @@ Amended by ADR-122 on 2026-07-22 to exclude critical computer execution from
 generic HTTP invocation and require its dedicated supervised or Run-delegated
 authority in addition to HTTP command authority.
 
+Clarified on 2026-07-22 by ADR-122's normative companion: the first HTTP
+computer profile is direct-supervised only, has no HTTP approval route, and
+requires out-of-band `local.cli` controlling-terminal approval before the
+idempotent execute command.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -213,16 +218,29 @@ single-consumption supervised authorization or one atomically reserved
 allowance from an exact finite Run-bound delegation.
 
 The HTTP adapter cannot accept provider, risk, trust, isolation, authority,
-environment, secret, limit, or cancellation-policy overrides in the semantic
-request. Duplicate suppression is scoped to the exact origin, authority,
-binding, and request. An uncertain dispatch or terminal readback remains
-in-progress or otherwise non-replayable; no retry may cause a second provider
-effect.
+environment, secret, limit, presenter, confirmation, or cancellation-policy
+overrides in the semantic request. The first profile exposes authenticated
+resource inspection, challenge preparation, execute, and metadata-only
+operation inspection. It has no HTTP approval route and rejects raw
+`confirmed`, `approved`, or equivalent fields.
+The exact transient plan must first be displayed and approved by ADR-122's
+`local.cli` controlling-terminal presenter.
 
-ADR-122 fixes this safety boundary but does not allocate the computer-specific
-operation id, one-shot authorization, reservation, expiry, retry-lookup, or
-terminal-state schemas. A later Accepted decision must define those exact
-records and transitions before the dedicated HTTP route may ship.
+Only HTTP execute requires `Idempotency-Key`. Challenge preparation does not,
+and CLI creates no registry row. Duplicate suppression is scoped to exact
+origin, authority scope, challenge, binding, request schema, and token-keyed
+plan commitment. The binding digest transitively commits the exact provider,
+so duplicate classification needs no separate provider field or runtime mount;
+it never stores or hashes the raw request outside that commitment. An uncertain
+dispatch or terminal readback remains
+in-progress or otherwise non-replayable, and durable physical-resource
+quarantine—not registry retention—prevents a new key or alias from causing a
+second provider effect. Duplicate responses are metadata-only.
+
+ADR-122's sole normative companion fixes the direct-supervised operation,
+one-shot challenge, expiry, approval, presenter, idempotency, quarantine, and
+terminal schemas and transitions. Run-bound delegation remains gated and is
+not admitted through these routes.
 
 ### ADR-121 Plugin Settings And Memory Operations
 

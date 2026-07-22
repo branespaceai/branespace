@@ -106,6 +106,17 @@ source manifests. It does not load runtime code, register active capability
 providers, execute plugin SQL, grant permissions, enforce settings schemas, or
 create a phase-status table.
 
+ADR-122 keeps computer execution plugin-owned and outside agent engines. Its
+accepted companion fixes the first direct-supervised profile only: Core exposes
+a safe runtime resource projection while keeping provider binding private,
+requires one `local.cli` controlling-terminal approval over an exact
+token-keyed plan, records intent before one provider attempt, and quarantines
+every alias of a physical resource after an unknown outcome. CLI and
+authenticated HTTP call the same application service, but raw HTTP cannot
+self-approve and only HTTP execute uses idempotency. Execution-handler
+registration remains blocked until the exact provider runs under a dedicated
+single-purpose supervisor with exclusive child-process custody.
+
 ## Development Environment
 
 Branespace currently targets Python 3.14. The repository includes a

@@ -528,6 +528,16 @@ Windows CreateProcess argument transport have distinct semantic identities.
 An unavailable isolated resource never falls back to trusted-host execution,
 and execution output is not automatically a durable artifact.
 
+ADR-122's accepted companion fixes only the first direct-supervised product
+path. A runtime resource resolver exposes a safe descriptor while exact
+provider and physical-resource binding stays private. One durable challenge is
+approved by an out-of-band `local.cli` controlling terminal over a token-keyed
+exact plan, then consumed with metadata-only intent before one provider call.
+Raw HTTP cannot self-approve, only HTTP execute is idempotent, and an unknown
+outcome durably quarantines every alias of the same physical resource. An
+execution callback remains unregistered until a dedicated single-purpose
+provider supervisor proves exclusive payload-child custody.
+
 ---
 
 ## 10. Weave Programs
@@ -767,7 +777,8 @@ versioned typed bindings and plugin implementations; concrete strategies do
 not become kernel behavior. ADR-122 accepts the independent computer execution
 provider contracts but does not add a computer role to either fixed agent
 profile; that requires a separately accepted dynamic profile over finite
-host-bound resources.
+host-bound resources. Its direct-supervised companion creates no Job, Run, or
+Move and does not admit Run delegation by implication.
 
 ### Milestone 4: Context Compiler + Memory
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
 import subprocess
 import tomllib
@@ -346,7 +348,15 @@ class ProjectMetadataTests(unittest.TestCase):
 
         self.assertEqual(adr_status(adr), "Accepted")
         self.assertEqual(adr_declared_amendment_targets(adr), {"034", "040"})
-        self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+        companion_relative_path = (
+            "docs/superpowers/specs/2026-07-22-direct-supervised-computer-execution-contract.md"
+        )
+        self.assertIn(
+            f"Normative companion: {companion_relative_path}",
+            markdown_section(adr, "Status"),
+        )
+        companion = (PROJECT_ROOT / companion_relative_path).read_text(encoding="utf-8")
+        normalized_companion = " ".join(companion.split())
 
         required_identities = (
             "ai.branespace.core.computer_resources",
@@ -378,7 +388,222 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertIn("can never downgrade", normalized_adr)
         self.assertIn("different semantic contract", normalized_adr)
         self.assertIn("must never redispatch an uncertain effect", normalized_adr)
-        self.assertIn("does not allocate versioned public identities", normalized_adr)
+        self.assertIn("direct-supervised profile only", normalized_adr)
+
+        companion_identities = (
+            "computer.execute.direct_supervised.v1",
+            "computer.resource.declaration.trusted_host.v1",
+            "computer.resource.descriptor.trusted_host.v1",
+            "computer.resource.inspect_record.v1",
+            "computer.resource.resolver.trusted_host.v1",
+            "computer.execute.binding.trusted_host.v1",
+            "computer.execute.plan.direct_supervised.v1",
+            "computer.execute.supervised_challenge.v1",
+            "computer.execute.supervised_authority.v1",
+            "computer.execute.operation_record.v1",
+            "computer.execute.operation_inspection.v1",
+            "computer.execute.prepare_request.direct_supervised.v1",
+            "computer.execute.challenge_packet.direct_supervised.v1",
+            "computer.execute.prepare_result.direct_supervised.v1",
+            "computer.execute.provider_context.v1",
+            "computer.execute.direct_result.v1",
+            "computer.execute.callback.trusted_host.v1",
+            "computer.execute.presenter.local_cli_controlling_tty.v1",
+            "computer.execute.resource_quarantine.v1",
+            "computer.execute.intent.v1",
+            "computer.execute.terminal.v1",
+            "kernel.computer_executions.prepare_supervised",
+            "kernel.computer_executions.approve_supervised",
+            "kernel.computer_executions.execute_supervised",
+            "kernel.computer_executions.inspect",
+            "kernel.computer.execution.intent_recorded",
+            "kernel.computer.execution.terminal_recorded",
+        )
+        for identity in companion_identities:
+            self.assertIn(identity, companion)
+
+        self.assertIn("prepared -> approved -> consumed", normalized_companion)
+        self.assertIn("There is no HTTP approval route", normalized_companion)
+        self.assertIn("never persisted, hashed separately", normalized_companion)
+        self.assertIn(
+            "WARNING: This command will run with your current user account on this "
+            "trusted host. It can read, change, or delete files and use the network. "
+            "Branespace does not isolate it or guarantee that child processes or "
+            "side effects stop. Review every field before approving.",
+            companion,
+        )
+        self.assertIn("ASCII-only renderer", companion)
+        self.assertIn("U+1F600 to `\\uD83D\\uDE00`", companion)
+        self.assertIn("not a fourth durable table", normalized_companion)
+        self.assertIn(
+            "The exact challenge packet—without a separate execute or approval "
+            "variant—is both the HTTP execute body and the controlling-terminal "
+            "approval packet.",
+            normalized_companion,
+        )
+        self.assertIn(
+            "maximum active prepared-or-approved challenges database-wide 256",
+            normalized_companion,
+        )
+        self.assertIn("code `replaced`", normalized_companion)
+        self.assertIn(
+            "Operational unavailability without identity drift leaves the approved "
+            "challenge unchanged until expiry.",
+            normalized_companion,
+        )
+        self.assertIn(
+            "Worker generation is never a plan, authority, durable binding, event, "
+            "or database input.",
+            normalized_companion,
+        )
+        self.assertIn(
+            "Cancellation and cleanup mechanics are immutable semantics of the "
+            "accepted contract and exact provider artifact.",
+            normalized_companion,
+        )
+        sensitive_dto_schema = """computer.execute.prepare_request.direct_supervised.v1
+  schema_id
+  resource_reference
+  request: exact computer.execute.request.trusted_host.v1
+
+computer.execute.challenge_packet.direct_supervised.v1
+  schema_id
+  challenge_id
+  challenge_token
+  resource_reference
+  request: exact computer.execute.request.trusted_host.v1
+
+computer.execute.prepare_result.direct_supervised.v1
+  schema_id
+  challenge_packet: exact challenge-packet DTO above
+  plan: exact closed computer.execute.plan.direct_supervised.v1 object
+  plan_commitment
+  fingerprint"""
+        self.assertIn(sensitive_dto_schema, companion)
+        event_payload_schemas = """`computer.execute.intent.v1` contains exactly:
+
+```text
+schema_id
+operation_id, profile_id
+command_name: kernel.computer_executions.execute_supervised
+actor_id: local.node.operator
+command_origin, authority_scope
+challenge_id, authority_id, authority_digest
+binding: full computer.execute.binding.trusted_host.v1 record
+policy: full computer.execute.policy.direct_supervised.v1 record
+limits: full computer.execute.limits.direct_supervised.v1 record
+plan_commitment, physical_resource_lock_id
+request_schema_id, warning_id
+http_idempotency_request_digest: sha256 digest | null
+request_content_persisted: false
+response_content_persisted: false
+recorded_at
+```
+
+`computer.execute.terminal.v1` contains exactly:
+
+```text
+schema_id
+operation_id, intent_event_id
+authority_id, authority_digest
+binding_digest, policy_digest, limits_digest
+provider_outcome
+streams_present
+termination_kind: exit_code | signal | null
+termination_code: integer | null
+stdout_retained_byte_count: integer | null
+stdout_complete: Boolean | null
+stderr_retained_byte_count: integer | null
+stderr_complete: Boolean | null
+request_content_persisted: false
+response_content_persisted: false
+recorded_at
+```"""
+        self.assertIn(event_payload_schemas, companion)
+        companion_invariants = (
+            "binding: full computer.execute.binding.trusted_host.v1 record",
+            "policy: full computer.execute.policy.direct_supervised.v1 record",
+            "limits: full computer.execute.limits.direct_supervised.v1 record",
+            "closed `limits`, nullable closed `quarantine`, and Boolean `terminal_present`",
+            "The operation's `intent_event_id` must identify the exact canonical intent event",
+            "When the operation has a `terminal_event_id`, it must identify the exact "
+            "canonical terminal event",
+            "host_generation_id, resource_reference physical_resource_lock_id",
+            "maximum active challenges per authority-scope/physical-resource 1",
+            "A partial unique constraint permits at most one active challenge for that tuple",
+            "A packet is structurally parsed and its challenge identity, token MAC, "
+            "resource reference, and request are verified before it can access "
+            "mutable challenge state",
+            "Every exact identified challenge access then first compares one host UTC "
+            "instant with `expires_at`",
+            "Every `expired` and `invalidated` row is retained for at least 24 hours",
+            "while either its authority or operation exists—whichever is longer",
+            "Policy and limits are immutable within one mounted generation",
+            "never advertised, overridden by a request, or included in `limits_digest`",
+            "This v1 profile has no independently mutable supervised-authority revocation state",
+            "Supervisor discovery before T1 is readiness only",
+            "After T1, another worker cannot substitute",
+            "never copied into a descriptor, binding, digest, event, database row, or inspection",
+            "matching `^[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*$`",
+            "occupying 1 through 8,192 UTF-8 bytes",
+            "without widening, clamping, substitution, or negotiation",
+            "`aggregate_argument_bytes` from `argument_bytes` through the lesser of "
+            "65,536 and `argument_count * argument_bytes`",
+            "`approved_at` and `consumed_at` equal their respective transition's "
+            "`state_changed_at`",
+            "must be greater than or equal to the prior value",
+            "two transitions may legitimately share that second",
+            "`^[a-z][a-z0-9_]{0,63}$`",
+            "The independently host-derived `principal_digest` is the complete "
+            "durable principal binding",
+            "The initial first-party local provider declares `deadline_milliseconds=120000`",
+        )
+        for invariant in companion_invariants:
+            self.assertIn(invariant, normalized_companion)
+        self.assertNotIn("provider_principal_revision_digest", companion)
+
+        self.assertIn(
+            "A change to safe planning facts—OS/platform facts, shell executable "
+            "revision, affordances, or advertised limits—rotates the safe descriptor "
+            "revision.",
+            normalized_adr,
+        )
+        self.assertIn(
+            "For the second authority form, Run-delegation revocation serializes with admission.",
+            normalized_adr,
+        )
+        self.assertIn(
+            "The first direct-supervised profile has no independently mutable "
+            "authority-revocation state",
+            normalized_adr,
+        )
+        self.assertIn(
+            "A change to private principal, policy, selected provider, activated "
+            "manifest or runtime artifact, or another private binding fact rotates "
+            "the binding or mounted generation as applicable.",
+            normalized_adr,
+        )
+        self.assertIn("execute c2445d3a30cca3f9", companion)
+        self.assertIn(
+            "hmac-sha256:c2445d3a30cca3f9f8eed74c30e6bab26060a160a9d7c2ff4ecc72dfe9011221",
+            companion,
+        )
+        vector_match = re.search(
+            r"The exact canonical plan bytes are:\n\n```json\n(?P<bytes>\{.*\})\n```",
+            companion,
+        )
+        self.assertIsNotNone(vector_match)
+        vector_mac = hmac.new(
+            bytes(range(32)),
+            vector_match.group("bytes").encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        self.assertEqual(
+            vector_mac,
+            "c2445d3a30cca3f9f8eed74c30e6bab26060a160a9d7c2ff4ecc72dfe9011221",
+        )
+        self.assertIn("Only HTTP execute uses idempotency", normalized_companion)
+        self.assertIn("dedicated, single-purpose provider supervisor process", companion)
 
         reciprocal_identity_checks = {
             "ADR-034-first-local-capability-provider-invocation.md": (

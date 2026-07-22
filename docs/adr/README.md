@@ -209,7 +209,12 @@ exact resource binding, supervised or finite Run-delegated authority,
 intent-before-effect provenance, honest no-containment claims, and no generic
 invocation or isolated fallback. Computer execution remains outside agent
 engines; a later dynamic agent profile may consume only finite host-bound typed
-roles.
+roles. Its sole normative companion fixes only the first direct-supervised
+profile: safe runtime resource resolution, private binding, token-keyed plan
+commitment, `local.cli` controlling-terminal approval, exact one-attempt
+ordering, alias-collapsed durable quarantine, CLI/HTTP parity, and the dedicated
+provider-supervisor registration gate. It does not admit Run delegation or an
+agent computer role.
 
 ## Proposed Decisions
 
