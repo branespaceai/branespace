@@ -51,6 +51,7 @@ from branespace.kernel.domain.memory_operations import (
 )
 from branespace.kernel.domain.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
@@ -76,7 +77,6 @@ from tests.test_capability_admission_inspection import (
 from tests.test_memory_active_generation_pin_materialization import (
     MEMORY_ACTIVE_GENERATION_PIN_RESULT_SCHEMA_ID,
     _base_manifest,
-    _make_steward_activatable,
     _model_embed_contract_reference,
     _write_json,
 )
@@ -421,9 +421,14 @@ def _build_fixture(root: Path) -> _Fixture:
     memory_steward_dir = source_root / "core.memory"
     memory_steward_dir.mkdir()
     shutil.copy2(CORE_MEMORY_MANIFEST, memory_steward_dir / "plugin.json")
-    _make_steward_activatable(memory_steward_dir)
     _copy_contract_steward(source_root)
-    _make_steward_activatable(source_root / "core.models")
+    for steward_dir in (memory_steward_dir, source_root / "core.models"):
+        steward_manifest = json.loads((steward_dir / "plugin.json").read_text(encoding="utf-8"))
+        if (
+            steward_manifest["entrypoints"] != {}
+            or steward_manifest.get("runtime_artifacts", []) != []
+        ):
+            raise AssertionError("contract steward fixture must remain source-only")
 
     memory_handler_log = root / "memory-handler.log"
     model_handler_log = root / "model-handler.log"
@@ -440,9 +445,7 @@ def _build_fixture(root: Path) -> _Fixture:
     )
 
     for plugin_id in (
-        "ai.branespace.core.models",
         EMBEDDING_PROVIDER_PLUGIN_ID,
-        MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
         MEMORY_PLUGIN_ID,
     ):
         install_enable_activate_plugin(app_home, plugin_id, source_root)
@@ -451,6 +454,14 @@ def _build_fixture(root: Path) -> _Fixture:
         home=app_home,
         plugin_source_roots=(source_root,),
     )
+    activated_plugin_ids = {
+        activation.plugin_id for activation in runtime.activated_manifest_digests
+    }
+    if activated_plugin_ids & {
+        MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+        MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
+    }:
+        raise AssertionError("source-only contract steward acquired lifecycle authority")
     settings_snapshot = replace_plugin_settings(
         home=app_home,
         plugin_source_roots=(source_root,),

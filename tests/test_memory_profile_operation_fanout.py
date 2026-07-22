@@ -953,7 +953,6 @@ def _build_profile_fixture(
             recall_count=recall_count,
             observe_count=observe_count,
             no_persistence_observe=no_persistence_observe,
-            activate_memory_steward=True,
             with_memory_provider_databases=True,
         )
 

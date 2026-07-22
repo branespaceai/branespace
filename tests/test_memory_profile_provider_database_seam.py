@@ -20,16 +20,13 @@ from branespace.app.services.memory_provider_databases.queries import (
     _prepare_memory_profile_provider_database,
     _revalidate_prepared_memory_profile_provider_database,
 )
-from branespace.app.services.plugins.commands import disable_plugin
 from branespace.data_layer.sqlite.plugins.provider_database import (
     MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
     MemoryProviderDatabaseUnavailable,
 )
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_OBSERVE_CONTRACT_ID,
-    MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
     seal_memory_provider_database_binding,
 )
 from tests.test_memory_profile_exact_database_seam import (
@@ -40,6 +37,7 @@ from tests.test_memory_profile_exact_database_seam import (
 from tests.test_memory_provider_database_facet import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
+    _drift_memory_contract_package,
 )
 
 _OPERATION_BINDING_DIGEST = "sha256:" + ("e" * 64)
@@ -163,27 +161,38 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
             with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
                 _revalidate_prepared_memory_profile_provider_database(forged)
 
-    def test_steward_status_and_contract_package_reference_drift_fail_closed(self) -> None:
+    def test_source_contract_package_and_provider_reference_drift_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
             provider = fixture.add_provider("profile_contract_drift")
             mounted = fixture.mount()
             route = _exact_route(mounted, provider)
             currentness = _profile_currentness(fixture, mounted, provider, route)
-            statuses, error = queries.activation_statuses_for_home(fixture.app_home)
-            self.assertIsNone(error)
-            steward_status = statuses[MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID]
-            altered_statuses = dict(statuses)
-            altered_statuses[MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID] = replace(
-                steward_status,
-                plugin_id="ai.branespace.core.changed_steward",
-            )
+            _drift_memory_contract_package(fixture)
+            with self.assertRaises(MemoryProviderDatabaseFacetUnavailable):
+                _prepare_memory_profile_provider_database(
+                    home=fixture.app_home,
+                    plugin_source_roots=fixture.source_roots,
+                    mounted_runtime=mounted,
+                    provider_currentness=currentness,
+                    operation_binding_digest=_OPERATION_BINDING_DIGEST,
+                )
 
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("profile_reference_drift")
+            mounted = fixture.mount()
+            route = _exact_route(mounted, provider)
+            currentness = _profile_currentness(fixture, mounted, provider, route)
+            original_current = queries.currently_activated_plugin_manifests
             with (
                 patch.object(
                     queries,
-                    "activation_statuses_for_home",
-                    return_value=(altered_statuses, None),
+                    "currently_activated_plugin_manifests",
+                    side_effect=lambda *args, **kwargs: _with_drifted_provider_reference(
+                        original_current(*args, **kwargs),
+                        provider,
+                    ),
                 ),
                 self.assertRaises(MemoryProviderDatabaseFacetUnavailable),
             ):
@@ -195,37 +204,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                     operation_binding_digest=_OPERATION_BINDING_DIGEST,
                 )
 
-            original_current = queries.currently_activated_plugin_manifests
-            for label, alter in (
-                ("missing steward package", _without_selected_steward_package),
-                ("provider reference digest drift", _with_drifted_provider_reference),
-            ):
-
-                def altered_current(
-                    *args: Any,
-                    _alter: Any = alter,
-                    **kwargs: Any,
-                ) -> tuple[Any, ...]:
-                    return _alter(original_current(*args, **kwargs), provider)
-
-                with (
-                    self.subTest(label=label),
-                    patch.object(
-                        queries,
-                        "currently_activated_plugin_manifests",
-                        side_effect=altered_current,
-                    ),
-                    self.assertRaises(MemoryProviderDatabaseFacetUnavailable),
-                ):
-                    _prepare_memory_profile_provider_database(
-                        home=fixture.app_home,
-                        plugin_source_roots=fixture.source_roots,
-                        mounted_runtime=mounted,
-                        provider_currentness=currentness,
-                        operation_binding_digest=_OPERATION_BINDING_DIGEST,
-                    )
-
-    def test_steward_disablement_between_transactions_blocks_callback_and_revokes(
+    def test_contract_package_drift_between_transactions_blocks_callback_and_revokes(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -244,11 +223,7 @@ class MemoryProfileProviderDatabaseSeamTests(unittest.TestCase):
                     ),
                     (),
                 )
-                disable_plugin(
-                    home=fixture.app_home,
-                    plugin_id=MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _drift_memory_contract_package(fixture)
 
                 def forbidden(_database: Any) -> None:
                     nonlocal callback_called
@@ -305,31 +280,6 @@ def _prepare_profile(
             route,
         ),
         operation_binding_digest=_OPERATION_BINDING_DIGEST,
-    )
-
-
-def _without_selected_steward_package(
-    activated: tuple[Any, ...],
-    _provider: FixtureProvider,
-) -> tuple[Any, ...]:
-    return tuple(
-        replace(
-            record,
-            manifest=replace(
-                record.manifest,
-                capabilities=replace(
-                    record.manifest.capabilities,
-                    contracts=tuple(
-                        package
-                        for package in record.manifest.capabilities.contracts
-                        if package.contract_id != MEMORY_OBSERVE_CONTRACT_ID
-                    ),
-                ),
-            ),
-        )
-        if record.plugin_id == MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID
-        else record
-        for record in activated
     )
 
 

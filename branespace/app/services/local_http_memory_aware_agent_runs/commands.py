@@ -82,6 +82,9 @@ from branespace.kernel.domain.model_inference_authority import (
 )
 from branespace.kernel.ports.secrets import SecretVault
 from branespace.kernel.services.agent_runs import (
+    AGENT_RUN_COMPLETED_REASON as DURABLE_AGENT_RUN_COMPLETED_REASON,
+)
+from branespace.kernel.services.agent_runs import (
     AgentRunFactValidationResult,
     AgentRunLifecycleIdentity,
     agent_run_terminal_readback_matches,
@@ -508,7 +511,7 @@ def _require_durable_invocation_provenance(
         raise TypeError
     if (
         invocation.invocation_state == "succeeded"
-        and invocation.invocation_reason != facts.reason_code
+        and facts.reason_code != DURABLE_AGENT_RUN_COMPLETED_REASON
     ):
         raise TypeError
     if (

@@ -83,7 +83,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -182,7 +181,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -252,7 +250,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -351,7 +348,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -400,7 +396,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -509,7 +504,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -633,7 +627,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -794,7 +787,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -1037,7 +1029,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -1307,7 +1298,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -1446,7 +1436,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -1667,7 +1656,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -1960,7 +1948,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -2087,7 +2074,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -2321,7 +2307,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=2,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -2630,7 +2615,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -2796,7 +2780,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -2845,7 +2828,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -2979,7 +2961,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -3030,7 +3011,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -3076,7 +3056,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -3142,7 +3121,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=0,
                 observe_count=1,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -3199,7 +3177,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=2,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = None
@@ -3259,7 +3236,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 recall_count=0,
                 observe_count=1,
                 no_persistence_observe=True,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None
@@ -3300,7 +3276,6 @@ class MemoryProfileOperationDatabaseFacetTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             owner = other = custody = None

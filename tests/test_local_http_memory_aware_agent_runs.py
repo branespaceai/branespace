@@ -68,7 +68,10 @@ from branespace.kernel.domain.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.runtime import Job, JobState, Move, MoveState, Run, RunState
-from branespace.kernel.services.agent_runs import AgentRunFactValidationResult
+from branespace.kernel.services.agent_runs import (
+    AGENT_RUN_COMPLETED_REASON,
+    AgentRunFactValidationResult,
+)
 
 NOW = datetime(2026, 7, 22, 10, 0, 0, tzinfo=UTC)
 IDEMPOTENCY_KEY = "memory-aware-agent-request-1"
@@ -133,6 +136,8 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(invoke.call_count, 1)
             self.assertEqual(first.result_state, "completed", first)
             self.assertEqual(first.invocation_state, "succeeded")
+            self.assertEqual(first.invocation_reason, "agent run completed.")
+            self.assertNotEqual(first.invocation_reason, AGENT_RUN_COMPLETED_REASON)
             self.assertEqual(first.idempotency_record_state, "completed")
             self.assertIsNotNone(first.response_payload)
             assert first.response_payload is not None
@@ -628,6 +633,44 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(result.idempotency_record_state, "in_progress")
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
+    def test_success_requires_canonical_durable_completion_reason(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home, source_root, mounted_runtime = initialized_host(Path(tmpdir))
+            authority_scope = f"app_home:{app_home}"
+
+            def succeed(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
+                return invocation_result(
+                    app_home=app_home,
+                    invocation_id=kwargs["agent_run_invocation_id"],
+                    agent_provider_id=kwargs["agent_provider_id"],
+                    model_provider_id=kwargs["model_provider_id"],
+                    model_id=kwargs["model_id"],
+                )
+
+            def facts_with_public_reason(
+                *, app_home: Path, job_id: str
+            ) -> AgentRunFactValidationResult:
+                return replace(
+                    durable_agent_facts(app_home=app_home, job_id=job_id),
+                    reason_code="agent run completed.",
+                )
+
+            with patch(PRIVATE_INVOKE, side_effect=succeed) as invoke:
+                result = invoke_fixture(
+                    app_home,
+                    source_root,
+                    mounted_runtime,
+                    authority_scope=authority_scope,
+                    prompt=PRIVATE_PROMPT_A,
+                    fact_reader=facts_with_public_reason,
+                )
+
+            invoke.assert_called_once()
+            self.assertEqual(result.result_state, "outcome_unknown", result)
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertEqual(result.idempotency_record_state, "in_progress")
+            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+
     def test_terminal_failure_cannot_omit_a_durable_outer_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, source_root, mounted_runtime = initialized_host(Path(tmpdir))
@@ -699,6 +742,10 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             "success with failure reason": lambda result: replace(
                 result,
                 invocation_reason="memory_recall_failed",
+            ),
+            "success with durable reason code": lambda result: replace(
+                result,
+                invocation_reason=AGENT_RUN_COMPLETED_REASON,
             ),
             "foreign durable binding digest": lambda result: replace(
                 result,
@@ -934,7 +981,7 @@ def durable_agent_facts(*, app_home: Path, job_id: str) -> AgentRunFactValidatio
     )
     return AgentRunFactValidationResult(
         validation_state="completed",
-        reason_code="agent run completed.",
+        reason_code=AGENT_RUN_COMPLETED_REASON,
         errors=(),
         job=Job(
             id=JOB_ID,

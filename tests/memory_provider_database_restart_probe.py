@@ -27,7 +27,6 @@ from branespace.kernel.domain.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
 )
 
-CORE_MEMORY_PLUGIN_ID = "ai.branespace.core.memory"
 PROVIDER_PLUGIN_IDS = (
     "ai.branespace.fixture.memory_restart_a",
     "ai.branespace.fixture.memory_restart_b",
@@ -127,7 +126,7 @@ def _initialize_and_activate(app_home: Path, plugin_source_root: Path) -> None:
     if init_status != 0:
         raise RuntimeError("test home initialization failed")
 
-    for plugin_id in (CORE_MEMORY_PLUGIN_ID, *PROVIDER_PLUGIN_IDS):
+    for plugin_id in PROVIDER_PLUGIN_IDS:
         install_plugin(
             home=app_home,
             plugin_id=plugin_id,

@@ -761,24 +761,17 @@ class MemoryOperationPlanTests(unittest.TestCase):
 def _build_fixture(
     root: Path,
     *,
-    activate_steward: bool = False,
     with_provider_databases: bool = False,
 ) -> _Fixture:
     app_home = initialized_home(root)
     source_root = root / "plugins"
     steward_dir = source_root / "core.memory"
     steward_dir.mkdir(parents=True)
-    if activate_steward:
-        steward_manifest = json.loads(CORE_MEMORY_MANIFEST.read_text(encoding="utf-8"))
-        steward_manifest["entrypoints"] = {"python": "runtime:register"}
-        steward_manifest["runtime_artifacts"] = ["runtime.py"]
-        _write_json(steward_dir / "plugin.json", steward_manifest)
-        (steward_dir / "runtime.py").write_text(
-            "def register(_context):\n    pass\n",
-            encoding="utf-8",
-        )
-    else:
-        shutil.copy2(CORE_MEMORY_MANIFEST, steward_dir / "plugin.json")
+    steward_manifest_path = steward_dir / "plugin.json"
+    shutil.copy2(CORE_MEMORY_MANIFEST, steward_manifest_path)
+    steward_manifest = json.loads(steward_manifest_path.read_text(encoding="utf-8"))
+    if steward_manifest["entrypoints"] != {} or steward_manifest.get("runtime_artifacts", []) != []:
+        raise AssertionError("contract steward fixture must remain source-only")
     _write_caller(source_root)
     logs = (
         _write_provider(
@@ -792,22 +785,16 @@ def _build_fixture(
             with_private_database=with_provider_databases,
         ),
     )
-    plugin_ids = (
-        (
-            MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
-            PROVIDER_ONE_PLUGIN_ID,
-            PROVIDER_TWO_PLUGIN_ID,
-            CALLER_PLUGIN_ID,
-        )
-        if activate_steward
-        else (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID)
-    )
-    for plugin_id in plugin_ids:
+    for plugin_id in (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID):
         install_enable_activate_plugin(app_home, plugin_id, source_root)
     runtime = load_plugin_runtime_providers(
         home=app_home,
         plugin_source_roots=(source_root,),
     )
+    if MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID in {
+        activation.plugin_id for activation in runtime.activated_manifest_digests
+    }:
+        raise AssertionError("source-only contract steward acquired lifecycle authority")
     return _Fixture(app_home=app_home, source_root=source_root, runtime=runtime, call_logs=logs)
 
 

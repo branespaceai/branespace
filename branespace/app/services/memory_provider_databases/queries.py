@@ -54,12 +54,17 @@ from branespace.kernel.domain.memory_operations import (
     seal_memory_provider_database_binding,
 )
 from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.plugins import PluginManifest
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
 )
 from branespace.kernel.services.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
+)
+from branespace.kernel.services.plugins.source_catalog import (
+    SourcePluginDiscovery,
+    SourcePluginRecord,
 )
 
 MEMORY_PROVIDER_DATABASE_FACET_UNAVAILABLE_REASON = "memory provider database facet unavailable."
@@ -787,35 +792,13 @@ def _resolve_current_memory_provider_database_evidence(
     ):
         raise ValueError
 
-    steward_matches = tuple(
-        current for current in current_activated if current.plugin_id == sidecar.steward_plugin_id
+    steward_manifest = _current_source_contract_steward_manifest(
+        discovery=discovery,
+        steward_plugin_id=sidecar.steward_plugin_id,
     )
-    steward_lifecycle_matches = tuple(
-        record for record in lifecycle_records if record.plugin_id == sidecar.steward_plugin_id
-    )
-    if len(steward_matches) != 1 or len(steward_lifecycle_matches) != 1:
-        raise ValueError
-    steward = steward_matches[0]
-    steward_status = activation_statuses.get(sidecar.steward_plugin_id)
-    if steward_status is None or not steward_status.activated:
-        raise ValueError
-    if (
-        steward.plugin_id,
-        steward.version,
-        steward.manifest_path,
-        steward.manifest_digest,
-        steward.runtime_artifact_revision,
-    ) != (
-        steward_status.plugin_id,
-        steward_status.version,
-        steward_status.manifest_path,
-        steward_status.manifest_digest,
-        steward_status.runtime_artifact_revision,
-    ):
-        raise ValueError
     _require_current_memory_contract_package_and_reference(
         provider_manifest=activated.manifest,
-        steward_manifest=steward.manifest,
+        steward_manifest=steward_manifest,
         provider_capability_name=provider.capability_name,
         steward_plugin_id=sidecar.steward_plugin_id,
         contract_id=sidecar.contract_id,
@@ -940,39 +923,13 @@ def _resolve_current_memory_profile_provider_database_evidence(
     ):
         raise ValueError
 
-    steward_matches = tuple(
-        current
-        for current in current_activated
-        if current.plugin_id == identity.contract_steward_plugin_id
+    steward_manifest = _current_source_contract_steward_manifest(
+        discovery=discovery,
+        steward_plugin_id=identity.contract_steward_plugin_id,
     )
-    steward_lifecycle_matches = tuple(
-        record
-        for record in lifecycle_records
-        if record.plugin_id == identity.contract_steward_plugin_id
-    )
-    if len(steward_matches) != 1 or len(steward_lifecycle_matches) != 1:
-        raise ValueError
-    steward = steward_matches[0]
-    steward_status = activation_statuses.get(identity.contract_steward_plugin_id)
-    if steward_status is None or not steward_status.activated:
-        raise ValueError
-    if (
-        steward.plugin_id,
-        steward.version,
-        steward.manifest_path,
-        steward.manifest_digest,
-        steward.runtime_artifact_revision,
-    ) != (
-        steward_status.plugin_id,
-        steward_status.version,
-        steward_status.manifest_path,
-        steward_status.manifest_digest,
-        steward_status.runtime_artifact_revision,
-    ):
-        raise ValueError
     _require_current_memory_contract_package_and_reference(
         provider_manifest=activated.manifest,
-        steward_manifest=steward.manifest,
+        steward_manifest=steward_manifest,
         provider_capability_name=identity.capability_name,
         steward_plugin_id=identity.contract_steward_plugin_id,
         contract_id=identity.contract_id,
@@ -1147,6 +1104,28 @@ def _require_current_memory_contract_package_and_reference(
         or reference.contract_digest != current_contract_digest
     ):
         raise ValueError
+
+
+def _current_source_contract_steward_manifest(
+    *,
+    discovery: SourcePluginDiscovery,
+    steward_plugin_id: str,
+) -> PluginManifest:
+    """Resolve one exact inert contract steward without inventing lifecycle authority."""
+
+    if type(discovery) is not SourcePluginDiscovery:
+        raise ValueError
+    matches = tuple(
+        record
+        for record in discovery.records
+        if getattr(getattr(record, "manifest", None), "id", None) == steward_plugin_id
+    )
+    if len(matches) != 1 or type(matches[0]) is not SourcePluginRecord:
+        raise ValueError
+    manifest = matches[0].manifest
+    if type(manifest) is not PluginManifest or manifest.id != steward_plugin_id:
+        raise ValueError
+    return manifest
 
 
 def _facet_unavailable() -> MemoryProviderDatabaseFacetUnavailable:

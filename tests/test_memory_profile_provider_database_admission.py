@@ -67,7 +67,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -225,7 +224,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -272,7 +270,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -342,7 +339,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -393,7 +389,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                     Path(tmpdir),
                     recall_count=2,
                     observe_count=0,
-                    activate_memory_steward=True,
                     with_memory_provider_databases=True,
                 )
                 recall = observe = None
@@ -505,7 +500,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=2,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             recall = observe = None
@@ -605,7 +599,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -641,7 +634,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -680,7 +672,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -734,7 +725,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -791,7 +781,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -823,7 +812,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=2,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -887,7 +875,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                     Path(tmpdir),
                     recall_count=2,
                     observe_count=0,
-                    activate_memory_steward=True,
                     with_memory_provider_databases=True,
                 )
                 recall = observe = None
@@ -980,7 +967,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=2,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -1025,7 +1011,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 recall_count=0,
                 observe_count=1,
                 no_persistence_observe=True,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:
@@ -1073,7 +1058,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             entered = Event()
@@ -1137,7 +1121,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             entered = Event()
@@ -1212,7 +1195,6 @@ class MemoryProfileProviderDatabaseAdmissionTests(unittest.TestCase):
                 Path(tmpdir),
                 recall_count=1,
                 observe_count=0,
-                activate_memory_steward=True,
                 with_memory_provider_databases=True,
             )
             try:

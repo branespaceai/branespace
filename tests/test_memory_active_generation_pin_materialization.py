@@ -679,9 +679,18 @@ def _build_fixture(root: Path) -> _Fixture:
     memory_steward_dir = source_root / "core.memory"
     memory_steward_dir.mkdir()
     shutil.copy2(CORE_MEMORY_MANIFEST, memory_steward_dir / "plugin.json")
-    _make_steward_activatable(memory_steward_dir)
     _copy_contract_steward(source_root)
-    _make_steward_activatable(source_root / "core.models")
+    for steward_dir in (memory_steward_dir, source_root / "core.models"):
+        steward_manifest = json.loads((steward_dir / "plugin.json").read_text(encoding="utf-8"))
+        if (
+            steward_manifest["entrypoints"] != {}
+            or steward_manifest.get(
+                "runtime_artifacts",
+                [],
+            )
+            != []
+        ):
+            raise AssertionError("contract steward fixture must remain source-only")
 
     memory_handler_log = root / "memory-handlers.log"
     model_handler_log = root / "model-handler.log"
@@ -694,9 +703,7 @@ def _build_fixture(root: Path) -> _Fixture:
     )
 
     for plugin_id in (
-        MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
         EMBEDDING_PROVIDER_PLUGIN_ID,
-        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
         MEMORY_PLUGIN_ID,
         CALLER_PLUGIN_ID,
     ):
@@ -706,6 +713,14 @@ def _build_fixture(root: Path) -> _Fixture:
         home=app_home,
         plugin_source_roots=(source_root,),
     )
+    activated_plugin_ids = {
+        activation.plugin_id for activation in runtime.activated_manifest_digests
+    }
+    if activated_plugin_ids & {
+        MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+    }:
+        raise AssertionError("source-only contract steward acquired lifecycle authority")
     settings_snapshot = replace_plugin_settings(
         home=app_home,
         plugin_source_roots=(source_root,),
@@ -796,18 +811,6 @@ def _write_memory_provider(source_root: Path, *, handler_log: Path) -> None:
     )
     (plugin_dir / "runtime.py").write_text(
         _memory_runtime_source(handler_log),
-        encoding="utf-8",
-    )
-
-
-def _make_steward_activatable(plugin_dir: Path) -> None:
-    manifest_path = plugin_dir / "plugin.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["entrypoints"] = {"python": "steward_runtime:register"}
-    manifest["runtime_artifacts"] = ["steward_runtime.py"]
-    _write_json(manifest_path, manifest)
-    (plugin_dir / "steward_runtime.py").write_text(
-        "def register(_context):\n    return None\n",
         encoding="utf-8",
     )
 

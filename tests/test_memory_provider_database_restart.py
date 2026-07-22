@@ -121,14 +121,11 @@ class MemoryProviderDatabaseRestartTests(unittest.TestCase):
     def _write_source_catalog(self, plugin_source_root: Path) -> None:
         core_dir = plugin_source_root / "core.memory"
         core_dir.mkdir(parents=True)
-        core_manifest = json.loads(CORE_MEMORY_MANIFEST.read_text(encoding="utf-8"))
-        core_manifest["entrypoints"] = {"python": "runtime:register"}
-        core_manifest["runtime_artifacts"] = ["runtime.py"]
-        _write_json(core_dir / "plugin.json", core_manifest)
-        (core_dir / "runtime.py").write_text(
-            "def register(_context):\n    return None\n",
-            encoding="utf-8",
-        )
+        core_manifest_path = core_dir / "plugin.json"
+        core_manifest_path.write_bytes(CORE_MEMORY_MANIFEST.read_bytes())
+        core_manifest = json.loads(core_manifest_path.read_text(encoding="utf-8"))
+        if core_manifest["entrypoints"] != {} or core_manifest.get("runtime_artifacts", []) != []:
+            raise AssertionError("contract steward fixture must remain source-only")
         for suffix, plugin_id in zip(("a", "b"), PROVIDER_PLUGIN_IDS, strict=True):
             self._write_provider(
                 plugin_source_root=plugin_source_root,

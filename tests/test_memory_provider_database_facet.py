@@ -98,14 +98,7 @@ class MemoryDatabaseFacetFixture:
         steward_manifest = json.loads(
             (CORE_PLUGIN_ROOT / "core.memory" / "plugin.json").read_text(encoding="utf-8")
         )
-        steward_manifest["entrypoints"] = {"python": "steward_runtime:register"}
-        steward_manifest["runtime_artifacts"] = ["steward_runtime.py"]
-        (steward_dir / "steward_runtime.py").write_text(
-            "def register(_context):\n    pass\n",
-            encoding="utf-8",
-        )
         _write_json(steward_dir / "plugin.json", steward_manifest)
-        self._install_enable_activate(MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID)
 
     def add_provider(self, suffix: str) -> FixtureProvider:
         plugin_id = f"ai.branespace.fixture.memory_{suffix}"
@@ -182,6 +175,32 @@ class MemoryDatabaseFacetFixture:
 
 
 class MemoryProviderDatabaseFacetTests(unittest.TestCase):
+    def test_source_only_contract_steward_admits_exact_private_database_facet(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("source_only_steward")
+            mounted = fixture.mount()
+            self.assertNotIn(
+                MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+                {
+                    activation.plugin_id
+                    for activation in mounted.loading_result.activated_manifest_digests
+                },
+            )
+            prepared = fixture.prepare(mounted, provider)
+
+            with _open_memory_provider_database(prepared) as operation:
+                result = operation.provider_context.with_transaction(
+                    lambda database: database.execute(
+                        "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
+                        ("source-only", "accepted"),
+                    )
+                )
+
+            self.assertEqual(result, 1)
+
     def test_mount_home_and_source_roots_cannot_be_substituted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
@@ -713,7 +732,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             prepared = fixture.prepare(unrelated_failure_mount, provider)
             self.assertEqual(prepared.binding.provider_plugin_id, provider.plugin_id)
 
-    def test_current_contract_steward_is_revalidated_before_open_and_transaction(
+    def test_current_contract_package_is_revalidated_before_open_and_transaction(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -722,11 +741,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
             mounted = fixture.mount()
             prepared = fixture.prepare(mounted, provider)
 
-            disable_plugin(
-                home=fixture.app_home,
-                plugin_id=MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+            _drift_memory_contract_package(fixture)
 
             self._assert_facet_unavailable(
                 lambda: _open_memory_provider_database(prepared).__enter__()
@@ -741,11 +756,7 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
             with _open_memory_provider_database(prepared) as operation:
                 context = operation.provider_context
-                disable_plugin(
-                    home=fixture.app_home,
-                    plugin_id=MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
+                _drift_memory_contract_package(fixture)
 
                 def transaction(_database: Any) -> None:
                     nonlocal callback_called
@@ -753,6 +764,33 @@ class MemoryProviderDatabaseFacetTests(unittest.TestCase):
 
                 self._assert_provider_unavailable(lambda: context.with_transaction(transaction))
             self.assertFalse(callback_called)
+
+    def test_missing_or_conflicting_contract_steward_source_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("missing_steward")
+            mounted = fixture.mount()
+            prepared = fixture.prepare(mounted, provider)
+
+            (fixture.plugin_root / "core-memory" / "plugin.json").unlink()
+
+            self._assert_facet_unavailable(
+                lambda: _open_memory_provider_database(prepared).__enter__()
+            )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = MemoryDatabaseFacetFixture(Path(tmpdir))
+            provider = fixture.add_provider("conflicting_steward")
+            mounted = fixture.mount()
+            prepared = fixture.prepare(mounted, provider)
+            steward_manifest = fixture.plugin_root / "core-memory" / "plugin.json"
+            conflicting_dir = fixture.plugin_root / "core-memory-conflict"
+            conflicting_dir.mkdir()
+            (conflicting_dir / "plugin.json").write_bytes(steward_manifest.read_bytes())
+
+            self._assert_facet_unavailable(
+                lambda: _open_memory_provider_database(prepared).__enter__()
+            )
 
     def test_failure_async_and_control_flow_revoke_provider_context(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -903,6 +941,15 @@ def _provider_manifest(*, plugin_id: str) -> dict[str, Any]:
         "runtime_artifacts": ["runtime.py"],
         "settings_schema": {},
     }
+
+
+def _drift_memory_contract_package(fixture: MemoryDatabaseFacetFixture) -> None:
+    manifest_path = fixture.plugin_root / "core-memory" / "plugin.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["capabilities"]["contracts"][0]["semantic_profile"]["document"] += (
+        "\nUnaccepted test drift."
+    )
+    _write_json(manifest_path, manifest)
 
 
 def _runtime_source(*, provider_id: str, marker_path: Path) -> str:

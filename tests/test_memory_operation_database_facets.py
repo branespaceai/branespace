@@ -1386,13 +1386,8 @@ def _build_database_fixture(root: Path) -> plan_fixtures._Fixture:
     shutil.copy2(plan_fixtures.CORE_MEMORY_MANIFEST, steward_dir / "plugin.json")
     steward_manifest_path = steward_dir / "plugin.json"
     steward_manifest = json.loads(steward_manifest_path.read_text(encoding="utf-8"))
-    steward_manifest["entrypoints"] = {"python": "runtime:register"}
-    steward_manifest["runtime_artifacts"] = ["runtime.py"]
-    plan_fixtures._write_json(steward_manifest_path, steward_manifest)
-    (steward_dir / "runtime.py").write_text(
-        "def register(_context):\n    pass\n",
-        encoding="utf-8",
-    )
+    if steward_manifest["entrypoints"] != {} or steward_manifest.get("runtime_artifacts", []) != []:
+        raise AssertionError("contract steward fixture must remain source-only")
     plan_fixtures._write_caller(source_root)
     logs = (
         plan_fixtures._write_provider(source_root, provider_number=1),
@@ -1415,6 +1410,10 @@ def _build_database_fixture(root: Path) -> plan_fixtures._Fixture:
         home=app_home,
         plugin_source_roots=(source_root,),
     )
+    if MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID in {
+        activation.plugin_id for activation in runtime.activated_manifest_digests
+    }:
+        raise AssertionError("source-only contract steward acquired lifecycle authority")
     return plan_fixtures._Fixture(
         app_home=app_home,
         source_root=source_root,
@@ -1425,7 +1424,6 @@ def _build_database_fixture(root: Path) -> plan_fixtures._Fixture:
 
 def _install_fixture_plugins(app_home: Path, source_root: Path) -> None:
     for plugin_id in (
-        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
         plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
         plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
         plan_fixtures.CALLER_PLUGIN_ID,

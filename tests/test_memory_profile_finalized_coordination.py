@@ -401,12 +401,10 @@ def _build_join_fixture(
     recall_count: int,
     observe_count: int,
     no_persistence_observe: bool = False,
-    activate_memory_steward: bool = False,
     with_memory_provider_databases: bool = False,
 ) -> _JoinFixture:
     fixture = profile_fixtures._build_fixture(
         root,
-        activate_memory_steward=activate_memory_steward,
         with_memory_provider_databases=with_memory_provider_databases,
     )
     recall_selections = _profile_recall_selections(fixture, count=recall_count)

@@ -879,7 +879,6 @@ def _build_fixture(
     )
 
     for plugin_id in (
-        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
         EMBEDDING_PROVIDER_PLUGIN_ID,
         MODEL_PROVIDER_PLUGIN_ID,
         PROVIDER_ONE_PLUGIN_ID,
@@ -891,6 +890,11 @@ def _build_fixture(
         home=app_home,
         plugin_source_roots=(source_root,),
     )
+    if {
+        MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+        MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+    } & {activation.plugin_id for activation in runtime.activated_manifest_digests}:
+        raise AssertionError("source-only contract steward acquired lifecycle authority")
     mounted_runtime = mount_plugin_runtime(
         home=app_home,
         loading_result=runtime,
@@ -1017,13 +1021,8 @@ def _write_memory_contract_steward(source_root: Path) -> None:
     shutil.copy2(CORE_MEMORY_MANIFEST, plugin_dir / "plugin.json")
     manifest_path = plugin_dir / "plugin.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["entrypoints"] = {"python": "runtime:register"}
-    manifest["runtime_artifacts"] = ["runtime.py"]
-    _write_json(manifest_path, manifest)
-    (plugin_dir / "runtime.py").write_text(
-        "def register(_context):\n    pass\n",
-        encoding="utf-8",
-    )
+    if manifest["entrypoints"] != {} or manifest.get("runtime_artifacts", []) != []:
+        raise AssertionError("contract steward fixture must remain source-only")
 
 
 def _write_caller(source_root: Path) -> None:

@@ -1512,12 +1512,10 @@ class MemoryProfileScopedCallerEvidenceTests(unittest.TestCase):
 def _build_fixture(
     root: Path,
     *,
-    activate_memory_steward: bool = False,
     with_memory_provider_databases: bool = False,
 ) -> _Fixture:
     memory = _build_memory_plan_fixture(
         root,
-        activate_steward=activate_memory_steward,
         with_provider_databases=with_memory_provider_databases,
     )
     _write_outer_plugins(memory.source_root)
