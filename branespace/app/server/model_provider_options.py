@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from branespace.app.services.model_provider_options import (
+    ModelProviderOptionsResult,
+    list_model_provider_options_from_mounted_runtime,
+)
+from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.surfaces.http.contracts.model_provider_options import (
+    ModelProviderOptionProjection,
+    ModelProviderOptionsProjection,
+)
+
+
+class AppModelProviderOptionsReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+        mounted_runtime: MountedPluginRuntime,
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._mounted_runtime = mounted_runtime
+
+    def list_options(
+        self,
+        *,
+        provider_id: str,
+        max_options: int,
+    ) -> ModelProviderOptionsProjection:
+        result = list_model_provider_options_from_mounted_runtime(
+            home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            mounted_runtime=self._mounted_runtime,
+            provider_id=provider_id,
+            max_options=max_options,
+        )
+        return model_provider_options_projection_from_result(result)
+
+
+def model_provider_options_projection_from_result(
+    result: ModelProviderOptionsResult,
+) -> ModelProviderOptionsProjection:
+    return ModelProviderOptionsProjection(
+        state=result.state,
+        reason=result.reason,
+        requested_provider_id=result.requested_provider_id,
+        provider_id=result.provider_id,
+        provider_plugin_id=result.provider_plugin_id,
+        capability_name=result.capability_name,
+        provider_class=result.provider_class,
+        data_egress_class=result.data_egress_class,
+        connection_type_id=result.connection_type_id,
+        provider_artifact_digest=result.provider_artifact_digest,
+        options=tuple(
+            ModelProviderOptionProjection(
+                model_id=option.model_id,
+                availability=option.availability,
+                vector_space_digest=(
+                    None if option.vector_space is None else option.vector_space.digest
+                ),
+                vector_space_payload=(
+                    None if option.vector_space is None else option.vector_space.payload
+                ),
+            )
+            for option in result.options
+        ),
+    )

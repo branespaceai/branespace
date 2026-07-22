@@ -132,6 +132,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         mutating_methods = {"POST", "PUT", "PATCH", "DELETE"}
         expected_mutating_routes = {
             "/api/v1/agent-runs": {"POST"},
+            "/api/v1/agent-runs/memory-aware": {"POST"},
             "/api/v1/capability-invocations": {"POST"},
             "/api/v1/connection-defaults/global": {"PUT"},
             "/api/v1/connections": {"POST"},

@@ -4421,12 +4421,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "agent_runs" / "memory_aware_bindings.py",
             # The composite owner revalidates that exact host before each effect.
             Path("app") / "services" / "agent_runs" / "memory_aware_execution.py",
+            # Final profile preparation revalidates every lane against that host.
+            Path("app") / "services" / "agent_runs" / "memory_aware_profile_preparation.py",
             # The private coordinator cross-checks the selected child against that host.
             Path("app") / "services" / "agent_runs" / "memory_aware_coordinator.py",
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             Path("app") / "services" / "memory_operations" / "database_facets.py",
             # Finalized profile coordination is sealed to one mounted host.
             Path("app") / "services" / "memory_operations" / "profile_coordination.py",
+            # Transient options are inspected from one exact mounted generation.
+            Path("app") / "services" / "model_provider_options" / "queries.py",
             # ADR-121 binds cutover checks to the exact reacquired mounted host.
             Path("app") / "services" / "memory_revectorizations" / "context_checkpoints.py",
             # ADR-121 validates the exact mounted host before reacquiring a context.
@@ -5028,13 +5032,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "authority_commands.py",
                 "bindings.py",
                 "context.py",
+                "foreground.py",
                 "inspection.py",
                 "lifecycle.py",
                 "memory_aware_authority.py",
+                "memory_aware_authority_commands.py",
                 "memory_aware_bindings.py",
+                "memory_aware_commands.py",
                 "memory_aware_context.py",
                 "memory_aware_coordinator.py",
+                "memory_aware_dtos.py",
                 "memory_aware_execution.py",
+                "memory_aware_profile_preparation.py",
                 "memory_aware_selection.py",
                 "model_child.py",
             },
@@ -5073,6 +5082,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "bound_invocations.py",
                 "invocation_events.py",
             },
+            Path("app/services/model_provider_options"): {
+                "foreground.py",
+            },
             Path("app/services/memory_operations"): {
                 "active_generation_pin_values.py",
                 "active_generation_pins.py",
@@ -5091,6 +5103,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "profile_database_facets.py",
                 "profile_scoped_callers.py",
                 "recall_invocations.py",
+                "retention_dependencies.py",
             },
             Path("app/services/memory_revectorizations"): {
                 "acquisition.py",
@@ -7758,6 +7771,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
         allowed_routes = {
             ("routes/agent_runs.py", "/agent-runs", "post"): 1,
+            ("routes/memory_aware_agent_runs.py", "/memory-aware", "post"): 1,
             ("routes/capability_invocations.py", "/capability-invocations", "post"): 1,
             ("routes/connections.py", "/connections", "post"): 1,
             ("routes/connections.py", "/connections/{connection_id}", "delete"): 1,
@@ -11422,6 +11436,8 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app") / "services" / "capability_invocations" / "queries.py",
             Path("app") / "services" / "memory_operations" / "bindings.py",
             Path("app") / "services" / "memory_operations" / "plans.py",
+            # Configured Memory retention uses the same narrow provider binding context.
+            Path("app") / "services" / "memory_operations" / "retention_dependencies.py",
         }
         forbidden_symbols = (
             "ModelInferenceProviderBindingContext",

@@ -856,6 +856,9 @@ def _persist_start(
                         connection=connection,
                         prepared=prepared,
                         job=job,
+                        expected_reservation=(
+                            reservation.record if reservation is not None else None
+                        ),
                         now=now,
                     )
             except _MemoryRevectorizationIdempotencyReplay as replay:
@@ -985,13 +988,15 @@ def _complete_http_idempotency_in_current_transaction(
     connection: Any,
     prepared: _PreparedMemoryRevectorizationStart,
     job: Job,
+    expected_reservation: CommandIdempotencyRecord | None,
     now: str,
 ) -> CommandIdempotencyRecord | None:
     if prepared.idempotency_scope is None:
         return None
-    if prepared.idempotency_key is None:
+    if prepared.idempotency_key is None or expected_reservation is None:
         raise _MemoryRevectorizationStartUnavailable
     return SQLiteCommandIdempotencyRegistry(connection).complete(
+        expected_reservation=expected_reservation,
         scope=prepared.idempotency_scope,
         idempotency_key=prepared.idempotency_key,
         selected_provider_id=prepared.binding.provider_id,

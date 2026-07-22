@@ -25,6 +25,7 @@ class CommandIdempotencyRegistry(Protocol):
     def complete(
         self,
         *,
+        expected_reservation: CommandIdempotencyRecord,
         scope: CommandIdempotencyScope,
         idempotency_key: str,
         selected_provider_id: str | None,
@@ -37,6 +38,7 @@ class CommandIdempotencyRegistry(Protocol):
     def fail(
         self,
         *,
+        expected_reservation: CommandIdempotencyRecord,
         scope: CommandIdempotencyScope,
         idempotency_key: str,
         selected_provider_id: str | None,

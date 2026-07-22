@@ -23,6 +23,7 @@ def command_scope(
     *,
     command_name: str = "kernel.capability_invocations.invoke",
     authority_scope: str = "app_home:/tmp/branespace",
+    profile_namespace: str | None = None,
 ) -> CommandIdempotencyScope:
     return CommandIdempotencyScope(
         command_name=command_name,
@@ -30,6 +31,7 @@ def command_scope(
         authority_scope=authority_scope,
         caller_plugin_id="ai.branespace.system.caller_probe",
         capability_name="system.provider_probe.observe",
+        profile_namespace=profile_namespace,
     )
 
 
@@ -85,6 +87,34 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
                 caller_plugin_id="",
             )
 
+    def test_profile_namespace_is_an_optional_bounded_non_content_identifier(self) -> None:
+        self.assertIsNone(command_scope().profile_namespace)
+        namespace = "agent.run.single_move.memory_aware.v1"
+        self.assertEqual(
+            command_scope(profile_namespace=namespace).profile_namespace,
+            namespace,
+        )
+
+        invalid_namespaces = (
+            "",
+            " ",
+            " padded.identifier ",
+            "Agent.run.v1",
+            "agent-run.v1",
+            "agent..run.v1",
+            "agent.1run.v1",
+            "a" * 256,
+        )
+        for namespace in invalid_namespaces:
+            with (
+                self.subTest(namespace=namespace),
+                self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "profile_namespace",
+                ),
+            ):
+                command_scope(profile_namespace=namespace)
+
     def test_idempotency_key_is_a_bounded_unpadded_string(self) -> None:
         self.assertEqual(validate_idempotency_key("abc-123"), "abc-123")
         for key in ("", " ", " padded ", "a" * 129):
@@ -107,6 +137,27 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         self.assertTrue(first.startswith("sha256:"))
         with self.assertRaises(CommandIdempotencyValidationError):
             command_idempotency_request_digest(scope=scope, payload={"bad": math.nan})
+
+    def test_none_profile_namespace_preserves_the_existing_canonical_digest(self) -> None:
+        digest = command_idempotency_request_digest(
+            scope=command_scope(profile_namespace=None),
+            payload={"value": 1},
+        )
+
+        self.assertEqual(
+            digest,
+            "sha256:f194bc8c1ff11f533bbdd62c683f94d1e2b8b9bbcc1f8eb7b468918ac1befb5d",
+        )
+
+    def test_profile_namespace_participates_in_the_canonical_digest(self) -> None:
+        payload = {"value": 1}
+        legacy = command_idempotency_request_digest(scope=command_scope(), payload=payload)
+        memory_aware = command_idempotency_request_digest(
+            scope=command_scope(profile_namespace="agent.run.single_move.memory_aware.v1"),
+            payload=payload,
+        )
+
+        self.assertNotEqual(memory_aware, legacy)
 
     def test_digest_validation_accepts_only_lowercase_sha256_hex(self) -> None:
         valid_digest = command_idempotency_request_digest(
@@ -265,13 +316,66 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         with self.assertRaisesRegex(CommandIdempotencyValidationError, "state"):
             CommandIdempotencyReservationResult(
                 state="unknown",  # type: ignore[arg-type]
-                record=None,
+                record=command_record(),
                 reason="reserved",
             )
+
+    def test_every_reservation_result_requires_the_exact_record_snapshot(self) -> None:
+        for state in CommandIdempotencyReservationState:
+            with (
+                self.subTest(state=state),
+                self.assertRaisesRegex(CommandIdempotencyValidationError, "record"),
+            ):
+                CommandIdempotencyReservationResult(
+                    state=state,
+                    record=None,  # type: ignore[arg-type]
+                    reason="bounded result",
+                )
+
+    def test_reservation_state_requires_a_coherent_record_state(self) -> None:
+        incoherent = (
+            (
+                CommandIdempotencyReservationState.RESERVED,
+                CommandIdempotencyRecordState.COMPLETED,
+            ),
+            (
+                CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
+                CommandIdempotencyRecordState.FAILED,
+            ),
+            (
+                CommandIdempotencyReservationState.DUPLICATE_COMPLETED,
+                CommandIdempotencyRecordState.IN_PROGRESS,
+            ),
+            (
+                CommandIdempotencyReservationState.DUPLICATE_FAILED,
+                CommandIdempotencyRecordState.COMPLETED,
+            ),
+        )
+        for reservation_state, record_state in incoherent:
+            with (
+                self.subTest(
+                    reservation_state=reservation_state,
+                    record_state=record_state,
+                ),
+                self.assertRaisesRegex(CommandIdempotencyValidationError, "coherent"),
+            ):
+                CommandIdempotencyReservationResult(
+                    state=reservation_state,
+                    record=command_record(state=record_state),
+                    reason="bounded result",
+                )
+
+        conflict = CommandIdempotencyReservationResult(
+            state=CommandIdempotencyReservationState.CONFLICT,
+            record=command_record(state=CommandIdempotencyRecordState.COMPLETED),
+            reason="bounded conflict",
+        )
+        self.assertEqual(conflict.record.state, CommandIdempotencyRecordState.COMPLETED)
 
     def test_registry_port_preserves_optional_reservation_and_failure_metadata(self) -> None:
         reserve_signature = inspect.signature(CommandIdempotencyRegistry.reserve)
         fail_signature = inspect.signature(CommandIdempotencyRegistry.fail)
+        self.assertIn("expected_reservation", fail_signature.parameters)
         for parameter_name in ("selected_provider_id", "invocation_id"):
             self.assertIn(parameter_name, reserve_signature.parameters)
         for parameter_name in (
@@ -309,13 +413,14 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
                 }
                 return CommandIdempotencyReservationResult(
                     state=CommandIdempotencyReservationState.RESERVED,
-                    record=None,
+                    record=command_record(),
                     reason="reserved",
                 )
 
             def complete(
                 self,
                 *,
+                expected_reservation: CommandIdempotencyRecord,
                 scope: CommandIdempotencyScope,
                 idempotency_key: str,
                 selected_provider_id: str | None,
@@ -329,6 +434,7 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
             def fail(
                 self,
                 *,
+                expected_reservation: CommandIdempotencyRecord,
                 scope: CommandIdempotencyScope,
                 idempotency_key: str,
                 selected_provider_id: str | None,
@@ -340,6 +446,7 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
                 now: str,
             ) -> CommandIdempotencyRecord:
                 self.failed_metadata = {
+                    "expected_reservation": expected_reservation,
                     "scope": scope,
                     "idempotency_key": idempotency_key,
                     "selected_provider_id": selected_provider_id,
@@ -355,6 +462,7 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         registry: CommandIdempotencyRegistry = RecordingCommandIdempotencyRegistry()
         scope = command_scope()
         digest = command_idempotency_request_digest(scope=scope, payload={"value": 1})
+        expected_reservation = command_record()
 
         registry.reserve(
             scope=scope,
@@ -366,6 +474,7 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
             expires_at="2026-06-25T00:00:00Z",
         )
         registry.fail(
+            expected_reservation=expected_reservation,
             scope=scope,
             idempotency_key="abc-123",
             selected_provider_id="provider-1",
@@ -383,6 +492,7 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         self.assertEqual(registry.failed_metadata["invocation_id"], "invocation-1")
         self.assertEqual(registry.failed_metadata["trace_event_id"], "event-1")
         self.assertEqual(registry.failed_metadata["trace_event_sequence"], 7)
+        self.assertIs(registry.failed_metadata["expected_reservation"], expected_reservation)
 
     def test_states_are_exact_operational_values(self) -> None:
         self.assertEqual(CommandIdempotencyRecordState.IN_PROGRESS.value, "in_progress")

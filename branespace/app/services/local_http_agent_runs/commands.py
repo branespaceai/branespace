@@ -149,6 +149,7 @@ def invoke_agent_run_from_local_http(
         final_record = finalize_idempotency(
             invocation=invocation,
             preparation=preparation,
+            expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
             now=timestamp_string(clock()),
@@ -196,12 +197,14 @@ def finalize_idempotency(
     *,
     invocation: AgentRunInvocationResult,
     preparation: _AgentRunAdmissionPreview,
+    expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     now: str,
 ) -> CommandIdempotencyRecord:
     arguments = {
         "home": preparation.app_home,
+        "expected_reservation": expected_reservation,
         "scope": scope,
         "idempotency_key": idempotency_key,
         "selected_provider_id": preparation.selected_agent_provider_id,

@@ -4,6 +4,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 
 from branespace.surfaces.http.contracts.services import HttpServices, LifespanStartupService
 from branespace.surfaces.http.routes.activated_plugin_contracts import (
@@ -26,8 +28,14 @@ from branespace.surfaces.http.routes.capability_invocations import (
 )
 from branespace.surfaces.http.routes.connections import router as connections_router
 from branespace.surfaces.http.routes.events import router as events_router
+from branespace.surfaces.http.routes.memory_aware_agent_runs import (
+    router as memory_aware_agent_runs_router,
+)
 from branespace.surfaces.http.routes.memory_revectorizations import (
     router as memory_revectorizations_router,
+)
+from branespace.surfaces.http.routes.model_provider_options import (
+    router as model_provider_options_router,
 )
 from branespace.surfaces.http.routes.objects import router as objects_router
 from branespace.surfaces.http.routes.permissions import router as permissions_router
@@ -54,6 +62,27 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         version="0.0.0",
         lifespan=lambda _app: branespace_lifespan(lifespan_startup_service),
     )
+
+    @app.middleware("http")
+    async def add_sensitive_surface_no_store_header(
+        request: Request,
+        call_next,
+    ) -> Response:
+        requires_no_store = _requires_no_store(request.url.path)
+        try:
+            response = await call_next(request)
+        except Exception:
+            if not requires_no_store:
+                raise
+            return JSONResponse(
+                status_code=503,
+                content={"detail": _sensitive_surface_unavailable_detail(request.url.path)},
+                headers={"Cache-Control": "no-store"},
+            )
+        if requires_no_store:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     app.state.services = services
     app.include_router(activated_plugin_contracts_router)
     app.include_router(agent_runs_router)
@@ -66,7 +95,9 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(secrets_router)
     app.include_router(connections_router)
     app.include_router(events_router)
+    app.include_router(memory_aware_agent_runs_router)
     app.include_router(memory_revectorizations_router)
+    app.include_router(model_provider_options_router)
     app.include_router(objects_router)
     app.include_router(permissions_router)
     app.include_router(plugin_contracts_router)
@@ -79,6 +110,22 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(shell_authority_handoff_router)
     app.include_router(status_router)
     return app
+
+
+def _requires_no_store(path: str) -> bool:
+    protected_paths = (
+        "/api/v1/agent-runs/memory-aware",
+        "/api/v1/model-provider-options",
+    )
+    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
+
+
+def _sensitive_surface_unavailable_detail(path: str) -> str:
+    if path == "/api/v1/agent-runs/memory-aware" or path.startswith(
+        "/api/v1/agent-runs/memory-aware/"
+    ):
+        return "Memory-aware agent run endpoint is unavailable."
+    return "Model provider options endpoint is unavailable."
 
 
 @asynccontextmanager

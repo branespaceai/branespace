@@ -31,6 +31,41 @@ class AgentRunInvocationResult:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryAwareAgentRunLaneResult:
+    """Content-free exact binding summary for one admitted Memory lane."""
+
+    role: str
+    capability_name: str
+    provider_id: str
+    provider_plugin_id: str
+    participant_ordinal: int
+    participant_required: bool
+    memory_scope_digest: str
+    binding_schema_id: str
+    binding_digest: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MemoryAwareAgentRunInvocationResult(AgentRunInvocationResult):
+    """Agent result plus the exact content-free Memory-aware profile identity."""
+
+    execution_profile: str
+    agent_provider_plugin_id: str
+    model_provider_plugin_id: str
+    binding_schema_id: str
+    binding_digest: str
+    authority_scope_schema_id: str
+    authority_scope_digest: str
+    model_authority_scope_schema_id: str
+    model_authority_scope_digest: str
+    runtime_requirement_digest: str
+    memory_recall_lanes: tuple[MemoryAwareAgentRunLaneResult, ...]
+    memory_observe_lanes: tuple[MemoryAwareAgentRunLaneResult, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AgentRunAuthorityCommandResult:
     app_home: Path
     operation: str

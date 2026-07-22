@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime
 
 from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyRecord,
@@ -16,6 +17,7 @@ from branespace.kernel.domain.command_idempotency import (
 )
 
 _UNIQUE_CONSTRAINT_MESSAGE = "UNIQUE constraint failed: command_idempotency."
+_CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 class SQLiteCommandIdempotencyRegistry:
@@ -33,6 +35,15 @@ class SQLiteCommandIdempotencyRegistry:
         now: str,
         expires_at: str,
     ) -> CommandIdempotencyReservationResult:
+        normalized_now, now_value = _canonical_timestamp("now", now)
+        normalized_expires_at, expires_at_value = _canonical_timestamp(
+            "expires_at",
+            expires_at,
+        )
+        if expires_at_value <= now_value:
+            raise CommandIdempotencyValidationError(
+                "expires_at must be later than now for a reservation."
+            )
         record = CommandIdempotencyRecord(
             scope=scope,
             idempotency_key=idempotency_key,
@@ -44,9 +55,9 @@ class SQLiteCommandIdempotencyRegistry:
             trace_event_sequence=None,
             failure_category=None,
             failure_reason=None,
-            created_at=now,
-            updated_at=now,
-            expires_at=expires_at,
+            created_at=normalized_now,
+            updated_at=normalized_now,
+            expires_at=normalized_expires_at,
         )
         self._prune_expired(now=record.updated_at)
         try:
@@ -56,6 +67,7 @@ class SQLiteCommandIdempotencyRegistry:
                     command_name,
                     command_origin,
                     authority_scope,
+                    profile_namespace,
                     caller_plugin_id,
                     capability_name,
                     requested_provider_id,
@@ -72,12 +84,13 @@ class SQLiteCommandIdempotencyRegistry:
                     updated_at,
                     expires_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.scope.command_name,
                     record.scope.command_origin,
                     record.scope.authority_scope,
+                    _optional_to_db(record.scope.profile_namespace),
                     _optional_to_db(record.scope.caller_plugin_id),
                     _optional_to_db(record.scope.capability_name),
                     _optional_to_db(record.scope.requested_provider_id),
@@ -123,6 +136,7 @@ class SQLiteCommandIdempotencyRegistry:
     def complete(
         self,
         *,
+        expected_reservation: CommandIdempotencyRecord,
         scope: CommandIdempotencyScope,
         idempotency_key: str,
         selected_provider_id: str | None,
@@ -131,8 +145,14 @@ class SQLiteCommandIdempotencyRegistry:
         trace_event_sequence: int | None,
         now: str,
     ) -> CommandIdempotencyRecord:
+        normalized_now, _ = _canonical_timestamp("now", now)
         normalized_scope = _validate_scope(scope)
         normalized_key = validate_idempotency_key(idempotency_key)
+        expected = _validate_expected_reservation(
+            expected_reservation,
+            scope=normalized_scope,
+            idempotency_key=normalized_key,
+        )
         normalized_trace_event_id, normalized_trace_event_sequence = _trace_pair_values(
             trace_event_id=trace_event_id,
             trace_event_sequence=trace_event_sequence,
@@ -151,10 +171,42 @@ class SQLiteCommandIdempotencyRegistry:
             WHERE command_name = ?
                 AND command_origin = ?
                 AND authority_scope = ?
+                AND profile_namespace = ?
                 AND caller_plugin_id = ?
                 AND capability_name = ?
                 AND requested_provider_id = ?
                 AND idempotency_key = ?
+                AND state = ?
+                AND request_digest = ?
+                AND selected_provider_id = ?
+                AND invocation_id = ?
+                AND trace_event_id = ''
+                AND trace_event_sequence IS NULL
+                AND failure_category = ''
+                AND failure_reason = ''
+                AND created_at = ?
+                AND updated_at = ?
+                AND expires_at = ?
+            RETURNING
+                command_name,
+                command_origin,
+                authority_scope,
+                profile_namespace,
+                caller_plugin_id,
+                capability_name,
+                requested_provider_id,
+                idempotency_key,
+                request_digest,
+                state,
+                selected_provider_id,
+                invocation_id,
+                trace_event_id,
+                trace_event_sequence,
+                failure_category,
+                failure_reason,
+                created_at,
+                updated_at,
+                expires_at
             """,
             (
                 CommandIdempotencyRecordState.COMPLETED.value,
@@ -162,18 +214,29 @@ class SQLiteCommandIdempotencyRegistry:
                 _normalize_optional_text("invocation_id", invocation_id),
                 normalized_trace_event_id,
                 normalized_trace_event_sequence,
-                require_non_empty("now", now),
+                normalized_now,
                 *_scope_key(normalized_scope),
                 normalized_key,
+                CommandIdempotencyRecordState.IN_PROGRESS.value,
+                expected.request_digest,
+                _optional_to_db(expected.selected_provider_id),
+                _optional_to_db(expected.invocation_id),
+                expected.created_at,
+                expected.updated_at,
+                expected.expires_at,
             ),
         )
-        if cursor.rowcount == 0:
-            raise CommandIdempotencyValidationError("command idempotency record not found.")
-        return self._record_by_key(scope=normalized_scope, idempotency_key=normalized_key)
+        row = cursor.fetchone()
+        if row is None:
+            raise CommandIdempotencyValidationError(
+                "command idempotency reservation is no longer current."
+            )
+        return _record_from_row(row)
 
     def fail(
         self,
         *,
+        expected_reservation: CommandIdempotencyRecord,
         scope: CommandIdempotencyScope,
         idempotency_key: str,
         selected_provider_id: str | None,
@@ -184,8 +247,14 @@ class SQLiteCommandIdempotencyRegistry:
         failure_reason: str,
         now: str,
     ) -> CommandIdempotencyRecord:
+        normalized_now, _ = _canonical_timestamp("now", now)
         normalized_scope = _validate_scope(scope)
         normalized_key = validate_idempotency_key(idempotency_key)
+        expected = _validate_expected_reservation(
+            expected_reservation,
+            scope=normalized_scope,
+            idempotency_key=normalized_key,
+        )
         normalized_trace_event_id, normalized_trace_event_sequence = _trace_pair_values(
             trace_event_id=trace_event_id,
             trace_event_sequence=trace_event_sequence,
@@ -204,10 +273,42 @@ class SQLiteCommandIdempotencyRegistry:
             WHERE command_name = ?
                 AND command_origin = ?
                 AND authority_scope = ?
+                AND profile_namespace = ?
                 AND caller_plugin_id = ?
                 AND capability_name = ?
                 AND requested_provider_id = ?
                 AND idempotency_key = ?
+                AND state = ?
+                AND request_digest = ?
+                AND selected_provider_id = ?
+                AND invocation_id = ?
+                AND trace_event_id = ''
+                AND trace_event_sequence IS NULL
+                AND failure_category = ''
+                AND failure_reason = ''
+                AND created_at = ?
+                AND updated_at = ?
+                AND expires_at = ?
+            RETURNING
+                command_name,
+                command_origin,
+                authority_scope,
+                profile_namespace,
+                caller_plugin_id,
+                capability_name,
+                requested_provider_id,
+                idempotency_key,
+                request_digest,
+                state,
+                selected_provider_id,
+                invocation_id,
+                trace_event_id,
+                trace_event_sequence,
+                failure_category,
+                failure_reason,
+                created_at,
+                updated_at,
+                expires_at
             """,
             (
                 CommandIdempotencyRecordState.FAILED.value,
@@ -217,14 +318,24 @@ class SQLiteCommandIdempotencyRegistry:
                 normalized_trace_event_sequence,
                 validate_failure_category(failure_category),
                 validate_failure_reason(failure_reason),
-                require_non_empty("now", now),
+                normalized_now,
                 *_scope_key(normalized_scope),
                 normalized_key,
+                CommandIdempotencyRecordState.IN_PROGRESS.value,
+                expected.request_digest,
+                _optional_to_db(expected.selected_provider_id),
+                _optional_to_db(expected.invocation_id),
+                expected.created_at,
+                expected.updated_at,
+                expected.expires_at,
             ),
         )
-        if cursor.rowcount == 0:
-            raise CommandIdempotencyValidationError("command idempotency record not found.")
-        return self._record_by_key(scope=normalized_scope, idempotency_key=normalized_key)
+        row = cursor.fetchone()
+        if row is None:
+            raise CommandIdempotencyValidationError(
+                "command idempotency reservation is no longer current."
+            )
+        return _record_from_row(row)
 
     def get(
         self,
@@ -240,6 +351,7 @@ class SQLiteCommandIdempotencyRegistry:
                 command_name,
                 command_origin,
                 authority_scope,
+                profile_namespace,
                 caller_plugin_id,
                 capability_name,
                 requested_provider_id,
@@ -259,6 +371,7 @@ class SQLiteCommandIdempotencyRegistry:
             WHERE command_name = ?
                 AND command_origin = ?
                 AND authority_scope = ?
+                AND profile_namespace = ?
                 AND caller_plugin_id = ?
                 AND capability_name = ?
                 AND requested_provider_id = ?
@@ -280,12 +393,13 @@ class SQLiteCommandIdempotencyRegistry:
         return record
 
     def _prune_expired(self, *, now: str) -> None:
+        normalized_now, _ = _canonical_timestamp("now", now)
         self._connection.execute(
             """
             DELETE FROM command_idempotency
             WHERE expires_at <= ?
             """,
-            (require_non_empty("now", now),),
+            (normalized_now,),
         )
 
 
@@ -294,6 +408,7 @@ def _record_from_row(row: sqlite3.Row) -> CommandIdempotencyRecord:
         command_name=row["command_name"],
         command_origin=row["command_origin"],
         authority_scope=row["authority_scope"],
+        profile_namespace=_optional_from_db(row["profile_namespace"]),
         caller_plugin_id=_optional_from_db(row["caller_plugin_id"]),
         capability_name=_optional_from_db(row["capability_name"]),
         requested_provider_id=_optional_from_db(row["requested_provider_id"]),
@@ -315,18 +430,56 @@ def _record_from_row(row: sqlite3.Row) -> CommandIdempotencyRecord:
     )
 
 
+def _canonical_timestamp(field_name: str, value: str) -> tuple[str, datetime]:
+    normalized = require_non_empty(field_name, value)
+    try:
+        parsed = datetime.strptime(normalized, _CANONICAL_TIMESTAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise CommandIdempotencyValidationError(
+            f"{field_name} must be a canonical UTC timestamp with second precision."
+        ) from exc
+    if parsed.strftime(_CANONICAL_TIMESTAMP_FORMAT) != normalized:
+        raise CommandIdempotencyValidationError(
+            f"{field_name} must be a canonical UTC timestamp with second precision."
+        )
+    return normalized, parsed
+
+
 def _validate_scope(scope: CommandIdempotencyScope) -> CommandIdempotencyScope:
     if not isinstance(scope, CommandIdempotencyScope):
         raise CommandIdempotencyValidationError("scope must be a CommandIdempotencyScope.")
     return scope
 
 
-def _scope_key(scope: CommandIdempotencyScope) -> tuple[str, str, str, str, str, str]:
+def _validate_expected_reservation(
+    expected_reservation: CommandIdempotencyRecord,
+    *,
+    scope: CommandIdempotencyScope,
+    idempotency_key: str,
+) -> CommandIdempotencyRecord:
+    if (
+        type(expected_reservation) is not CommandIdempotencyRecord
+        or expected_reservation.scope != scope
+        or expected_reservation.idempotency_key != idempotency_key
+        or expected_reservation.state is not CommandIdempotencyRecordState.IN_PROGRESS
+        or expected_reservation.trace_event_id is not None
+        or expected_reservation.trace_event_sequence is not None
+        or expected_reservation.failure_category is not None
+        or expected_reservation.failure_reason is not None
+    ):
+        raise CommandIdempotencyValidationError(
+            "expected_reservation must be the exact in-progress reservation."
+        )
+    return expected_reservation
+
+
+def _scope_key(scope: CommandIdempotencyScope) -> tuple[str, str, str, str, str, str, str]:
     normalized_scope = _validate_scope(scope)
     return (
         normalized_scope.command_name,
         normalized_scope.command_origin,
         normalized_scope.authority_scope,
+        _optional_to_db(normalized_scope.profile_namespace),
         _optional_to_db(normalized_scope.caller_plugin_id),
         _optional_to_db(normalized_scope.capability_name),
         _optional_to_db(normalized_scope.requested_provider_id),

@@ -10,6 +10,7 @@ from unittest.mock import patch
 from branespace.app.services.capability_invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
+from branespace.app.services.command_idempotency import CommandIdempotencyCommandError
 from branespace.app.services.local_http_capability_invocations import (
     invoke_capability_from_local_http,
 )
@@ -135,6 +136,35 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
             self.assertEqual(rows[0]["state"], "completed")
             self.assertEqual(rows[0]["created_at"], NOW_TEXT)
             self.assertEqual(rows[0]["expires_at"], EXPIRES_AT_TEXT)
+
+    def test_stale_completion_never_returns_the_provider_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+
+            with (
+                patch(
+                    "branespace.app.services.local_http_capability_invocations.commands."
+                    "complete_command_idempotency",
+                    side_effect=CommandIdempotencyCommandError("stale reservation"),
+                ),
+                self.assertRaisesRegex(CommandIdempotencyCommandError, "stale reservation"),
+            ):
+                invoke_capability_from_local_http(
+                    home=app_home,
+                    authority_scope=f"app_home:{app_home}",
+                    idempotency_key="request-1",
+                    caller_plugin_id=CALLER_PLUGIN_ID,
+                    capability_name=CAPABILITY_NAME,
+                    payload={"client": "http"},
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    clock=fixed_clock,
+                )
+
+            rows = command_idempotency_rows(app_home)
+            self.assertEqual(rows[0]["state"], "in_progress")
+            self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
 
     def test_permission_gate_denies_before_grant_without_idempotency_or_trace(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

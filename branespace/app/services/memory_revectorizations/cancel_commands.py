@@ -300,6 +300,9 @@ def _persist_cancel(
                         scope=idempotency_scope,
                         idempotency_key=idempotency_key,
                         target=target,
+                        expected_reservation=(
+                            reservation.record if reservation is not None else None
+                        ),
                         now=now,
                     )
             except _MemoryRevectorizationCancelIdempotencyReplay as replay:
@@ -486,13 +489,15 @@ def _complete_http_idempotency(
     scope: CommandIdempotencyScope | None,
     idempotency_key: str | None,
     target: _LoadedMemoryRevectorizationCancelTarget,
+    expected_reservation: CommandIdempotencyRecord | None,
     now: str,
 ) -> CommandIdempotencyRecord | None:
     if scope is None:
         return None
-    if idempotency_key is None:
+    if idempotency_key is None or expected_reservation is None:
         raise _MemoryRevectorizationCancelUnavailable
     return SQLiteCommandIdempotencyRegistry(connection).complete(
+        expected_reservation=expected_reservation,
         scope=scope,
         idempotency_key=idempotency_key,
         selected_provider_id=target.provider_id,

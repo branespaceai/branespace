@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from branespace.app.services.command_idempotency import (
+    CommandIdempotencyCommandError,
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
@@ -276,23 +278,25 @@ def _run_connection_command(
     try:
         operation_result = operation()
     except ConnectionCommandError as exc:
-        failed = fail_command_idempotency(
-            home=home,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            selected_provider_id=None,
-            invocation_id=None,
-            trace_event_id=None,
-            trace_event_sequence=None,
-            failure_category=CONNECTION_COMMAND_FAILURE_CATEGORY,
-            failure_reason=CONNECTION_COMMAND_FAILURE_REASON,
-            now=timestamp_string(clock()),
-        )
-        _ = failed
+        with suppress(CommandIdempotencyCommandError):
+            fail_command_idempotency(
+                home=home,
+                expected_reservation=reservation.record,
+                scope=scope,
+                idempotency_key=idempotency_key,
+                selected_provider_id=None,
+                invocation_id=None,
+                trace_event_id=None,
+                trace_event_sequence=None,
+                failure_category=CONNECTION_COMMAND_FAILURE_CATEGORY,
+                failure_reason=CONNECTION_COMMAND_FAILURE_REASON,
+                now=timestamp_string(clock()),
+            )
         raise ConnectionCommandError(str(exc)) from None
 
     completed = complete_command_idempotency(
         home=home,
+        expected_reservation=reservation.record,
         scope=scope,
         idempotency_key=idempotency_key,
         selected_provider_id=None,

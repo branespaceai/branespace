@@ -30,11 +30,20 @@ from branespace.app.services.agent_runs import (
     AgentRunAuthorityCommandResult,
     AgentRunInspectionResult,
     AgentRunInvocationResult,
+    AgentRunMemoryObserveSelection,
+    AgentRunMemoryRecallSelection,
+    MemoryAwareAgentRunInvocationResult,
+    MemoryAwareAgentRunProfilePlan,
     grant_agent_run_authority,
+    grant_memory_aware_agent_run_observe_authority_in_foreground,
+    grant_memory_aware_agent_run_recall_authority_in_foreground,
     inspect_agent_run,
     invoke_agent_run,
     invoke_agent_run_from_local_operator,
+    invoke_memory_aware_agent_run_in_foreground_from_local_operator,
     revoke_agent_run_authority,
+    revoke_memory_aware_agent_run_observe_authority_in_foreground,
+    revoke_memory_aware_agent_run_recall_authority_in_foreground,
 )
 from branespace.app.services.capability_admissions import (
     CapabilityAdmissionInspectionResult,
@@ -133,6 +142,11 @@ from branespace.app.services.conversations import (
     run_conversation_model_turn,
     window_conversation_messages,
 )
+from branespace.app.services.memory_operations import MemoryOperationAuthorityCommandResult
+from branespace.app.services.memory_operations.authority_commands import (
+    MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
+    MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
+)
 from branespace.app.services.memory_revectorizations import (
     MemoryRevectorizationCancelResult,
     MemoryRevectorizationStartResult,
@@ -141,6 +155,11 @@ from branespace.app.services.memory_revectorizations import (
     get_memory_revectorization_status,
     start_and_drive_memory_revectorization_from_local_operator,
 )
+from branespace.app.services.model_embedding import (
+    ModelEmbeddingAuthorityCommandResult,
+    grant_model_embedding_authority,
+    revoke_model_embedding_authority,
+)
 from branespace.app.services.model_inference import (
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandError,
@@ -148,6 +167,11 @@ from branespace.app.services.model_inference import (
     grant_model_inference_authority,
     invoke_local_model_inference,
     revoke_model_inference_authority,
+)
+from branespace.app.services.model_provider_options import (
+    MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    ModelProviderOptionsResult,
+    list_model_provider_options_from_local_operator,
 )
 from branespace.app.services.permissions import (
     PermissionDecisionInspectionResult,
@@ -1554,6 +1578,65 @@ def build_parser() -> argparse.ArgumentParser:
     add_agent_run_authority_arguments(agent_runs_authority_revoke_parser)
     agent_runs_authority_revoke_parser.set_defaults(func=run_agent_runs_authority_revoke)
 
+    memory_aware_agent_run_parser = agent_runs_subcommands.add_parser(
+        "memory-aware-invoke",
+        help="Invoke one Memory-aware agent run with the prompt read only from stdin.",
+    )
+    add_memory_aware_agent_run_profile_arguments(memory_aware_agent_run_parser)
+    memory_aware_agent_run_parser.set_defaults(func=run_memory_aware_agent_run_invoke)
+
+    memory_agent_authority_parser = agent_runs_subcommands.add_parser(
+        "memory-authority",
+        help="Grant or revoke one exact Memory-aware agent-run lane.",
+    )
+    memory_agent_authority_subcommands = memory_agent_authority_parser.add_subparsers(
+        dest="memory_agent_authority_command",
+        required=True,
+    )
+    memory_agent_authority_grant_parser = memory_agent_authority_subcommands.add_parser(
+        "grant",
+        help="Grant one exact Recall or Observe lane in a complete Memory-aware profile.",
+    )
+    add_memory_aware_agent_run_authority_arguments(memory_agent_authority_grant_parser)
+    memory_agent_authority_grant_parser.set_defaults(
+        func=run_memory_aware_agent_run_authority_grant
+    )
+    memory_agent_authority_revoke_parser = memory_agent_authority_subcommands.add_parser(
+        "revoke",
+        help="Revoke one exact Recall or Observe lane in a complete Memory-aware profile.",
+    )
+    add_memory_aware_agent_run_authority_arguments(memory_agent_authority_revoke_parser)
+    memory_agent_authority_revoke_parser.set_defaults(
+        func=run_memory_aware_agent_run_authority_revoke
+    )
+
+    model_provider_options_parser = subcommands.add_parser(
+        "model-provider-options",
+        description="List transient model options from one exact active provider.",
+        help="List transient model options from one exact active provider.",
+    )
+    model_provider_options_subcommands = model_provider_options_parser.add_subparsers(
+        dest="model_provider_options_command",
+        required=True,
+    )
+    model_provider_options_list_parser = model_provider_options_subcommands.add_parser(
+        "list",
+        help="List bounded model.infer or model.embed options without invoking a model.",
+    )
+    add_home_argument(model_provider_options_list_parser)
+    add_plugin_source_roots_argument(model_provider_options_list_parser)
+    model_provider_options_list_parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Exact active model provider id to inspect.",
+    )
+    model_provider_options_list_parser.add_argument(
+        "--max-options",
+        default=str(MODEL_PROVIDER_OPTIONS_MAX_OPTIONS),
+        help=(f"Maximum options to return. Defaults to {MODEL_PROVIDER_OPTIONS_MAX_OPTIONS}."),
+    )
+    model_provider_options_list_parser.set_defaults(func=run_model_provider_options_list)
+
     model_inference_parser = subcommands.add_parser(
         "model-inference",
         description="Invoke models through trusted local model inference commands.",
@@ -1654,6 +1737,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="Optional local actor id recording who revoked authority.",
     )
     model_inference_authority_revoke_parser.set_defaults(func=run_model_inference_authority_revoke)
+
+    model_embedding_parser = subcommands.add_parser(
+        "model-embedding",
+        description="Authorize exact model embedding providers through trusted local commands.",
+        help="Authorize exact model embedding providers through trusted local commands.",
+    )
+    model_embedding_subcommands = model_embedding_parser.add_subparsers(
+        dest="model_embedding_command",
+        required=True,
+    )
+    model_embedding_authority_parser = model_embedding_subcommands.add_parser(
+        "authority",
+        help="Grant or revoke exact model embedding authority.",
+    )
+    model_embedding_authority_subcommands = model_embedding_authority_parser.add_subparsers(
+        dest="model_embedding_authority_command",
+        required=True,
+    )
+    model_embedding_authority_grant_parser = model_embedding_authority_subcommands.add_parser(
+        "grant",
+        help="Grant exact model embedding authority to one caller plugin.",
+    )
+    add_model_embedding_authority_arguments(model_embedding_authority_grant_parser)
+    model_embedding_authority_grant_parser.set_defaults(func=run_model_embedding_authority_grant)
+    model_embedding_authority_revoke_parser = model_embedding_authority_subcommands.add_parser(
+        "revoke",
+        help="Revoke exact model embedding authority from one caller plugin.",
+    )
+    add_model_embedding_authority_arguments(model_embedding_authority_revoke_parser)
+    model_embedding_authority_revoke_parser.set_defaults(func=run_model_embedding_authority_revoke)
 
     capability_invocations_parser = subcommands.add_parser(
         "capability-invocations",
@@ -1813,6 +1926,92 @@ def add_agent_run_authority_arguments(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_memory_aware_agent_run_profile_arguments(parser: argparse.ArgumentParser) -> None:
+    add_home_argument(parser)
+    add_plugin_source_roots_argument(parser)
+    parser.add_argument(
+        "--agent-provider-id",
+        required=True,
+        help="Exact active Memory-aware agent provider id to invoke.",
+    )
+    parser.add_argument(
+        "--model-provider-id",
+        required=True,
+        help="Exact active final model provider id to bind.",
+    )
+    parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact final provider model id to bind.",
+    )
+    parser.add_argument(
+        "--memory-recall",
+        dest="memory_recall_selections",
+        action="append",
+        nargs=3,
+        metavar=("PROVIDER_ID", "MEMORY_SCOPE_ID", "MODE"),
+        help=(
+            "Ordered Recall participant: exact provider, Memory scope, and "
+            "required|optional. May be repeated."
+        ),
+    )
+    parser.add_argument(
+        "--memory-observe",
+        dest="memory_observe_selections",
+        action="append",
+        nargs=3,
+        metavar=("PROVIDER_ID", "MEMORY_SCOPE_ID", "MODE"),
+        help=(
+            "Ordered Observe participant: exact provider, Memory scope, and "
+            "required|optional. May be repeated."
+        ),
+    )
+
+
+def add_memory_aware_agent_run_authority_arguments(parser: argparse.ArgumentParser) -> None:
+    add_memory_aware_agent_run_profile_arguments(parser)
+    parser.add_argument(
+        "--memory-role",
+        required=True,
+        help="Exact target role: recall or observe.",
+    )
+    parser.add_argument(
+        "--memory-provider-id",
+        required=True,
+        help="Exact selected Memory provider whose one role grant should change.",
+    )
+    parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who changed authority.",
+    )
+
+
+def add_model_embedding_authority_arguments(parser: argparse.ArgumentParser) -> None:
+    add_home_argument(parser)
+    add_plugin_source_roots_argument(parser)
+    parser.add_argument(
+        "--caller-plugin-id",
+        required=True,
+        help="Caller plugin id whose exact model embedding authority should change.",
+    )
+    parser.add_argument(
+        "--provider-id",
+        required=True,
+        help="Exact active model embedding provider id.",
+    )
+    parser.add_argument(
+        "--model-id",
+        required=True,
+        help="Exact embedding model id.",
+    )
+    parser.add_argument(
+        "--actor-id",
+        default=None,
+        help="Optional local actor id recording who changed authority.",
+    )
+
+
 def plugin_source_roots_from_args(args: argparse.Namespace) -> tuple[Path, ...]:
     return tuple(args.plugin_source_roots or ())
 
@@ -1831,6 +2030,13 @@ def is_model_inference_authority_command_argv(argv: Sequence[str]) -> bool:
         return False
     command, group = argv[0], argv[1]
     return command == "model-inference" and group == "authority"
+
+
+def is_model_embedding_authority_command_argv(argv: Sequence[str]) -> bool:
+    if len(argv) < 2:
+        return False
+    command, group = argv[0], argv[1]
+    return command == "model-embedding" and group == "authority"
 
 
 def is_agent_runs_command_argv(argv: Sequence[str]) -> bool:
@@ -1855,12 +2061,26 @@ def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
     return argv[2] not in {"grant", "revoke", "-h", "--help"}
 
 
+def has_malformed_model_embedding_authority_leaf(argv: Sequence[str]) -> bool:
+    if not is_model_embedding_authority_command_argv(argv) or len(argv) < 3:
+        return False
+    return argv[2] not in {"grant", "revoke", "-h", "--help"}
+
+
 def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
     if not is_agent_runs_command_argv(argv) or len(argv) < 2:
         return False
-    if argv[1] not in {"invoke", "inspect", "authority", "-h", "--help"}:
+    if argv[1] not in {
+        "invoke",
+        "inspect",
+        "authority",
+        "memory-aware-invoke",
+        "memory-authority",
+        "-h",
+        "--help",
+    }:
         return True
-    if argv[1] != "authority" or len(argv) < 3:
+    if argv[1] not in {"authority", "memory-authority"} or len(argv) < 3:
         return False
     return argv[2] not in {"grant", "revoke", "-h", "--help"}
 
@@ -1937,6 +2157,7 @@ def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
         or is_agent_runs_command_argv(argv)
         or is_memory_command_argv(argv)
         or is_model_inference_authority_command_argv(argv)
+        or is_model_embedding_authority_command_argv(argv)
         or is_conversation_command_argv(argv)
         or is_plugin_settings_replace_command_argv(argv)
     )
@@ -1971,6 +2192,8 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         if has_malformed_memory_leaf(argv):
             raise_sanitized_parse_error()
         if has_malformed_model_inference_authority_leaf(argv):
+            raise_sanitized_parse_error()
+        if has_malformed_model_embedding_authority_leaf(argv):
             raise_sanitized_parse_error()
         if has_malformed_conversation_leaf(argv):
             raise_sanitized_parse_error()
@@ -2910,6 +3133,107 @@ def run_agent_runs_authority_command(
     return 0
 
 
+def run_memory_aware_agent_run_invoke(args: argparse.Namespace) -> int:
+    try:
+        prompt = sys.stdin.read()
+        if not prompt:
+            raise ValueError
+        profile_plan = memory_aware_agent_run_profile_from_args(args)
+        request_payload = {
+            "schema_version": 1,
+            "goal": [{"type": "text", "text": prompt}],
+            "metadata": {},
+        }
+        result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
+            home=args.home,
+            request_payload=request_payload,
+            profile_plan=profile_plan,
+            agent_provider_id=args.agent_provider_id,
+            model_provider_id=args.model_provider_id,
+            model_id=args.model_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+        )
+    except OSError, RuntimeError, TypeError, ValueError:
+        print("Memory-aware agent run invocation failed.", file=sys.stderr)
+        return 1
+
+    print_agent_run_invocation_result(result)
+    return 0 if result.invocation_state == "succeeded" else 1
+
+
+def run_memory_aware_agent_run_authority_grant(args: argparse.Namespace) -> int:
+    return run_memory_aware_agent_run_authority_command(args, operation="grant")
+
+
+def run_memory_aware_agent_run_authority_revoke(args: argparse.Namespace) -> int:
+    return run_memory_aware_agent_run_authority_command(args, operation="revoke")
+
+
+def run_memory_aware_agent_run_authority_command(
+    args: argparse.Namespace,
+    *,
+    operation: str,
+) -> int:
+    try:
+        profile_plan = memory_aware_agent_run_profile_from_args(args)
+        commands = {
+            (
+                "grant",
+                "recall",
+            ): grant_memory_aware_agent_run_recall_authority_in_foreground,
+            (
+                "grant",
+                "observe",
+            ): grant_memory_aware_agent_run_observe_authority_in_foreground,
+            (
+                "revoke",
+                "recall",
+            ): revoke_memory_aware_agent_run_recall_authority_in_foreground,
+            (
+                "revoke",
+                "observe",
+            ): revoke_memory_aware_agent_run_observe_authority_in_foreground,
+        }
+        command = commands[(operation, args.memory_role)]
+        result = command(
+            home=args.home,
+            profile_plan=profile_plan,
+            memory_provider_id=args.memory_provider_id,
+            agent_provider_id=args.agent_provider_id,
+            model_provider_id=args.model_provider_id,
+            model_id=args.model_id,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except KeyError, OSError, RuntimeError, TypeError, ValueError:
+        print(f"Memory-aware agent run authority {operation} failed.", file=sys.stderr)
+        return 1
+
+    print_memory_aware_agent_run_authority_result(result)
+    return 0
+
+
+def run_model_provider_options_list(args: argparse.Namespace) -> int:
+    try:
+        max_options = parse_positive_cli_int(
+            "max-options",
+            args.max_options,
+            max_value=MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+        )
+        result = list_model_provider_options_from_local_operator(
+            home=args.home,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            provider_id=args.provider_id,
+            max_options=max_options,
+        )
+    except OSError, RuntimeError, TypeError, ValueError:
+        print("Model provider options listing failed.", file=sys.stderr)
+        return 1
+
+    print_model_provider_options_result(result)
+    return 0 if result.state == "ready" else 1
+
+
 def run_model_inference_invoke(args: argparse.Namespace) -> int:
     try:
         result = invoke_local_model_inference(
@@ -2964,6 +3288,42 @@ def run_model_inference_authority_revoke(args: argparse.Namespace) -> int:
         return 1
 
     print_model_inference_authority_command_result(result)
+    return 0
+
+
+def run_model_embedding_authority_grant(args: argparse.Namespace) -> int:
+    return run_model_embedding_authority_command(args, operation="grant")
+
+
+def run_model_embedding_authority_revoke(args: argparse.Namespace) -> int:
+    return run_model_embedding_authority_command(args, operation="revoke")
+
+
+def run_model_embedding_authority_command(
+    args: argparse.Namespace,
+    *,
+    operation: str,
+) -> int:
+    command = (
+        grant_model_embedding_authority
+        if operation == "grant"
+        else revoke_model_embedding_authority
+    )
+    try:
+        result = command(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except OSError, RuntimeError, TypeError, ValueError:
+        print(f"Model embedding authority {operation} failed.", file=sys.stderr)
+        return 1
+
+    print_model_embedding_authority_command_result(result)
     return 0
 
 
@@ -3368,6 +3728,35 @@ def agent_run_request_payload_from_args(args: argparse.Namespace) -> dict[str, o
         "goal": [{"type": "text", "text": text} for text in args.goal_text_blocks],
         "metadata": {},
     }
+
+
+def memory_aware_agent_run_profile_from_args(
+    args: argparse.Namespace,
+) -> MemoryAwareAgentRunProfilePlan:
+    def required(mode: object) -> bool:
+        if mode == "required":
+            return True
+        if mode == "optional":
+            return False
+        raise ValueError
+
+    recall = tuple(
+        AgentRunMemoryRecallSelection(
+            provider_id=selection[0],
+            memory_scope_id=selection[1],
+            required=required(selection[2]),
+        )
+        for selection in (args.memory_recall_selections or ())
+    )
+    observe = tuple(
+        AgentRunMemoryObserveSelection(
+            provider_id=selection[0],
+            memory_scope_id=selection[1],
+            required=required(selection[2]),
+        )
+        for selection in (args.memory_observe_selections or ())
+    )
+    return MemoryAwareAgentRunProfilePlan(recall=recall, observe=observe)
 
 
 def conversation_text_from_args(args: argparse.Namespace) -> str:
@@ -4225,12 +4614,77 @@ def print_agent_run_invocation_result(result: AgentRunInvocationResult) -> None:
     )
     print(f"trace_event_id: {sanitized_agent_run_output_value(result.trace_event_id)}")
     print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
+    if type(result) is MemoryAwareAgentRunInvocationResult:
+        print_memory_aware_agent_run_metadata(result)
     if state != "succeeded" or result.response_envelope is None:
         print("output_text: none")
         return
     print("output_text:")
     for text in result.response_envelope.text_outputs:
         print(text)
+
+
+def print_memory_aware_agent_run_metadata(result: MemoryAwareAgentRunInvocationResult) -> None:
+    print(f"execution_profile: {sanitized_agent_run_output_value(result.execution_profile)}")
+    print(
+        "agent_provider_plugin_id: "
+        f"{sanitized_agent_run_output_value(result.agent_provider_plugin_id)}"
+    )
+    print(
+        "model_provider_plugin_id: "
+        f"{sanitized_agent_run_output_value(result.model_provider_plugin_id)}"
+    )
+    print(f"binding_schema_id: {sanitized_agent_run_output_value(result.binding_schema_id)}")
+    print(f"binding_digest: {sanitized_agent_run_output_value(result.binding_digest)}")
+    print(
+        "authority_scope_schema_id: "
+        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
+    )
+    print(
+        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
+    )
+    print(
+        "model_authority_scope_schema_id: "
+        f"{sanitized_agent_run_output_value(result.model_authority_scope_schema_id)}"
+    )
+    print(
+        "model_authority_scope_digest: "
+        f"{sanitized_agent_run_output_value(result.model_authority_scope_digest)}"
+    )
+    print(
+        "runtime_requirement_digest: "
+        f"{sanitized_agent_run_output_value(result.runtime_requirement_digest)}"
+    )
+    print_memory_aware_agent_run_lanes("memory_recall", result.memory_recall_lanes)
+    print_memory_aware_agent_run_lanes("memory_observe", result.memory_observe_lanes)
+
+
+def print_memory_aware_agent_run_lanes(label: str, lanes: Sequence[object]) -> None:
+    print(f"{label}_lane_count: {len(lanes)}")
+    for position, lane in enumerate(lanes):
+        print(f"{label}_lane_{position}_role: {sanitized_agent_run_output_value(lane.role)}")
+        print(
+            f"{label}_lane_{position}_provider_id: "
+            f"{sanitized_agent_run_output_value(lane.provider_id)}"
+        )
+        print(
+            f"{label}_lane_{position}_provider_plugin_id: "
+            f"{sanitized_agent_run_output_value(lane.provider_plugin_id)}"
+        )
+        print(f"{label}_lane_{position}_ordinal: {lane.participant_ordinal}")
+        print(f"{label}_lane_{position}_required: {yes_no(lane.participant_required)}")
+        print(
+            f"{label}_lane_{position}_memory_scope_digest: "
+            f"{sanitized_agent_run_output_value(lane.memory_scope_digest)}"
+        )
+        print(
+            f"{label}_lane_{position}_binding_digest: "
+            f"{sanitized_agent_run_output_value(lane.binding_digest)}"
+        )
+        print(
+            f"{label}_lane_{position}_authority_scope_digest: "
+            f"{sanitized_agent_run_output_value(lane.authority_scope_digest)}"
+        )
 
 
 def print_agent_run_inspection_result(
@@ -4309,6 +4763,12 @@ def sanitized_agent_run_invocation_reason(state: str, reason: str) -> str:
         "agent_provider_result_invalid",
         "agent_terminal_provenance_failed",
         "agent_terminalization_failed",
+        "memory_aware_context_invalid",
+        "memory_recall_failed",
+        "memory_recall_authority_denied",
+        "memory_recall_unavailable",
+        "memory_selection_unavailable",
+        "memory_selection_provenance_invalid",
     }
     if reason in safe_reasons:
         return reason
@@ -4353,6 +4813,12 @@ def sanitized_agent_run_inspection_reason(state: str, reason: str) -> str:
         "agent_provider_result_invalid",
         "agent_terminal_provenance_failed",
         "agent_terminalization_failed",
+        "memory_aware_context_invalid",
+        "memory_recall_failed",
+        "memory_recall_authority_denied",
+        "memory_recall_unavailable",
+        "memory_selection_unavailable",
+        "memory_selection_provenance_invalid",
     }
     if reason in safe_reasons:
         return reason
@@ -4426,6 +4892,43 @@ def print_agent_run_authority_command_result(
         print(f"already_revoked: {yes_no(result.already_revoked)}")
 
 
+def print_memory_aware_agent_run_authority_result(
+    result: MemoryOperationAuthorityCommandResult,
+) -> None:
+    operation = result.operation if result.operation in {"grant", "revoke"} else "unknown"
+    status = result.status if result.status in {"active", "revoked"} else "unavailable"
+    command_name = {
+        "grant": MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
+        "revoke": MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
+    }.get(operation, "unknown")
+    print(f"Memory-aware agent lane authority {operation}: {status}")
+    print(f"command_name: {command_name}")
+    print(f"command_origin: {LOCAL_CLI_COMMAND_ORIGIN}")
+    print(f"app_home: {sanitized_agent_run_output_value(result.app_home)}")
+    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
+    print(f"capability_name: {sanitized_agent_run_output_value(result.capability_name)}")
+    print(f"risk_class: {sanitized_agent_run_output_value(result.risk_class)}")
+    print(f"provider_id: {sanitized_agent_run_output_value(result.provider_id)}")
+    print(f"provider_plugin_id: {sanitized_agent_run_output_value(result.provider_plugin_id)}")
+    print(f"participant_ordinal: {result.participant_ordinal}")
+    print(f"participant_required: {yes_no(result.participant_required)}")
+    print(f"binding_schema_id: {sanitized_agent_run_output_value(result.binding_schema_id)}")
+    print(f"binding_digest: {sanitized_agent_run_output_value(result.binding_digest)}")
+    print(
+        "authority_scope_schema_id: "
+        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
+    )
+    print(
+        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
+    )
+    if operation == "grant":
+        print(f"already_granted: {yes_no(result.already_granted)}")
+        print(f"reactivated: {yes_no(result.reactivated)}")
+    elif operation == "revoke":
+        print(f"grant_found: {yes_no(result.grant_found)}")
+        print(f"already_revoked: {yes_no(result.already_revoked)}")
+
+
 def print_model_inference_authority_command_result(
     result: ModelInferenceAuthorityCommandResult,
 ) -> None:
@@ -4448,6 +4951,79 @@ def print_model_inference_authority_command_result(
     elif result.operation == "revoke":
         print(f"grant_found: {yes_no(result.grant_found)}")
         print(f"already_revoked: {yes_no(result.already_revoked)}")
+
+
+def print_model_embedding_authority_command_result(
+    result: ModelEmbeddingAuthorityCommandResult,
+) -> None:
+    print(f"Model embedding authority {result.operation}: {result.status}")
+    print(f"app_home: {sanitized_agent_run_output_value(result.app_home)}")
+    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
+    print(f"capability_name: {sanitized_agent_run_output_value(result.capability_name)}")
+    print(f"risk_class: {sanitized_agent_run_output_value(result.risk_class)}")
+    print(f"provider_id: {sanitized_agent_run_output_value(result.provider_id)}")
+    print(f"provider_plugin_id: {sanitized_agent_run_output_value(result.provider_plugin_id)}")
+    print(f"provider_class: {sanitized_agent_run_output_value(result.provider_class)}")
+    print(f"model_id: {sanitized_agent_run_output_value(result.model_id)}")
+    print(f"data_egress_class: {sanitized_agent_run_output_value(result.data_egress_class)}")
+    print(f"connection_type_id: {sanitized_agent_run_output_value(result.connection_type_id)}")
+    print(
+        f"vector_space_schema_id: {sanitized_agent_run_output_value(result.vector_space_schema_id)}"
+    )
+    print(f"vector_space_digest: {sanitized_agent_run_output_value(result.vector_space_digest)}")
+    print(
+        "authority_scope_schema_id: "
+        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
+    )
+    print(
+        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
+    )
+    if result.operation == "grant":
+        print(f"already_granted: {yes_no(result.already_granted)}")
+        print(f"reactivated: {yes_no(result.reactivated)}")
+    elif result.operation == "revoke":
+        print(f"grant_found: {yes_no(result.grant_found)}")
+        print(f"already_revoked: {yes_no(result.already_revoked)}")
+
+
+def print_model_provider_options_result(result: ModelProviderOptionsResult) -> None:
+    options: list[dict[str, object]] = []
+    for option in result.options:
+        vector_space = option.vector_space
+        options.append(
+            {
+                "availability": option.availability,
+                "model_id": option.model_id,
+                "vector_space": (
+                    None
+                    if vector_space is None
+                    else {
+                        "digest": vector_space.digest,
+                        "payload": to_json_compatible(vector_space.payload),
+                    }
+                ),
+            }
+        )
+    print(
+        json.dumps(
+            {
+                "app_home": str(result.app_home),
+                "state": result.state,
+                "reason": result.reason,
+                "requested_provider_id": result.requested_provider_id,
+                "provider_id": result.provider_id,
+                "provider_plugin_id": result.provider_plugin_id,
+                "capability_name": result.capability_name,
+                "provider_class": result.provider_class,
+                "data_egress_class": result.data_egress_class,
+                "connection_type_id": result.connection_type_id,
+                "provider_artifact_digest": result.provider_artifact_digest,
+                "options": options,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    )
 
 
 def plugin_settings_snapshot_to_json(

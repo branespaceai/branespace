@@ -254,6 +254,7 @@ def invoke_reserved_provider(
     final_record = finalize_idempotency(
         invocation_result=invocation_result,
         traced=traced,
+        expected_reservation=reservation.record,
         scope=scope,
         idempotency_key=idempotency_key,
         now=timestamp_string(clock()),
@@ -288,6 +289,7 @@ def finalize_idempotency(
     *,
     invocation_result: CapabilityProviderInvocationResult,
     traced: CapabilityProviderTracedInvocationResult,
+    expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     now: str,
@@ -304,6 +306,7 @@ def finalize_idempotency(
     if invocation_result.invocation_state == "succeeded":
         return complete_command_idempotency(
             home=invocation_result.app_home,
+            expected_reservation=expected_reservation,
             scope=scope,
             idempotency_key=idempotency_key,
             selected_provider_id=selected_provider_id,
@@ -315,6 +318,7 @@ def finalize_idempotency(
 
     return fail_command_idempotency(
         home=invocation_result.app_home,
+        expected_reservation=expected_reservation,
         scope=scope,
         idempotency_key=idempotency_key,
         selected_provider_id=selected_provider_id,

@@ -22,12 +22,14 @@ from branespace.app.services.model_provider_options import (
     ModelProviderOptionsResult,
     inspect_model_provider_option,
     list_model_provider_options,
+    list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
 )
 from branespace.app.services.plugin_runtime import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     RuntimeRegistrationContext,
+    load_and_mount_plugin_runtime,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
@@ -187,6 +189,57 @@ class ModelProviderOptionsRegistrationTests(unittest.TestCase):
 
 
 class ModelProviderOptionsQueryTests(unittest.TestCase):
+    def test_mounted_list_uses_the_exact_host_generation_without_reloading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(Path(tmpdir))
+            mounted = load_and_mount_plugin_runtime(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+            )
+
+            with patch(
+                "branespace.app.services.model_provider_options.queries."
+                "load_plugin_runtime_providers",
+                side_effect=AssertionError("mounted query must not reload providers"),
+            ):
+                result = list_model_provider_options_from_mounted_runtime(
+                    home=fixture.app_home,
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    mounted_runtime=mounted,
+                    provider_id=PROVIDER_ID,
+                    max_options=7,
+                )
+
+            query_log = fixture.query_log()
+
+        self.assertEqual(result.state, "ready")
+        self.assertEqual(result.provider_id, PROVIDER_ID)
+        self.assertEqual(result.capability_name, MODEL_EMBED_CAPABILITY_NAME)
+        self.assertEqual(tuple(option.model_id for option in result.options), (MODEL_ID,))
+        self.assertEqual(query_log, [{"requested_model_id": None, "max_options": 7}])
+        self.assertEqual(fixture.provider_call_count, 0)
+
+    def test_mounted_list_rejects_a_different_host_composition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(Path(tmpdir))
+            mounted = load_and_mount_plugin_runtime(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+            )
+
+            result = list_model_provider_options_from_mounted_runtime(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root.parent,),
+                mounted_runtime=mounted,
+                provider_id=PROVIDER_ID,
+            )
+
+        self.assertEqual(result.state, "unavailable")
+        self.assertEqual(result.reason, _UNAVAILABLE_REASON)
+        self.assertEqual(result.options, ())
+        self.assertEqual(fixture.query_log(), [])
+        self.assertEqual(fixture.provider_call_count, 0)
+
     def test_list_returns_bounded_closed_host_derived_embedding_options(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_fixture(Path(tmpdir))

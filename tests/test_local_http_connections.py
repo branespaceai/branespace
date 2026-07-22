@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.services.command_idempotency import CommandIdempotencyCommandError
 from branespace.app.services.connections import (
     CONNECTION_CREATE_COMMAND,
     CONNECTION_DEFAULT_SET_COMMAND,
@@ -267,6 +269,47 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "failed")
         self.assertEqual(rows[0]["failure_category"], "connection_command")
         self.assertEqual(rows[0]["failure_reason"], "command_failed")
+
+    def test_stale_failure_finalization_does_not_mask_the_connection_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+
+            with (
+                patch(
+                    "branespace.app.services.local_http_connections.commands."
+                    "fail_command_idempotency",
+                    side_effect=CommandIdempotencyCommandError("stale reservation"),
+                ),
+                self.assertRaisesRegex(
+                    ConnectionCommandError,
+                    "connection type is not activated",
+                ),
+            ):
+                create_connection_from_local_http(
+                    **create_kwargs(app_home, display_name="OpenAI without activation")
+                )
+
+            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+
+    def test_stale_completion_propagates_without_claiming_connection_success(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(tmpdir)
+            activate_openai_plugin(app_home)
+
+            with (
+                patch(
+                    "branespace.app.services.local_http_connections.commands."
+                    "complete_command_idempotency",
+                    side_effect=CommandIdempotencyCommandError("stale reservation"),
+                ),
+                self.assertRaisesRegex(CommandIdempotencyCommandError, "stale reservation"),
+            ):
+                create_connection_from_local_http(
+                    **create_kwargs(app_home, display_name="OpenAI uncertain completion")
+                )
+
+            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+            self.assertEqual(len(connection_rows(app_home)), 1)
 
 
 def create_kwargs(

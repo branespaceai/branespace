@@ -11,6 +11,7 @@ from .dtos import (
     ModelProviderOptionsQuery,
     ModelProviderOptionsResult,
 )
+from .foreground import list_model_provider_options_from_local_operator
 from .queries import (
     MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE,
     MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
@@ -18,6 +19,7 @@ from .queries import (
     ModelProviderOptionInspection,
     inspect_model_provider_option,
     list_model_provider_options,
+    list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
 )
 
@@ -39,5 +41,7 @@ __all__ = [
     "ModelProviderOptionsResult",
     "inspect_model_provider_option",
     "list_model_provider_options",
+    "list_model_provider_options_from_mounted_runtime",
+    "list_model_provider_options_from_local_operator",
     "resolve_model_provider_option",
 ]

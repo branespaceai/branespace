@@ -21,10 +21,12 @@ from branespace.app.server.capability_invocation_traces import (
 from branespace.app.server.capability_invocations import AppCapabilityInvocationCommand
 from branespace.app.server.connections import AppConnectionCommand
 from branespace.app.server.events import AppEventLedgerReader
+from branespace.app.server.memory_aware_agent_runs import AppMemoryAwareAgentRunCommand
 from branespace.app.server.memory_revectorizations import (
     AppMemoryRevectorizationEndpoint,
     AppMemoryRevectorizationLifespan,
 )
+from branespace.app.server.model_provider_options import AppModelProviderOptionsReader
 from branespace.app.server.objects import AppObjectStoreReader
 from branespace.app.server.permissions import (
     AppPermissionDecisionReader,
@@ -206,11 +208,21 @@ def create_server_app(
             plugin_source_roots=source_roots,
         ),
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
+        memory_aware_agent_run_command=AppMemoryAwareAgentRunCommand(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+        ),
         memory_revectorization_endpoint=AppMemoryRevectorizationEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             wake_worker=memory_revectorization_wake_worker,
+        ),
+        model_provider_options_reader=AppModelProviderOptionsReader(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
         ),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
         permission_decision_reader=AppPermissionDecisionReader(

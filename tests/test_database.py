@@ -385,6 +385,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                     "command_name": "kernel.capability_invocations.invoke",
                     "command_origin": "local.http",
                     "authority_scope": "app_home:/tmp/branespace",
+                    "profile_namespace": "",
                     "caller_plugin_id": "",
                     "capability_name": "",
                     "requested_provider_id": "",
@@ -406,6 +407,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                         command_name,
                         command_origin,
                         authority_scope,
+                        profile_namespace,
                         caller_plugin_id,
                         capability_name,
                         requested_provider_id,
@@ -426,6 +428,7 @@ class DatabaseInitializationTests(unittest.TestCase):
                         :command_name,
                         :command_origin,
                         :authority_scope,
+                        :profile_namespace,
                         :caller_plugin_id,
                         :capability_name,
                         :requested_provider_id,
@@ -445,6 +448,22 @@ class DatabaseInitializationTests(unittest.TestCase):
                 """
                 invalid_writes = (
                     ("command name must not be padded", {"command_name": " padded.command "}),
+                    (
+                        "profile namespace must be a lowercase dotted identifier",
+                        {"profile_namespace": "Agent.run.v1"},
+                    ),
+                    (
+                        "profile namespace segments must start with a letter",
+                        {"profile_namespace": "agent.1run.v1"},
+                    ),
+                    (
+                        "profile namespace must be bounded",
+                        {"profile_namespace": "a" * 256},
+                    ),
+                    (
+                        "profile namespace must not contain an embedded NUL",
+                        {"profile_namespace": "agent.run\x00PRIVATE.v1"},
+                    ),
                     ("state must be supported", {"state": "unknown"}),
                     ("idempotency key must not be blank", {"idempotency_key": "   "}),
                     ("digest must not be short", {"request_digest": f"sha256:{'a' * 63}"}),

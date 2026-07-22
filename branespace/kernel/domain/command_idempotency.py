@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -14,6 +15,7 @@ from branespace.kernel.domain.json_values import (
 from branespace.kernel.domain.secrets import is_raw_secret_shaped_scalar
 
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
+MAX_PROFILE_NAMESPACE_UTF8_BYTES = 255
 MAX_FAILURE_CATEGORY_LENGTH = 64
 MAX_FAILURE_REASON_LENGTH = 256
 SHA256_DIGEST_PREFIX = "sha256:"
@@ -22,6 +24,7 @@ LOWERCASE_HEX_DIGITS = frozenset("0123456789abcdef")
 FAILURE_METADATA_CODE_LETTER_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz")
 FAILURE_METADATA_CODE_FIRST_CHARS = FAILURE_METADATA_CODE_LETTER_CHARS | frozenset("0123456789")
 FAILURE_METADATA_CODE_ALLOWED_CHARS = FAILURE_METADATA_CODE_FIRST_CHARS | frozenset("._-")
+PROFILE_NAMESPACE_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 
 
 class CommandIdempotencyValidationError(ValueError):
@@ -42,6 +45,18 @@ class CommandIdempotencyReservationState(StrEnum):
     CONFLICT = "conflict"
 
 
+_RESERVATION_RECORD_STATE = {
+    CommandIdempotencyReservationState.RESERVED: CommandIdempotencyRecordState.IN_PROGRESS,
+    CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS: (
+        CommandIdempotencyRecordState.IN_PROGRESS
+    ),
+    CommandIdempotencyReservationState.DUPLICATE_COMPLETED: (
+        CommandIdempotencyRecordState.COMPLETED
+    ),
+    CommandIdempotencyReservationState.DUPLICATE_FAILED: CommandIdempotencyRecordState.FAILED,
+}
+
+
 @dataclass(frozen=True)
 class CommandIdempotencyScope:
     command_name: str
@@ -50,6 +65,7 @@ class CommandIdempotencyScope:
     caller_plugin_id: str | None = None
     capability_name: str | None = None
     requested_provider_id: str | None = None
+    profile_namespace: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -69,6 +85,12 @@ class CommandIdempotencyScope:
             value = getattr(self, field_name)
             if value is not None:
                 object.__setattr__(self, field_name, require_non_empty(field_name, value))
+        if self.profile_namespace is not None:
+            object.__setattr__(
+                self,
+                "profile_namespace",
+                validate_profile_namespace(self.profile_namespace),
+            )
 
 
 @dataclass(frozen=True)
@@ -132,13 +154,18 @@ class CommandIdempotencyRecord:
 @dataclass(frozen=True)
 class CommandIdempotencyReservationResult:
     state: CommandIdempotencyReservationState
-    record: CommandIdempotencyRecord | None
+    record: CommandIdempotencyRecord
     reason: str
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "state", validate_reservation_state(self.state))
-        if self.record is not None and not isinstance(self.record, CommandIdempotencyRecord):
+        if type(self.record) is not CommandIdempotencyRecord:
             raise CommandIdempotencyValidationError("record must be a CommandIdempotencyRecord.")
+        expected_record_state = _RESERVATION_RECORD_STATE.get(self.state)
+        if expected_record_state is not None and self.record.state is not expected_record_state:
+            raise CommandIdempotencyValidationError(
+                "reservation state and record state must be coherent."
+            )
         object.__setattr__(self, "reason", require_non_empty("reason", self.reason))
 
 
@@ -155,18 +182,18 @@ def command_idempotency_request_digest(
         raise CommandIdempotencyValidationError(f"payload must be JSON-compatible: {exc}") from exc
     if not isinstance(compatible_payload, dict):
         raise CommandIdempotencyValidationError("payload must be a JSON object.")
+    canonical_scope = {
+        "command_name": scope.command_name,
+        "command_origin": scope.command_origin,
+        "authority_scope": scope.authority_scope,
+        "caller_plugin_id": scope.caller_plugin_id,
+        "capability_name": scope.capability_name,
+        "requested_provider_id": scope.requested_provider_id,
+    }
+    if scope.profile_namespace is not None:
+        canonical_scope["profile_namespace"] = scope.profile_namespace
     canonical = json.dumps(
-        {
-            "scope": {
-                "command_name": scope.command_name,
-                "command_origin": scope.command_origin,
-                "authority_scope": scope.authority_scope,
-                "caller_plugin_id": scope.caller_plugin_id,
-                "capability_name": scope.capability_name,
-                "requested_provider_id": scope.requested_provider_id,
-            },
-            "payload": compatible_payload,
-        },
+        {"scope": canonical_scope, "payload": compatible_payload},
         allow_nan=False,
         separators=(",", ":"),
         sort_keys=True,
@@ -181,6 +208,24 @@ def validate_idempotency_key(value: str) -> str:
     if is_raw_secret_shaped_scalar(normalized):
         raise CommandIdempotencyValidationError(
             "idempotency_key must not look like raw secret material."
+        )
+    return normalized
+
+
+def validate_profile_namespace(value: str) -> str:
+    normalized = require_non_empty("profile_namespace", value)
+    try:
+        encoded = normalized.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise CommandIdempotencyValidationError(
+            "profile_namespace must be a bounded lowercase dotted identifier."
+        ) from exc
+    if (
+        len(encoded) > MAX_PROFILE_NAMESPACE_UTF8_BYTES
+        or PROFILE_NAMESPACE_PATTERN.fullmatch(normalized) is None
+    ):
+        raise CommandIdempotencyValidationError(
+            "profile_namespace must be a bounded lowercase dotted identifier."
         )
     return normalized
 

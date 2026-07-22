@@ -58,6 +58,10 @@ class _AgentRunMemoryAwareExecutionUnavailable(RuntimeError):
     """Fixed host-only failure for an unavailable exact execution owner."""
 
 
+class _AgentRunMemoryAwareExecutionAuthorityDenied(_AgentRunMemoryAwareExecutionUnavailable):
+    """Fixed host-only failure for a known absent or revoked exact grant."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _AgentRunMemoryAwareHandlerAttempt:
     provider_return: Any = field(repr=False)
@@ -183,18 +187,32 @@ class _PreparedAgentRunMemoryAwareExecution:
                 binding=binding,
                 authority_scope=authority_scope,
             )
-            if (
+            authority_states = (
                 _inspect_agent_run_memory_aware_outer_authority(
                     app_home=app_home,
                     binding=binding,
                     authority_scope=authority_scope,
                     initiator=initiator,
-                )
-                is not _AgentRunMemoryAwareAuthorityState.READY
-                or recall._inspect_current_plan_authority(app_home=app_home)
-                is not _MemoryOperationAuthorityInspectionState.READY
-                or observe._inspect_current_plan_authority(app_home=app_home)
-                is not _MemoryOperationAuthorityInspectionState.READY
+                ),
+                recall._inspect_current_plan_authority(app_home=app_home),
+                observe._inspect_current_plan_authority(app_home=app_home),
+            )
+            if any(
+                state
+                in {
+                    _AgentRunMemoryAwareAuthorityState.DENIED,
+                    _MemoryOperationAuthorityInspectionState.DENIED,
+                }
+                for state in authority_states
+            ):
+                raise _authority_denied()
+            if any(
+                state
+                not in {
+                    _AgentRunMemoryAwareAuthorityState.READY,
+                    _MemoryOperationAuthorityInspectionState.READY,
+                }
+                for state in authority_states
             ):
                 raise _unavailable()
             custody._revalidate_currentness()
@@ -796,18 +814,32 @@ def _prepare_agent_run_memory_aware_execution(
             binding=binding,
             authority_scope=authority_scope,
         )
-        if (
+        authority_states = (
             _inspect_agent_run_memory_aware_outer_authority(
                 app_home=app_home,
                 binding=binding,
                 authority_scope=authority_scope,
                 initiator=initiator,
-            )
-            is not _AgentRunMemoryAwareAuthorityState.READY
-            or recall._inspect_current_plan_authority(app_home=app_home)
-            is not _MemoryOperationAuthorityInspectionState.READY
-            or observe._inspect_current_plan_authority(app_home=app_home)
-            is not _MemoryOperationAuthorityInspectionState.READY
+            ),
+            recall._inspect_current_plan_authority(app_home=app_home),
+            observe._inspect_current_plan_authority(app_home=app_home),
+        )
+        if any(
+            state
+            in {
+                _AgentRunMemoryAwareAuthorityState.DENIED,
+                _MemoryOperationAuthorityInspectionState.DENIED,
+            }
+            for state in authority_states
+        ):
+            raise _authority_denied()
+        if any(
+            state
+            not in {
+                _AgentRunMemoryAwareAuthorityState.READY,
+                _MemoryOperationAuthorityInspectionState.READY,
+            }
+            for state in authority_states
         ):
             raise _unavailable()
         custody = outer_prebinding._claim_outer_invocation_custody(
@@ -878,6 +910,10 @@ def _revoke_failed_preparation(
 
 def _unavailable() -> _AgentRunMemoryAwareExecutionUnavailable:
     return _AgentRunMemoryAwareExecutionUnavailable(_MEMORY_AWARE_EXECUTION_UNAVAILABLE_REASON)
+
+
+def _authority_denied() -> _AgentRunMemoryAwareExecutionAuthorityDenied:
+    return _AgentRunMemoryAwareExecutionAuthorityDenied(_MEMORY_AWARE_EXECUTION_UNAVAILABLE_REASON)
 
 
 def _canonical_uuid(value: object) -> str:

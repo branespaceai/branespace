@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.command_idempotency import (
+    CommandIdempotencyCommandError,
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
@@ -294,6 +295,7 @@ def _run_secret_command(
     except SecretCommandError as exc:
         _fail_idempotency(
             home=home,
+            expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
             failure_category=SECRET_COMMAND_FAILURE_CATEGORY,
@@ -303,6 +305,7 @@ def _run_secret_command(
 
     completed = _complete_idempotency(
         home=home,
+        expected_reservation=reservation.record,
         scope=scope,
         idempotency_key=idempotency_key,
         clock=clock,
@@ -347,6 +350,7 @@ def _run_onboarding_command(
     except ConnectionCommandError as exc:
         _fail_idempotency(
             home=home,
+            expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
             failure_category=CONNECTION_ONBOARDING_FAILURE_CATEGORY,
@@ -356,6 +360,7 @@ def _run_onboarding_command(
     except SecretCommandError as exc:
         _fail_idempotency(
             home=home,
+            expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
             failure_category=CONNECTION_ONBOARDING_FAILURE_CATEGORY,
@@ -365,6 +370,7 @@ def _run_onboarding_command(
 
     completed = _complete_idempotency(
         home=home,
+        expected_reservation=reservation.record,
         scope=scope,
         idempotency_key=idempotency_key,
         clock=clock,
@@ -382,34 +388,41 @@ def _run_onboarding_command(
 def _fail_idempotency(
     *,
     home: Path | None,
+    expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     failure_category: str,
     clock: Callable[[], datetime],
-) -> CommandIdempotencyRecord:
-    return fail_command_idempotency(
-        home=home,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        selected_provider_id=None,
-        invocation_id=None,
-        trace_event_id=None,
-        trace_event_sequence=None,
-        failure_category=failure_category,
-        failure_reason=COMMAND_FAILURE_REASON,
-        now=timestamp_string(clock()),
-    )
+) -> CommandIdempotencyRecord | None:
+    try:
+        return fail_command_idempotency(
+            home=home,
+            expected_reservation=expected_reservation,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            selected_provider_id=None,
+            invocation_id=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+            failure_category=failure_category,
+            failure_reason=COMMAND_FAILURE_REASON,
+            now=timestamp_string(clock()),
+        )
+    except CommandIdempotencyCommandError:
+        return None
 
 
 def _complete_idempotency(
     *,
     home: Path | None,
+    expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     clock: Callable[[], datetime],
 ) -> CommandIdempotencyRecord:
     return complete_command_idempotency(
         home=home,
+        expected_reservation=expected_reservation,
         scope=scope,
         idempotency_key=idempotency_key,
         selected_provider_id=None,

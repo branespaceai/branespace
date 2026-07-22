@@ -24,8 +24,14 @@ from branespace.surfaces.http.contracts.capability_invocations import (
 )
 from branespace.surfaces.http.contracts.connections import ConnectionCommand
 from branespace.surfaces.http.contracts.events import EventLedgerReader
+from branespace.surfaces.http.contracts.memory_aware_agent_runs import (
+    MemoryAwareAgentRunCommand,
+)
 from branespace.surfaces.http.contracts.memory_revectorizations import (
     MemoryRevectorizationEndpoint,
+)
+from branespace.surfaces.http.contracts.model_provider_options import (
+    ModelProviderOptionsReader,
 )
 from branespace.surfaces.http.contracts.objects import ObjectStoreReader
 from branespace.surfaces.http.contracts.permissions import (
@@ -96,7 +102,9 @@ class HttpServices:
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
     connection_command: ConnectionCommand | None = None
     event_ledger_reader: EventLedgerReader | None = None
+    memory_aware_agent_run_command: MemoryAwareAgentRunCommand | None = None
     memory_revectorization_endpoint: MemoryRevectorizationEndpoint | None = None
+    model_provider_options_reader: ModelProviderOptionsReader | None = None
     object_store_reader: ObjectStoreReader | None = None
     permission_decision_reader: PermissionDecisionReader | None = None
     permission_promptability_reader: PermissionPromptabilityReader | None = None

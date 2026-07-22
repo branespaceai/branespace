@@ -193,6 +193,29 @@ class MemoryRevectorizationStartCommandTests(unittest.TestCase):
         self.assertEqual(_pin_read_count(fixture), 3)
         self._assert_provider_handlers_untouched()
 
+    def test_http_completion_failure_rolls_back_reservation_job_and_authorization(
+        self,
+    ) -> None:
+        fixture = self.fixture
+        _insert_active_generation(fixture)
+        before = _core_counts(fixture)
+
+        with (
+            _patched_target(fixture),
+            patch.object(
+                start_commands,
+                "_complete_http_idempotency_in_current_transaction",
+                side_effect=RuntimeError("injected completion failure"),
+            ),
+        ):
+            result = _http_start(fixture)
+
+        self.assertEqual(result.result_state, "unavailable")
+        self.assertIsNone(result.job_id)
+        self.assertEqual(_core_counts(fixture), before)
+        self.assertEqual(_pin_read_count(fixture), 1)
+        self._assert_provider_handlers_untouched()
+
     def test_settings_and_eligibility_gates_precede_provider_option_binding(self) -> None:
         fixture = self.fixture
         _insert_active_generation(fixture)

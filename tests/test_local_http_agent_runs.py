@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from branespace.app.services.agent_runs import inspect_agent_run
 from branespace.app.services.agent_runs.lifecycle import AgentRunInitializationResult
+from branespace.app.services.command_idempotency import CommandIdempotencyCommandError
 from branespace.app.services.local_http_agent_runs import (
     invoke_agent_run_from_local_http,
 )
@@ -203,6 +204,32 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "outcome_unknown")
             self.assertEqual(result.idempotency_record_state, "in_progress")
             self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+
+    def test_stale_completion_is_reported_as_outcome_unknown_without_response_replay(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            with patch(
+                "branespace.app.services.local_http_agent_runs.commands."
+                "complete_command_idempotency",
+                side_effect=CommandIdempotencyCommandError("stale reservation"),
+            ):
+                result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            duplicate = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(result.result_state, "outcome_unknown")
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertIsNone(result.response_payload)
+            self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+            self.assertIsNone(duplicate.response_payload)
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
 

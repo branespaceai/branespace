@@ -19,9 +19,13 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
+    load_migrations,
+    run_migrations,
 )
 from branespace.kernel.domain.command_idempotency import (
+    CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
+    CommandIdempotencyReservationResult,
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
@@ -116,7 +120,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialize_home(tmpdir)
             scope = command_scope()
-            reserve_command_idempotency(
+            reservation = reserve_command_idempotency(
                 home=app_home,
                 scope=scope,
                 idempotency_key="request-1",
@@ -129,6 +133,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
 
             completed = complete_command_idempotency(
                 home=app_home,
+                expected_reservation=reserved_record(reservation),
                 scope=scope,
                 idempotency_key="request-1",
                 selected_provider_id="provider.selected",
@@ -146,7 +151,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialize_home(tmpdir)
             scope = command_scope()
-            reserve_command_idempotency(
+            reservation = reserve_command_idempotency(
                 home=app_home,
                 scope=scope,
                 idempotency_key="request-1",
@@ -159,6 +164,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
 
             failed = fail_command_idempotency(
                 home=app_home,
+                expected_reservation=reserved_record(reservation),
                 scope=scope,
                 idempotency_key="request-1",
                 selected_provider_id="provider.selected",
@@ -237,6 +243,36 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
 
             self.assertEqual(row_count, 0)
 
+    def test_reserve_requires_a_canonical_strictly_positive_expiration_window(self) -> None:
+        invalid_windows = (
+            (NOW, NOW),
+            (NOW, "2026-06-24T09:59:59Z"),
+            ("2026-06-24T10:00:00+00:00", EXPIRES_AT),
+            (NOW, "2026-06-25T10:00:00.000Z"),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                for index, (now, expires_at) in enumerate(invalid_windows):
+                    with (
+                        self.subTest(now=now, expires_at=expires_at),
+                        self.assertRaises(CommandIdempotencyValidationError),
+                    ):
+                        registry.reserve(
+                            scope=scope,
+                            idempotency_key=f"request-{index}",
+                            request_digest=digest_for(scope, value=index),
+                            selected_provider_id=None,
+                            invocation_id=None,
+                            now=now,
+                            expires_at=expires_at,
+                        )
+                row_count = command_idempotency_count(connection)
+
+        self.assertEqual(row_count, 0)
+
     def test_reserve_stores_selected_provider_and_invocation_ids_when_supplied(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialize_home(tmpdir)
@@ -258,6 +294,49 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         assert result.record is not None
         self.assertEqual(result.record.selected_provider_id, "provider.selected")
         self.assertEqual(result.record.invocation_id, "invocation-1")
+
+    def test_profile_namespace_is_part_of_the_persisted_reservation_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                legacy_scope = command_scope()
+                memory_scope = command_scope(
+                    profile_namespace="agent.run.single_move.memory_aware.v1"
+                )
+
+                legacy = registry.reserve(
+                    scope=legacy_scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(legacy_scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                memory = registry.reserve(
+                    scope=memory_scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(memory_scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                row_count = command_idempotency_count(connection)
+
+        self.assertEqual(legacy.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertEqual(memory.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertEqual(row_count, 2)
+        self.assertIsNotNone(legacy.record)
+        self.assertIsNotNone(memory.record)
+        assert legacy.record is not None
+        assert memory.record is not None
+        self.assertIsNone(legacy.record.scope.profile_namespace)
+        self.assertEqual(
+            memory.record.scope.profile_namespace,
+            "agent.run.single_move.memory_aware.v1",
+        )
 
     def test_duplicate_same_request_is_classified_without_new_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -340,7 +419,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                 registry = SQLiteCommandIdempotencyRegistry(connection)
                 scope = command_scope()
                 digest = digest_for(scope, value=1)
-                registry.reserve(
+                reservation = registry.reserve(
                     scope=scope,
                     idempotency_key="request-1",
                     request_digest=digest,
@@ -351,6 +430,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                 )
 
                 completed = registry.complete(
+                    expected_reservation=reserved_record(reservation),
                     scope=scope,
                     idempotency_key="request-1",
                     selected_provider_id="provider.selected",
@@ -387,12 +467,26 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 registry = SQLiteCommandIdempotencyRegistry(connection)
                 scope = command_scope()
+                reservation = registry.reserve(
+                    scope=scope,
+                    idempotency_key="missing",
+                    request_digest=digest_for(scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                connection.execute(
+                    "DELETE FROM command_idempotency WHERE idempotency_key = ?",
+                    ("missing",),
+                )
 
                 with self.assertRaisesRegex(
                     CommandIdempotencyValidationError,
-                    "command idempotency record not found.",
+                    "reservation is no longer current",
                 ):
                     registry.complete(
+                        expected_reservation=reserved_record(reservation),
                         scope=scope,
                         idempotency_key="missing",
                         selected_provider_id="provider.selected",
@@ -409,7 +503,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                 registry = SQLiteCommandIdempotencyRegistry(connection)
                 scope = command_scope()
                 digest = digest_for(scope, value=1)
-                registry.reserve(
+                reservation = registry.reserve(
                     scope=scope,
                     idempotency_key="request-1",
                     request_digest=digest,
@@ -420,6 +514,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                 )
 
                 failed = registry.fail(
+                    expected_reservation=reserved_record(reservation),
                     scope=scope,
                     idempotency_key="request-1",
                     selected_provider_id="provider.selected",
@@ -458,12 +553,26 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 registry = SQLiteCommandIdempotencyRegistry(connection)
                 scope = command_scope()
+                reservation = registry.reserve(
+                    scope=scope,
+                    idempotency_key="missing",
+                    request_digest=digest_for(scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                connection.execute(
+                    "DELETE FROM command_idempotency WHERE idempotency_key = ?",
+                    ("missing",),
+                )
 
                 with self.assertRaisesRegex(
                     CommandIdempotencyValidationError,
-                    "command idempotency record not found.",
+                    "reservation is no longer current",
                 ):
                     registry.fail(
+                        expected_reservation=reserved_record(reservation),
                         scope=scope,
                         idempotency_key="missing",
                         selected_provider_id="provider.selected",
@@ -487,7 +596,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                 with closing(connect_database(database_path(app_home))) as connection:
                     registry = SQLiteCommandIdempotencyRegistry(connection)
                     scope = command_scope()
-                    registry.reserve(
+                    reservation = registry.reserve(
                         scope=scope,
                         idempotency_key="request-1",
                         request_digest=digest_for(scope, value=1),
@@ -502,6 +611,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                         self.assertRaises(CommandIdempotencyValidationError),
                     ):
                         registry.fail(
+                            expected_reservation=reserved_record(reservation),
                             scope=scope,
                             idempotency_key="request-1",
                             selected_provider_id="provider.selected",
@@ -526,7 +636,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 registry = SQLiteCommandIdempotencyRegistry(connection)
                 scope = command_scope()
-                registry.reserve(
+                reservation = registry.reserve(
                     scope=scope,
                     idempotency_key="request-1",
                     request_digest=digest_for(scope, value=1),
@@ -541,6 +651,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                     "failure_reason",
                 ):
                     registry.fail(
+                        expected_reservation=reserved_record(reservation),
                         scope=scope,
                         idempotency_key="request-1",
                         selected_provider_id="provider.selected",
@@ -596,6 +707,258 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(fresh)
         self.assertEqual(row_count, 1)
 
+    def test_stale_completion_cannot_overwrite_same_digest_null_identity_replacement(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                digest = digest_for(scope, value=1)
+                original = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now="2026-06-24T09:00:00Z",
+                    expires_at="2026-06-24T09:30:00Z",
+                )
+                replacement = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                with self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "reservation is no longer current",
+                ):
+                    registry.complete(
+                        expected_reservation=reserved_record(original),
+                        scope=scope,
+                        idempotency_key="request-1",
+                        selected_provider_id="provider.stale",
+                        invocation_id="invocation-stale",
+                        trace_event_id=None,
+                        trace_event_sequence=None,
+                        now=LATER,
+                    )
+                current = registry.get(scope=scope, idempotency_key="request-1")
+
+        self.assertEqual(replacement.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertEqual(current, replacement.record)
+
+    def test_stale_failure_cannot_overwrite_same_digest_null_identity_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                digest = digest_for(scope, value=1)
+                original = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now="2026-06-24T09:00:00Z",
+                    expires_at="2026-06-24T09:30:00Z",
+                )
+                replacement = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest,
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+
+                with self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "reservation is no longer current",
+                ):
+                    registry.fail(
+                        expected_reservation=reserved_record(original),
+                        scope=scope,
+                        idempotency_key="request-1",
+                        selected_provider_id="provider.stale",
+                        invocation_id="invocation-stale",
+                        trace_event_id=None,
+                        trace_event_sequence=None,
+                        failure_category="provider_error",
+                        failure_reason="timeout",
+                        now=LATER,
+                    )
+                current = registry.get(scope=scope, idempotency_key="request-1")
+
+        self.assertEqual(replacement.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertEqual(current, replacement.record)
+
+    def test_terminal_record_cannot_be_rewritten_by_a_second_finalizer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            with closing(connect_database(database_path(app_home))) as connection:
+                registry = SQLiteCommandIdempotencyRegistry(connection)
+                scope = command_scope()
+                reservation = registry.reserve(
+                    scope=scope,
+                    idempotency_key="request-1",
+                    request_digest=digest_for(scope, value=1),
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    now=NOW,
+                    expires_at=EXPIRES_AT,
+                )
+                expected = reserved_record(reservation)
+                completed = registry.complete(
+                    expected_reservation=expected,
+                    scope=scope,
+                    idempotency_key="request-1",
+                    selected_provider_id="provider.selected",
+                    invocation_id="invocation-1",
+                    trace_event_id=None,
+                    trace_event_sequence=None,
+                    now=LATER,
+                )
+
+                with self.assertRaisesRegex(
+                    CommandIdempotencyValidationError,
+                    "reservation is no longer current",
+                ):
+                    registry.fail(
+                        expected_reservation=expected,
+                        scope=scope,
+                        idempotency_key="request-1",
+                        selected_provider_id="provider.other",
+                        invocation_id="invocation-2",
+                        trace_event_id=None,
+                        trace_event_sequence=None,
+                        failure_category="provider_error",
+                        failure_reason="timeout",
+                        now="2026-06-24T10:00:02Z",
+                    )
+                current = registry.get(scope=scope, idempotency_key="request-1")
+
+        self.assertEqual(current, completed)
+
+    def test_app_service_translates_a_stale_finalizer_to_command_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialize_home(tmpdir)
+            scope = command_scope()
+            reservation = reserve_command_idempotency(
+                home=app_home,
+                scope=scope,
+                idempotency_key="request-1",
+                request_digest=digest_for(scope, value=1),
+                selected_provider_id=None,
+                invocation_id=None,
+                now=NOW,
+                expires_at=EXPIRES_AT,
+            )
+            expected = reservation.record
+            complete_command_idempotency(
+                home=app_home,
+                expected_reservation=expected,
+                scope=scope,
+                idempotency_key="request-1",
+                selected_provider_id=None,
+                invocation_id=None,
+                trace_event_id=None,
+                trace_event_sequence=None,
+                now=LATER,
+            )
+
+            with self.assertRaisesRegex(
+                CommandIdempotencyCommandError,
+                "completion failed: command idempotency reservation is no longer current",
+            ):
+                complete_command_idempotency(
+                    home=app_home,
+                    expected_reservation=expected,
+                    scope=scope,
+                    idempotency_key="request-1",
+                    selected_provider_id=None,
+                    invocation_id=None,
+                    trace_event_id=None,
+                    trace_event_sequence=None,
+                    now="2026-06-24T10:00:02Z",
+                )
+
+    def test_profile_namespace_migration_backfills_legacy_rows_as_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "branespace.sqlite3"
+            migrations = load_migrations()
+            self.assertEqual(migrations[-1].version, "0010")
+
+            scope = CommandIdempotencyScope(
+                command_name="kernel.agent_runs.invoke",
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope="app_home:/tmp/branespace",
+            )
+            legacy_digest = command_idempotency_request_digest(
+                scope=scope,
+                payload={"value": 1},
+            )
+            with closing(connect_database(db_path)) as connection:
+                run_migrations(connection, migrations[:-1])
+                self.assertNotIn("profile_namespace", table_columns(connection))
+                connection.execute(
+                    """
+                    INSERT INTO command_idempotency (
+                        command_name,
+                        command_origin,
+                        authority_scope,
+                        idempotency_key,
+                        request_digest,
+                        state,
+                        created_at,
+                        updated_at,
+                        expires_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        scope.command_name,
+                        scope.command_origin,
+                        scope.authority_scope,
+                        "request-1",
+                        legacy_digest,
+                        CommandIdempotencyRecordState.IN_PROGRESS.value,
+                        NOW,
+                        NOW,
+                        EXPIRES_AT,
+                    ),
+                )
+
+                run_migrations(connection, migrations)
+
+                raw_row = connection.execute(
+                    """
+                    SELECT profile_namespace, request_digest
+                    FROM command_idempotency
+                    """
+                ).fetchone()
+                record = SQLiteCommandIdempotencyRegistry(connection).get(
+                    scope=scope,
+                    idempotency_key="request-1",
+                )
+
+        self.assertIsNotNone(raw_row)
+        assert raw_row is not None
+        self.assertEqual(raw_row["profile_namespace"], "")
+        self.assertEqual(raw_row["request_digest"], legacy_digest)
+        self.assertIsNotNone(record)
+        assert record is not None
+        self.assertIsNone(record.scope.profile_namespace)
+        self.assertEqual(record.request_digest, legacy_digest)
+
     def test_rows_do_not_include_forbidden_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialize_home(tmpdir)
@@ -630,6 +993,7 @@ def command_scope(
     *,
     authority_scope: str = "app_home:/tmp/branespace",
     requested_provider_id: str | None = None,
+    profile_namespace: str | None = None,
 ) -> CommandIdempotencyScope:
     return CommandIdempotencyScope(
         command_name="kernel.capability_invocations.invoke",
@@ -638,11 +1002,18 @@ def command_scope(
         caller_plugin_id="ai.branespace.system.caller_probe",
         capability_name="system.provider_probe.observe",
         requested_provider_id=requested_provider_id,
+        profile_namespace=profile_namespace,
     )
 
 
 def digest_for(scope: CommandIdempotencyScope, *, value: int) -> str:
     return command_idempotency_request_digest(scope=scope, payload={"value": value})
+
+
+def reserved_record(result: CommandIdempotencyReservationResult) -> CommandIdempotencyRecord:
+    if result.state is not CommandIdempotencyReservationState.RESERVED or result.record is None:
+        raise AssertionError("expected an exact reserved idempotency record")
+    return result.record
 
 
 def command_idempotency_count(connection) -> int:

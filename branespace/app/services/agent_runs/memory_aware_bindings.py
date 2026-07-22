@@ -10,6 +10,10 @@ from branespace.app.runtime.plugin_runtime_artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.runtime.plugin_sources import discover_source_plugins
+from branespace.app.services.memory_operations.plans import (
+    PreparedMemoryObservePlan,
+    PreparedMemoryRecallPlan,
+)
 from branespace.app.services.plugin_runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
@@ -221,6 +225,10 @@ class _AgentRunMemoryAwareOuterInvocationCustody:
         execution_owner: object,
         work: Callable[[], Any],
     ) -> Any:
+        from branespace.app.services.agent_runs.memory_aware_execution import (
+            _AgentRunMemoryAwareExecutionUnavailable,
+        )
+
         with self.__lock:
             if (
                 _guard is not _OUTER_EXECUTION_OWNER_GUARD
@@ -236,6 +244,8 @@ class _AgentRunMemoryAwareOuterInvocationCustody:
             runtime_scope = self.__runtime_scope
         try:
             return runtime_scope._run_while_active(work)
+        except _AgentRunMemoryAwareExecutionUnavailable:
+            raise
         except _AgentRunMemoryAwareOuterPrebindingUnavailable:
             raise
         except Exception:
@@ -485,6 +495,81 @@ class _AgentRunMemoryAwareOuterPrebinding:
                 evidence = self.__live_evidence()
                 _require_current_outer_evidence(evidence)
                 _require_binding_roles_match(binding=binding, evidence=evidence)
+        except _AgentRunMemoryAwareOuterPrebindingUnavailable:
+            raise
+        except Exception:
+            raise _unavailable() from None
+
+    def _seal_complete_binding(
+        self,
+        *,
+        recall_plan: PreparedMemoryRecallPlan,
+        observe_plan: PreparedMemoryObservePlan,
+    ) -> tuple[AgentRunMemoryAwareBinding, AgentRunMemoryAwareAuthorityScope]:
+        """Seal final outer authority from exact retained roles and admitted plans."""
+
+        try:
+            with self.__lock:
+                evidence = self.__live_evidence()
+                if (
+                    type(recall_plan) is not PreparedMemoryRecallPlan
+                    or type(observe_plan) is not PreparedMemoryObservePlan
+                ):
+                    raise _unavailable()
+                _require_current_outer_evidence(evidence)
+                if (
+                    recall_plan.caller_activation is not evidence.agent.activation
+                    or observe_plan.caller_activation is not evidence.agent.activation
+                ):
+                    raise _unavailable()
+                authority = evidence.model.authority
+                model_scope = ModelInferenceAuthorityScope.from_parts(
+                    provider_id=evidence.model.provider_snapshot.provider_id,
+                    provider_plugin_id=(evidence.model.provider_snapshot.provider_plugin_id),
+                    provider_class=authority.provider_class,
+                    model_id=evidence.model.model_id,
+                    data_egress_class=authority.data_egress_class,
+                    connection_type_id=authority.connection_type_id,
+                )
+                binding = AgentRunMemoryAwareBinding.from_parts(
+                    agent_provider_id=evidence.agent.provider_snapshot.provider_id,
+                    agent_provider_plugin_id=(evidence.agent.provider_snapshot.provider_plugin_id),
+                    agent_activated_manifest_digest=(
+                        evidence.agent.activation_snapshot.manifest_digest
+                    ),
+                    agent_runtime_artifact_revision=(
+                        evidence.agent.activation_snapshot.runtime_artifact_revision
+                    ),
+                    model_provider_id=evidence.model.provider_snapshot.provider_id,
+                    model_provider_plugin_id=(evidence.model.provider_snapshot.provider_plugin_id),
+                    model_activated_manifest_digest=(
+                        evidence.model.activation_snapshot.manifest_digest
+                    ),
+                    model_runtime_artifact_revision=(
+                        evidence.model.activation_snapshot.runtime_artifact_revision
+                    ),
+                    model_provider_class=authority.provider_class,
+                    model_data_egress_class=authority.data_egress_class,
+                    model_connection_type_id=authority.connection_type_id,
+                    selected_model_id=evidence.model.model_id,
+                    model_authority_scope_digest=model_scope.digest,
+                    memory_recall_bindings=tuple(
+                        participant.binding for participant in recall_plan.participants
+                    ),
+                    memory_observe_bindings=tuple(
+                        participant.binding for participant in observe_plan.participants
+                    ),
+                    runtime_requirement_digest=(evidence.agent.runtime_requirement_snapshot.digest),
+                )
+                authority_scope = AgentRunMemoryAwareAuthorityScope.from_parts(
+                    agent_provider_id=evidence.agent.provider_snapshot.provider_id,
+                    agent_provider_plugin_id=(evidence.agent.provider_snapshot.provider_plugin_id),
+                    model_authority_scope=model_scope,
+                    binding=binding,
+                )
+                _require_current_outer_evidence(evidence)
+                _require_binding_roles_match(binding=binding, evidence=evidence)
+                return binding, authority_scope
         except _AgentRunMemoryAwareOuterPrebindingUnavailable:
             raise
         except Exception:

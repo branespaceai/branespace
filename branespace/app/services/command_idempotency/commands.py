@@ -17,6 +17,7 @@ from branespace.kernel.domain.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyReservationResult,
     CommandIdempotencyScope,
+    CommandIdempotencyValidationError,
 )
 
 
@@ -40,7 +41,7 @@ def _with_registry[T](
     try:
         with closing(connect_existing_database(db_path)) as connection:
             return callback(SQLiteCommandIdempotencyRegistry(connection))
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (*DATABASE_OPERATION_ERRORS, CommandIdempotencyValidationError) as exc:
         raise CommandIdempotencyCommandError(
             f"Command idempotency {operation} failed: {exc}"
         ) from exc
@@ -75,6 +76,7 @@ def reserve_command_idempotency(
 def complete_command_idempotency(
     *,
     home: Path | None,
+    expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     selected_provider_id: str | None,
@@ -87,6 +89,7 @@ def complete_command_idempotency(
         home=home,
         operation="completion",
         callback=lambda registry: registry.complete(
+            expected_reservation=expected_reservation,
             scope=scope,
             idempotency_key=idempotency_key,
             selected_provider_id=selected_provider_id,
@@ -101,6 +104,7 @@ def complete_command_idempotency(
 def fail_command_idempotency(
     *,
     home: Path | None,
+    expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     selected_provider_id: str | None,
@@ -115,6 +119,7 @@ def fail_command_idempotency(
         home=home,
         operation="failure",
         callback=lambda registry: registry.fail(
+            expected_reservation=expected_reservation,
             scope=scope,
             idempotency_key=idempotency_key,
             selected_provider_id=selected_provider_id,

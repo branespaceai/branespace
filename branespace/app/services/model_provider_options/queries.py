@@ -18,6 +18,7 @@ from branespace.app.services.plugin_runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.plugin_runtime.mount import MountedPluginRuntime
 from branespace.app.services.runtime_connection_context import (
     ModelProviderOptionsContext,
 )
@@ -113,6 +114,50 @@ def list_model_provider_options(
             home=app_home,
             plugin_source_roots=source_roots,
         )
+        selected = _select_model_provider(
+            runtime_snapshot,
+            provider_id=normalized_provider_id,
+        )
+        return _query_selected_model_provider_options(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            selected=selected,
+            requested_model_id=None,
+            max_options=normalized_max_options,
+        )
+    except Exception:
+        return _unavailable_result(
+            app_home=app_home,
+            provider_id=normalized_provider_id,
+            selected=selected,
+        )
+
+
+def list_model_provider_options_from_mounted_runtime(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    provider_id: str,
+    max_options: int = MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+) -> ModelProviderOptionsResult:
+    """Return options from one exact mounted host runtime generation."""
+
+    app_home = resolve_home(home)
+    source_roots = tuple(plugin_source_roots)
+    selected: _SelectedModelProvider | None = None
+    normalized_provider_id: str | None = None
+    try:
+        normalized_provider_id = _require_identifier("provider_id", provider_id)
+        normalized_max_options = _require_max_options(max_options)
+        if type(mounted_runtime) is not MountedPluginRuntime:
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        runtime_snapshot = mounted_runtime.loading_result_for_host(
+            app_home=app_home,
+            source_roots=source_roots,
+        )
+        if runtime_snapshot is None or runtime_snapshot is not mounted_runtime.loading_result:
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         selected = _select_model_provider(
             runtime_snapshot,
             provider_id=normalized_provider_id,

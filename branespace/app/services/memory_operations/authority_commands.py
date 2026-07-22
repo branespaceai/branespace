@@ -189,6 +189,54 @@ def revoke_memory_recall_authority(
     )
 
 
+def _grant_prepared_memory_operation_authority(
+    *,
+    home: Path | None,
+    prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+    command_origin: str | None,
+    actor_id: str | None,
+) -> MemoryOperationAuthorityCommandResult:
+    """Grant one already profile-derived exact Memory participant."""
+
+    _require_command_allowed(
+        MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
+        command_origin,
+        actor_id,
+    )
+    return _grant_authority(
+        _derived_prepared_authority(
+            home=home,
+            prepared=prepared,
+            failure_reason=AUTHORITY_GRANT_FAILED_REASON,
+        ),
+        actor_id=actor_id,
+    )
+
+
+def _revoke_prepared_memory_operation_authority(
+    *,
+    home: Path | None,
+    prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+    command_origin: str | None,
+    actor_id: str | None,
+) -> MemoryOperationAuthorityCommandResult:
+    """Revoke one already profile-derived exact Memory participant."""
+
+    _require_command_allowed(
+        MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
+        command_origin,
+        actor_id,
+    )
+    return _revoke_authority(
+        _derived_prepared_authority(
+            home=home,
+            prepared=prepared,
+            failure_reason=AUTHORITY_REVOKE_FAILED_REASON,
+        ),
+        actor_id=actor_id,
+    )
+
+
 def _require_command_allowed(
     command_name: str,
     command_origin: str | None,
@@ -204,6 +252,22 @@ def _require_command_allowed(
         )
     except (CommandValidationError, CommandPolicyDenied) as exc:
         raise MemoryOperationAuthorityCommandError(str(exc)) from exc
+
+
+def _derived_prepared_authority(
+    *,
+    home: Path | None,
+    prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+    failure_reason: str,
+) -> _DerivedMemoryOperationAuthority:
+    app_home = resolve_home(home)
+    if not database_path(app_home).is_file():
+        raise MemoryOperationAuthorityCommandError(HOME_NOT_INITIALIZED_REASON)
+    _binding_and_scope(prepared, failure_reason=failure_reason)
+    return _DerivedMemoryOperationAuthority(
+        app_home=app_home,
+        prepared=prepared,
+    )
 
 
 def _derive_observe_authority(

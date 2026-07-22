@@ -2597,6 +2597,48 @@ class _VolatileMemoryProfilePlanCoordinationCapsule:
             self._revoke_no_raise()
             raise
 
+    def _revalidate_for_profile_authority(
+        self,
+        *,
+        admitted_plan: object,
+        lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        """Recheck a ready profile without transferring semantic custody."""
+
+        try:
+            with self.__lock:
+                if (
+                    self.__state != "ready"
+                    or self.__owner is not admitted_plan
+                    or type(lanes) is not tuple
+                    or lanes is not self.__lanes
+                    or object.__getattribute__(admitted_plan, "plan") is not final_plan
+                    or object.__getattribute__(admitted_plan, "lanes") is not lanes
+                    or final_plan is not self.__final_plan
+                ):
+                    raise _pin_unavailable()
+            self.__validate_static_custody()
+            self.__validate_runtime_currentness()
+            self.__validate_static_custody()
+            with self.__lock:
+                if (
+                    self.__state != "ready"
+                    or self.__owner is not admitted_plan
+                    or self.__lanes is not lanes
+                    or self.__final_plan is not final_plan
+                ):
+                    raise _pin_unavailable()
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_no_raise()
+            raise
+        except Exception:
+            self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
     def _join_finalized_profile_caller(
         self,
         *,
@@ -4976,6 +5018,28 @@ class _VolatileMemoryProfilePlanAdmissionClaim:
             self._revoke()
             raise
 
+    def _revalidate_for_profile_authority(
+        self,
+        *,
+        admitted_plan: object,
+        lanes: tuple[_AdmittedMemoryRecallLane, ...] | tuple[_AdmittedMemoryObserveLane, ...],
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        try:
+            with self.__lock:
+                if self.__state != "ready" or self.__owner is not admitted_plan:
+                    raise _pin_unavailable()
+                self.__capsule._revalidate_for_profile_authority(
+                    admitted_plan=admitted_plan,
+                    lanes=lanes,
+                    final_plan=final_plan,
+                )
+                if self.__state != "ready" or self.__owner is not admitted_plan:
+                    raise _pin_unavailable()
+        except BaseException:
+            self._revoke()
+            raise
+
     def _revoke(self) -> None:
         with self.__lock:
             self.__state = "revoked"
@@ -5148,6 +5212,13 @@ class _AdmittedMemoryRecallProfilePlan:
             final_plan=final_plan,
         )
 
+    def _revalidate_for_profile_authority(self) -> None:
+        self._claim._revalidate_for_profile_authority(
+            admitted_plan=self,
+            lanes=self.lanes,
+            final_plan=self.plan,
+        )
+
     def _revoke(self) -> None:
         _revoke_admitted_lanes_no_raise(self.lanes)
         self._claim._revoke()
@@ -5211,6 +5282,13 @@ class _AdmittedMemoryObserveProfilePlan:
             runtime=runtime,
             caller_activation=caller_activation,
             final_plan=final_plan,
+        )
+
+    def _revalidate_for_profile_authority(self) -> None:
+        self._claim._revalidate_for_profile_authority(
+            admitted_plan=self,
+            lanes=self.lanes,
+            final_plan=self.plan,
         )
 
     def _revoke(self) -> None:

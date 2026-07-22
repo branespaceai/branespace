@@ -8,7 +8,9 @@ from typing import Any
 from uuid import UUID
 
 from branespace.app.services.agent_runs.commands import (
+    ADMISSION_DENIED_REASON,
     LIFECYCLE_INVALID_REASON,
+    NOT_ROUTED_REASON,
     OUTCOME_UNKNOWN_REASON,
     TERMINALIZATION_UNAVAILABLE_REASON,
     _write_memory_aware_failure_terminal,
@@ -90,7 +92,16 @@ __all__: tuple[str, ...] = ()
 
 _MEMORY_AWARE_COORDINATOR_GUARD = object()
 _COORDINATOR_UNAVAILABLE_REASON = "Memory-aware agent coordination unavailable."
-_COORDINATION_STATES = frozenset(("succeeded", "failed", "unavailable", "outcome_unknown"))
+_COORDINATION_STATES = frozenset(
+    (
+        "succeeded",
+        "failed",
+        "unavailable",
+        "not_routed",
+        "admission_denied",
+        "outcome_unknown",
+    )
+)
 _RECALL_FAILURE_REASONS = {
     "failed": "memory_recall_failed",
     "authority_denied": "memory_recall_authority_denied",
@@ -265,6 +276,8 @@ def _coordinate_owned_agent_run_memory_aware_execution(
     vault: SecretVault | None,
 ) -> _AgentRunMemoryAwareCoordinationResult:
     from branespace.app.services.agent_runs.memory_aware_execution import (
+        _AgentRunMemoryAwareExecutionAuthorityDenied,
+        _AgentRunMemoryAwareExecutionUnavailable,
         _PreparedAgentRunMemoryAwareExecution,
     )
 
@@ -300,9 +313,24 @@ def _coordinate_owned_agent_run_memory_aware_execution(
             invocation_id=agent_run_invocation_id,
         )
 
-    initialized = execution_owner._initialize_lifecycle(
-        agent_run_invocation_id=agent_run_invocation_id,
-    )
+    try:
+        initialized = execution_owner._initialize_lifecycle(
+            agent_run_invocation_id=agent_run_invocation_id,
+        )
+    except _AgentRunMemoryAwareExecutionAuthorityDenied:
+        return _result(
+            app_home=app_home,
+            state="admission_denied",
+            reason=ADMISSION_DENIED_REASON,
+            invocation_id=agent_run_invocation_id,
+        )
+    except _AgentRunMemoryAwareExecutionUnavailable:
+        return _result(
+            app_home=app_home,
+            state="not_routed",
+            reason=NOT_ROUTED_REASON,
+            invocation_id=agent_run_invocation_id,
+        )
     lifecycle = initialized.lifecycle
     if initialized.state != "initialized" or type(lifecycle) is not AgentRunLifecycle:
         return _result(
