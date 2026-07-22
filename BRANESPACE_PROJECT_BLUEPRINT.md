@@ -519,6 +519,15 @@ resource types are plugins. Engine-local protocols, abstract classes,
 registries, and input seams are adapter implementation details, not kernel
 contracts or ambient authority.
 
+ADR-122 admits `computer.execute` as a critical independently provided
+computer-resource capability. Trusted-host execution uses exact executable,
+arguments, and cwd contracts; binds one immutable resource, principal,
+platform, provider artifact, policy, and supervised or finite Run-delegated
+authority; and makes an explicit `containment=none` claim. POSIX argv and
+Windows CreateProcess argument transport have distinct semantic identities.
+An unavailable isolated resource never falls back to trusted-host execution,
+and execution output is not automatically a durable artifact.
+
 ---
 
 ## 10. Weave Programs
@@ -755,7 +764,10 @@ loops, decomposition, and move count. ADR-121 adds a distinct fixed
 Memory-aware profile without changing that model-only identity. Profiles may
 compose multi-agent, memory, tool, and computer-resource roles only through
 versioned typed bindings and plugin implementations; concrete strategies do
-not become kernel behavior.
+not become kernel behavior. ADR-122 accepts the independent computer execution
+provider contracts but does not add a computer role to either fixed agent
+profile; that requires a separately accepted dynamic profile over finite
+host-bound resources.
 
 ### Milestone 4: Context Compiler + Memory
 

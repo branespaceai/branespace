@@ -34,25 +34,29 @@ from branespace.kernel.domain.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from branespace.kernel.domain.computer_resources import (
+    COMPUTER_EXECUTE_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
 )
 
-MEMORY_CAPABILITY_NAMES = (
+TYPED_CAPABILITY_NAMES = (
+    COMPUTER_EXECUTE_CAPABILITY_NAME,
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
 )
 OTHER_CAPABILITY_NAME = "fixture.echo"
 CALLER_PLUGIN_ID = "ai.example.caller"
-PROVIDER_ID = "ai.example.memory"
-PROVIDER_PLUGIN_ID = "ai.example.memory_plugin"
+PROVIDER_ID = "ai.example.excluded"
+PROVIDER_PLUGIN_ID = "ai.example.excluded_plugin"
 INVALID_COMMAND_ORIGIN = "plugin.runtime"
 
 
-def generic_memory_unsupported_reason(capability_name: str) -> str:
+def generic_unsupported_reason(capability_name: str) -> str:
     return f"{capability_name} is not available through generic capability invocation."
 
 
@@ -66,7 +70,7 @@ def prepared_invocation(
     request = None
     if request_capability_name is not None and selected_capability_name is not None:
         request = CapabilityInvocationRequestEnvelope(
-            invocation_id="forged-memory-invocation",
+            invocation_id="forged-excluded-invocation",
             command_name="kernel.capability_invocations.invoke",
             command_origin=command_origin,
             caller_plugin_id=CALLER_PLUGIN_ID,
@@ -120,9 +124,9 @@ def successful_generic_result() -> CapabilityProviderInvocationResult:
     )
 
 
-class MemoryGenericExclusionTests(unittest.TestCase):
+class TypedCapabilityGenericExclusionTests(unittest.TestCase):
     def test_preflight_denies_before_admission_or_home_work(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             for command_origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
                 with (
                     self.subTest(
@@ -146,13 +150,13 @@ class MemoryGenericExclusionTests(unittest.TestCase):
                 self.assertFalse(result.command_allowed)
                 self.assertEqual(
                     result.preflight_reason,
-                    generic_memory_unsupported_reason(capability_name),
+                    generic_unsupported_reason(capability_name),
                 )
                 self.assertIsNone(result.app_home)
                 admission.assert_not_called()
 
     def test_envelope_denies_before_payload_processing_or_preflight(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
@@ -176,14 +180,14 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             self.assertEqual(result.preparation_state, "command_denied")
             self.assertEqual(
                 result.preparation_reason,
-                generic_memory_unsupported_reason(capability_name),
+                generic_unsupported_reason(capability_name),
             )
             self.assertIsNone(result.payload_error)
             freeze_payload.assert_not_called()
             preflight.assert_not_called()
 
     def test_direct_invocation_denies_without_preparation(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             with (
                 self.subTest(capability_name=capability_name),
                 patch.object(
@@ -203,13 +207,13 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "command_denied")
             self.assertEqual(
                 result.invocation_reason,
-                generic_memory_unsupported_reason(capability_name),
+                generic_unsupported_reason(capability_name),
             )
             self.assertIsNone(result.app_home)
             prepare.assert_not_called()
 
     def test_preparation_denies_without_payload_or_runtime_work(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
@@ -233,14 +237,14 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             self.assertEqual(prepared.preparation.preparation_state, "command_denied")
             self.assertEqual(
                 prepared.preparation.preparation_reason,
-                generic_memory_unsupported_reason(capability_name),
+                generic_unsupported_reason(capability_name),
             )
             self.assertIsNone(prepared.request_envelope)
             freeze_payload.assert_not_called()
             load_runtime.assert_not_called()
 
     def test_forged_prepared_identity_denies_without_raw_execution(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             cases = (
                 (capability_name, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
                 (OTHER_CAPABILITY_NAME, capability_name, OTHER_CAPABILITY_NAME),
@@ -270,13 +274,13 @@ class MemoryGenericExclusionTests(unittest.TestCase):
                 self.assertEqual(result.invocation_state, "command_denied")
                 self.assertEqual(
                     result.invocation_reason,
-                    generic_memory_unsupported_reason(capability_name),
+                    generic_unsupported_reason(capability_name),
                 )
                 self.assertIsNone(result.app_home)
                 raw_invoke.assert_not_called()
 
-    def test_raw_prepared_sink_denies_every_forged_memory_identity(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+    def test_raw_prepared_sink_denies_every_forged_excluded_identity(self) -> None:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             cases = (
                 (capability_name, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
                 (OTHER_CAPABILITY_NAME, capability_name, OTHER_CAPABILITY_NAME),
@@ -305,12 +309,12 @@ class MemoryGenericExclusionTests(unittest.TestCase):
                 self.assertEqual(result.invocation_state, "command_denied")
                 self.assertEqual(
                     result.invocation_reason,
-                    generic_memory_unsupported_reason(capability_name),
+                    generic_unsupported_reason(capability_name),
                 )
                 self.assertIsNone(result.app_home)
                 load.assert_not_called()
 
-    def test_public_handler_sink_denies_memory_identity_before_effects(self) -> None:
+    def test_public_handler_sink_denies_excluded_identity_before_effects(self) -> None:
         handler_calls = 0
 
         def handler(_request: object) -> dict[str, bool]:
@@ -318,7 +322,7 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             handler_calls += 1
             return {"unexpected": True}
 
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             cases = (
                 (capability_name, OTHER_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
                 (OTHER_CAPABILITY_NAME, capability_name, OTHER_CAPABILITY_NAME),
@@ -359,7 +363,7 @@ class MemoryGenericExclusionTests(unittest.TestCase):
                 self.assertEqual(result.invocation_state, "command_denied")
                 self.assertEqual(
                     result.invocation_reason,
-                    generic_memory_unsupported_reason(capability_name),
+                    generic_unsupported_reason(capability_name),
                 )
                 self.assertIsNone(result.app_home)
                 vault_registry.assert_not_called()
@@ -367,7 +371,7 @@ class MemoryGenericExclusionTests(unittest.TestCase):
         self.assertEqual(handler_calls, 0)
 
     def test_traced_invocation_denies_without_invocation_or_trace_work(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
@@ -391,15 +395,15 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             self.assertEqual(result.invocation_result.invocation_state, "command_denied")
             self.assertEqual(
                 result.invocation_result.invocation_reason,
-                generic_memory_unsupported_reason(capability_name),
+                generic_unsupported_reason(capability_name),
             )
             self.assertEqual(result.trace_state, "skipped")
             self.assertIsNone(result.trace_event_id)
             invoke.assert_not_called()
             trace.assert_not_called()
 
-    def test_trace_wrapper_rejects_forged_memory_result_before_database_work(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+    def test_trace_wrapper_rejects_forged_excluded_result_before_database_work(self) -> None:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             identity_cases = (
                 (
                     capability_name,
@@ -480,14 +484,14 @@ class MemoryGenericExclusionTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     result.invocation_result.invocation_reason,
-                    generic_memory_unsupported_reason(capability_name),
+                    generic_unsupported_reason(capability_name),
                 )
                 self.assertEqual(result.trace_state, "skipped")
                 inspect_database.assert_not_called()
                 record_trace.assert_not_called()
 
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             with (
                 self.subTest(capability_name=capability_name),
                 patch(
@@ -513,7 +517,7 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             self.assertEqual(result.result_state, "command_denied")
             self.assertEqual(
                 result.result_reason,
-                generic_memory_unsupported_reason(capability_name),
+                generic_unsupported_reason(capability_name),
             )
             self.assertIsNone(result.idempotency_state)
             self.assertIsNone(result.invocation_state)
@@ -521,8 +525,8 @@ class MemoryGenericExclusionTests(unittest.TestCase):
             prepare.assert_not_called()
             reserve.assert_not_called()
 
-    def test_invalid_origin_wins_across_generic_memory_entry_points(self) -> None:
-        for capability_name in MEMORY_CAPABILITY_NAMES:
+    def test_invalid_origin_wins_across_generic_excluded_entry_points(self) -> None:
+        for capability_name in TYPED_CAPABILITY_NAMES:
             preflight = inspect_capability_invocation_preflight(
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=" padded caller ",
@@ -596,7 +600,7 @@ class MemoryGenericExclusionTests(unittest.TestCase):
                     )
                     self.assertNotEqual(
                         result_reason,
-                        generic_memory_unsupported_reason(capability_name),
+                        generic_unsupported_reason(capability_name),
                     )
 
 

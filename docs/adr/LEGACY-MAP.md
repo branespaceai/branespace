@@ -127,5 +127,5 @@ deliberately retired by ADR-095 and are not current contract identities.
 ## Numbering
 
 The current corpus and this map form one identity namespace. The next eligible
-number is `122`. A later consolidation may add entries, but it must never
+number is `123`. A later consolidation may add entries, but it must never
 remove a reservation or assign an existing current or legacy number again.

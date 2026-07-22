@@ -30,6 +30,9 @@ from branespace.kernel.domain.capability_invocation_traces import (
 from branespace.kernel.domain.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
+from branespace.kernel.domain.computer_resources import (
+    COMPUTER_EXECUTE_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.events import Event
 from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -53,6 +56,7 @@ UNTRACEABLE_INVOCATION_STATES = frozenset({"command_denied", "payload_invalid"})
 _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
     (
         AGENT_RUN_CAPABILITY_NAME,
+        COMPUTER_EXECUTE_CAPABILITY_NAME,
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,
         MEMORY_REVECTORIZE_CAPABILITY_NAME,

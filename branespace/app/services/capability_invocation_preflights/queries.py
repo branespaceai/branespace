@@ -18,6 +18,9 @@ from branespace.kernel.domain.commands import (
     CommandDescriptor,
     CommandRequest,
 )
+from branespace.kernel.domain.computer_resources import (
+    COMPUTER_EXECUTE_CAPABILITY_NAME,
+)
 from branespace.kernel.domain.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
@@ -46,6 +49,7 @@ GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
 _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
     (
         AGENT_RUN_CAPABILITY_NAME,
+        COMPUTER_EXECUTE_CAPABILITY_NAME,
         MODEL_EMBED_CAPABILITY_NAME,
         MEMORY_OBSERVE_CAPABILITY_NAME,
         MEMORY_RECALL_CAPABILITY_NAME,

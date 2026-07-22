@@ -69,6 +69,7 @@ CURRENT_ADR_NUMBERS = frozenset(
         "118",
         "120",
         "121",
+        "122",
     )
 )
 ADR_BASELINE_TAG = "adr-baseline-2026-07-12"
@@ -333,6 +334,68 @@ class ProjectMetadataTests(unittest.TestCase):
             for identity in identities:
                 self.assertIn(identity, reciprocal, filename)
 
+    def test_accepted_computer_execution_adr_closes_identity_and_amendment_gate(
+        self,
+    ) -> None:
+        path = (
+            PROJECT_ROOT
+            / "docs/adr/ADR-122-plugin-owned-computer-execution-trusted-host-authority-and-resource-binding-boundary.md"
+        )
+        adr = path.read_text(encoding="utf-8")
+        normalized_adr = " ".join(adr.split())
+
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertEqual(adr_declared_amendment_targets(adr), {"034", "040"})
+        self.assertNotIn("Normative companion:", markdown_section(adr, "Status"))
+
+        required_identities = (
+            "ai.branespace.core.computer_resources",
+            "computer.execute",
+            "computer.execute.trusted_host.posix_argv.v1",
+            "computer.execute.semantics.trusted_host.posix_argv.v1",
+            "computer.execute.trusted_host.windows_create_process.v1",
+            "computer.execute.semantics.trusted_host.windows_create_process.v1",
+            "computer.execute.request.trusted_host.v1",
+            "computer.execute.response.trusted_host.v1",
+            "computer.execute.windows_command_line.msvcrt.v1",
+        )
+        for identity in required_identities:
+            self.assertIn(identity, adr)
+
+        required_digests = (
+            "sha256:220bd9894b463504aee3f1c1ac9d1dfcf9d76ce7318cadc1921156bfa5c4c457",
+            "sha256:05d87eb127300cf8baa1f75ccf274ec3d6b647aa1034e660d84fbb18647d15c7",
+            "sha256:d5a8f87863469cc40047d51c43f1e825213f9dee05199ac5a26d88c4ff1f3214",
+            "sha256:86243725169c7596633a212ce8bfb16c8e2d24862f0734bcf50b77b52bea4f2b",
+            "sha256:5f3e7cc852e6b57e0b670d3bb3b52aaac0d50364a1ef3c06c7618f07617c267c",
+            "sha256:fe203dd7519ca4a26a861f6bfbe87d69a69d6a602e5afee5e232d135290d531b",
+        )
+        for digest in required_digests:
+            self.assertIn(digest, adr)
+
+        self.assertIn("critical-risk capability family", normalized_adr)
+        self.assertIn("containment=none", normalized_adr)
+        self.assertIn("can never downgrade", normalized_adr)
+        self.assertIn("different semantic contract", normalized_adr)
+        self.assertIn("must never redispatch an uncertain effect", normalized_adr)
+        self.assertIn("does not allocate versioned public identities", normalized_adr)
+
+        reciprocal_identity_checks = {
+            "ADR-034-first-local-capability-provider-invocation.md": (
+                "computer.execute",
+                "one-attempt execution",
+            ),
+            "ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md": (
+                "computer.execute",
+                "Dedicated Computer Execution",
+                "Run-bound delegation",
+            ),
+        }
+        for filename, identities in reciprocal_identity_checks.items():
+            reciprocal = (ADR_DIRECTORY / filename).read_text(encoding="utf-8")
+            for identity in identities:
+                self.assertIn(identity, reciprocal, filename)
+
     def test_adr_numbers_are_unique_and_match_titles(self) -> None:
         records = adr_records()
         numbers = [number for number, _, _ in records]
@@ -348,7 +411,7 @@ class ProjectMetadataTests(unittest.TestCase):
         current_numbers = {number for number, _, _ in adr_records()}
         legacy = legacy_records()
         legacy_numbers = [number for number, _, _, _ in legacy]
-        expected_reserved_numbers = {f"{number:03}" for number in range(1, 122)}
+        expected_reserved_numbers = {f"{number:03}" for number in range(1, 123)}
         legacy_map = ADR_LEGACY_MAP.read_text(encoding="utf-8")
 
         self.assertEqual(current_numbers, CURRENT_ADR_NUMBERS)
@@ -358,7 +421,7 @@ class ProjectMetadataTests(unittest.TestCase):
         self.assertEqual(current_numbers | set(legacy_numbers), expected_reserved_numbers)
         self.assertIn(ADR_BASELINE_TAG, legacy_map)
         self.assertIn(ADR_BASELINE_COMMIT, legacy_map)
-        self.assertIn("The next eligible\nnumber is `122`", legacy_map)
+        self.assertIn("The next eligible\nnumber is `123`", legacy_map)
 
         for number, title, disposition, anchors in legacy:
             self.assertTrue(title.strip(), number)

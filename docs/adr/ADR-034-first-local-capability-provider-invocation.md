@@ -6,6 +6,10 @@ Date: 2026-06-23
 
 Accepted
 
+Amended by ADR-122 on 2026-07-22 to exclude critical computer execution from
+generic invocation and preserve its dedicated binding, authority, intent,
+cancellation, and terminal protocol.
+
 ## Context
 
 ADR-028 establishes command-aware routing, selected-provider admission, and
@@ -191,6 +195,11 @@ point.
 rules governed by ADR-071, ADR-079, ADR-115, and ADR-117. Its use of the shared
 invocation substrate does not make the untyped JSON-object contract its
 semantic authority.
+
+`computer.execute` and its authority operations are rejected by generic
+preflight and invocation. ADR-122 owns their exact resource binding, critical
+supervised or Run-delegated authority, pre-effect intent, operation-affine
+cancellation, one-attempt execution, and terminal provenance.
 
 ## Package Boundary
 

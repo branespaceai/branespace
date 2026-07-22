@@ -1,0 +1,308 @@
+{
+  "id": "ai.branespace.core.computer_resources",
+  "name": "Core Computer Resource Contracts",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "computer.execute.trusted_host.posix_argv.v1",
+        "capability_name": "computer.execute",
+        "semantic_profile": {
+          "profile_id": "computer.execute.semantics.trusted_host.posix_argv.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# computer.execute.semantics.trusted_host.posix_argv.v1\n\n- Effect: one exact trusted-host provider may attempt one direct POSIX process launch on one already bound resource.\n- Request bounds: schema_version is 1; executable and cwd are absolute POSIX paths of 1..4096 Unicode scalar values and at most 4096 UTF-8 bytes; arguments exclude argv[0], contain 0..128 entries, preserve order, permit empty and whitespace-bearing values, contain at most 8192 scalar values and UTF-8 bytes per entry, and contain at most 65536 scalar values and UTF-8 bytes in aggregate. Every request string excludes U+0000 and lone surrogate code points.\n- Transport: the provider UTF-8 encodes the exact scalar strings, sets argv[0] to executable, and passes each argument as one literal argv entry; there is no provider-selected command string or shell, PATH lookup, expansion, shell=True, ENOEXEC fallback, or automatic retry. The OS may apply native executable-format semantics to the exact executable path, including invoking the shebang interpreter declared by a script; that interpreter is not selected or substituted by the provider.\n- Host context: provider, resource, platform, principal, contract, artifact, authority, environment, stdin, deadline, output, concurrency, cancellation, and policy are immutable host-authored context and never request fields.\n- Interaction: stdin is EOF; this contract grants no PTY, streaming, or background-session behavior.\n- Authority: every attempt is critical and requires separately admitted exact supervised authority or one atomically reserved allowance from a finite Run-bound delegation.\n- Trust: trusted_host means containment=none; cwd and environment are not a sandbox, and the payload has the ambient filesystem, network, process, credential, and elevation opportunities of the bound principal.\n- Cancellation: cancellation is operation-affine and best effort; effects or descendants may outlive cancellation or provider return.\n- Streams: stdout and stderr appear together and preserve byte order independently; data_base64 is the exact retained prefix starting at byte zero, uses canonical padded RFC 4648 base64, and carries the exact decoded byte_count. complete=true means EOF was observed and every byte before EOF was retained; complete=false means EOF or full retention was not established and makes no claim that an omitted suffix remains available. Each stream retains at most 786432 bytes and 1048576 encoded characters.\n- Outcomes: launch_failed proves the requested executable payload did not begin and omits termination and streams; completed requires observed direct-process termination and two complete streams; cancelled and deadline_exceeded either prove the requested executable payload did not begin and omit termination and streams or require observed direct-process termination plus both streams; output_limit_exceeded requires observed direct-process termination, both streams, and at least one incomplete stream. Every other field combination is invalid; unknown launch or direct-process state is the host-only outcome_unknown state and is never a provider response.\n- Termination: a POSIX termination is exactly exit_code 0..255 or signal 1..127. Provider failure, invalid response, dispatch uncertainty, and terminal readback uncertainty are host states, not provider outcomes.\n- Output: the response is a bounded binary-safe transient observation; overflow is explicit and never represented as complete success. Host timing is not a provider response field.\n- Durability: Core persists no executable, arguments, cwd, stdout, stderr, environment, secret, or provider exception content.\n- Artifacts: streams and host paths are not durable artifacts; materialization requires a separate admitted operation."
+        },
+        "request_schema": {
+          "schema_id": "computer.execute.request.trusted_host.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "executable": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "arguments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                },
+                "minItems": 0,
+                "maxItems": 128
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "executable",
+              "arguments",
+              "cwd"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "computer.execute.response.trusted_host.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "launch_failed",
+                  "cancelled",
+                  "deadline_exceeded",
+                  "output_limit_exceeded"
+                ]
+              },
+              "termination": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "exit_code",
+                      "signal"
+                    ]
+                  },
+                  "code": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "kind",
+                  "code"
+                ],
+                "additionalProperties": false
+              },
+              "stdout": {
+                "type": "object",
+                "properties": {
+                  "data_base64": {
+                    "type": "string",
+                    "maxLength": 1048576
+                  },
+                  "byte_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 786432
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "data_base64",
+                  "byte_count",
+                  "complete"
+                ],
+                "additionalProperties": false
+              },
+              "stderr": {
+                "type": "object",
+                "properties": {
+                  "data_base64": {
+                    "type": "string",
+                    "maxLength": 1048576
+                  },
+                  "byte_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 786432
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "data_base64",
+                  "byte_count",
+                  "complete"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "computer.execute.trusted_host.windows_create_process.v1",
+        "capability_name": "computer.execute",
+        "semantic_profile": {
+          "profile_id": "computer.execute.semantics.trusted_host.windows_create_process.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# computer.execute.semantics.trusted_host.windows_create_process.v1\n\n- Effect: one exact trusted-host provider may attempt one direct Windows CreateProcessW launch on one already bound resource.\n- Request bounds: schema_version is 1; executable and cwd are absolute Windows paths of 1..4096 Unicode scalar values and at most 4096 UTF-8 bytes; arguments exclude the application-name entry, contain 0..128 entries, preserve order, permit empty and whitespace-bearing values, contain at most 8192 scalar values and UTF-8 bytes per entry, and contain at most 65536 scalar values and UTF-8 bytes in aggregate. Every request string excludes U+0000 and lone surrogate code points.\n- Transport: executable is passed separately as lpApplicationName and is also the first element rendered into lpCommandLine. computer.execute.windows_command_line.msvcrt.v1 renders each element independently, quotes it iff it is empty or contains U+0020 or U+0009, and joins rendered elements with one U+0020. Within an element, each maximal run of n U+005C is emitted unchanged unless followed by U+0022, where it becomes 2n+1 U+005C followed by U+0022; a terminal run is emitted unchanged when unquoted and as 2n U+005C before the closing U+0022 when quoted. A U+0022 with no preceding backslash run uses n=0 and is emitted as one U+005C followed by U+0022; every other scalar value is preserved. The resulting scalar string is encoded as UTF-16 without a BOM; its count includes surrogate pairs and the terminating NUL and must not exceed the sealed resource limit or 32767 code units. The provider claims only the constructed command line, not how every target parser reconstructs argv.\n- Shells: there is no implicit shell, PATH lookup, expansion, fallback, or automatic retry; PowerShell or cmd runs only when its exact advertised absolute executable is selected explicitly.\n- Host context: provider, resource, platform, principal, contract, artifact, authority, environment, stdin, deadline, output, concurrency, cancellation, and policy are immutable host-authored context and never request fields.\n- Interaction: stdin is EOF; this contract grants no PTY, streaming, or background-session behavior.\n- Authority: every attempt is critical and requires separately admitted exact supervised authority or one atomically reserved allowance from a finite Run-bound delegation.\n- Trust: trusted_host means containment=none; cwd and environment are not a sandbox, and the payload has the ambient filesystem, network, process, credential, and elevation opportunities of the bound principal.\n- Cancellation: cancellation is operation-affine and best effort; effects or descendants may outlive cancellation or provider return.\n- Streams: stdout and stderr appear together and preserve byte order independently; data_base64 is the exact retained prefix starting at byte zero, uses canonical padded RFC 4648 base64, and carries the exact decoded byte_count. complete=true means EOF was observed and every byte before EOF was retained; complete=false means EOF or full retention was not established and makes no claim that an omitted suffix remains available. Each stream retains at most 786432 bytes and 1048576 encoded characters.\n- Outcomes: launch_failed proves the requested executable payload did not begin and omits termination and streams; completed requires observed direct-process termination and two complete streams; cancelled and deadline_exceeded either prove the requested executable payload did not begin and omit termination and streams or require observed direct-process termination plus both streams; output_limit_exceeded requires observed direct-process termination, both streams, and at least one incomplete stream. Every other field combination is invalid; unknown launch or direct-process state is the host-only outcome_unknown state and is never a provider response.\n- Termination: a Windows termination is exactly exit_code 0..4294967295; signal is invalid. Provider failure, invalid response, dispatch uncertainty, and terminal readback uncertainty are host states, not provider outcomes.\n- Output: the response is a bounded binary-safe transient observation; overflow is explicit and never represented as complete success. Host timing is not a provider response field.\n- Durability: Core persists no executable, arguments, cwd, stdout, stderr, environment, secret, or provider exception content.\n- Artifacts: streams and host paths are not durable artifacts; materialization requires a separate admitted operation."
+        },
+        "request_schema": {
+          "schema_id": "computer.execute.request.trusted_host.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "executable": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              },
+              "arguments": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 8192
+                },
+                "minItems": 0,
+                "maxItems": 128
+              },
+              "cwd": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "required": [
+              "schema_version",
+              "executable",
+              "arguments",
+              "cwd"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "computer.execute.response.trusted_host.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "completed",
+                  "launch_failed",
+                  "cancelled",
+                  "deadline_exceeded",
+                  "output_limit_exceeded"
+                ]
+              },
+              "termination": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "exit_code",
+                      "signal"
+                    ]
+                  },
+                  "code": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "kind",
+                  "code"
+                ],
+                "additionalProperties": false
+              },
+              "stdout": {
+                "type": "object",
+                "properties": {
+                  "data_base64": {
+                    "type": "string",
+                    "maxLength": 1048576
+                  },
+                  "byte_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 786432
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "data_base64",
+                  "byte_count",
+                  "complete"
+                ],
+                "additionalProperties": false
+              },
+              "stderr": {
+                "type": "object",
+                "properties": {
+                  "data_base64": {
+                    "type": "string",
+                    "maxLength": 1048576
+                  },
+                  "byte_count": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 786432
+                  },
+                  "complete": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "data_base64",
+                  "byte_count",
+                  "complete"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
+    "provides": [],
+    "requires": []
+  },
+  "brane_types": [],
+  "relation_types": [],
+  "event_types": [],
+  "projections": [],
+  "streams": [],
+  "migrations": [],
+  "settings_schema": {}
+}

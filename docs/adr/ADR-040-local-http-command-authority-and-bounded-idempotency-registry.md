@@ -18,6 +18,10 @@ cancel use separate caller-supplied bounded keys; CLI revectorization remains
 outside this HTTP registry, and its Job metadata request digest is not a retry
 key.
 
+Amended by ADR-122 on 2026-07-22 to exclude critical computer execution from
+generic HTTP invocation and require its dedicated supervised or Run-delegated
+authority in addition to HTTP command authority.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served
@@ -122,7 +126,10 @@ The generic HTTP command excludes:
 - `agent.run`, whose dedicated durable commands and profiles are governed by
   ADR-116; and
 - `memory.observe`, `memory.recall`, and `memory.revectorize`, whose private
-  content, binding, disclosure, and lifecycle rules are governed by ADR-121.
+  content, binding, disclosure, and lifecycle rules are governed by ADR-121;
+  and
+- `computer.execute`, whose exact resource binding, critical authority,
+  one-attempt effect, cancellation, and provenance are governed by ADR-122.
 
 After authority and bounded syntax identify any excluded capability, the
 request is denied before home or database access, runtime loading, grant
@@ -195,6 +202,27 @@ This endpoint is not an arbitrary plugin endpoint dispatcher. Future shell
 ergonomics may expose one client facade or a host-owned catalog of typed
 surface operations, but the backend must retain contract-specific admission
 and may not accept a bare plugin id plus opaque payload as authority.
+
+### Dedicated Computer Execution
+
+Authenticated HTTP may reach a dedicated typed computer-execution application
+service governed by ADR-122. The bearer proves only the `local.http` origin and
+local authority scope. It is not critical-operation consent, a resource
+binding, or a Run delegation. Execution additionally requires one exact
+single-consumption supervised authorization or one atomically reserved
+allowance from an exact finite Run-bound delegation.
+
+The HTTP adapter cannot accept provider, risk, trust, isolation, authority,
+environment, secret, limit, or cancellation-policy overrides in the semantic
+request. Duplicate suppression is scoped to the exact origin, authority,
+binding, and request. An uncertain dispatch or terminal readback remains
+in-progress or otherwise non-replayable; no retry may cause a second provider
+effect.
+
+ADR-122 fixes this safety boundary but does not allocate the computer-specific
+operation id, one-shot authorization, reservation, expiry, retry-lookup, or
+terminal-state schemas. A later Accepted decision must define those exact
+records and transitions before the dedicated HTTP route may ship.
 
 ### ADR-121 Plugin Settings And Memory Operations
 

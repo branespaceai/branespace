@@ -169,6 +169,9 @@ ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105
 
 composite providers, durable agent runs, and plugin-owned Memory
 ADR-115 -> ADR-116 -> ADR-121
+
+plugin-owned computer execution
+ADR-004 -> ADR-097 -> ADR-122
 ```
 
 ADR-097 distinguishes installed multiplicity, durable binding profiles, and
@@ -200,6 +203,14 @@ ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
 themselves grant trust, authority, routing, semantic conformance, or binding.
 
+ADR-122 admits critical trusted-host computer execution as an independently
+provided plugin contract with explicit executable/arguments/cwd semantics,
+exact resource binding, supervised or finite Run-delegated authority,
+intent-before-effect provenance, honest no-containment claims, and no generic
+invocation or isolated fallback. Computer execution remains outside agent
+engines; a later dynamic agent profile may consume only finite host-bound typed
+roles.
+
 ## Proposed Decisions
 
 None.
@@ -218,7 +229,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical specs and plans may retain old references that resolve through the
 map and baseline. Removed and allocated numbers are permanently reserved. The
-next eligible number is `122`.
+next eligible number is `123`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.
