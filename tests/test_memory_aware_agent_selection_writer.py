@@ -52,6 +52,7 @@ from branespace.kernel.domain.memory_operation_invocations import (
 )
 from branespace.kernel.ports.transactions import (
     TransactionCommitOutcomeUnknownError,
+    TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
 from branespace.kernel.services.agent_runs import (
@@ -251,6 +252,105 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(result.state, "outcome_unknown")
             self.assertEqual(fixture.selection_events(), ())
 
+    def test_preappend_failure_stays_unavailable_without_rollback_proof(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+            append = SQLiteEventStore.append
+
+            with (
+                patch.object(
+                    memory_aware_selection,
+                    "validate_agent_run_running_prefix",
+                    return_value=AgentRunFactValidationResult(
+                        validation_state="unavailable",
+                        reason_code="agent_run_facts_unavailable",
+                        errors=(),
+                    ),
+                ),
+                patch.object(
+                    SQLiteUnitOfWork,
+                    "require_rolled_back",
+                    side_effect=RuntimeError(_PRIVATE_SENTINELS[3]),
+                ) as rollback_proof,
+                patch.object(SQLiteEventStore, "append", wraps=append) as event_append,
+            ):
+                result = fixture.write(_evidence(recall_attempted=False))
+
+            self.assertEqual(result.state, "unavailable")
+            self.assertEqual(rollback_proof.call_count, 0)
+            self.assertEqual(event_append.call_count, 0)
+            self.assertEqual(fixture.selection_events(), ())
+
+    def test_body_transaction_unknown_with_confirmed_rollback_is_unavailable(self) -> None:
+        for error_type in (
+            TransactionOutcomeUnknownError,
+            TransactionCommitOutcomeUnknownError,
+            TransactionRollbackOutcomeUnknownError,
+        ):
+            with (
+                self.subTest(error_type=error_type.__name__),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                fixture = _Fixture.create(Path(tmpdir), recall_required=())
+                original = memory_aware_selection.validate_agent_run_running_prefix
+                calls = 0
+
+                def fail_after_append(
+                    *,
+                    error_type=error_type,
+                    original=original,
+                    **kwargs,
+                ):
+                    nonlocal calls
+                    calls += 1
+                    if calls == 2:
+                        raise error_type(_PRIVATE_SENTINELS[3])
+                    return original(**kwargs)
+
+                with patch.object(
+                    memory_aware_selection,
+                    "validate_agent_run_running_prefix",
+                    new=fail_after_append,
+                ):
+                    result = fixture.write(_evidence(recall_attempted=False))
+
+                self.assertEqual(result.state, "unavailable")
+                self.assertEqual(fixture.selection_events(), ())
+
+    def test_body_transaction_unknown_does_not_resurrect_buried_fatal(self) -> None:
+        for error_type in (
+            TransactionOutcomeUnknownError,
+            TransactionCommitOutcomeUnknownError,
+            TransactionRollbackOutcomeUnknownError,
+        ):
+            with (
+                self.subTest(error_type=error_type.__name__),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                fixture = _Fixture.create(Path(tmpdir), recall_required=())
+                buried_fatal = BaseException(_PRIVATE_SENTINELS[3])
+                intermediate = RuntimeError("ordinary intermediate failure")
+                intermediate.__cause__ = buried_fatal
+                body_unknown = error_type("ordinary body uncertainty")
+                body_unknown.__cause__ = intermediate
+
+                with (
+                    patch.object(
+                        SQLiteEventStore,
+                        "append",
+                        side_effect=body_unknown,
+                    ),
+                    patch.object(
+                        SQLiteUnitOfWork,
+                        "require_rolled_back",
+                        side_effect=RuntimeError("rollback proof unavailable"),
+                    ),
+                ):
+                    result = fixture.write(_evidence(recall_attempted=False))
+
+                self.assertEqual(result.state, "outcome_unknown")
+                self.assertEqual(fixture.selection_events(), ())
+
     def test_lost_or_mismatched_post_commit_readback_is_outcome_unknown(self) -> None:
         for mode in ("lost", "mismatched"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmpdir:
@@ -289,7 +389,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 self.assertEqual(calls, 3)
                 self.assertEqual(len(fixture.selection_events()), 1)
 
-    def test_transaction_uncertainty_is_fixed_and_never_retried(self) -> None:
+    def test_preappend_transaction_uncertainty_is_unavailable_and_never_retried(self) -> None:
         for error_type in (
             TransactionCommitOutcomeUnknownError,
             TransactionRollbackOutcomeUnknownError,
@@ -307,7 +407,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 ) as transaction:
                     result = fixture.write(_evidence(recall_attempted=False))
 
-                self.assertEqual(result.state, "outcome_unknown")
+                self.assertEqual(result.state, "unavailable")
                 self.assertIsNone(result.selection_event)
                 self.assertEqual(transaction.call_count, 1)
                 self.assertNotIn(private_detail, repr(result))
@@ -353,12 +453,214 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertIs(caught, fatal)
             self.assertEqual(fixture.selection_events(), ())
 
+    def test_commit_time_base_exception_identity_survives_unknown_commit_wrapper(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+            fatal = BaseException(_PRIVATE_SENTINELS[3])
+            fatal.__context__ = BaseException("decoy fatal context")
+            original_connect = memory_aware_selection.connect_existing_database
+
+            def connect_with_fatal_commit(path):
+                return _CommitThenRaiseConnection(original_connect(path), fatal)
+
+            caught: BaseException | None = None
+            try:
+                with patch.object(
+                    memory_aware_selection,
+                    "connect_existing_database",
+                    new=connect_with_fatal_commit,
+                ):
+                    fixture.write(_evidence(recall_attempted=False))
+            except BaseException as exc:
+                caught = exc
+
+            self.assertIs(caught, fatal)
+            self.assertEqual(len(fixture.selection_events()), 1)
+
+    def test_recovered_commit_fatal_survives_connection_close_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+            fatal = BaseException(_PRIVATE_SENTINELS[3])
+            original_connect = memory_aware_selection.connect_existing_database
+
+            def connect_with_fatal_commit_and_failed_close(path):
+                return _CommitThenRaiseConnection(
+                    original_connect(path),
+                    fatal,
+                    close_error=RuntimeError("connection close failure"),
+                )
+
+            caught: BaseException | None = None
+            try:
+                with patch.object(
+                    memory_aware_selection,
+                    "connect_existing_database",
+                    new=connect_with_fatal_commit_and_failed_close,
+                ):
+                    fixture.write(_evidence(recall_attempted=False))
+            except BaseException as exc:
+                caught = exc
+
+            self.assertIs(caught, fatal)
+            self.assertEqual(len(fixture.selection_events()), 1)
+
+    def test_recovered_rollback_fatal_survives_connection_close_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+            fatal = BaseException(_PRIVATE_SENTINELS[3])
+            original_connect = memory_aware_selection.connect_existing_database
+            original_validate = memory_aware_selection.validate_agent_run_running_prefix
+            calls = 0
+
+            def connect_with_fatal_rollback_and_failed_close(path):
+                return _RollbackFatalCloseFailureConnection(
+                    original_connect(path),
+                    fatal,
+                )
+
+            def fail_after_append(**kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    return AgentRunFactValidationResult(
+                        validation_state="unavailable",
+                        reason_code="agent_run_facts_unavailable",
+                        errors=(),
+                    )
+                return original_validate(**kwargs)
+
+            caught: BaseException | None = None
+            try:
+                with (
+                    patch.object(
+                        memory_aware_selection,
+                        "connect_existing_database",
+                        new=connect_with_fatal_rollback_and_failed_close,
+                    ),
+                    patch.object(
+                        memory_aware_selection,
+                        "validate_agent_run_running_prefix",
+                        new=fail_after_append,
+                    ),
+                ):
+                    fixture.write(_evidence(recall_attempted=False))
+            except BaseException as exc:
+                caught = exc
+
+            self.assertIs(caught, fatal)
+            self.assertEqual(fixture.selection_events(), ())
+
+    def test_commit_time_base_exception_survives_failed_compensating_rollback(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _Fixture.create(Path(tmpdir), recall_required=())
+            fatal = BaseException(_PRIVATE_SENTINELS[3])
+            original_connect = memory_aware_selection.connect_existing_database
+
+            def connect_with_fatal_commit_and_failed_rollback(path):
+                return _CommitFatalRollbackFailureConnection(
+                    original_connect(path),
+                    fatal,
+                )
+
+            caught: BaseException | None = None
+            try:
+                with patch.object(
+                    memory_aware_selection,
+                    "connect_existing_database",
+                    new=connect_with_fatal_commit_and_failed_rollback,
+                ):
+                    fixture.write(_evidence(recall_attempted=False))
+            except BaseException as exc:
+                caught = exc
+
+            self.assertIs(caught, fatal)
+            self.assertEqual(fixture.selection_events(), ())
+
     def test_private_result_shape_is_closed(self) -> None:
         self.assertEqual(memory_aware_selection.__all__, ())
         with self.assertRaises(ValueError):
             _AgentRunMemorySelectionWriteResult(state="confirmed", selection_event=None)
         with self.assertRaises(ValueError):
             _AgentRunMemorySelectionWriteResult(state="unsupported", selection_event=None)
+
+
+class _CommitThenRaiseConnection:
+    def __init__(
+        self,
+        connection,
+        fatal: BaseException,
+        *,
+        close_error: Exception | None = None,
+    ) -> None:
+        self._connection = connection
+        self._fatal = fatal
+        self._close_error = close_error
+
+    @property
+    def in_transaction(self):
+        return self._connection.in_transaction
+
+    def execute(self, statement, parameters=()):
+        result = self._connection.execute(statement, parameters)
+        if statement.strip().upper() == "COMMIT":
+            raise self._fatal
+        return result
+
+    def close(self) -> None:
+        self._connection.close()
+        if self._close_error is not None:
+            raise self._close_error
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+
+class _CommitFatalRollbackFailureConnection:
+    def __init__(self, connection, fatal: BaseException) -> None:
+        self._connection = connection
+        self._fatal = fatal
+
+    @property
+    def in_transaction(self):
+        return self._connection.in_transaction
+
+    def execute(self, statement, parameters=()):
+        operation = statement.strip().upper()
+        if operation == "COMMIT":
+            raise self._fatal
+        if operation == "ROLLBACK":
+            raise RuntimeError("compensating rollback failure")
+        return self._connection.execute(statement, parameters)
+
+    def close(self) -> None:
+        self._connection.close()
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
+
+
+class _RollbackFatalCloseFailureConnection:
+    def __init__(self, connection, fatal: BaseException) -> None:
+        self._connection = connection
+        self._fatal = fatal
+
+    @property
+    def in_transaction(self):
+        return self._connection.in_transaction
+
+    def execute(self, statement, parameters=()):
+        if statement.strip().upper() == "ROLLBACK":
+            raise self._fatal
+        return self._connection.execute(statement, parameters)
+
+    def close(self) -> None:
+        self._connection.close()
+        raise RuntimeError("connection close failure")
+
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
 
 
 class _Fixture:

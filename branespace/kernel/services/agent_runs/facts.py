@@ -1156,6 +1156,13 @@ def _read_memory_aware_prefix_facts(
             key=lambda event: event.sequence,
         )
     )
+    recall_candidate_ids = {event.id for event in recall_candidates}
+    non_recall_same_parent_candidates = tuple(
+        event
+        for event in memory_operation_events
+        if event.payload.get("parent_operation_id") == invocation_id
+        and event.id not in recall_candidate_ids
+    )
     selection_candidates = tuple(
         event
         for event in all_events
@@ -1163,6 +1170,16 @@ def _read_memory_aware_prefix_facts(
         and _agent_event_touches(event, parent)
     )
     errors: list[str] = []
+    preterminal_non_recall_candidates = tuple(
+        event
+        for event in non_recall_same_parent_candidates
+        if not _memory_operation_is_proven_postterminal(parent=parent, event=event)
+    )
+    if preterminal_non_recall_candidates:
+        errors.append(
+            "same-parent non-Recall Memory operation facts must follow "
+            "the terminal agent lifecycle."
+        )
     grouped: dict[
         str,
         dict[str, list[tuple[Event, Mapping[str, Any]]]],
@@ -1334,6 +1351,20 @@ def _read_memory_aware_prefix_facts(
         selection_candidates=selection_candidates,
         selection_event=selection_event,
         errors=tuple(_deduplicate(errors)),
+    )
+
+
+def _memory_operation_is_proven_postterminal(
+    *,
+    parent: _ParentFacts,
+    event: Event,
+) -> bool:
+    terminal = parent.terminal_lifecycle_events
+    return (
+        bool(terminal)
+        and event.payload.get("parent_operation_id")
+        == parent.job_metadata["agent_run_invocation_id"]
+        and event.sequence > terminal[-1].sequence
     )
 
 

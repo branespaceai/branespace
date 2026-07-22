@@ -99,6 +99,7 @@ from branespace.kernel.services.agent_runs.facts import (
     AGENT_RUN_INTERRUPTED_REASON,
     MEMORY_SELECTION_PROVENANCE_INVALID_REASON,
     agent_run_initialized_prefix_matches,
+    agent_run_memory_selection_prefix_matches,
     classify_agent_run_terminal_eligibility,
     validate_agent_run_facts,
 )
@@ -371,41 +372,102 @@ class MemoryAwareAgentRunFactTests(unittest.TestCase):
         self.assertTrue(eligibility.memory_selection_provenance_invalid)
         self.assertFalse(eligibility.child_provenance_invalid)
 
-    def test_post_terminal_observe_facts_with_same_parent_are_ignored(self) -> None:
-        fixture = _Fixture.build(recall_required=(), observe_count=1)
-        selection = fixture.append_selection(recall_attempted=True, slots=())
-        fixture.append_successful_model_chain(selection_event_id=selection.id)
-        fixture.append_completed_terminal()
-        observe_binding = MemoryObserveBinding.from_payload(
-            fixture.binding.payload["memory_observe_providers"][0]["binding"]
-        )
-        observe_scope = MemoryObserveAuthorityScope.from_binding(observe_binding)
-        operation_id = str(uuid.uuid4())
+    def test_same_parent_preterminal_observe_intent_and_outcome_contaminate_prefix(
+        self,
+    ) -> None:
+        for include_outcome in (False, True):
+            with self.subTest(include_outcome=include_outcome):
+                fixture = _Fixture.build(recall_required=(), observe_count=1)
+                _append_observe_facts(fixture, include_outcome=include_outcome)
+                selection = fixture.append_selection(recall_attempted=True, slots=())
+
+                facts = fixture.validate()
+
+                self.assertEqual(facts.validation_state, "invalid")
+                self.assertEqual(
+                    facts.reason_code,
+                    MEMORY_SELECTION_PROVENANCE_INVALID_REASON,
+                )
+                self.assertIn(
+                    "same-parent non-Recall Memory operation facts must follow "
+                    "the terminal agent lifecycle.",
+                    facts.errors,
+                )
+                self.assertFalse(
+                    agent_run_memory_selection_prefix_matches(
+                        facts,
+                        identity=fixture.identity,
+                        expected_selection_event=selection,
+                    )
+                )
+
+    def test_same_parent_preterminal_undiscriminated_memory_intent_contaminates_prefix(
+        self,
+    ) -> None:
+        fixture = _Fixture.build(recall_required=(), observe_count=0)
         fixture.append(
             MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
             fixture.job.payload["agent_provider_plugin_id"],
             MEMORY_OPERATION_EVENT_SOURCE,
-            memory_operation_intent_payload(
-                operation_id=operation_id,
-                parent_operation_id=fixture.invocation_id,
-                binding=observe_binding,
-                authority_scope=observe_scope,
-            ),
+            {
+                "operation_id": str(uuid.uuid4()),
+                "parent_operation_id": fixture.invocation_id,
+            },
         )
+        selection = fixture.append_selection(recall_attempted=True, slots=())
+
+        facts = fixture.validate()
+
+        self.assertEqual(facts.validation_state, "invalid")
+        self.assertEqual(facts.reason_code, MEMORY_SELECTION_PROVENANCE_INVALID_REASON)
+        self.assertIn(
+            "same-parent non-Recall Memory operation facts must follow "
+            "the terminal agent lifecycle.",
+            facts.errors,
+        )
+        self.assertFalse(
+            agent_run_memory_selection_prefix_matches(
+                facts,
+                identity=fixture.identity,
+                expected_selection_event=selection,
+            )
+        )
+
+    def test_same_parent_memory_operation_before_terminal_suffix_remains_contamination(
+        self,
+    ) -> None:
+        fixture = _Fixture.build(recall_required=(), observe_count=1)
+        selection = fixture.append_selection(recall_attempted=True, slots=())
+        fixture.append_successful_model_chain(selection_event_id=selection.id)
+        _append_observe_facts(fixture, include_outcome=True)
+        fixture.append_completed_terminal()
+
+        facts = fixture.validate()
+
+        self.assertEqual(facts.validation_state, "invalid")
+        self.assertEqual(facts.reason_code, MEMORY_SELECTION_PROVENANCE_INVALID_REASON)
+        self.assertIn(
+            "same-parent non-Recall Memory operation facts must follow "
+            "the terminal agent lifecycle.",
+            facts.errors,
+        )
+
+    def test_post_terminal_non_recall_memory_facts_with_same_parent_are_ignored(
+        self,
+    ) -> None:
+        fixture = _Fixture.build(recall_required=(), observe_count=1)
+        selection = fixture.append_selection(recall_attempted=True, slots=())
+        fixture.append_successful_model_chain(selection_event_id=selection.id)
+        fixture.append_completed_terminal()
+        _append_observe_facts(fixture, include_outcome=True)
         fixture.append(
-            MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+            MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
             fixture.job.payload["agent_provider_plugin_id"],
             MEMORY_OPERATION_EVENT_SOURCE,
-            memory_operation_outcome_payload(
-                operation_id=operation_id,
-                parent_operation_id=fixture.invocation_id,
-                binding=observe_binding,
-                authority_scope=observe_scope,
-                outcome_state="success",
-                outcome_reason=MEMORY_OBSERVE_SUCCEEDED_REASON,
-                recall_item_count=None,
-                observe_disposition="declined",
-            ),
+            {
+                "operation_id": str(uuid.uuid4()),
+                "parent_operation_id": fixture.invocation_id,
+            },
         )
 
         facts = fixture.validate()
@@ -1116,6 +1178,45 @@ class _Fixture:
             payload=self.move.payload,
             created_at=self.move.created_at,
             updated_at=self.move.updated_at,
+        )
+
+
+def _append_observe_facts(
+    fixture: _Fixture,
+    *,
+    include_outcome: bool,
+) -> None:
+    observe_binding = MemoryObserveBinding.from_payload(
+        fixture.binding.payload["memory_observe_providers"][0]["binding"]
+    )
+    observe_scope = MemoryObserveAuthorityScope.from_binding(observe_binding)
+    operation_id = str(uuid.uuid4())
+    fixture.append(
+        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+        fixture.job.payload["agent_provider_plugin_id"],
+        MEMORY_OPERATION_EVENT_SOURCE,
+        memory_operation_intent_payload(
+            operation_id=operation_id,
+            parent_operation_id=fixture.invocation_id,
+            binding=observe_binding,
+            authority_scope=observe_scope,
+        ),
+    )
+    if include_outcome:
+        fixture.append(
+            MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+            fixture.job.payload["agent_provider_plugin_id"],
+            MEMORY_OPERATION_EVENT_SOURCE,
+            memory_operation_outcome_payload(
+                operation_id=operation_id,
+                parent_operation_id=fixture.invocation_id,
+                binding=observe_binding,
+                authority_scope=observe_scope,
+                outcome_state="success",
+                outcome_reason=MEMORY_OBSERVE_SUCCEEDED_REASON,
+                recall_item_count=None,
+                observe_disposition="declined",
+            ),
         )
 
 

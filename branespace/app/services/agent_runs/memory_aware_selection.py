@@ -29,7 +29,9 @@ from branespace.kernel.domain.memory_aware_agent_runs import (
     agent_run_memory_selection_recorded_payload,
 )
 from branespace.kernel.ports.transactions import (
+    TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
+    TransactionRollbackOutcomeUnknownError,
     TransactionScope,
 )
 from branespace.kernel.services.agent_runs import (
@@ -91,10 +93,12 @@ def _write_agent_run_memory_selection(
     commit_confirmed = False
     transactions: SQLiteUnitOfWork | None = None
     scope: TransactionScope | None = None
-    body_fatal: BaseException | None = None
+    body_error: Exception | None = None
+    preserved_fatal: BaseException | None = None
     canonical_selection: Event | None = None
     early_state: str | None = None
     outcome_unknown_seen = False
+    append_attempted = False
     try:
         with closing(connect_existing_database(database_path(resolved_home))) as connection:
             events = SQLiteEventStore(connection)
@@ -117,6 +121,7 @@ def _write_agent_run_memory_selection(
                             identity=identity,
                             expected_selection_event=None,
                         )
+                        append_attempted = True
                         written = events.append(
                             event_type=AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
                             actor_id=actor_id,
@@ -135,18 +140,29 @@ def _write_agent_run_memory_selection(
                             identity=identity,
                             expected_selection_event=written,
                         )
-                    except Exception:
+                    except Exception as exc:
+                        body_error = exc
                         raise
                     except BaseException as exc:
-                        body_fatal = exc
+                        preserved_fatal = exc
                         raise
-            except TransactionOutcomeUnknownError:
-                if body_fatal is not None:
-                    raise body_fatal from None
-                outcome_unknown_seen = True
-                early_state = "outcome_unknown"
+            except TransactionOutcomeUnknownError as exc:
+                if preserved_fatal is not None:
+                    raise preserved_fatal from None
+                if _rollback_confirmed(transactions=transactions, scope=scope):
+                    early_state = "unavailable"
+                else:
+                    if scope is not None and exc is not body_error:
+                        preserved_fatal = _uow_control_flow(exc)
+                        if preserved_fatal is not None:
+                            raise preserved_fatal from None
+                    if append_attempted:
+                        outcome_unknown_seen = True
+                        early_state = "outcome_unknown"
+                    else:
+                        early_state = "unavailable"
             except Exception:
-                if scope is None:
+                if scope is None or not append_attempted:
                     early_state = "unavailable"
                 elif not _rollback_confirmed(transactions=transactions, scope=scope):
                     outcome_unknown_seen = True
@@ -171,19 +187,15 @@ def _write_agent_run_memory_selection(
                     early_state = "outcome_unknown"
                 else:
                     canonical_selection = readback.memory_selection_event
-    except TransactionOutcomeUnknownError:
-        if body_fatal is not None:
-            raise body_fatal from None
-        return _result("outcome_unknown")
     except Exception:
-        if body_fatal is not None:
-            raise body_fatal from None
+        if preserved_fatal is not None:
+            raise preserved_fatal from None
         return _result(
             "outcome_unknown" if commit_confirmed or outcome_unknown_seen else "unavailable"
         )
     except BaseException:
-        if body_fatal is not None:
-            raise body_fatal from None
+        if preserved_fatal is not None:
+            raise preserved_fatal from None
         raise
 
     if early_state is not None:
@@ -310,6 +322,22 @@ def _rollback_confirmed(
     except Exception:
         return False
     return True
+
+
+def _uow_control_flow(error: TransactionOutcomeUnknownError) -> BaseException | None:
+    if type(error) not in {
+        TransactionCommitOutcomeUnknownError,
+        TransactionRollbackOutcomeUnknownError,
+    }:
+        return None
+    cause = error.__cause__
+    if cause is not None and not isinstance(cause, Exception):
+        return cause
+    if type(error) is TransactionCommitOutcomeUnknownError and isinstance(cause, Exception):
+        commit_control_flow = cause.__context__
+        if commit_control_flow is not None and not isinstance(commit_control_flow, Exception):
+            return commit_control_flow
+    return None
 
 
 def _result(
