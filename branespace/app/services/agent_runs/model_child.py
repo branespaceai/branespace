@@ -141,6 +141,13 @@ def execute_strict_model_child(
             intent_event=intent,
             started_event=started,
         )
+    if result.invocation_state == "outcome_unknown":
+        return incomplete_attempt(
+            "outcome_unknown",
+            child_model_invocation_id=child_invocation_id,
+            intent_event=intent,
+            started_event=started,
+        )
     if result.invocation_state not in {"succeeded", "provider_failed", "response_invalid"}:
         return incomplete_attempt(
             (

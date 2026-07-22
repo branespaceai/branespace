@@ -12,6 +12,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agent_runs import memory_aware_execution
+from branespace.app.services.agent_runs.memory_aware_coordinator import (
+    _MEMORY_AWARE_COORDINATOR_GUARD,
+    _AgentRunMemoryAwareHostCallbacks,
+)
 from branespace.app.services.agent_runs.memory_aware_execution import (
     _AgentRunMemoryAwareExecutionUnavailable,
     _prepare_agent_run_memory_aware_execution,
@@ -343,15 +347,15 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
 
                 with self.assertRaises(TypeError):
                     prepared._invoke_agent_handler(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                         request=request,
-                        host_recall_callback=lambda: _unexpected("Recall"),
-                        host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                        callbacks=_callbacks(prepared),
                         context=object(),  # type: ignore[call-arg]
                     )
                 attempt = prepared._invoke_agent_handler(
+                    _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                     request=request,
-                    host_recall_callback=lambda: _unexpected("Recall"),
-                    host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                    callbacks=_callbacks(prepared),
                 )
 
                 self.assertFalse(attempt.provider_failed)
@@ -373,9 +377,9 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 self.assertFalse(runtime_scope.active)
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._invoke_agent_handler(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                         request=request,
-                        host_recall_callback=lambda: _unexpected("Recall"),
-                        host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                        callbacks=_callbacks(prepared),
                     )
             finally:
                 if prepared is not None:
@@ -420,9 +424,9 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
 
                 with self.assertRaises(_PrimaryFatal) as raised:
                     prepared._invoke_agent_handler(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                         request=_request(),
-                        host_recall_callback=raise_fatal,
-                        host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                        callbacks=_callbacks(prepared, recall_callback=raise_fatal),
                     )
                 self.assertIs(raised.exception, fatal)
             finally:
@@ -465,9 +469,9 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 raised: BaseException | None = None
                 try:
                     prepared._invoke_agent_handler(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                         request=_request(),
-                        host_recall_callback=raise_fatal,
-                        host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                        callbacks=_callbacks(prepared, recall_callback=raise_fatal),
                     )
                 except BaseException as exc:
                     raised = exc
@@ -519,9 +523,9 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
 
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._invoke_agent_handler(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                         request=_request(),
-                        host_recall_callback=lambda: _unexpected("Recall"),
-                        host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                        callbacks=_callbacks(prepared),
                     )
                 self.assertFalse(marker.exists())
             finally:
@@ -562,13 +566,76 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                     self.assertRaises(_PrimaryFatal) as raised,
                 ):
                     prepared._invoke_agent_handler(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                         request=_request(),
-                        host_recall_callback=lambda: _unexpected("Recall"),
-                        host_model_callback=lambda _payload, _selection: _unexpected("model"),
+                        callbacks=_callbacks(prepared),
                     )
                 self.assertIs(raised.exception, fatal)
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._revalidate_before_lifecycle()
+            finally:
+                if prepared is not None:
+                    with suppress(BaseException):
+                        prepared._revoke()
+                else:
+                    for coordination in (recall, observe):
+                        if coordination is not None:
+                            with suppress(BaseException):
+                                coordination._revoke()
+                asyncio.run(joined.fixture.mounted_runtime.stop())
+
+    def test_no_handler_quiescence_fatal_preserves_identity_and_cleanup_can_retry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            joined = _build_profile_fixture(
+                Path(tmpdir),
+                recall_count=0,
+                observe_count=0,
+            )
+            recall = observe = prepared = None
+            fatal = _PrimaryFatal()
+            try:
+                recall, observe = _prepare_joined(joined)
+                _grant_plan_authorities(joined)
+                _grant_final_model_authority(joined)
+                prepared = _prepare(joined, recall=recall, observe=observe)
+                prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
+                custody = object.__getattribute__(
+                    prepared,
+                    "_PreparedAgentRunMemoryAwareExecution__custody",
+                )
+                runtime_scope = object.__getattribute__(
+                    custody,
+                    "_AgentRunMemoryAwareOuterInvocationCustody__runtime_scope",
+                )
+
+                with (
+                    patch.object(type(runtime_scope), "revoke", side_effect=fatal),
+                    self.assertRaises(_PrimaryFatal) as raised,
+                ):
+                    prepared._finish_handler_without_invocation(
+                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
+                    )
+                self.assertIs(raised.exception, fatal)
+                self.assertTrue(runtime_scope.active)
+                self.assertEqual(
+                    object.__getattribute__(
+                        custody,
+                        "_AgentRunMemoryAwareOuterInvocationCustody__state",
+                    ),
+                    "release_failed",
+                )
+
+                prepared._revoke()
+                self.assertFalse(runtime_scope.active)
+                self.assertEqual(
+                    object.__getattribute__(
+                        custody,
+                        "_AgentRunMemoryAwareOuterInvocationCustody__state",
+                    ),
+                    "released",
+                )
             finally:
                 if prepared is not None:
                     with suppress(BaseException):
@@ -695,6 +762,25 @@ def _request() -> AgentRunRequest:
             "goal": [{"type": "text", "text": "fixture input"}],
             "metadata": {},
         }
+    )
+
+
+def _callbacks(
+    prepared,
+    *,
+    recall_callback=None,
+    model_callback=None,
+) -> _AgentRunMemoryAwareHostCallbacks:
+    return _AgentRunMemoryAwareHostCallbacks(
+        execution_owner=prepared,
+        recall_callback=(
+            (lambda: _unexpected("Recall")) if recall_callback is None else recall_callback
+        ),
+        model_callback=(
+            (lambda _payload, _selection: _unexpected("model"))
+            if model_callback is None
+            else model_callback
+        ),
     )
 
 

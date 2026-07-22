@@ -451,6 +451,42 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertIsNone(attempt.trace_event)
             self.assert_content_free(events)
 
+    def test_returned_outcome_unknown_keeps_only_the_pre_effect_prefix(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = strict_leaf_fixture(Path(tmpdir))
+            prepared = prepare_child(fixture)
+            child_invocation_id = prepared.request_envelope.invocation_id
+            unknown = replace(
+                handler_missing_result(preparation=prepared.preparation),
+                invocation_state="outcome_unknown",
+                invocation_reason="provider outcome is unknown.",
+                request_envelope=prepared.request_envelope,
+            )
+
+            with patch.object(
+                model_child,
+                "_invoke_untyped_prepared_capability_provider",
+                return_value=unknown,
+            ):
+                attempt = execute_child(prepared)
+
+            events = child_events(fixture, child_invocation_id)
+            self.assertEqual(attempt.attempt_state, "outcome_unknown")
+            self.assertEqual(attempt.child_model_invocation_id, child_invocation_id)
+            self.assertEqual(events, (attempt.intent_event, attempt.started_event))
+            self.assertEqual(
+                tuple(event.event_type for event in events),
+                (
+                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+                ),
+            )
+            self.assertIsNone(attempt.terminal_event)
+            self.assertIsNone(attempt.trace_event)
+            self.assertEqual(provider_call_count(fixture), 0)
+            self.assert_no_later_agent_closure(fixture, child_invocation_id)
+            self.assert_content_free(events)
+
     def test_known_rollback_at_each_stage_stops_without_reinvocation(self) -> None:
         expected = {
             "intent": ("unavailable", (), 0),

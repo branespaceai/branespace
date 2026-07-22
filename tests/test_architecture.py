@@ -4421,6 +4421,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "agent_runs" / "memory_aware_bindings.py",
             # The composite owner revalidates that exact host before each effect.
             Path("app") / "services" / "agent_runs" / "memory_aware_execution.py",
+            # The private coordinator cross-checks the selected child against that host.
+            Path("app") / "services" / "agent_runs" / "memory_aware_coordinator.py",
             Path("app") / "services" / "memory_provider_databases" / "queries.py",
             Path("app") / "services" / "memory_operations" / "database_facets.py",
             # Finalized profile coordination is sealed to one mounted host.
@@ -5031,6 +5033,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "memory_aware_authority.py",
                 "memory_aware_bindings.py",
                 "memory_aware_context.py",
+                "memory_aware_coordinator.py",
                 "memory_aware_execution.py",
                 "memory_aware_selection.py",
                 "model_child.py",

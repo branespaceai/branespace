@@ -259,13 +259,50 @@ class _AgentRunMemoryAwareOuterInvocationCustody:
             runtime_scope=self.__runtime_scope,
         )
 
+    def _quiesce_for_postterminal_observe(
+        self,
+        *,
+        _guard: object,
+        execution_owner: object,
+    ) -> None:
+        """Close the handler/runtime fence while retaining sealed Observe evidence."""
+
+        with self.__lock:
+            valid = (
+                _guard is _OUTER_EXECUTION_OWNER_GUARD
+                and execution_owner is self.__execution_owner
+                and self.__state in {"ready", "invoked"}
+                and get_ident() == self.__owner_thread_id
+            )
+            self.__state = "observe_pending" if valid else "revoked"
+            runtime_scope = self.__runtime_scope
+        try:
+            runtime_scope.revoke()
+        except BaseException:
+            with self.__lock:
+                self.__state = "revoked"
+            self.__owner._release_outer_invocation_custody(self)
+            raise
+        if not valid:
+            self.__owner._release_outer_invocation_custody(self)
+            raise _unavailable()
+
     def _release(self) -> None:
         with self.__lock:
             if self.__state == "released":
                 return
-            self.__state = "released"
+            self.__state = "releasing"
             runtime_scope = self.__runtime_scope
-        runtime_scope.revoke()
+        try:
+            runtime_scope.revoke()
+        except BaseException:
+            with self.__lock:
+                if self.__state == "releasing":
+                    self.__state = "release_failed"
+            self.__owner._release_outer_invocation_custody(self)
+            raise
+        with self.__lock:
+            self.__state = "released"
         self.__owner._release_outer_invocation_custody(self)
 
     def _matches_exact_owner_evidence(

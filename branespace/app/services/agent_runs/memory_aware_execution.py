@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,10 +25,7 @@ from branespace.app.services.agent_runs.memory_aware_context import (
     AgentRunMemoryAwareOperationBindingContext,
     AgentRunMemoryAwareProviderInvocationContext,
     _AgentRunMemoryAwareControllerSnapshot,
-    _AgentRunMemoryAwareHostModelAttemptResult,
     _AgentRunMemoryAwareInvocationController,
-    _AgentRunMemoryRecallHostResult,
-    _AgentRunMemorySelectionEvidence,
 )
 from branespace.app.services.memory_operations.authority_checks import (
     _MemoryOperationAuthorityInspectionState,
@@ -49,6 +45,8 @@ from branespace.kernel.domain.memory_aware_agent_runs import (
     AgentRunMemoryAwareBinding,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
+from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.services.agent_runs import agent_run_terminal_readback_matches
 
 __all__: tuple[str, ...] = ()
 
@@ -298,24 +296,83 @@ class _PreparedAgentRunMemoryAwareExecution:
         self._revoke()
         return result
 
+    def _coordinate(
+        self,
+        *,
+        _guard: object,
+        request: AgentRunRequest,
+        agent_run_invocation_id: str,
+        vault: SecretVault | None,
+    ) -> Any:
+        """Consume this exact owner through the Memory-aware coordinator."""
+        from branespace.app.services.agent_runs.memory_aware_coordinator import (
+            _MEMORY_AWARE_COORDINATOR_GUARD,
+            _coordinate_owned_agent_run_memory_aware_execution,
+        )
+
+        try:
+            invocation_id = _canonical_uuid(agent_run_invocation_id)
+            with self.__lock:
+                if (
+                    _guard is not _MEMORY_AWARE_COORDINATOR_GUARD
+                    or self.__state != "ready"
+                    or get_ident() != self.__owner_thread_id
+                    or type(request) is not AgentRunRequest
+                    or self.__invocation_id is not None
+                    or self.__lifecycle is not None
+                ):
+                    raise _unavailable()
+                app_home = self.__app_home
+                source_roots = self.__source_roots
+                mounted_runtime = self.__mounted_runtime
+                initiator = self.__initiator
+                binding = self.__binding
+                authority_scope = self.__authority_scope
+                recall = self.__recall
+                observe = self.__observe
+            result = _coordinate_owned_agent_run_memory_aware_execution(
+                _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
+                execution_owner=self,
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                initiator=initiator,
+                binding=binding,
+                authority_scope=authority_scope,
+                recall=recall,
+                observe=observe,
+                request=request,
+                agent_run_invocation_id=invocation_id,
+                vault=vault,
+            )
+        except BaseException:
+            self._revoke()
+            raise
+        cleanup_fatal = self.__revoke_and_collect_fatal()
+        if cleanup_fatal is not None:
+            raise cleanup_fatal
+        return result
+
     def _invoke_agent_handler(
         self,
         *,
+        _guard: object,
         request: AgentRunRequest,
-        host_recall_callback: Callable[[], _AgentRunMemoryRecallHostResult],
-        host_model_callback: Callable[
-            [dict[str, Any], _AgentRunMemorySelectionEvidence],
-            _AgentRunMemoryAwareHostModelAttemptResult,
-        ],
+        callbacks: object,
     ) -> _AgentRunMemoryAwareHandlerAttempt:
         """Create the only valid provider context and consume the agent handler once."""
+        from branespace.app.services.agent_runs.memory_aware_coordinator import (
+            _MEMORY_AWARE_COORDINATOR_GUARD,
+            _AgentRunMemoryAwareHostCallbacks,
+        )
+
         with self.__lock:
             if (
-                self.__state != "lifecycle_initialized"
+                _guard is not _MEMORY_AWARE_COORDINATOR_GUARD
+                or self.__state != "lifecycle_initialized"
                 or get_ident() != self.__owner_thread_id
                 or type(request) is not AgentRunRequest
-                or not callable(host_recall_callback)
-                or not callable(host_model_callback)
+                or type(callbacks) is not _AgentRunMemoryAwareHostCallbacks
                 or self.__invocation_id is None
                 or type(self.__lifecycle) is not AgentRunLifecycle
             ):
@@ -325,6 +382,18 @@ class _PreparedAgentRunMemoryAwareExecution:
             binding = self.__binding
 
         try:
+            host_callbacks = callbacks._claim_for_execution_owner(
+                _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
+                execution_owner=self,
+            )
+            if (
+                type(host_callbacks) is not tuple
+                or len(host_callbacks) != 2
+                or not callable(host_callbacks[0])
+                or not callable(host_callbacks[1])
+            ):
+                raise _unavailable()
+            host_recall_callback, host_model_callback = host_callbacks
             controller = _AgentRunMemoryAwareInvocationController(
                 host_recall_callback=host_recall_callback,
                 host_model_callback=host_model_callback,
@@ -384,11 +453,16 @@ class _PreparedAgentRunMemoryAwareExecution:
         except BaseException as exc:
             primary = exc
         try:
-            custody._release()
+            custody._quiesce_for_postterminal_observe(
+                _guard=_OUTER_EXECUTION_OWNER_GUARD,
+                execution_owner=self,
+            )
+        except Exception:
+            if primary is None:
+                primary = _unavailable()
         except BaseException as exc:
             if primary is None:
                 primary = exc
-
         with self.__lock:
             if self.__state != "invoking_agent" or get_ident() != self.__owner_thread_id:
                 self.__state = "revoked"
@@ -408,20 +482,235 @@ class _PreparedAgentRunMemoryAwareExecution:
             snapshot=snapshot,
         )
 
-    def _revoke(self) -> None:
+    def _inspect_live_handler_flow(self, *, _guard: object) -> str | None:
+        """Inspect only the still-live outer flow after Memory plan consumption."""
+        from branespace.app.services.agent_runs.memory_aware_coordinator import (
+            _MEMORY_AWARE_COORDINATOR_GUARD,
+        )
+
+        try:
+            with self.__lock:
+                if (
+                    _guard is not _MEMORY_AWARE_COORDINATOR_GUARD
+                    or self.__state not in {"lifecycle_initialized", "invoking_agent"}
+                    or get_ident() != self.__owner_thread_id
+                ):
+                    raise _unavailable()
+                app_home = self.__app_home
+                source_roots = self.__source_roots
+                mounted_runtime = self.__mounted_runtime
+                initiator = self.__initiator
+                binding = self.__binding
+                authority_scope = self.__authority_scope
+                custody = self.__custody
+            loading_result = mounted_runtime.loading_result_for_host(
+                app_home=app_home,
+                source_roots=source_roots,
+            )
+            if (
+                type(loading_result) is not PluginRuntimeLoadingResult
+                or loading_result is not mounted_runtime.loading_result
+            ):
+                raise _unavailable()
+            custody._revalidate_currentness()
+            first = _inspect_agent_run_memory_aware_outer_authority(
+                app_home=app_home,
+                binding=binding,
+                authority_scope=authority_scope,
+                initiator=initiator,
+            )
+            if first is _AgentRunMemoryAwareAuthorityState.DENIED:
+                return "authority_denied"
+            if first is not _AgentRunMemoryAwareAuthorityState.READY:
+                return "unavailable"
+            custody._revalidate_currentness()
+            second = _inspect_agent_run_memory_aware_outer_authority(
+                app_home=app_home,
+                binding=binding,
+                authority_scope=authority_scope,
+                initiator=initiator,
+            )
+            if second is _AgentRunMemoryAwareAuthorityState.DENIED:
+                return "authority_denied"
+            if second is not _AgentRunMemoryAwareAuthorityState.READY:
+                return "unavailable"
+            custody._revalidate_currentness()
+            loading_result = mounted_runtime.loading_result_for_host(
+                app_home=app_home,
+                source_roots=source_roots,
+            )
+            if (
+                type(loading_result) is not PluginRuntimeLoadingResult
+                or loading_result is not mounted_runtime.loading_result
+            ):
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state not in {"lifecycle_initialized", "invoking_agent"}
+                    or get_ident() != self.__owner_thread_id
+                    or self.__custody is not custody
+                ):
+                    raise _unavailable()
+            return None
+        except Exception:
+            return "unavailable"
+
+    def _finish_handler_without_invocation(self, *, _guard: object) -> None:
+        """Close the handler path while retaining presealed postterminal Observe."""
+        from branespace.app.services.agent_runs.memory_aware_coordinator import (
+            _MEMORY_AWARE_COORDINATOR_GUARD,
+        )
+
         with self.__lock:
-            if self.__state == "revoked":
-                return
+            if (
+                _guard is not _MEMORY_AWARE_COORDINATOR_GUARD
+                or self.__state != "lifecycle_initialized"
+                or get_ident() != self.__owner_thread_id
+                or self.__invocation_id is None
+                or type(self.__lifecycle) is not AgentRunLifecycle
+            ):
+                self._revoke()
+                raise _unavailable()
+            self.__state = "agent_invoked"
+            custody = self.__custody
+        try:
+            custody._quiesce_for_postterminal_observe(
+                _guard=_OUTER_EXECUTION_OWNER_GUARD,
+                execution_owner=self,
+            )
+        except Exception:
+            self._revoke()
+            raise _unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _inspect_postterminal_observe_flow(
+        self,
+        *,
+        _guard: object,
+        lifecycle: AgentRunLifecycle,
+        agent_run_invocation_id: str,
+        expected_state: str,
+        expected_failure_reason: str | None,
+    ) -> str | None:
+        """Prove one known terminal parent without reviving consumed roles."""
+        from branespace.app.services.agent_runs.commands import (
+            lifecycle_identity,
+            read_agent_run_facts,
+        )
+        from branespace.app.services.agent_runs.memory_aware_coordinator import (
+            _MEMORY_AWARE_COORDINATOR_GUARD,
+        )
+
+        try:
+            invocation_id = _canonical_uuid(agent_run_invocation_id)
+            if (
+                _guard is not _MEMORY_AWARE_COORDINATOR_GUARD
+                or type(lifecycle) is not AgentRunLifecycle
+                or expected_state not in {"completed", "failed"}
+                or (expected_state == "completed" and expected_failure_reason is not None)
+                or (
+                    expected_state == "failed"
+                    and (type(expected_failure_reason) is not str or not expected_failure_reason)
+                )
+            ):
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "agent_invoked"
+                    or get_ident() != self.__owner_thread_id
+                    or self.__lifecycle is not lifecycle
+                    or self.__invocation_id != invocation_id
+                ):
+                    raise _unavailable()
+                app_home = self.__app_home
+                source_roots = self.__source_roots
+                mounted_runtime = self.__mounted_runtime
+                initiator = self.__initiator
+                binding = self.__binding
+                authority_scope = self.__authority_scope
+            loading_result = mounted_runtime.loading_result_for_host(
+                app_home=app_home,
+                source_roots=source_roots,
+            )
+            if (
+                type(loading_result) is not PluginRuntimeLoadingResult
+                or loading_result is not mounted_runtime.loading_result
+            ):
+                raise _unavailable()
+            first_authority = _inspect_agent_run_memory_aware_outer_authority(
+                app_home=app_home,
+                binding=binding,
+                authority_scope=authority_scope,
+                initiator=initiator,
+            )
+            if first_authority is _AgentRunMemoryAwareAuthorityState.DENIED:
+                return "authority_denied"
+            if first_authority is not _AgentRunMemoryAwareAuthorityState.READY:
+                raise _unavailable()
+            facts = read_agent_run_facts(
+                app_home=app_home,
+                job_id=lifecycle.job_id,
+            )
+            if not agent_run_terminal_readback_matches(
+                facts,
+                identity=lifecycle_identity(
+                    lifecycle=lifecycle,
+                    agent_run_invocation_id=invocation_id,
+                ),
+                expected_state=expected_state,
+                expected_failure_reason=expected_failure_reason,
+            ):
+                raise _unavailable()
+            loading_result = mounted_runtime.loading_result_for_host(
+                app_home=app_home,
+                source_roots=source_roots,
+            )
+            if (
+                type(loading_result) is not PluginRuntimeLoadingResult
+                or loading_result is not mounted_runtime.loading_result
+            ):
+                raise _unavailable()
+            second_authority = _inspect_agent_run_memory_aware_outer_authority(
+                app_home=app_home,
+                binding=binding,
+                authority_scope=authority_scope,
+                initiator=initiator,
+            )
+            if second_authority is _AgentRunMemoryAwareAuthorityState.DENIED:
+                return "authority_denied"
+            if second_authority is not _AgentRunMemoryAwareAuthorityState.READY:
+                raise _unavailable()
+            with self.__lock:
+                if (
+                    self.__state != "agent_invoked"
+                    or get_ident() != self.__owner_thread_id
+                    or self.__lifecycle is not lifecycle
+                    or self.__invocation_id != invocation_id
+                ):
+                    raise _unavailable()
+            return None
+        except Exception:
+            return "unavailable"
+
+    def _revoke(self) -> None:
+        self.__revoke_and_collect_fatal()
+
+    def __revoke_and_collect_fatal(self) -> BaseException | None:
+        with self.__lock:
             self.__state = "revoked"
             custody = self.__custody
             recall = self.__recall
             observe = self.__observe
-        with suppress(BaseException):
-            recall._revoke()
-        with suppress(BaseException):
-            observe._revoke()
-        with suppress(BaseException):
-            custody._release()
+        first_fatal: BaseException | None = None
+        for cleanup in (recall._revoke, observe._revoke, custody._release):
+            try:
+                cleanup()
+            except BaseException as exc:
+                if first_fatal is None:
+                    first_fatal = exc
+        return first_fatal
 
     def __copy__(self) -> NoReturn:
         raise TypeError(_MEMORY_AWARE_EXECUTION_UNAVAILABLE_REASON)
