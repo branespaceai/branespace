@@ -157,14 +157,16 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
         invocation_complete = threading.Event()
         invocation_outcomes: list[tuple[str, object]] = []
         invocation_thread: threading.Thread | None = None
-        exact_snapshot_request = supervisor_module._snapshot_request
+        exact_request_revalidator = (
+            supervisor_module.revalidate_computer_execution_request_against_limits
+        )
         exact_send_envelope = supervisor_module._send_envelope
 
-        def snapshot_with_barrier(request: object) -> object:
+        def revalidate_with_barrier(request: object, *, limits: object) -> object:
             snapshot_entered.set()
             if not release_snapshot.wait(_THREAD_TIMEOUT_SECONDS):
                 raise AssertionError("request snapshot barrier timed out")
-            return exact_snapshot_request(request)
+            return exact_request_revalidator(request, limits=limits)
 
         try:
             proxy = manager.launch(
@@ -191,8 +193,8 @@ class ComputerSupervisorManagerLifecycleTests(unittest.TestCase):
             with (
                 patch.object(
                     supervisor_module,
-                    "_snapshot_request",
-                    side_effect=snapshot_with_barrier,
+                    "revalidate_computer_execution_request_against_limits",
+                    side_effect=revalidate_with_barrier,
                 ),
                 patch.object(
                     supervisor_module,

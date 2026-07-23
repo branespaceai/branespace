@@ -724,12 +724,21 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                 )
             )
 
-            response = lease.invoke(
-                request=_request(),
-                deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
-                limits=fixture.declaration.limits,
+            exact_request_revalidator = (
+                supervisor_module.revalidate_computer_execution_request_against_limits
             )
+            with patch.object(
+                supervisor_module,
+                "revalidate_computer_execution_request_against_limits",
+                wraps=exact_request_revalidator,
+            ) as request_revalidator:
+                response = lease.invoke(
+                    request=_request(),
+                    deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
+                    limits=fixture.declaration.limits,
+                )
 
+            self.assertEqual(request_revalidator.call_count, 1)
             self.assertEqual(response.outcome, "completed")
             self.assertEqual(response.stdout_bytes, b"ok")
             self.assertTrue(_wait_for_exact_custody_terminal(proxy).is_clean_exit)
@@ -739,6 +748,62 @@ class ComputerProviderSupervisorTests(unittest.TestCase):
                     deadline_monotonic_ns=time.monotonic_ns() + 5_000_000_000,
                     limits=fixture.declaration.limits,
                 )
+            manager.close()
+        finally:
+            fixture.close()
+
+    def test_worker_receive_revalidates_request_against_exact_sealed_limits(self) -> None:
+        fixture = _SupervisorFixture()
+        try:
+            manager = ComputerProviderSupervisorManager(app_home=fixture.app_home)
+            proxy = manager.launch(
+                recipe=fixture.recipe,
+                mounted_resource=fixture.mounted,
+                binding=fixture.binding,
+                declaration=fixture.declaration,
+            )
+            from branespace.app.runtime import computer_supervisor as supervisor_module
+
+            identity = object.__getattribute__(proxy, "_identity")
+            request = _request()
+            deadline_monotonic_ns = time.monotonic_ns() + 5_000_000_000
+            body = supervisor_module._execution_request_body(
+                identity=identity,
+                operation_id=_OPERATION_ID,
+                request=request,
+                deadline_monotonic_ns=deadline_monotonic_ns,
+                limits=fixture.declaration.limits,
+            )
+            exact_request_revalidator = (
+                supervisor_module.revalidate_computer_execution_request_against_limits
+            )
+            with (
+                patch.object(
+                    supervisor_module,
+                    "_receive_envelope",
+                    return_value=body,
+                ),
+                patch.object(
+                    supervisor_module,
+                    "revalidate_computer_execution_request_against_limits",
+                    wraps=exact_request_revalidator,
+                ) as request_revalidator,
+            ):
+                operation_id, request_snapshot, deadline, limits = (
+                    supervisor_module._receive_execution_request(
+                        object(),
+                        identity=identity,
+                        expected_limits=fixture.declaration.limits,
+                        deadline_monotonic_ns=deadline_monotonic_ns,
+                    )
+                )
+
+            self.assertEqual(request_revalidator.call_count, 1)
+            self.assertEqual(operation_id, _OPERATION_ID)
+            self.assertEqual(request_snapshot, request)
+            self.assertIsNot(request_snapshot, request)
+            self.assertEqual(deadline, deadline_monotonic_ns)
+            self.assertEqual(limits, fixture.declaration.limits)
             manager.close()
         finally:
             fixture.close()

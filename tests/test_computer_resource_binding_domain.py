@@ -39,6 +39,7 @@ from branespace.kernel.domain.computer_resource_bindings import (
     parse_computer_resource_inspection_record,
     revalidate_computer_execution_binding,
     revalidate_computer_execution_binding_against_mounted_resource,
+    revalidate_computer_execution_request_against_limits,
     revalidate_computer_resource_descriptor,
     revalidate_mounted_computer_resource,
     seal_computer_execution_binding,
@@ -49,10 +50,12 @@ from branespace.kernel.domain.computer_resource_bindings import (
 from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
+    COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
+    ComputerExecutionRequest,
 )
 
 _RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000005"
@@ -102,6 +105,26 @@ def _limits(
         command_line_limit=command_line_limit,
         command_line_unit=command_line_unit,
         concurrency=concurrency,
+    )
+
+
+def _request(
+    *,
+    arguments: list[str] | None = None,
+    windows: bool = False,
+) -> ComputerExecutionRequest:
+    return ComputerExecutionRequest.from_payload(
+        {
+            "schema_version": COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,
+            "executable": "C:\\tools\\echo.exe" if windows else "/bin/echo",
+            "arguments": ["hello"] if arguments is None else arguments,
+            "cwd": "C:\\work" if windows else "/tmp",
+        },
+        contract_id=(
+            COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID
+            if windows
+            else COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID
+        ),
     )
 
 
@@ -461,6 +484,170 @@ class ComputerResourceBindingDomainTests(unittest.TestCase):
                 self.assertRaises(ComputerResourceBindingValidationError),
             ):
                 _limits(**kwargs)
+
+    def test_request_limit_revalidation_copies_and_enforces_utf8_argument_budgets(
+        self,
+    ) -> None:
+        request = _request(arguments=["é", ""])
+        snapshot = revalidate_computer_execution_request_against_limits(
+            request,
+            limits=_limits(
+                argument_count=2,
+                argument_bytes=2,
+                aggregate_argument_bytes=2,
+            ),
+        )
+
+        self.assertEqual(snapshot, request)
+        self.assertIsNot(snapshot, request)
+        mutable_payload = dict(request.payload)
+        mutable_payload["arguments"] = ["before"]
+        object.__setattr__(request, "payload", mutable_payload)
+        copied = revalidate_computer_execution_request_against_limits(
+            request,
+            limits=_limits(
+                argument_count=1,
+                argument_bytes=6,
+                aggregate_argument_bytes=6,
+            ),
+        )
+        mutable_payload["arguments"][0] = "after"
+        self.assertEqual(copied.arguments, ("before",))
+
+        cases = (
+            (
+                _request(arguments=["a", "b"]),
+                _limits(
+                    argument_count=1,
+                    argument_bytes=1,
+                    aggregate_argument_bytes=1,
+                ),
+                "argument count",
+            ),
+            (
+                _request(arguments=["é"]),
+                _limits(
+                    argument_count=1,
+                    argument_bytes=1,
+                    aggregate_argument_bytes=1,
+                ),
+                "per-argument byte",
+            ),
+            (
+                _request(arguments=["é", "a"]),
+                _limits(
+                    argument_count=2,
+                    argument_bytes=2,
+                    aggregate_argument_bytes=2,
+                ),
+                "aggregate argument byte",
+            ),
+        )
+        for candidate, limits, message in cases:
+            with (
+                self.subTest(message=message),
+                self.assertRaisesRegex(
+                    ComputerResourceBindingValidationError,
+                    message,
+                ),
+            ):
+                revalidate_computer_execution_request_against_limits(
+                    candidate,
+                    limits=limits,
+                )
+
+    def test_request_limit_revalidation_enforces_transport_and_full_windows_line(
+        self,
+    ) -> None:
+        posix_limits = _limits()
+        windows_limits = _limits(
+            command_line_limit=32_767,
+            command_line_unit="utf16_code_units",
+        )
+        windows_request = _request(windows=True)
+
+        windows_snapshot = revalidate_computer_execution_request_against_limits(
+            windows_request,
+            limits=windows_limits,
+        )
+        self.assertEqual(windows_snapshot, windows_request)
+        self.assertIsNot(windows_snapshot, windows_request)
+
+        with self.assertRaisesRegex(
+            ComputerResourceBindingValidationError,
+            "POSIX.*null command-line",
+        ):
+            revalidate_computer_execution_request_against_limits(
+                _request(),
+                limits=windows_limits,
+            )
+        with self.assertRaisesRegex(
+            ComputerResourceBindingValidationError,
+            "Windows.*command-line limit",
+        ):
+            revalidate_computer_execution_request_against_limits(
+                windows_request,
+                limits=posix_limits,
+            )
+
+        rendered_overflow = _request(
+            arguments=["a" * 8_191] * 4,
+            windows=True,
+        )
+        with self.assertRaisesRegex(
+            ComputerResourceBindingValidationError,
+            "Windows command-line limit",
+        ):
+            revalidate_computer_execution_request_against_limits(
+                rendered_overflow,
+                limits=windows_limits,
+            )
+
+    def test_request_limit_revalidation_reparses_both_values_exactly(self) -> None:
+        with self.assertRaisesRegex(
+            ComputerResourceBindingValidationError,
+            "request must be",
+        ):
+            revalidate_computer_execution_request_against_limits(
+                object(),
+                limits=_limits(),
+            )
+        with self.assertRaisesRegex(
+            ComputerResourceBindingValidationError,
+            "limits must be",
+        ):
+            revalidate_computer_execution_request_against_limits(
+                _request(),
+                limits=object(),
+            )
+
+        request = _request()
+        object.__setattr__(
+            request,
+            "payload",
+            {
+                "schema_version": COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,
+                "executable": "/bin/echo",
+                "arguments": [object()],
+                "cwd": "/tmp",
+            },
+        )
+        with self.assertRaisesRegex(
+            ComputerResourceBindingValidationError,
+            "request is invalid",
+        ):
+            revalidate_computer_execution_request_against_limits(
+                request,
+                limits=_limits(),
+            )
+
+        limits = _limits()
+        object.__setattr__(limits, "argument_count", 129)
+        with self.assertRaises(ComputerResourceBindingValidationError):
+            revalidate_computer_execution_request_against_limits(
+                _request(),
+                limits=limits,
+            )
 
     def test_descriptor_is_host_only_closed_and_safe(self) -> None:
         descriptor = _descriptor()

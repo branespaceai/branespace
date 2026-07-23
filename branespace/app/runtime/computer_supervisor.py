@@ -45,14 +45,13 @@ from branespace.kernel.domain.computer_resource_bindings import (
     parse_computer_execution_limits,
     parse_computer_resource_descriptor_declaration,
     revalidate_computer_execution_binding_against_mounted_resource,
+    revalidate_computer_execution_request_against_limits,
     revalidate_computer_resource_descriptor_declaration,
 )
 from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
-    COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
     ComputerExecutionRequest,
     ComputerExecutionResponse,
-    render_windows_msvcrt_command_line,
 )
 from branespace.kernel.domain.json_values import to_json_compatible
 
@@ -1562,10 +1561,9 @@ class ComputerProviderSupervisorLease:
         request_snapshot: ComputerExecutionRequest | None = None
         limits_snapshot: ComputerExecutionLimits | None = None
         try:
-            request_snapshot = _snapshot_request(request)
             limits_snapshot = _snapshot_limits(limits)
-            _require_request_matches_specification(
-                request=request_snapshot,
+            request_snapshot = _require_request_matches_specification(
+                request=request,
                 limits=limits_snapshot,
                 deadline_monotonic_ns=deadline_monotonic_ns,
                 specification=self._proxy._specification,
@@ -2242,7 +2240,10 @@ def _receive_execution_request(
         body["deadline_monotonic_ns"],
         limits=limits,
     )
-    _validate_request_against_limits(request, limits=limits)
+    request = revalidate_computer_execution_request_against_limits(
+        request,
+        limits=limits,
+    )
     return operation_id, request, deadline, limits
 
 
@@ -2318,36 +2319,18 @@ def _require_request_matches_specification(
     limits: ComputerExecutionLimits,
     deadline_monotonic_ns: int,
     specification: _ComputerSupervisorLaunchSpecification,
-) -> None:
+) -> ComputerExecutionRequest:
+    request = revalidate_computer_execution_request_against_limits(
+        request,
+        limits=limits,
+    )
     if (
         request.contract_id != specification.recipe.contract_id
         or limits != specification.declaration.limits
     ):
         raise ValueError("computer supervisor execution does not match its sealed identity.")
     _require_live_operation_deadline(deadline_monotonic_ns, limits=limits)
-    _validate_request_against_limits(request, limits=limits)
-
-
-def _validate_request_against_limits(
-    request: ComputerExecutionRequest,
-    *,
-    limits: ComputerExecutionLimits,
-) -> None:
-    arguments = request.arguments
-    argument_sizes = tuple(len(argument.encode("utf-8")) for argument in arguments)
-    if (
-        len(arguments) > limits.argument_count
-        or any(size > limits.argument_bytes for size in argument_sizes)
-        or sum(argument_sizes) > limits.aggregate_argument_bytes
-    ):
-        raise ValueError("computer execution request exceeds sealed argument limits.")
-    if request.contract_id == COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID:
-        if limits.command_line_limit is None:
-            raise ValueError("Windows computer execution requires a command-line limit.")
-        render_windows_msvcrt_command_line(
-            request,
-            maximum_utf16_code_units=limits.command_line_limit,
-        )
+    return request
 
 
 def _validate_response_against_limits(
@@ -2362,15 +2345,6 @@ def _validate_response_against_limits(
         raise ValueError("computer execution response exceeds sealed stdout limit.")
     if stderr is not None and stderr["byte_count"] > limits.stderr_bytes:
         raise ValueError("computer execution response exceeds sealed stderr limit.")
-
-
-def _snapshot_request(value: Any) -> ComputerExecutionRequest:
-    if type(value) is not ComputerExecutionRequest:
-        raise TypeError("computer supervisor request must be a ComputerExecutionRequest.")
-    snapshot = ComputerExecutionRequest.from_payload(value.payload, contract_id=value.contract_id)
-    if snapshot != value:
-        raise ValueError("computer supervisor request is invalid.")
-    return snapshot
 
 
 def _snapshot_response(value: Any, *, contract_id: str) -> ComputerExecutionResponse:

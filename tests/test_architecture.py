@@ -5038,8 +5038,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
             Path("app/services/computer_executions"): {
+                "challenge_packets.py",
                 "persistence.py",
+                "presenter.py",
                 "process_gates.py",
+                "resource_preparations.py",
             },
             Path("app/services/agent_runs"): {
                 "authority_commands.py",
@@ -12208,6 +12211,139 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, package_source)
                 self.assertNotIn(forbidden, runtime_package_source)
+
+
+class DirectSupervisedComputerExecutionPacketArchitectureTests(unittest.TestCase):
+    def test_shared_packet_verifier_has_only_pure_domain_dependencies(self) -> None:
+        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "challenge_packets.py"
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references(path)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        allowed_roots = (
+            "branespace.kernel.domain.computer_execution_supervision",
+            "branespace.kernel.domain.computer_resources",
+        )
+        self.assertTrue(set(allowed_roots) <= branespace_imports)
+        self.assertEqual(
+            {
+                imported
+                for imported in branespace_imports
+                if not any(
+                    imported == root or imported.startswith(f"{root}.") for root in allowed_roots
+                )
+            },
+            set(),
+        )
+        source = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "branespace.data_layer",
+            "plugin_runtime",
+            "MountedComputerResource",
+            "PreparedComputerResource",
+            "ProviderContext",
+            "local.cli",
+            "local.http",
+            "ExecuteSupervisedComputerCommand",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_direct_service_delegates_packet_proof_to_shared_verifier(self) -> None:
+        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "commands.py"
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        execute_method = next(
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef) and node.name == "_execute_supervised"
+        )
+        execute_source = ast.get_source_segment(source, execute_method)
+        self.assertIsNotNone(execute_source)
+        assert execute_source is not None
+
+        self.assertIn(
+            "parse_unique_computer_execution_challenge_packet",
+            execute_source,
+        )
+        self.assertIn(
+            "verify_computer_execution_challenge_packet",
+            execute_source,
+        )
+        for forbidden in (
+            "parse_computer_execution_challenge_packet",
+            "computer_execution_plan_commitment_matches",
+            "ComputerExecutionPlan(",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, execute_source)
+
+
+class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestCase):
+    def test_presenter_uses_only_terminal_packet_persistence_and_pure_domain_boundaries(
+        self,
+    ) -> None:
+        path = PACKAGE_ROOT / "app" / "services" / "computer_executions" / "presenter.py"
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references(path)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        allowed_roots = (
+            "branespace.app.runtime.computer_execution_terminal",
+            "branespace.kernel.domain.capability_contracts",
+            "branespace.kernel.domain.computer_execution_supervision",
+            "branespace.kernel.domain.json_values",
+        )
+        self.assertTrue(set(allowed_roots) <= branespace_imports)
+        self.assertEqual(
+            {
+                imported
+                for imported in branespace_imports
+                if not any(
+                    imported == root or imported.startswith(f"{root}.") for root in allowed_roots
+                )
+            },
+            set(),
+        )
+        source = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "branespace.data_layer",
+            "branespace.surfaces",
+            "computer_supervisor",
+            "MountedComputerResource",
+            "ComputerProvider",
+            "process_gates",
+            "plugin_runtime",
+            "provider_context",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_controlling_terminal_runtime_has_no_branespace_or_provider_dependency(
+        self,
+    ) -> None:
+        path = PACKAGE_ROOT / "app" / "runtime" / "computer_execution_terminal.py"
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references(path)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        self.assertEqual(branespace_imports, set())
+        source = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "subprocess",
+            "os.environ",
+            "os.getenv",
+            "plugin_runtime",
+            "provider",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
 
 
 class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.TestCase):

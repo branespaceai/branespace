@@ -20,6 +20,9 @@ from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
+    ComputerExecutionContractValidationError,
+    ComputerExecutionRequest,
+    render_windows_msvcrt_command_line,
 )
 from branespace.kernel.domain.json_values import FrozenJsonArray, freeze_json_like
 
@@ -1184,6 +1187,72 @@ def revalidate_computer_execution_limits(
     if snapshot != value:
         raise ComputerResourceBindingValidationError("computer execution limits are invalid.")
     return value
+
+
+def revalidate_computer_execution_request_against_limits(
+    request: ComputerExecutionRequest,
+    *,
+    limits: ComputerExecutionLimits,
+) -> ComputerExecutionRequest:
+    """Copy and validate one provider request against its sealed limits."""
+
+    if type(request) is not ComputerExecutionRequest:
+        raise ComputerResourceBindingValidationError("request must be a ComputerExecutionRequest.")
+    if type(limits) is not ComputerExecutionLimits:
+        raise ComputerResourceBindingValidationError("limits must be ComputerExecutionLimits.")
+
+    limits_snapshot = parse_computer_execution_limits(limits.payload)
+    if limits_snapshot != limits:
+        raise ComputerResourceBindingValidationError("computer execution limits are invalid.")
+    try:
+        request_snapshot = ComputerExecutionRequest.from_payload(
+            request.payload,
+            contract_id=request.contract_id,
+        )
+    except ComputerExecutionContractValidationError:
+        raise ComputerResourceBindingValidationError(
+            "computer execution request is invalid."
+        ) from None
+
+    arguments = request_snapshot.arguments
+    if len(arguments) > limits_snapshot.argument_count:
+        raise ComputerResourceBindingValidationError(
+            "computer execution request exceeds the sealed argument count."
+        )
+    aggregate_argument_bytes = 0
+    for argument in arguments:
+        argument_bytes = len(argument.encode("utf-8"))
+        if argument_bytes > limits_snapshot.argument_bytes:
+            raise ComputerResourceBindingValidationError(
+                "computer execution request exceeds the sealed per-argument byte limit."
+            )
+        aggregate_argument_bytes += argument_bytes
+        if aggregate_argument_bytes > limits_snapshot.aggregate_argument_bytes:
+            raise ComputerResourceBindingValidationError(
+                "computer execution request exceeds the sealed aggregate argument byte limit."
+            )
+
+    if request_snapshot.contract_id == COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID:
+        if limits_snapshot.command_line_limit is not None:
+            raise ComputerResourceBindingValidationError(
+                "POSIX computer execution requires a null command-line limit."
+            )
+    else:
+        if limits_snapshot.command_line_limit is None:
+            raise ComputerResourceBindingValidationError(
+                "Windows computer execution requires a command-line limit."
+            )
+        try:
+            render_windows_msvcrt_command_line(
+                request_snapshot,
+                maximum_utf16_code_units=limits_snapshot.command_line_limit,
+            )
+        except ComputerExecutionContractValidationError:
+            raise ComputerResourceBindingValidationError(
+                "computer execution request exceeds the sealed Windows command-line limit."
+            ) from None
+
+    return request_snapshot
 
 
 def computer_execution_limits_digest(limits: ComputerExecutionLimits) -> str:

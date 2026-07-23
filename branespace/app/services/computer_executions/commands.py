@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import math
+import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,38 +24,58 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.command_idempotency import CommandIdempotencyScope
 from branespace.kernel.domain.computer_execution_supervision import (
+    COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
+    COMPUTER_EXECUTION_CHALLENGE_TOKEN_BYTES,
     COMPUTER_EXECUTION_COMMAND_NAME,
     COMPUTER_EXECUTION_DIRECT_PROFILE_ID,
     COMPUTER_EXECUTION_DIRECT_RESULT_SCHEMA_ID,
+    COMPUTER_EXECUTION_PLAN_SCHEMA_ID,
+    COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
+    COMPUTER_EXECUTION_WARNING_ID,
     ComputerExecutionChallengePacket,
+    ComputerExecutionChallengeToken,
     ComputerExecutionDirectResult,
     ComputerExecutionDirectResultState,
     ComputerExecutionDuplicateState,
     ComputerExecutionPlan,
+    ComputerExecutionPrepareRequest,
+    ComputerExecutionPrepareResult,
+    ComputerExecutionSupervisionValidationError,
     ComputerSupervisedChallenge,
     ComputerSupervisedChallengeInvalidationCode,
     ComputerSupervisedChallengeState,
     computer_execution_http_idempotency_request_digest,
-    computer_execution_plan_commitment_matches,
-    computer_execution_plan_fingerprint,
-    parse_computer_execution_challenge_packet,
+    create_prepared_computer_supervised_challenge,
+    parse_computer_execution_prepare_request,
 )
 from branespace.kernel.domain.computer_resource_bindings import (
-    ComputerExecutionBinding,
-    ComputerExecutionDirectPolicy,
-    ComputerExecutionLimits,
-    revalidate_computer_execution_binding,
-    revalidate_computer_execution_direct_policy,
-    revalidate_computer_execution_limits,
+    ComputerResourceBindingValidationError,
+    revalidate_computer_execution_request_against_limits,
 )
 from branespace.kernel.domain.computer_resources import (
+    COMPUTER_EXECUTE_REQUEST_SCHEMA_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
+    ComputerExecutionContractValidationError,
     ComputerExecutionResponse,
 )
+from branespace.kernel.ports.computer_executions import (
+    ComputerChallengePreparationState,
+)
 
-from .dtos import ExecuteSupervisedComputerCommand
+from .challenge_packets import (
+    parse_unique_computer_execution_challenge_packet,
+    verify_computer_execution_challenge_packet,
+)
+from .dtos import (
+    ExecuteSupervisedComputerCommand,
+    PrepareSupervisedComputerCommand,
+    PrepareSupervisedComputerCommandResult,
+    PrepareSupervisedComputerCommandState,
+)
 from .persistence import (
+    ComputerChallengePreparationPersistenceResult,
+    ComputerChallengePreparationReceipt,
     ComputerExecutionDuplicateClassification,
     ComputerExecutionDuplicateClassificationResult,
     ComputerExecutionHttpIdempotency,
@@ -68,6 +89,7 @@ from .persistence import (
     invalidate_approved_challenge,
     persist_t1,
     persist_t2,
+    prepare_durable_challenge,
     read_durable_challenge,
 )
 from .process_gates import (
@@ -83,6 +105,10 @@ from .queries import (
     durable_quarantined_computer_resource_lock_ids,
     get_quarantining_computer_execution_for_physical_resource,
 )
+from .resource_preparations import (
+    ComputerResourcePreparationSnapshot,
+    snapshot_prepared_computer_resource,
+)
 
 __all__ = (
     "DirectSupervisedComputerExecutionService",
@@ -91,7 +117,7 @@ __all__ = (
 
 _IDEMPOTENCY_TTL = timedelta(hours=24)
 _MAX_SIGNED_64_BIT_INTEGER = (1 << 63) - 1
-_SUPPORTED_PACKET_CONTRACT_IDS = (
+_SUPPORTED_PREPARE_REQUEST_CONTRACT_IDS = (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
@@ -125,9 +151,25 @@ _DRIFT_INVALIDATION_CODES = {
     ),
 }
 
+_PREPARATION_STATE_MAP = {
+    ComputerChallengePreparationState.RESOURCE_QUARANTINED: (
+        PrepareSupervisedComputerCommandState.RESOURCE_QUARANTINED
+    ),
+    ComputerChallengePreparationState.APPROVED_EXISTS: (
+        PrepareSupervisedComputerCommandState.APPROVED_EXISTS
+    ),
+    ComputerChallengePreparationState.ACTIVE_LIMIT_REACHED: (
+        PrepareSupervisedComputerCommandState.ACTIVE_LIMIT_REACHED
+    ),
+}
+
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def _challenge_token_entropy() -> bytes:
+    return secrets.token_bytes(COMPUTER_EXECUTION_CHALLENGE_TOKEN_BYTES)
 
 
 @dataclass(slots=True)
@@ -149,13 +191,6 @@ class _ExecutionCustody:
     catalog_fence_acknowledged: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class _PreparedExecutionSnapshot:
-    binding: ComputerExecutionBinding
-    policy: ComputerExecutionDirectPolicy
-    limits: ComputerExecutionLimits
-
-
 class DirectSupervisedComputerExecutionService:
     """Compose one direct-supervised execution without owning provider behavior."""
 
@@ -168,10 +203,16 @@ class DirectSupervisedComputerExecutionService:
         utc_clock: Callable[[], datetime] = utc_now,
         monotonic_ns: Callable[[], int] = time.monotonic_ns,
         uuid_factory: Callable[[], UUID] = uuid4,
+        challenge_token_entropy: Callable[[], bytes] = _challenge_token_entropy,
     ) -> None:
         if not isinstance(app_home, Path):
             raise TypeError("app_home must be a path.")
-        if not callable(utc_clock) or not callable(monotonic_ns) or not callable(uuid_factory):
+        if (
+            not callable(utc_clock)
+            or not callable(monotonic_ns)
+            or not callable(uuid_factory)
+            or not callable(challenge_token_entropy)
+        ):
             raise TypeError("computer execution service dependencies are invalid.")
         self._app_home = resolve_home(app_home)
         self._catalog = catalog
@@ -179,9 +220,25 @@ class DirectSupervisedComputerExecutionService:
         self._utc_clock = utc_clock
         self._monotonic_ns = monotonic_ns
         self._uuid_factory = uuid_factory
+        self._challenge_token_entropy = challenge_token_entropy
         self._unfenced_custody_lock = Lock()
         self._unfenced_custodies: list[_ExecutionCustody] = []
         self._shutdown_finalizer: ComputerExecutionProcessGateShutdownFinalizer | Any | None = None
+
+    def prepare_supervised(
+        self,
+        command: PrepareSupervisedComputerCommand,
+    ) -> PrepareSupervisedComputerCommandResult:
+        if type(command) is not PrepareSupervisedComputerCommand:
+            return _prepare_command_result(
+                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+            )
+        try:
+            return self._prepare_supervised(command=command)
+        except Exception:
+            return _prepare_command_result(
+                state=PrepareSupervisedComputerCommandState.UNAVAILABLE,
+            )
 
     def execute_supervised(
         self,
@@ -249,6 +306,104 @@ class DirectSupervisedComputerExecutionService:
                 raise RuntimeError("computer execution shutdown authority changed.")
             return self._shutdown_finalizer
 
+    def _prepare_supervised(
+        self,
+        *,
+        command: PrepareSupervisedComputerCommand,
+    ) -> PrepareSupervisedComputerCommandResult:
+        prepare_request_payload = command.prepare_request_payload
+        if type(prepare_request_payload) is not dict:
+            raise RuntimeError("computer execution preparation input is unavailable.")
+        prepare_request = _parse_unique_computer_execution_prepare_request(prepare_request_payload)
+        if prepare_request is None:
+            return _prepare_command_result(
+                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+            )
+        resource_reference = prepare_request.resource_reference
+
+        durable_quarantine_snapshot = durable_quarantined_computer_resource_lock_ids(
+            home=self._app_home,
+        )
+        preparation = self._catalog.prepare_resource_for_challenge(
+            resource_reference=resource_reference,
+            durable_quarantined_physical_resource_lock_ids=durable_quarantine_snapshot,
+        )
+        prepared_snapshot = snapshot_prepared_computer_resource(preparation)
+        if prepared_snapshot.resource_reference != resource_reference:
+            raise RuntimeError("computer execution resource preparation is unavailable.")
+        if prepare_request.request.contract_id != prepared_snapshot.binding.contract_id:
+            return _prepare_command_result(
+                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+            )
+        try:
+            request = revalidate_computer_execution_request_against_limits(
+                prepare_request.request,
+                limits=prepared_snapshot.limits,
+            )
+        except ComputerResourceBindingValidationError:
+            return _prepare_command_result(
+                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+            )
+
+        issued_at = self._timestamp_now()
+        issued_at_value = datetime.strptime(issued_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        expires_at = _timestamp(
+            issued_at_value + timedelta(seconds=prepared_snapshot.policy.challenge_lifetime_seconds)
+        )
+        challenge_id = self._new_uuid()
+        plan = ComputerExecutionPlan(
+            schema_id=COMPUTER_EXECUTION_PLAN_SCHEMA_ID,
+            profile_id=prepared_snapshot.binding.profile_id,
+            challenge_id=challenge_id,
+            host_generation_id=prepared_snapshot.binding.host_generation_id,
+            command_name=COMPUTER_EXECUTION_COMMAND_NAME,
+            command_origin=command.command_origin,
+            actor_id=prepared_snapshot.policy.actor_id,
+            authority_scope=command.authority_scope,
+            presenter_id=prepared_snapshot.policy.presenter_id,
+            approval_method=prepared_snapshot.policy.approval_method,
+            resource_reference=prepared_snapshot.resource_reference,
+            binding_digest=prepared_snapshot.binding.binding_digest,
+            policy_digest=prepared_snapshot.policy.digest,
+            limits_digest=prepared_snapshot.limits.digest,
+            issued_at=issued_at,
+            expires_at=expires_at,
+            warning_id=COMPUTER_EXECUTION_WARNING_ID,
+            request_schema_id=COMPUTER_EXECUTE_REQUEST_SCHEMA_ID,
+            request=request,
+        )
+        token = self._new_challenge_token()
+        challenge = create_prepared_computer_supervised_challenge(
+            plan=plan,
+            physical_resource_lock_id=prepared_snapshot.physical_resource_lock_id,
+            token=token,
+        )
+        packet = ComputerExecutionChallengePacket(
+            schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
+            challenge_id=challenge_id,
+            challenge_token=token,
+            resource_reference=prepared_snapshot.resource_reference,
+            request=request,
+        )
+        prepare_result = ComputerExecutionPrepareResult(
+            schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
+            challenge_packet=packet,
+            plan=plan,
+            plan_commitment=challenge.plan_commitment,
+            fingerprint=challenge.fingerprint,
+        )
+
+        persistence_result = prepare_durable_challenge(
+            app_home=self._app_home,
+            challenge=challenge,
+            now=issued_at,
+        )
+        return _result_from_challenge_preparation(
+            result=persistence_result,
+            expected_challenge=challenge,
+            prepare_result=prepare_result,
+        )
+
     def _execute_supervised(
         self,
         *,
@@ -261,49 +416,52 @@ class DirectSupervisedComputerExecutionService:
                 reason_code=_INVALID_COMMAND_REASON,
             )
 
-        parsed = _parse_unique_challenge_packet(command.packet_payload)
+        parsed = parse_unique_computer_execution_challenge_packet(command.packet_payload)
         if parsed is None:
             return _direct_result(
                 state=ComputerExecutionDirectResultState.COMMAND_DENIED,
                 reason_code=_INVALID_COMMAND_REASON,
             )
-        packet, _packet_contract_id = parsed
-        custody.challenge_id = packet.challenge_id
+        custody.challenge_id = parsed.challenge_id
 
         try:
             challenge = read_durable_challenge(
                 app_home=self._app_home,
-                challenge_id=packet.challenge_id,
+                challenge_id=parsed.challenge_id,
             )
         except ComputerExecutionPersistenceUnavailableError:
             return _direct_result(
                 state=ComputerExecutionDirectResultState.UNAVAILABLE,
-                challenge_id=packet.challenge_id,
+                challenge_id=parsed.challenge_id,
                 reason_code=_PERSISTENCE_UNAVAILABLE_REASON,
             )
         if challenge is None:
             return _direct_result(
                 state=ComputerExecutionDirectResultState.CHALLENGE_REQUIRED,
-                challenge_id=packet.challenge_id,
+                challenge_id=parsed.challenge_id,
                 reason_code=_CHALLENGE_NOT_FOUND_REASON,
             )
-        if not _packet_matches_challenge(
-            packet=packet,
+        verified = verify_computer_execution_challenge_packet(
+            parsed=parsed,
             challenge=challenge,
+        )
+        if verified is None or not _command_matches_challenge(
             command=command,
+            challenge=verified.challenge,
         ):
             return _direct_result(
                 state=ComputerExecutionDirectResultState.COMMAND_DENIED,
-                challenge_id=packet.challenge_id,
+                challenge_id=parsed.challenge_id,
                 reason_code=_INVALID_COMMAND_REASON,
             )
+        challenge = verified.challenge
         if command.idempotency_key is not None and hmac.compare_digest(
             command.idempotency_key.encode("utf-8"),
-            packet.challenge_token.to_transport_value().encode("ascii"),
+            verified.packet.challenge_token.to_transport_value().encode("ascii"),
         ):
             return _direct_result(
                 state=ComputerExecutionDirectResultState.COMMAND_DENIED,
-                challenge_id=packet.challenge_id,
+                challenge_id=challenge.challenge_id,
                 reason_code=_INVALID_COMMAND_REASON,
             )
 
@@ -363,28 +521,13 @@ class DirectSupervisedComputerExecutionService:
                     reason_code=_CHALLENGE_NOT_FOUND_REASON,
                 ),
             )
-        if accessed.state is ComputerSupervisedChallengeState.EXPIRED:
-            return self._finish_proven_pre_t1(
-                custody=custody,
-                result=_direct_result(
-                    state=ComputerExecutionDirectResultState.CHALLENGE_EXPIRED,
-                    challenge_id=challenge.challenge_id,
-                    reason_code=_CHALLENGE_EXPIRED_REASON,
-                ),
-            )
-        if accessed.state is not ComputerSupervisedChallengeState.APPROVED:
-            return self._finish_proven_pre_t1(
-                custody=custody,
-                result=_direct_result(
-                    state=ComputerExecutionDirectResultState.APPROVAL_DENIED,
-                    challenge_id=challenge.challenge_id,
-                    reason_code=_CHALLENGE_NOT_APPROVED_REASON,
-                ),
-            )
-        if not _packet_matches_challenge(
-            packet=packet,
+        verified = verify_computer_execution_challenge_packet(
+            parsed=parsed,
             challenge=accessed,
+        )
+        if verified is None or not _command_matches_challenge(
             command=command,
+            challenge=verified.challenge,
         ):
             return self._finish_proven_pre_t1(
                 custody=custody,
@@ -394,8 +537,25 @@ class DirectSupervisedComputerExecutionService:
                     reason_code=_INVALID_COMMAND_REASON,
                 ),
             )
-        challenge = accessed
-
+        challenge = verified.challenge
+        if challenge.state is ComputerSupervisedChallengeState.EXPIRED:
+            return self._finish_proven_pre_t1(
+                custody=custody,
+                result=_direct_result(
+                    state=ComputerExecutionDirectResultState.CHALLENGE_EXPIRED,
+                    challenge_id=challenge.challenge_id,
+                    reason_code=_CHALLENGE_EXPIRED_REASON,
+                ),
+            )
+        if challenge.state is not ComputerSupervisedChallengeState.APPROVED:
+            return self._finish_proven_pre_t1(
+                custody=custody,
+                result=_direct_result(
+                    state=ComputerExecutionDirectResultState.APPROVAL_DENIED,
+                    challenge_id=challenge.challenge_id,
+                    reason_code=_CHALLENGE_NOT_APPROVED_REASON,
+                ),
+            )
         operation_id = self._new_uuid()
         authority_id = self._new_uuid()
         custody.operation_id = operation_id
@@ -493,7 +653,7 @@ class DirectSupervisedComputerExecutionService:
             )
         if prepared_snapshot is None:
             raise RuntimeError("prepared computer resource snapshot is unavailable.")
-        if packet.request.contract_id != prepared_snapshot.binding.contract_id:
+        if verified.contract_id != prepared_snapshot.binding.contract_id:
             return self._finish_proven_pre_t1(
                 custody=custody,
                 result=_direct_result(
@@ -606,7 +766,7 @@ class DirectSupervisedComputerExecutionService:
 
         custody.provider_started = True
         response_value = custody.handoff.invoke(
-            request=packet.request,
+            request=verified.request,
             deadline_monotonic_ns=deadline_monotonic_ns,
             limits=prepared_snapshot.limits,
         )
@@ -1022,23 +1182,14 @@ class DirectSupervisedComputerExecutionService:
             raise RuntimeError("computer execution identity generation is unavailable.")
         return str(value)
 
-
-def _parse_unique_challenge_packet(
-    payload: object,
-) -> tuple[ComputerExecutionChallengePacket, str] | None:
-    parsed: list[tuple[ComputerExecutionChallengePacket, str]] = []
-    for contract_id in _SUPPORTED_PACKET_CONTRACT_IDS:
+    def _new_challenge_token(self) -> ComputerExecutionChallengeToken:
+        value = self._challenge_token_entropy()
+        if type(value) is not bytes:
+            raise RuntimeError("computer execution challenge entropy is unavailable.")
         try:
-            packet = parse_computer_execution_challenge_packet(
-                payload,
-                contract_id=contract_id,
-            )
-        except Exception:
-            continue
-        parsed.append((packet, contract_id))
-    if len(parsed) != 1:
-        return None
-    return parsed[0]
+            return ComputerExecutionChallengeToken(value)
+        except ComputerExecutionSupervisionValidationError:
+            raise RuntimeError("computer execution challenge entropy is unavailable.") from None
 
 
 def _shutdown_timeout(value: float) -> float:
@@ -1063,49 +1214,36 @@ def _remaining_shutdown_seconds(deadline: float) -> float:
     return max(0.0, deadline - time.monotonic())
 
 
-def _packet_matches_challenge(
+def _command_matches_challenge(
     *,
-    packet: ComputerExecutionChallengePacket,
-    challenge: ComputerSupervisedChallenge,
     command: ExecuteSupervisedComputerCommand,
+    challenge: ComputerSupervisedChallenge,
 ) -> bool:
-    try:
-        plan = ComputerExecutionPlan(
-            schema_id="computer.execute.plan.direct_supervised.v1",
-            profile_id=challenge.profile_id,
-            challenge_id=challenge.challenge_id,
-            host_generation_id=challenge.host_generation_id,
-            command_name=challenge.command_name,
-            command_origin=challenge.command_origin,
-            actor_id=challenge.actor_id,
-            authority_scope=challenge.authority_scope,
-            presenter_id=challenge.presenter_id,
-            approval_method=challenge.approval_method,
-            resource_reference=packet.resource_reference,
-            binding_digest=challenge.binding_digest,
-            policy_digest=challenge.policy_digest,
-            limits_digest=challenge.limits_digest,
-            issued_at=challenge.issued_at,
-            expires_at=challenge.expires_at,
-            warning_id=challenge.warning_id,
-            request_schema_id=challenge.request_schema_id,
-            request=packet.request,
-        )
-        return (
-            packet.challenge_id == challenge.challenge_id
-            and packet.resource_reference == challenge.resource_reference
-            and command.command_origin == challenge.command_origin
-            and command.authority_scope == challenge.authority_scope
-            and computer_execution_plan_commitment_matches(
-                plan,
-                packet.challenge_token,
-                challenge.plan_commitment,
+    return (
+        command.command_origin == challenge.command_origin
+        and command.authority_scope == challenge.authority_scope
+    )
+
+
+def _parse_unique_computer_execution_prepare_request(
+    payload: object,
+) -> ComputerExecutionPrepareRequest | None:
+    parsed: list[ComputerExecutionPrepareRequest] = []
+    for contract_id in _SUPPORTED_PREPARE_REQUEST_CONTRACT_IDS:
+        try:
+            prepare_request = parse_computer_execution_prepare_request(
+                payload,
+                contract_id=contract_id,
             )
-            and challenge.fingerprint
-            == computer_execution_plan_fingerprint(challenge.plan_commitment)
-        )
-    except Exception:
-        return False
+        except (
+            ComputerExecutionContractValidationError,
+            ComputerExecutionSupervisionValidationError,
+        ):
+            continue
+        parsed.append(prepare_request)
+    if len(parsed) != 1:
+        return None
+    return parsed[0]
 
 
 def _snapshot_preparation(
@@ -1113,15 +1251,13 @@ def _snapshot_preparation(
     preparation: PreparedComputerResource | Any,
     challenge: ComputerSupervisedChallenge,
 ) -> tuple[
-    _PreparedExecutionSnapshot | None,
+    ComputerResourcePreparationSnapshot | None,
     ComputerSupervisedChallengeInvalidationCode | None,
 ]:
-    binding = revalidate_computer_execution_binding(preparation.binding)
-    policy = revalidate_computer_execution_direct_policy(preparation.policy)
-    limits = revalidate_computer_execution_limits(
-        preparation.mounted_resource.descriptor.limits,
-        platform_family=binding.platform_family,
-    )
+    snapshot = snapshot_prepared_computer_resource(preparation)
+    binding = snapshot.binding
+    policy = snapshot.policy
+    limits = snapshot.limits
     if (
         binding.host_generation_id != challenge.host_generation_id
         or binding.resource_reference != challenge.resource_reference
@@ -1136,14 +1272,7 @@ def _snapshot_preparation(
         return None, ComputerSupervisedChallengeInvalidationCode.POLICY_CHANGED
     if limits.digest != challenge.limits_digest:
         return None, ComputerSupervisedChallengeInvalidationCode.LIMITS_CHANGED
-    return (
-        _PreparedExecutionSnapshot(
-            binding=binding,
-            policy=policy,
-            limits=limits,
-        ),
-        None,
-    )
+    return snapshot, None
 
 
 def _snapshot_provider_response(
@@ -1195,6 +1324,30 @@ def _result_from_duplicate_classification(
     raise RuntimeError("duplicate classification is unsupported.")
 
 
+def _result_from_challenge_preparation(
+    *,
+    result: ComputerChallengePreparationPersistenceResult,
+    expected_challenge: ComputerSupervisedChallenge,
+    prepare_result: ComputerExecutionPrepareResult,
+) -> PrepareSupervisedComputerCommandResult:
+    if type(result) is not ComputerChallengePreparationPersistenceResult:
+        raise RuntimeError("computer challenge preparation result is unavailable.")
+    if result.state is ComputerChallengePreparationState.PREPARED:
+        if (
+            type(result.receipt) is not ComputerChallengePreparationReceipt
+            or result.receipt.challenge != expected_challenge
+        ):
+            raise RuntimeError("computer challenge preparation receipt is unavailable.")
+        return _prepare_command_result(
+            state=PrepareSupervisedComputerCommandState.PREPARED,
+            prepare_result=prepare_result,
+        )
+    mapped_state = _PREPARATION_STATE_MAP.get(result.state)
+    if mapped_state is None or result.receipt is not None:
+        raise RuntimeError("computer challenge preparation result is unavailable.")
+    return _prepare_command_result(state=mapped_state)
+
+
 def _result_from_non_written_t1(
     *,
     challenge: ComputerSupervisedChallenge,
@@ -1230,6 +1383,24 @@ def _result_from_non_written_t1(
             reason_code=_DUPLICATE_COMPLETED_REASON,
         )
     raise RuntimeError("non-written T1 state is unsupported.")
+
+
+def _prepare_command_result(
+    *,
+    state: PrepareSupervisedComputerCommandState,
+    prepare_result: ComputerExecutionPrepareResult | None = None,
+) -> PrepareSupervisedComputerCommandResult:
+    if type(state) is not PrepareSupervisedComputerCommandState:
+        raise RuntimeError("computer execution preparation state is unavailable.")
+    if state is PrepareSupervisedComputerCommandState.PREPARED:
+        if type(prepare_result) is not ComputerExecutionPrepareResult:
+            raise RuntimeError("computer execution preparation result is unavailable.")
+    elif prepare_result is not None:
+        raise RuntimeError("computer execution preparation result is unavailable.")
+    return PrepareSupervisedComputerCommandResult(
+        state=state,
+        prepare_result=prepare_result,
+    )
 
 
 def _drift_invalidation_code(
