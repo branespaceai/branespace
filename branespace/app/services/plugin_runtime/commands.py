@@ -38,6 +38,13 @@ from branespace.kernel.domain.agent_runs import (
     AgentRunModelRequirementDescriptor,
 )
 from branespace.kernel.domain.capability_contracts import CapabilityContractReferenceDirection
+from branespace.kernel.domain.computer_resource_bindings import (
+    COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
+)
+from branespace.kernel.domain.computer_resources import (
+    COMPUTER_EXECUTE_CAPABILITY_NAME,
+    COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
+)
 from branespace.kernel.domain.memory_aware_agent_runs import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
     AgentRunMemoryAwareContractValidationError,
@@ -99,6 +106,15 @@ from branespace.kernel.services.plugins.capability_contract_catalog import (
 )
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
+from .computer_facets import (
+    ComputerExecutionHandlerRegistration,
+    ComputerProviderRuntimeFacet,
+    ComputerProviderRuntimeFacetValidationError,
+    ComputerResourceResolverReference,
+    materialize_computer_provider_runtime_facets,
+    rematerialize_computer_resource_resolver_reference,
+    validate_computer_execution_handler,
+)
 from .dtos import (
     PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
@@ -185,6 +201,10 @@ class RuntimeRegistrationContext:
             init=False,
         )
     )
+    _computer_resource_resolvers: list[ComputerResourceResolverReference] = field(
+        default_factory=list,
+        init=False,
+    )
     _model_inference_downstream_requirements: list[
         ModelInferenceDownstreamProviderRequirementDescriptor
     ] = field(
@@ -247,6 +267,10 @@ class RuntimeRegistrationContext:
         return tuple(self._memory_active_generation_pin_resolvers)
 
     @property
+    def computer_resource_resolvers(self) -> tuple[ComputerResourceResolverReference, ...]:
+        return tuple(self._computer_resource_resolvers)
+
+    @property
     def model_inference_downstream_requirements(
         self,
     ) -> tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...]:
@@ -288,6 +312,11 @@ class RuntimeRegistrationContext:
         )
         handler_ref = None
         if handler is not None:
+            if descriptor.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME:
+                try:
+                    validate_computer_execution_handler(handler)
+                except TypeError as exc:
+                    raise CapabilityRegistrationError(str(exc)) from exc
             handler_ref = ProviderHandlerReference(
                 provider_id=descriptor.provider_id,
                 provider_plugin_id=descriptor.provider_plugin_id,
@@ -297,6 +326,51 @@ class RuntimeRegistrationContext:
         self._provider_descriptors.append(descriptor)
         if handler_ref is not None:
             self._provider_handlers.append(handler_ref)
+
+    def declare_computer_resource_resolver(
+        self,
+        *,
+        provider_id: str,
+        resolver: Callable[[], Any],
+    ) -> None:
+        try:
+            normalized_provider_id = require_non_empty("provider_id", provider_id)
+        except ValueError as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        matching_providers = tuple(
+            descriptor
+            for descriptor in self._provider_descriptors
+            if descriptor.provider_id == normalized_provider_id
+            and descriptor.provider_plugin_id == self.plugin_id
+        )
+        if len(matching_providers) != 1:
+            raise CapabilityRegistrationError(
+                "computer resource resolver provider is not registered exactly once."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME:
+            raise CapabilityRegistrationError(
+                "computer resource resolver provider must provide computer.execute."
+            )
+        if provider.risk_class is not COMPUTER_EXECUTE_REQUIRED_RISK_CLASS:
+            raise CapabilityRegistrationError(
+                "computer.execute provider must be registered at critical risk."
+            )
+        if any(
+            reference.provider_id == normalized_provider_id
+            for reference in self._computer_resource_resolvers
+        ):
+            raise CapabilityRegistrationError("computer resource resolver is already declared.")
+        try:
+            reference = ComputerResourceResolverReference(
+                provider_id=normalized_provider_id,
+                provider_plugin_id=self.plugin_id,
+                capability_name=provider.capability_name,
+                resolver=resolver,
+            )
+        except (TypeError, ValueError) as exc:
+            raise CapabilityRegistrationError(str(exc)) from exc
+        self._computer_resource_resolvers.append(reference)
 
     def declare_model_inference_authority(
         self,
@@ -847,6 +921,7 @@ class RuntimeContribution:
     agent_run_memory_aware_requirements: tuple[
         AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
     ] = ()
+    computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
 
 
 def active_plugin_descriptor_from_activated_manifest(
@@ -884,6 +959,7 @@ class PluginRuntimeLoadingResult:
     agent_run_memory_aware_requirements: tuple[
         AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
     ] = ()
+    computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
 
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:
@@ -896,7 +972,10 @@ class PluginRuntimeLoadingResult:
 
     @property
     def provider_handler_count(self) -> int:
-        return len(self.provider_handlers)
+        return len(self.provider_handlers) + sum(
+            facet.handler_registration is not None
+            for facet in self.computer_provider_runtime_facets
+        )
 
     @property
     def provider_contract_sidecar_count(self) -> int:
@@ -965,7 +1044,17 @@ def runtime_inspection_from_loading_result(
         result.activated_manifest_digests,
         field_names=("plugin_id", "manifest_digest", "runtime_artifact_revision"),
     )
-    provider_handlers_by_id = {handler.provider_id: handler for handler in result.provider_handlers}
+    provider_handlers_by_id: dict[
+        str,
+        ProviderHandlerReference | ComputerExecutionHandlerRegistration,
+    ] = {handler.provider_id: handler for handler in result.provider_handlers}
+    provider_handlers_by_id.update(
+        {
+            registration.provider_id: registration
+            for facet in result.computer_provider_runtime_facets
+            if (registration := facet.handler_registration) is not None
+        }
+    )
     return PluginRuntimeInspectionResult(
         source_roots=source_roots,
         source_error_count=result.source_error_count,
@@ -1061,7 +1150,7 @@ def count_plugin_results(
 def active_provider_inspection_result(
     descriptor: ActiveCapabilityProviderDescriptor,
     *,
-    handler: ProviderHandlerReference | None = None,
+    handler: ProviderHandlerReference | ComputerExecutionHandlerRegistration | None = None,
 ) -> ActiveProviderInspectionResult:
     return ActiveProviderInspectionResult(
         provider_id=descriptor.provider_id,
@@ -1198,6 +1287,7 @@ def load_plugin_runtime_providers(
             model_provider_option_resolvers,
             memory_active_generation_pin_resolvers,
             agent_run_memory_aware_requirements,
+            computer_provider_runtime_facets,
         ) = load_runtime_contribution(
             activated,
             app_home=app_home,
@@ -1223,6 +1313,7 @@ def load_plugin_runtime_providers(
                     model_provider_option_resolvers=model_provider_option_resolvers,
                     memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                     agent_run_memory_aware_requirements=(agent_run_memory_aware_requirements),
+                    computer_provider_runtime_facets=computer_provider_runtime_facets,
                 )
             )
 
@@ -1240,6 +1331,7 @@ def load_plugin_runtime_providers(
         model_provider_option_resolvers,
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
+        computer_provider_runtime_facets,
     ) = publish_runtime_contributions(
         plugin_results=plugin_results,
         active_plugins=active_plugins,
@@ -1277,6 +1369,7 @@ def load_plugin_runtime_providers(
         activation_error=activation_error,
         memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
         agent_run_memory_aware_requirements=agent_run_memory_aware_requirements,
+        computer_provider_runtime_facets=computer_provider_runtime_facets,
     )
 
 
@@ -1605,6 +1698,25 @@ def retained_memory_active_generation_pin_resolver_with_runtime_import_scope(
     return resolve
 
 
+def retained_computer_resource_resolver_with_runtime_import_scope(
+    resolver: Callable[[], Any],
+    *,
+    module_name: str,
+    manifest_path: str,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> Callable[[], Any]:
+    @wraps(resolver)
+    def resolve() -> Any:
+        with runtime_import_scope(
+            module_name,
+            manifest_path=manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+        ):
+            return resolver()
+
+    return resolve
+
+
 def run_runtime_entrypoint(
     entrypoint: str,
     *,
@@ -1744,6 +1856,7 @@ def runtime_handler_origin_error(
     memory_active_generation_pin_resolvers: Iterable[
         MemoryActiveGenerationPinResolverReference
     ] = (),
+    computer_resource_resolvers: Iterable[ComputerResourceResolverReference] = (),
     provenance: _RuntimeArtifactImportProvenance,
 ) -> str | None:
     try:
@@ -1770,6 +1883,12 @@ def runtime_handler_origin_error(
                 resolver_ref.resolver,
                 provenance=provenance,
                 handler_kind="Memory active-generation pin resolver",
+            )
+        for resolver_ref in computer_resource_resolvers:
+            _require_handler_origin(
+                resolver_ref.resolver,
+                provenance=provenance,
+                handler_kind="computer resource resolver",
             )
     except RuntimeProviderValidationError as exc:
         return str(exc)
@@ -1871,6 +1990,7 @@ def publish_runtime_contributions(
     tuple[ModelProviderOptionsResolverReference, ...],
     tuple[MemoryActiveGenerationPinResolverReference, ...],
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
+    tuple[ComputerProviderRuntimeFacet, ...],
 ]:
     provider_validation_failures = provider_validation_failures_for(
         contributions,
@@ -1878,6 +1998,28 @@ def publish_runtime_contributions(
     )
     for plugin_id, detail in provider_handler_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
+    for plugin_id, detail in computer_runtime_facet_validation_failures_for(contributions).items():
+        provider_validation_failures.setdefault(plugin_id, detail)
+
+    computer_facet_contributions = tuple(
+        contribution
+        for contribution in contributions
+        if contribution.plugin_result.plugin_id not in provider_validation_failures
+        and contribution.computer_provider_runtime_facets
+    )
+    if (
+        sum(
+            len(contribution.computer_provider_runtime_facets)
+            for contribution in computer_facet_contributions
+        )
+        > COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS
+    ):
+        detail = "computer resource publication exceeds the host-wide mounted descriptor ceiling."
+        for contribution in computer_facet_contributions:
+            provider_validation_failures.setdefault(
+                contribution.plugin_result.plugin_id,
+                detail,
+            )
 
     eligible_contributions = [
         contribution
@@ -1915,6 +2057,7 @@ def publish_runtime_contributions(
         handler
         for contribution in eligible_contributions
         for handler in contribution.provider_handlers
+        if handler.capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME
     )
     provider_contract_sidecars = tuple(
         sorted(
@@ -1976,6 +2119,11 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for requirement in contribution.agent_run_memory_aware_requirements
     )
+    computer_provider_runtime_facets = tuple(
+        facet
+        for contribution in eligible_contributions
+        for facet in contribution.computer_provider_runtime_facets
+    )
 
     if not provider_validation_failures:
         return (
@@ -1992,6 +2140,7 @@ def publish_runtime_contributions(
             model_provider_option_resolvers,
             memory_active_generation_pin_resolvers,
             agent_run_memory_aware_requirements,
+            computer_provider_runtime_facets,
         )
 
     return (
@@ -2013,6 +2162,7 @@ def publish_runtime_contributions(
         model_provider_option_resolvers,
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
+        computer_provider_runtime_facets,
     )
 
 
@@ -2055,6 +2205,12 @@ def provider_handler_validation_failures_for(
         }
         handlers_by_provider_id: dict[str, list[ProviderHandlerReference]] = {}
         for handler in contribution.provider_handlers:
+            if handler.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME:
+                failures.setdefault(
+                    plugin_id,
+                    "computer execution handlers cannot publish through the generic handler lane",
+                )
+                continue
             handlers_by_provider_id.setdefault(handler.provider_id, []).append(handler)
             if handler.provider_plugin_id != plugin_id:
                 failures.setdefault(
@@ -2083,6 +2239,62 @@ def provider_handler_validation_failures_for(
                     f"provider handler is already registered: {provider_id}.",
                 )
 
+    return failures
+
+
+def computer_runtime_facet_validation_failures_for(
+    contributions: Iterable[RuntimeContribution],
+) -> dict[str, str]:
+    failures: dict[str, str] = {}
+    for contribution in contributions:
+        plugin_id = contribution.plugin_result.plugin_id
+        computer_providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+        for provider in contribution.provider_descriptors:
+            if (
+                provider.provider_plugin_id == plugin_id
+                and provider.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+            ):
+                computer_providers_by_id.setdefault(provider.provider_id, []).append(provider)
+
+        facets_by_provider_id: dict[str, list[ComputerProviderRuntimeFacet]] = {}
+        for facet in contribution.computer_provider_runtime_facets:
+            if type(facet) is not ComputerProviderRuntimeFacet:
+                failures.setdefault(plugin_id, "computer provider runtime facet is malformed")
+                continue
+            facets_by_provider_id.setdefault(facet.provider_id, []).append(facet)
+            matching_providers = computer_providers_by_id.get(facet.provider_id, ())
+            if len(matching_providers) != 1 or facet.provider != matching_providers[0]:
+                failures.setdefault(
+                    plugin_id,
+                    "computer provider runtime facet has no exact provider descriptor",
+                )
+                continue
+            if facet.provider_plugin_id != plugin_id:
+                failures.setdefault(
+                    plugin_id,
+                    "computer provider runtime facet plugin id does not match loaded plugin",
+                )
+                continue
+            if facet.contract_sidecar not in contribution.provider_contract_sidecars:
+                failures.setdefault(
+                    plugin_id,
+                    "computer provider runtime facet has no exact published contract sidecar",
+                )
+
+        for provider_id in computer_providers_by_id:
+            if len(facets_by_provider_id.get(provider_id, ())) != 1:
+                failures.setdefault(
+                    plugin_id,
+                    "computer.execute provider must publish exactly one runtime facet: "
+                    f"{provider_id}.",
+                )
+        for provider_id, facets in facets_by_provider_id.items():
+            if provider_id not in computer_providers_by_id or len(facets) != 1:
+                failures.setdefault(
+                    plugin_id,
+                    "computer provider runtime facet must match one unique provider: "
+                    f"{provider_id}.",
+                )
     return failures
 
 
@@ -2448,10 +2660,87 @@ def typed_provider_handlers_from_context(
         if type(handler) is not ProviderHandlerReference:
             return (), malformed_provider_handler_detail(index, handler)
         try:
-            handlers.append(rematerialize_provider_handler_reference(handler))
+            exact_handler = rematerialize_provider_handler_reference(handler)
+            if exact_handler.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME:
+                validate_computer_execution_handler(exact_handler.handler)
+            handlers.append(exact_handler)
         except (AttributeError, TypeError, ValueError) as exc:
             return (), f"invalid provider handler at index {index}: {exc}"
     return tuple(handlers), None
+
+
+def typed_computer_resource_resolvers_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+) -> tuple[tuple[ComputerResourceResolverReference, ...], str | None]:
+    try:
+        staged_resolvers = context.computer_resource_resolvers
+    except Exception:
+        return (), "computer resource resolver declarations could not be read"
+
+    computer_providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        if (
+            provider.provider_plugin_id == context.plugin_id
+            and provider.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+        ):
+            computer_providers_by_id.setdefault(provider.provider_id, []).append(provider)
+
+    resolvers: list[ComputerResourceResolverReference] = []
+    seen_provider_ids: set[str] = set()
+    for index, staged_resolver in enumerate(staged_resolvers):
+        if type(staged_resolver) is not ComputerResourceResolverReference:
+            return (
+                (),
+                "malformed computer resource resolver at index "
+                f"{index}: expected ComputerResourceResolverReference, "
+                f"got {type(staged_resolver).__name__}",
+            )
+        try:
+            resolver = rematerialize_computer_resource_resolver_reference(staged_resolver)
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid computer resource resolver at index {index}: {exc}"
+        if (
+            resolver.provider_id != object.__getattribute__(staged_resolver, "provider_id")
+            or resolver.provider_plugin_id
+            != object.__getattribute__(staged_resolver, "provider_plugin_id")
+            or resolver.capability_name
+            != object.__getattribute__(staged_resolver, "capability_name")
+            or resolver.resolver is not object.__getattribute__(staged_resolver, "resolver")
+        ):
+            return (), f"invalid computer resource resolver at index {index}."
+        if resolver.provider_plugin_id != context.plugin_id:
+            return (), "computer resource resolver plugin id does not match loaded plugin"
+        matching_providers = computer_providers_by_id.get(resolver.provider_id, ())
+        if len(matching_providers) != 1:
+            return (), (
+                "computer resource resolver has no unique matching computer.execute provider: "
+                f"{resolver.provider_id}."
+            )
+        provider = matching_providers[0]
+        if resolver.capability_name != provider.capability_name:
+            return (), (
+                "computer resource resolver capability does not match provider: "
+                f"{resolver.provider_id}."
+            )
+        if provider.risk_class is not COMPUTER_EXECUTE_REQUIRED_RISK_CLASS:
+            return (), (
+                "computer.execute provider must be registered at critical risk: "
+                f"{resolver.provider_id}."
+            )
+        if resolver.provider_id in seen_provider_ids:
+            return (), (f"computer resource resolver is already declared: {resolver.provider_id}.")
+        seen_provider_ids.add(resolver.provider_id)
+        resolvers.append(resolver)
+
+    missing_provider_ids = sorted(set(computer_providers_by_id) - seen_provider_ids)
+    if missing_provider_ids:
+        return (), (
+            "computer.execute provider lacks a computer resource resolver: "
+            f"{missing_provider_ids[0]}."
+        )
+    return tuple(resolvers), None
 
 
 def typed_memory_active_generation_pin_resolvers_from_context(
@@ -3490,6 +3779,7 @@ def load_runtime_contribution(
     tuple[ModelProviderOptionsResolverReference, ...],
     tuple[MemoryActiveGenerationPinResolverReference, ...],
     tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...],
+    tuple[ComputerProviderRuntimeFacet, ...],
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
@@ -3500,6 +3790,7 @@ def load_runtime_contribution(
                 detail="activated plugin has no python runtime entrypoint",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3550,6 +3841,7 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
             )
         runtime_manifest_path = str(staged.root_path / "plugin.json")
 
@@ -3588,6 +3880,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except RuntimeRegistrationValidationError:
         return (
@@ -3597,6 +3890,7 @@ def load_runtime_contribution(
                 detail="python runtime registration failed validation.",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3628,6 +3922,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except RuntimeProviderValidationError as exc:
         return (
@@ -3637,6 +3932,7 @@ def load_runtime_contribution(
                 detail=str(exc),
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3674,6 +3970,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     except Exception:
         return (
@@ -3683,6 +3980,7 @@ def load_runtime_contribution(
                 detail="python runtime entrypoint failed.",
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3732,6 +4030,7 @@ def load_runtime_contribution(
                 (),
                 (),
                 (),
+                (),
             )
 
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
@@ -3743,6 +4042,7 @@ def load_runtime_contribution(
                 detail=staged_descriptor_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3775,6 +4075,35 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+        )
+
+    computer_resource_resolvers, staged_computer_resolver_error = (
+        typed_computer_resource_resolvers_from_context(
+            context,
+            providers=provider_descriptors,
+        )
+    )
+    if staged_computer_resolver_error is not None:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=staged_computer_resolver_error,
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
         )
 
     (
@@ -3793,6 +4122,7 @@ def load_runtime_contribution(
                 detail=staged_memory_pin_resolver_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3834,6 +4164,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     (
@@ -3863,6 +4194,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
     handler_origin_error = None
     if activated.runtime_artifact_revision is not None:
@@ -3874,6 +4206,7 @@ def load_runtime_contribution(
                 lifecycle_handlers=app_lifecycle_hook_handlers,
                 model_provider_option_resolvers=model_provider_option_resolvers,
                 memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
+                computer_resource_resolvers=computer_resource_resolvers,
                 provenance=runtime_import_provenance,
             )
     if handler_origin_error is not None:
@@ -3895,9 +4228,15 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     entrypoint_module_name = entrypoint.partition(":")[0]
+    computer_execution_handlers = tuple(
+        handler
+        for handler in provider_handlers
+        if handler.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+    )
     provider_handlers = tuple(
         replace(
             handler,
@@ -3909,6 +4248,7 @@ def load_runtime_contribution(
             ),
         )
         for handler in provider_handlers
+        if handler.capability_name != COMPUTER_EXECUTE_CAPABILITY_NAME
     )
     app_lifecycle_hook_handlers = tuple(
         replace(
@@ -3946,6 +4286,20 @@ def load_runtime_contribution(
         )
         for resolver in memory_active_generation_pin_resolvers
     )
+    computer_resource_resolvers = tuple(
+        ComputerResourceResolverReference(
+            provider_id=resolver.provider_id,
+            provider_plugin_id=resolver.provider_plugin_id,
+            capability_name=resolver.capability_name,
+            resolver=retained_computer_resource_resolver_with_runtime_import_scope(
+                resolver.resolver,
+                module_name=entrypoint_module_name,
+                manifest_path=runtime_manifest_path,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            ),
+        )
+        for resolver in computer_resource_resolvers
+    )
 
     provider_contract_claims, staged_contract_claim_error = (
         typed_provider_contract_claims_from_context(context)
@@ -3958,6 +4312,7 @@ def load_runtime_contribution(
                 detail=staged_contract_claim_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -3986,6 +4341,7 @@ def load_runtime_contribution(
                 detail=staged_agent_requirement_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -4026,6 +4382,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     model_inference_authorities, staged_authority_error = (
@@ -4042,6 +4399,7 @@ def load_runtime_contribution(
                 detail=staged_authority_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -4071,6 +4429,7 @@ def load_runtime_contribution(
                 detail=staged_downstream_requirement_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -4128,6 +4487,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     provider_contract_sidecars, sidecar_error = provider_contract_sidecars_for(
@@ -4144,6 +4504,7 @@ def load_runtime_contribution(
                 detail=sidecar_error,
             ),
             None,
+            (),
             (),
             (),
             (),
@@ -4183,6 +4544,7 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
         )
 
     memory_pin_contract_error = validate_memory_active_generation_pin_runtime_contract(
@@ -4210,6 +4572,37 @@ def load_runtime_contribution(
             (),
             (),
             (),
+            (),
+        )
+
+    try:
+        computer_provider_runtime_facets = materialize_computer_provider_runtime_facets(
+            activated,
+            providers=provider_descriptors,
+            handlers=computer_execution_handlers,
+            resolvers=computer_resource_resolvers,
+            sidecars=provider_contract_sidecars,
+        )
+    except ComputerProviderRuntimeFacetValidationError as exc:
+        return (
+            PluginRuntimeLoadResult(
+                plugin_id=activated.plugin_id,
+                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+                detail=str(exc),
+            ),
+            None,
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
+            (),
         )
 
     active_plugin = ActivePluginDescriptor(
@@ -4223,7 +4616,16 @@ def load_runtime_contribution(
             detail="runtime loaded",
             provider_ids=tuple(sorted(provider.provider_id for provider in provider_descriptors)),
             provider_handler_ids=tuple(
-                sorted(handler.provider_id for handler in provider_handlers)
+                sorted(
+                    (
+                        *(handler.provider_id for handler in provider_handlers),
+                        *(
+                            facet.handler_registration.provider_id
+                            for facet in computer_provider_runtime_facets
+                            if facet.handler_registration is not None
+                        ),
+                    )
+                )
             ),
             provider_contract_sidecars=provider_contract_sidecars,
         ),
@@ -4239,4 +4641,5 @@ def load_runtime_contribution(
         model_provider_option_resolvers,
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
+        computer_provider_runtime_facets,
     )

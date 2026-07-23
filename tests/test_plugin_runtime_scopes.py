@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import unittest
 from pathlib import Path
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
+from unittest.mock import patch
 
 from branespace.app.services.plugin_runtime import (
     PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON,
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScopeUnavailable,
+    computer_mounts,
     mount_plugin_runtime,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
@@ -86,6 +88,97 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
         self.assertTrue(all(not scope.active for scope in opened))
         with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
             mounted.open_operation_scope()
+
+    def test_computer_catalog_is_fenced_by_the_same_runtime_stop(self) -> None:
+        mounted = mounted_runtime()
+
+        self.assertEqual(mounted.computer_resources.inspection_records(), ())
+        asyncio.run(mounted.stop())
+
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable) as raised:
+            mounted.computer_resources.inspection_records()
+        self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
+
+    def test_stop_waits_for_active_host_work_before_computer_catalog_teardown(self) -> None:
+        mounted = mounted_runtime()
+        scope = mounted.open_operation_scope()
+        entered = Event()
+        release = Event()
+        stopped = Event()
+        errors: list[BaseException] = []
+
+        def guarded_work() -> None:
+            try:
+                scope._run_while_active(lambda: entered.set() or release.wait(5) or None)
+            except BaseException as exc:
+                errors.append(exc)
+
+        def stop_runtime() -> None:
+            try:
+                asyncio.run(mounted.stop())
+                stopped.set()
+            except BaseException as exc:
+                errors.append(exc)
+
+        worker = Thread(target=guarded_work)
+        worker.start()
+        self.assertTrue(entered.wait(2))
+        stopper = Thread(target=stop_runtime)
+        stopper.start()
+
+        self.assertFalse(stopped.wait(0.05))
+        release.set()
+        worker.join(2)
+        stopper.join(2)
+
+        self.assertFalse(worker.is_alive())
+        self.assertFalse(stopper.is_alive())
+        self.assertEqual(errors, [])
+        self.assertTrue(stopped.is_set())
+        self.assertFalse(scope.active)
+        with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
+            mounted.computer_resources.inspection_records()
+
+    def test_concurrent_first_computer_inspection_materializes_once(self) -> None:
+        mounted = mounted_runtime()
+        barrier = Barrier(9)
+        entered = Event()
+        release = Event()
+        calls: list[str] = []
+        results: list[tuple[object, ...]] = []
+        errors: list[BaseException] = []
+
+        def materialize(**_kwargs: object) -> dict[str, object]:
+            calls.append("called")
+            entered.set()
+            release.wait(5)
+            return {}
+
+        def inspect_catalog() -> None:
+            barrier.wait()
+            try:
+                results.append(mounted.computer_resources.inspection_records())
+            except BaseException as exc:
+                errors.append(exc)
+
+        workers = tuple(Thread(target=inspect_catalog) for _ in range(8))
+        with patch.object(
+            computer_mounts,
+            "_materialize_initial_resources",
+            side_effect=materialize,
+        ):
+            for worker in workers:
+                worker.start()
+            barrier.wait()
+            self.assertTrue(entered.wait(2))
+            release.set()
+            for worker in workers:
+                worker.join(2)
+
+        self.assertTrue(all(not worker.is_alive() for worker in workers))
+        self.assertEqual(errors, [])
+        self.assertEqual(calls, ["called"])
+        self.assertEqual(results, [()] * 8)
 
 
 def mounted_runtime():

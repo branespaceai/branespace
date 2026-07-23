@@ -5128,6 +5128,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "recovery_commands.py",
             },
             Path("app/services/plugin_runtime"): {
+                "computer_facets.py",
+                "computer_mounts.py",
                 "health.py",
                 "lifecycle.py",
                 "mount.py",
@@ -12010,6 +12012,249 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} contains {term}")
 
         self.assertEqual(offenders, [])
+
+
+class MountedComputerResourcesArchitectureTests(unittest.TestCase):
+    def test_trusted_computer_host_adapter_is_plugin_and_persistence_neutral(self) -> None:
+        host_path = PACKAGE_ROOT / "app" / "runtime" / "computer_host.py"
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references_with_package_context(host_path, PACKAGE_ROOT)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        self.assertEqual(
+            {
+                imported
+                for imported in branespace_imports
+                if not imported.startswith("branespace.kernel.domain.computer_resource_bindings")
+            },
+            set(),
+        )
+        source = host_path.read_text(encoding="utf-8")
+        for forbidden in (
+            "plugin_runtime",
+            "branespace.data_layer",
+            "branespace.surfaces",
+            "branespace.app.server",
+            "subprocess",
+            "os.environ",
+            "getenv",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_computer_mount_uses_only_the_exact_facet_and_host_scope(self) -> None:
+        mount_path = PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "computer_mounts.py"
+        allowed_prefixes = (
+            "branespace.app.runtime.computer_host",
+            "branespace.app.services.plugin_runtime.computer_facets",
+            "branespace.app.services.plugin_runtime.scopes",
+            "branespace.kernel.domain.computer_resource_bindings",
+        )
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references_with_package_context(mount_path, PACKAGE_ROOT)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        self.assertEqual(
+            {
+                imported
+                for imported in branespace_imports
+                if not any(
+                    imported == prefix or imported.startswith(f"{prefix}.")
+                    for prefix in allowed_prefixes
+                )
+            },
+            set(),
+        )
+        source = mount_path.read_text(encoding="utf-8")
+        for forbidden in (
+            "load_plugin_runtime_providers",
+            "PluginRuntimeLoadingResult",
+            "provider_handlers",
+            "ProviderHandlerReference",
+            "supervisor_readiness_resolver",
+            "ComputerSupervisorReadinessEvidence",
+            "mark_supervisor",
+            "dispatch",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_raw_host_principal_revision_stays_in_immediate_binding_composition(
+        self,
+    ) -> None:
+        allowed_paths = {
+            Path("app/runtime/computer_host.py"),
+            Path("app/services/plugin_runtime/computer_mounts.py"),
+        }
+        offenders = []
+        for path in (PACKAGE_ROOT / "app").rglob("*.py"):
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path in allowed_paths:
+                continue
+            if "host_principal_revision" in path.read_text(encoding="utf-8"):
+                offenders.append(str(relative_path))
+
+        self.assertEqual(offenders, [])
+
+    def test_computer_facet_and_mount_capsule_are_not_package_root_exports(self) -> None:
+        package_source = (
+            PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "__init__.py"
+        ).read_text(encoding="utf-8")
+
+        for forbidden in (
+            "ComputerProviderRuntimeFacet",
+            "ComputerResourceResolverReference",
+            "MountedComputerResourceCatalog",
+            "mount_computer_resources",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, package_source)
+
+
+class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.TestCase):
+    def test_persistence_port_accepts_only_closed_durable_record_types(self) -> None:
+        port_path = PACKAGE_ROOT / "kernel" / "ports" / "computer_executions.py"
+        tree = ast.parse(port_path.read_text(encoding="utf-8"))
+        imported_names = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.kernel.domain.computer_execution_supervision"
+            for alias in node.names
+        }
+
+        self.assertEqual(
+            imported_names,
+            {
+                "ComputerExecutionOperationRecord",
+                "ComputerSupervisedAuthority",
+                "ComputerSupervisedChallenge",
+            },
+        )
+        allowed_roots = (
+            "branespace.kernel.domain.computer_execution_supervision",
+            "branespace.kernel.ports.transactions",
+        )
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references(port_path)
+            if reference.module_name.startswith("branespace.")
+        }
+        self.assertTrue(set(allowed_roots) <= branespace_imports)
+        self.assertEqual(
+            {
+                imported
+                for imported in branespace_imports
+                if not any(
+                    imported == root or imported.startswith(f"{root}.") for root in allowed_roots
+                )
+            },
+            set(),
+        )
+
+    def test_sqlite_adapter_has_no_content_runtime_or_binding_import(self) -> None:
+        store_path = PACKAGE_ROOT / "data_layer" / "sqlite" / "computer_executions" / "store.py"
+        tree = ast.parse(store_path.read_text(encoding="utf-8"))
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references(store_path)
+            if reference.module_name.startswith("branespace.")
+        }
+        allowed_modules = {
+            "branespace.data_layer.sqlite.events.store",
+            "branespace.data_layer.sqlite.serialization.json_codec",
+            "branespace.data_layer.sqlite.transactions.unit_of_work",
+            "branespace.kernel.domain.computer_execution_facts",
+            "branespace.kernel.domain.computer_execution_supervision",
+            "branespace.kernel.domain.events",
+            "branespace.kernel.ports.computer_executions",
+            "branespace.kernel.ports.transactions",
+        }
+        self.assertTrue(allowed_modules <= branespace_imports)
+        self.assertEqual(
+            {
+                imported
+                for imported in branespace_imports
+                if not any(
+                    imported == module or imported.startswith(f"{module}.")
+                    for module in allowed_modules
+                )
+            },
+            set(),
+        )
+        fact_imports = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.kernel.domain.computer_execution_facts"
+            for alias in node.names
+        }
+        self.assertEqual(
+            fact_imports,
+            {
+                "COMPUTER_EXECUTION_EVENT_SOURCE",
+                "COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE",
+                "COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE",
+                "ComputerExecutionFactValidationError",
+                "ComputerExecutionIntentFact",
+                "parse_computer_execution_intent_fact",
+                "parse_computer_execution_terminal_fact",
+                "validate_computer_execution_intent_operation",
+                "validate_computer_execution_terminal_operation",
+            },
+        )
+        source = store_path.read_text(encoding="utf-8")
+        self.assertNotIn("UNIQUE constraint failed", source)
+        self.assertNotIn("SELECT *", source.upper())
+        for forbidden in (
+            "ComputerExecutionRequest",
+            "ComputerExecutionResponse",
+            "computer_resource_bindings",
+            "plugin_runtime",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_migration_allocates_only_the_three_accepted_scalar_tables(self) -> None:
+        migration_path = (
+            PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations" / "0011_computer_execution.sql"
+        )
+        source = migration_path.read_text(encoding="utf-8")
+        table_names = {
+            match.group("name")
+            for match in re.finditer(
+                r"\bCREATE\s+TABLE\s+(?P<name>[a-z][a-z0-9_]*)",
+                source,
+                flags=re.IGNORECASE,
+            )
+        }
+
+        self.assertEqual(
+            table_names,
+            {
+                "computer_supervised_challenges",
+                "computer_supervised_authorities",
+                "computer_execution_operations",
+            },
+        )
+        for forbidden in (
+            "computer_execution_bindings",
+            "computer_execution_quarantines",
+            "challenge_token",
+            "token_hash",
+            "request_json",
+            "response_json",
+            "binding_json",
+            "stdout_bytes",
+            "stderr_bytes",
+            "exception_text",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
 
 
 def python_source_files() -> tuple[Path, ...]:

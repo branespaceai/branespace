@@ -104,6 +104,20 @@ class SQLiteUnitOfWork:
         if not self._connection.in_transaction:
             raise TransactionScopeError("Transaction scope has no active SQLite transaction.")
 
+    def require_active_for_connection(
+        self,
+        scope: TransactionScope | None,
+        *,
+        connection: sqlite3.Connection,
+    ) -> None:
+        """Prove that one active scope protects the exact SQLite participant."""
+
+        self.require_active(scope)
+        if connection is not self._connection:
+            raise TransactionScopeError(
+                "Transaction scope does not protect this SQLite connection."
+            )
+
     def require_rolled_back(self, scope: TransactionScope | None) -> None:
         if scope is None:
             raise TransactionScopeError("A rolled-back transaction scope is required.")

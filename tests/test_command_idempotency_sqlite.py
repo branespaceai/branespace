@@ -895,7 +895,9 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "branespace.sqlite3"
             migrations = load_migrations()
-            self.assertEqual(migrations[-1].version, "0010")
+            profile_namespace_migration_index = next(
+                index for index, migration in enumerate(migrations) if migration.version == "0010"
+            )
 
             scope = CommandIdempotencyScope(
                 command_name="kernel.agent_runs.invoke",
@@ -907,7 +909,10 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
                 payload={"value": 1},
             )
             with closing(connect_database(db_path)) as connection:
-                run_migrations(connection, migrations[:-1])
+                run_migrations(
+                    connection,
+                    migrations[:profile_namespace_migration_index],
+                )
                 self.assertNotIn("profile_namespace", table_columns(connection))
                 connection.execute(
                     """

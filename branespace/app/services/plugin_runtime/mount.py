@@ -12,6 +12,10 @@ from .commands import (
     load_plugin_runtime_providers,
     runtime_inspection_from_loading_result,
 )
+from .computer_mounts import (
+    MountedComputerResourceCatalog,
+    mount_computer_resources,
+)
 from .dtos import (
     AppLifecycleHookDeliveryInspectionResult,
     AppLifecycleSignalDeliveryInspectionResult,
@@ -39,6 +43,14 @@ class MountedPluginRuntime:
     _loading_result: PluginRuntimeLoadingResult
     _runtime_inspection: PluginRuntimeInspectionResult
     _host_identity: _MountedPluginRuntimeHostIdentity = field(repr=False)
+    _computer_resources: MountedComputerResourceCatalog = field(
+        repr=False,
+        compare=False,
+    )
+    _operation_scope_registry: PluginRuntimeOperationScopeRegistry = field(
+        repr=False,
+        compare=False,
+    )
     _observation_recorder: PluginRuntimeObservationRecorder | None = None
     _app_lifecycle_ready_delivery: AppLifecycleSignalDeliveryResult | None = field(
         default=None,
@@ -46,12 +58,6 @@ class MountedPluginRuntime:
     )
     _start_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock,
-        init=False,
-        repr=False,
-        compare=False,
-    )
-    _operation_scope_registry: PluginRuntimeOperationScopeRegistry = field(
-        default_factory=PluginRuntimeOperationScopeRegistry,
         init=False,
         repr=False,
         compare=False,
@@ -70,6 +76,10 @@ class MountedPluginRuntime:
     @property
     def loading_result(self) -> PluginRuntimeLoadingResult:
         return self._loading_result
+
+    @property
+    def computer_resources(self) -> MountedComputerResourceCatalog:
+        return self._computer_resources
 
     def loading_result_for_host(
         self,
@@ -124,6 +134,7 @@ class MountedPluginRuntime:
 
     async def stop(self) -> None:
         self._operation_scope_registry.stop()
+        self._computer_resources.stop()
 
 
 def mount_plugin_runtime(
@@ -136,6 +147,7 @@ def mount_plugin_runtime(
     app_home = resolve_home(home)
     source_root_snapshot = _snapshot_source_roots(source_roots)
     canonical_source_roots = _canonical_source_roots(source_root_snapshot)
+    operation_scope_registry = PluginRuntimeOperationScopeRegistry()
     return MountedPluginRuntime(
         _loading_result=loading_result,
         _runtime_inspection=runtime_inspection_from_loading_result(
@@ -146,7 +158,12 @@ def mount_plugin_runtime(
             app_home=app_home,
             source_roots=canonical_source_roots,
         ),
+        _computer_resources=mount_computer_resources(
+            facets=loading_result.computer_provider_runtime_facets,
+            operation_scope_registry=operation_scope_registry,
+        ),
         _observation_recorder=observation_recorder,
+        _operation_scope_registry=operation_scope_registry,
     )
 
 
