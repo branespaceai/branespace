@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Callable, Iterable
 from contextlib import suppress
@@ -26,6 +27,7 @@ from branespace.kernel.domain.computer_resource_bindings import (
     COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
     ComputerExecutionBinding,
     ComputerExecutionDirectPolicy,
+    ComputerExecutionLimits,
     ComputerResourceDescriptorDeclaration,
     ComputerResourceInspectionRecord,
     ComputerResourceMountedSeal,
@@ -39,16 +41,29 @@ from branespace.kernel.domain.computer_resource_bindings import (
     seal_computer_execution_direct_policy,
     seal_mounted_computer_resource,
 )
+from branespace.kernel.domain.computer_resources import (
+    COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
+    ComputerExecutionRequest,
+    ComputerExecutionResponse,
+)
 
 from .computer_facets import ComputerProviderRuntimeFacet
 from .scopes import PluginRuntimeOperationScopeRegistry
 
 MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON = "mounted computer resources unavailable."
+COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON = (
+    "computer resource operation outcome is unknown."
+)
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+_CURRENT_PROCESS_ID = os.getpid
 
 
 class MountedComputerResourcesUnavailable(RuntimeError):
     """Raised with a fixed diagnostic when mounted computer admission is unavailable."""
+
+
+class ComputerResourceOperationOutcomeUnknown(RuntimeError):
+    """Raised with a fixed diagnostic after operation certainty is lost."""
 
 
 class MountedComputerResourceIdentityDriftCode(StrEnum):
@@ -202,6 +217,262 @@ class PreparedComputerResource:
 
 
 @final
+class ComputerResourceOperationHandoff:
+    """Caller-retained one-use custody for one exact frozen supervisor lease.
+
+    The caller must construct and retain this object before asking the catalog
+    to freeze a resource.  The raw supervisor lease never crosses a return
+    boundary: the catalog publishes it into this object, the caller claims it
+    only after exact T1 confirmation, and invocation remains mediated by this
+    same already-stored object.  A proven pre-T1 rollback has an explicitly
+    named close path; there is no generic close operation.
+    """
+
+    __slots__ = (
+        "_catalog_token",
+        "_creator_pid",
+        "_fence",
+        "_freeze_token",
+        "_lease",
+        "_lock",
+        "_operation_id",
+        "_state",
+    )
+
+    def __init__(self) -> None:
+        object.__setattr__(self, "_catalog_token", None)
+        object.__setattr__(self, "_creator_pid", _CURRENT_PROCESS_ID())
+        object.__setattr__(self, "_fence", None)
+        object.__setattr__(self, "_freeze_token", None)
+        object.__setattr__(self, "_lease", None)
+        object.__setattr__(self, "_lock", RLock())
+        object.__setattr__(self, "_operation_id", None)
+        object.__setattr__(self, "_state", "new")
+
+    def claim(self) -> None:
+        """Claim the published lease for invocation after exact T1 confirmation."""
+
+        self._require_creator_process()
+        with self._lock:
+            if self._state != "published" or self._lease is None:
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            object.__setattr__(self, "_state", "claimed")
+
+    def invoke(
+        self,
+        *,
+        request: ComputerExecutionRequest,
+        deadline_monotonic_ns: int,
+        limits: ComputerExecutionLimits,
+    ) -> ComputerExecutionResponse:
+        """Consume the claimed exact lease once."""
+
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            raise ComputerResourceOperationOutcomeUnknown(
+                COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
+            ) from None
+        with self._lock:
+            lease = self._lease
+            if self._state != "claimed" or lease is None:
+                raise ComputerResourceOperationOutcomeUnknown(
+                    COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
+                ) from None
+            object.__setattr__(self, "_state", "consumed")
+        try:
+            return lease.invoke(
+                request=request,
+                deadline_monotonic_ns=deadline_monotonic_ns,
+                limits=limits,
+            )
+        except Exception:
+            raise ComputerResourceOperationOutcomeUnknown(
+                COMPUTER_RESOURCE_OPERATION_OUTCOME_UNKNOWN_REASON
+            ) from None
+
+    __call__ = invoke
+
+    def close_proven_pre_t1(self) -> None:
+        """Close only while the caller proves no durable T1 intent can exist."""
+
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            return
+        with self._lock:
+            if self._state == "closed":
+                return
+            if self._state not in {
+                "new",
+                "bound",
+                "deposited",
+                "published",
+                "closing_catalog_failure",
+                "closing_pre_t1",
+            }:
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            lease = self._lease
+            fence = self._fence
+            object.__setattr__(self, "_state", "closing_pre_t1")
+        self._close_exact_lease(lease=lease, fence=fence)
+
+    def _close_exact_lease(
+        self,
+        *,
+        lease: ComputerProviderSupervisorLease | None,
+        fence: Callable[[], None] | None,
+    ) -> None:
+        failed = False
+        if lease is not None:
+            try:
+                lease.close()
+            except BaseException:
+                failed = True
+        fenced = False
+        if failed and fence is not None:
+            try:
+                fence()
+                fenced = True
+            except BaseException:
+                fenced = False
+        if not failed or fenced:
+            with self._lock:
+                object.__setattr__(self, "_state", "closed")
+        if failed:
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
+
+    def _bind_catalog_freeze(
+        self,
+        *,
+        catalog_token: object,
+        freeze_token: object,
+        operation_id: str,
+        fence: Callable[[], None],
+    ) -> None:
+        self._require_creator_process()
+        with self._lock:
+            if (
+                self._state != "new"
+                or self._catalog_token is not None
+                or self._freeze_token is not None
+                or self._lease is not None
+                or self._operation_id is not None
+                or self._fence is not None
+            ):
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            object.__setattr__(self, "_catalog_token", catalog_token)
+            object.__setattr__(self, "_freeze_token", freeze_token)
+            object.__setattr__(self, "_operation_id", operation_id)
+            object.__setattr__(self, "_fence", fence)
+            object.__setattr__(self, "_state", "bound")
+
+    def _deposit_catalog_lease(
+        self,
+        *,
+        catalog_token: object,
+        freeze_token: object,
+        operation_id: str,
+        lease: ComputerProviderSupervisorLease,
+    ) -> None:
+        self._require_creator_process()
+        with self._lock:
+            if (
+                self._state != "bound"
+                or self._catalog_token is not catalog_token
+                or self._freeze_token is not freeze_token
+                or self._operation_id != operation_id
+                or self._lease is not None
+            ):
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            object.__setattr__(self, "_lease", lease)
+            object.__setattr__(self, "_state", "deposited")
+
+    def _publish_catalog_deposit(
+        self,
+        *,
+        catalog_token: object,
+        freeze_token: object,
+        operation_id: str,
+    ) -> None:
+        self._require_creator_process()
+        with self._lock:
+            if (
+                self._state != "deposited"
+                or self._catalog_token is not catalog_token
+                or self._freeze_token is not freeze_token
+                or self._operation_id != operation_id
+                or self._lease is None
+            ):
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            object.__setattr__(self, "_state", "published")
+
+    def _close_catalog_freeze(self, *, freeze_token: object) -> None:
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            return
+        with self._lock:
+            if self._freeze_token is not freeze_token:
+                return
+            if self._state == "closed":
+                return
+            lease = self._lease
+            fence = self._fence
+            object.__setattr__(self, "_state", "closing_catalog_failure")
+        self._close_exact_lease(lease=lease, fence=fence)
+
+    def _is_creator_process(self) -> bool:
+        return self._creator_pid == _CURRENT_PROCESS_ID()
+
+    def _require_creator_process(self) -> None:
+        if self._is_creator_process():
+            return
+        self._invalidate_after_fork_without_locks()
+        raise MountedComputerResourcesUnavailable(
+            MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+        ) from None
+
+    def _invalidate_after_fork_without_locks(self) -> None:
+        lease = object.__getattribute__(self, "_lease")
+        if lease is not None:
+            with suppress(BaseException):
+                lease.close()
+        object.__setattr__(self, "_lease", None)
+        object.__setattr__(self, "_state", "forked")
+
+    def __repr__(self) -> str:
+        return "<computer resource operation handoff redacted>"
+
+    def __setattr__(self, name: str, value: Any) -> NoReturn:
+        del name, value
+        raise AttributeError("computer resource operation handoffs are immutable.")
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("computer resource operation handoffs are process-local.")
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
+        del memo
+        raise TypeError("computer resource operation handoffs are process-local.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("computer resource operation handoffs are process-local.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("computer resource operation handoffs are process-local.")
+
+
+@final
 class MountedComputerResourceCatalog:
     """Own safe descriptors, private bindings, and one supervisor manager."""
 
@@ -288,29 +559,88 @@ class MountedComputerResourceCatalog:
             )
         )
 
-    def freeze_prepared_resource(
+    def prepare_resource_for_challenge(
         self,
         *,
-        preparation: PreparedComputerResource,
-        operation_id: str,
+        resource_reference: str,
         durable_quarantined_physical_resource_lock_ids: Iterable[str],
-    ) -> ComputerProviderSupervisorLease:
-        exact_operation_id = _resource_reference(operation_id)
+    ) -> PreparedComputerResource:
+        """Prepare one current resource without accepting durable identity input."""
+
+        exact_resource_reference = _resource_reference(resource_reference)
         durable_quarantine_ids = _quarantine_snapshot(
             durable_quarantined_physical_resource_lock_ids
         )
         publication = _OperationPublicationMarker()
         try:
             return self._run_in_operation_scope(
-                lambda: self._freeze_prepared_resource(
-                    preparation=preparation,
-                    operation_id=exact_operation_id,
+                lambda: self._prepare_resource_for_challenge(
+                    resource_reference=exact_resource_reference,
                     durable_quarantine_ids=durable_quarantine_ids,
                     publication=publication,
                 ),
                 publication=publication,
             )
+        except MountedComputerResourcesUnavailable as exception:
+            if type(exception) is MountedComputerResourcesUnavailable:
+                raise
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
+        except Exception:
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
         except BaseException:
+            if publication.crossed:
+                self._fence_supervisor_after_publication_failure()
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                ) from None
+            raise
+
+    def freeze_prepared_resource(
+        self,
+        *,
+        preparation: PreparedComputerResource,
+        operation_id: str,
+        durable_quarantined_physical_resource_lock_ids: Iterable[str],
+        handoff: ComputerResourceOperationHandoff,
+    ) -> None:
+        if type(handoff) is not ComputerResourceOperationHandoff:
+            raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
+        exact_operation_id = _resource_reference(operation_id)
+        durable_quarantine_ids = _quarantine_snapshot(
+            durable_quarantined_physical_resource_lock_ids
+        )
+        freeze_token = object()
+        publication = _OperationPublicationMarker()
+        try:
+            handoff._bind_catalog_freeze(
+                catalog_token=self._catalog_token,
+                freeze_token=freeze_token,
+                operation_id=exact_operation_id,
+                fence=self._acknowledge_supervisor_invocation_fence,
+            )
+            self._run_in_operation_scope(
+                lambda: self._freeze_prepared_resource(
+                    preparation=preparation,
+                    operation_id=exact_operation_id,
+                    durable_quarantine_ids=durable_quarantine_ids,
+                    publication=publication,
+                    freeze_token=freeze_token,
+                    handoff=handoff,
+                ),
+                publication=publication,
+            )
+            handoff._publish_catalog_deposit(
+                catalog_token=self._catalog_token,
+                freeze_token=freeze_token,
+                operation_id=exact_operation_id,
+            )
+        except BaseException:
+            with suppress(BaseException):
+                handoff._close_catalog_freeze(freeze_token=freeze_token)
             if publication.crossed:
                 self._fence_supervisor_after_publication_failure()
                 raise MountedComputerResourcesUnavailable(
@@ -442,7 +772,22 @@ class MountedComputerResourceCatalog:
                 pass
         finally:
             with suppress(BaseException):
+                self._supervisor_manager.fence_invocation_admission()
+            with suppress(BaseException):
                 self._supervisor_manager.close()
+
+    def _acknowledge_supervisor_invocation_fence(self) -> None:
+        try:
+            with self._lock:
+                self._supervisor_tainted = True
+                self._invalidate_all_preparations_locked()
+            self._supervisor_manager.fence_invocation_admission()
+        except BaseException:
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
+        with suppress(BaseException):
+            self._supervisor_manager.close()
 
     def _close_tainted_supervisor(self) -> None:
         with self._lock:
@@ -550,6 +895,198 @@ class MountedComputerResourceCatalog:
             self._replace_preparation_locked(preparation)
             return preparation
 
+    def _prepare_resource_for_challenge(
+        self,
+        *,
+        resource_reference: str,
+        durable_quarantine_ids: frozenset[str],
+        publication: _OperationPublicationMarker,
+    ) -> PreparedComputerResource:
+        with self._lock:
+            self._ensure_running_locked()
+            quarantine_ids = self._effective_quarantine_locked(durable_quarantine_ids)
+            if quarantine_ids:
+                self._raise_if_local_host_quarantined_locked(quarantine_ids)
+            self._ensure_initialized_locked()
+            resource = self._resources_by_reference.get(resource_reference)
+            if resource is None:
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            if (
+                self._host_identity_invalidated
+                or self._supervisor_tainted
+                or resource.contribution_invalidated
+                or resource.identity_invalidated
+                or resource.binding.physical_resource_lock_id in quarantine_ids
+            ):
+                raise MountedComputerResourcesUnavailable(
+                    MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+                )
+            self._require_current_challenge_runtime_identity_locked(resource)
+            declaration = self._freshly_revalidate_resource_locked(resource)
+            proxy = self._obtain_ready_proxy_locked(
+                resource=resource,
+                declaration=declaration,
+            )
+            self._require_current_challenge_runtime_identity_locked(resource)
+            identity = self._current_preparation_identity_locked(resource)
+            preparation = _new_prepared_computer_resource(
+                catalog_token=self._catalog_token,
+                resource=resource,
+                declaration=declaration,
+                identity=identity,
+                proxy=proxy,
+            )
+            publication.mark_crossed()
+            self._replace_preparation_locked(preparation)
+            return preparation
+
+    def _require_current_challenge_runtime_identity_locked(
+        self,
+        resource: _MountedComputerResource,
+    ) -> None:
+        try:
+            facet = resource.facet
+            binding = resource.binding
+            sidecar = facet.contract_sidecar
+            resolver = facet.resource_resolver
+            handler = facet.handler_registration
+            recipe = facet.supervisor_launch_recipe
+            provider_identity = (
+                binding.provider_id,
+                binding.provider_plugin_id,
+                binding.capability_name,
+            )
+            valid = (
+                facet.provider.risk_class is COMPUTER_EXECUTE_REQUIRED_RISK_CLASS
+                and (
+                    facet.provider_id,
+                    facet.provider_plugin_id,
+                    facet.capability_name,
+                )
+                == provider_identity
+                and (
+                    facet.activated_manifest_digest,
+                    facet.runtime_artifact_revision,
+                )
+                == (
+                    binding.activated_manifest_digest,
+                    binding.runtime_artifact_revision,
+                )
+            )
+            valid = (
+                valid
+                and (
+                    sidecar.provider_id,
+                    sidecar.provider_plugin_id,
+                    sidecar.capability_name,
+                )
+                == provider_identity
+                and (
+                    sidecar.activated_manifest_digest,
+                    sidecar.runtime_artifact_revision,
+                )
+                == (
+                    binding.activated_manifest_digest,
+                    binding.runtime_artifact_revision,
+                )
+            )
+            valid = (
+                valid
+                and (
+                    sidecar.steward_plugin_id,
+                    sidecar.contract_id,
+                    sidecar.contract_digest,
+                )
+                == (
+                    binding.runtime_sidecar_steward_plugin_id,
+                    binding.runtime_sidecar_contract_id,
+                    binding.runtime_sidecar_contract_digest,
+                )
+                and (
+                    binding.contract_steward_plugin_id,
+                    binding.contract_id,
+                    binding.contract_digest,
+                )
+                == (
+                    binding.runtime_sidecar_steward_plugin_id,
+                    binding.runtime_sidecar_contract_id,
+                    binding.runtime_sidecar_contract_digest,
+                )
+            )
+            valid = (
+                valid
+                and (
+                    resolver.provider_id,
+                    resolver.provider_plugin_id,
+                    resolver.capability_name,
+                )
+                == provider_identity
+            )
+            valid = (
+                valid
+                and handler is not None
+                and (
+                    handler.provider_id,
+                    handler.provider_plugin_id,
+                    handler.capability_name,
+                )
+                == provider_identity
+            )
+            valid = (
+                valid
+                and recipe is not None
+                and (
+                    recipe.provider_id,
+                    recipe.provider_plugin_id,
+                    recipe.capability_name,
+                    recipe.activated_manifest_digest,
+                    recipe.runtime_artifact_revision,
+                    recipe.contract_sidecar_identity,
+                )
+                == (
+                    binding.provider_id,
+                    binding.provider_plugin_id,
+                    binding.capability_name,
+                    binding.activated_manifest_digest,
+                    binding.runtime_artifact_revision,
+                    (
+                        binding.runtime_sidecar_steward_plugin_id,
+                        binding.runtime_sidecar_contract_id,
+                        binding.runtime_sidecar_contract_digest,
+                    ),
+                )
+            )
+        except BaseException:
+            valid = False
+        if not valid:
+            resource.contribution_invalidated = True
+            self._invalidate_preparations_for_resource_locked(resource)
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
+
+    def _current_preparation_identity_locked(
+        self,
+        resource: _MountedComputerResource,
+    ) -> ComputerResourcePreparationIdentity:
+        try:
+            return ComputerResourcePreparationIdentity(
+                host_generation_id=self._host_generation_id,
+                resource_reference=resource.binding.resource_reference,
+                physical_resource_lock_id=resource.binding.physical_resource_lock_id,
+                binding_digest=resource.binding.binding_digest,
+                policy_digest=resource.policy.digest,
+                limits_digest=resource.mounted_resource.descriptor.limits.digest,
+            )
+        except BaseException:
+            resource.identity_invalidated = True
+            self._invalidate_preparations_for_resource_locked(resource)
+            raise MountedComputerResourcesUnavailable(
+                MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
+            ) from None
+
     def _raise_if_preparation_identity_drift_locked(
         self,
         *,
@@ -589,7 +1126,9 @@ class MountedComputerResourceCatalog:
         operation_id: str,
         durable_quarantine_ids: frozenset[str],
         publication: _OperationPublicationMarker,
-    ) -> ComputerProviderSupervisorLease:
+        freeze_token: object,
+        handoff: ComputerResourceOperationHandoff,
+    ) -> None:
         with self._lock:
             self._ensure_running_locked()
             resource = self._require_live_preparation_locked(preparation)
@@ -640,10 +1179,11 @@ class MountedComputerResourceCatalog:
                 raise MountedComputerResourcesUnavailable(
                     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
                 )
+            publication.mark_crossed()
             try:
                 lease = proxy.freeze_for_operation(operation_id)
-                publication.mark_crossed()
             except Exception:
+                self._supervisor_tainted = True
                 self._invalidate_preparations_for_resource_locked(resource)
                 raise MountedComputerResourcesUnavailable(
                     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
@@ -674,6 +1214,12 @@ class MountedComputerResourceCatalog:
                     raise MountedComputerResourcesUnavailable(
                         MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
                     )
+                handoff._deposit_catalog_lease(
+                    catalog_token=self._catalog_token,
+                    freeze_token=freeze_token,
+                    operation_id=operation_id,
+                    lease=lease,
+                )
             except MountedComputerResourcesUnavailable:
                 raise
             except Exception:
@@ -692,7 +1238,7 @@ class MountedComputerResourceCatalog:
                 raise MountedComputerResourcesUnavailable(
                     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
                 ) from None
-            return lease
+            return None
 
     def _freshly_revalidate_resource_locked(
         self,

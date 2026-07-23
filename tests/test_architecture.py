@@ -5037,6 +5037,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         unexpected_modules = []
         allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py"}
         allowed_modules_by_package = {
+            Path("app/services/computer_executions"): {
+                "persistence.py",
+                "process_gates.py",
+            },
             Path("app/services/agent_runs"): {
                 "authority_commands.py",
                 "bindings.py",
@@ -12112,6 +12116,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             "branespace.app.services.plugin_runtime.computer_facets",
             "branespace.app.services.plugin_runtime.scopes",
             "branespace.kernel.domain.computer_resource_bindings",
+            "branespace.kernel.domain.computer_resources",
         )
         branespace_imports = {
             reference.module_name
@@ -12188,6 +12193,8 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         )
 
         for forbidden in (
+            "ComputerResourceOperationHandoff",
+            "ComputerResourceOperationOutcomeUnknown",
             "ComputerResourcePreparationIdentity",
             "ComputerProviderRuntimeFacet",
             "ComputerResourceResolverReference",

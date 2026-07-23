@@ -890,11 +890,10 @@ class ComputerProviderSupervisorManager:
         if not self._is_creator_process():
             self._invalidate_after_fork_without_locks()
             return
+        self.fence_invocation_admission()
         aggregate_deadline = time.monotonic() + _manager_close_timeout_seconds()
         while True:
             with self._lock:
-                object.__setattr__(self, "_closed", True)
-                self._leases.clear()
                 if self._close_complete.is_set():
                     return
                 if self._close_in_progress:
@@ -931,6 +930,21 @@ class ComputerProviderSupervisorManager:
                     object.__setattr__(self, "_close_in_progress", False)
                     close_cycle_complete.set()
             return
+
+    def fence_invocation_admission(self) -> None:
+        """Synchronously prevent every published worker generation from invocation."""
+
+        if not self._is_creator_process():
+            self._invalidate_after_fork_without_locks()
+            return
+        with self._lock:
+            object.__setattr__(self, "_closed", True)
+            leases = tuple(self._leases.values())
+            proxies = tuple(self._proxies.values())
+            for lease in leases:
+                lease._fence_invocation_admission()
+            for proxy in proxies:
+                proxy._fence_invocation_admission()
 
     def _is_creator_process(self) -> bool:
         return self._creator_pid == _CURRENT_PROCESS_ID()
@@ -1351,6 +1365,11 @@ class ComputerProviderSupervisorProxy:
         with _FORK_REGISTRY_LOCK:
             self._request_close_with_fork_gate_held()
 
+    def _fence_invocation_admission(self) -> None:
+        with self._lock:
+            self._close_requested.set()
+            object.__setattr__(self, "_state", "closed")
+
     def _request_close_with_fork_gate_held(self) -> None:
         with self._lock:
             self._close_requested.set()
@@ -1588,6 +1607,11 @@ class ComputerProviderSupervisorLease:
                 return
             object.__setattr__(self, "_state", "closed")
         self._proxy.close()
+
+    def _fence_invocation_admission(self) -> None:
+        with self._lock:
+            if self._state == "frozen":
+                object.__setattr__(self, "_state", "closed")
 
     def _owns_proxy(self, proxy: ComputerProviderSupervisorProxy) -> bool:
         return self._proxy is proxy
