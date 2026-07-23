@@ -1086,6 +1086,12 @@ result and is the exact validated transient ADR-122 response. `succeeded`,
 preparation/admission failures may omit it. No failure or duplicate can carry
 a provider response.
 
+`resource_quarantined=true` exactly for `duplicate_in_progress`,
+`resource_quarantined`, and `outcome_unknown`, whose operation has or may have
+the authoritative intent-without-terminal prefix from Section 8. It is false
+for every other result state; `duplicate_completed` and `succeeded` have a
+valid terminal, while pre-admission states create no intent.
+
 `reason_code` is null or an exact built-in, unpadded lowercase code matching
 `^[a-z][a-z0-9_]{0,63}$`. It is bounded diagnostic metadata only and never
 changes authority, admission, state transitions, or control flow. An unknown
