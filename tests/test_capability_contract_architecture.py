@@ -17,6 +17,7 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
     def test_contract_schema_digest_and_catalog_modules_are_runtime_inert(self) -> None:
         paths = (
             PACKAGE_ROOT / "kernel" / "domain" / "capability_contracts.py",
+            PACKAGE_ROOT / "kernel" / "domain" / "computer_execution_facts.py",
             PACKAGE_ROOT / "kernel" / "domain" / "computer_execution_supervision.py",
             PACKAGE_ROOT / "kernel" / "domain" / "computer_resource_bindings.py",
             PACKAGE_ROOT / "kernel" / "domain" / "computer_resources.py",
