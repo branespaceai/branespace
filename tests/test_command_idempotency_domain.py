@@ -373,8 +373,13 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         self.assertEqual(conflict.record.state, CommandIdempotencyRecordState.COMPLETED)
 
     def test_registry_port_preserves_optional_reservation_and_failure_metadata(self) -> None:
+        get_signature = inspect.signature(CommandIdempotencyRegistry.get)
         reserve_signature = inspect.signature(CommandIdempotencyRegistry.reserve)
         fail_signature = inspect.signature(CommandIdempotencyRegistry.fail)
+        self.assertEqual(
+            set(get_signature.parameters),
+            {"self", "scope", "idempotency_key"},
+        )
         self.assertIn("expected_reservation", fail_signature.parameters)
         for parameter_name in ("selected_provider_id", "invocation_id"):
             self.assertIn(parameter_name, reserve_signature.parameters)
@@ -390,6 +395,16 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.reserved_metadata: dict[str, object] = {}
                 self.failed_metadata: dict[str, object] = {}
+
+            def get(
+                self,
+                *,
+                scope: CommandIdempotencyScope,
+                idempotency_key: str,
+            ) -> CommandIdempotencyRecord | None:
+                if scope == command_scope() and idempotency_key == "abc-123":
+                    return command_record()
+                return None
 
             def reserve(
                 self,
@@ -464,6 +479,7 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         digest = command_idempotency_request_digest(scope=scope, payload={"value": 1})
         expected_reservation = command_record()
 
+        looked_up = registry.get(scope=scope, idempotency_key="abc-123")
         registry.reserve(
             scope=scope,
             idempotency_key="abc-123",
@@ -486,6 +502,10 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
             now="2026-06-24T00:00:01Z",
         )
 
+        self.assertIsNotNone(looked_up)
+        assert looked_up is not None
+        self.assertEqual(looked_up.scope, scope)
+        self.assertEqual(looked_up.idempotency_key, "abc-123")
         self.assertEqual(registry.reserved_metadata["selected_provider_id"], "provider-1")
         self.assertEqual(registry.reserved_metadata["invocation_id"], "invocation-1")
         self.assertEqual(registry.failed_metadata["selected_provider_id"], "provider-1")

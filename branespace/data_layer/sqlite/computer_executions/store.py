@@ -17,12 +17,15 @@ from branespace.kernel.domain.computer_execution_facts import (
     COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
     ComputerExecutionFactValidationError,
     ComputerExecutionIntentFact,
+    ComputerExecutionTerminalFact,
     parse_computer_execution_intent_fact,
     parse_computer_execution_terminal_fact,
     validate_computer_execution_intent_operation,
     validate_computer_execution_terminal_operation,
 )
 from branespace.kernel.domain.computer_execution_supervision import (
+    COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
+    ComputerExecutionOperationInspection,
     ComputerExecutionOperationRecord,
     ComputerExecutionOperationState,
     ComputerExecutionSupervisionValidationError,
@@ -31,6 +34,7 @@ from branespace.kernel.domain.computer_execution_supervision import (
     ComputerSupervisedChallengeInvalidationCode,
     ComputerSupervisedChallengeState,
     approve_computer_supervised_challenge,
+    computer_resource_quarantine_for_operation,
     consume_computer_supervised_challenge,
     create_intent_computer_execution_operation,
     expire_computer_supervised_challenge,
@@ -492,6 +496,103 @@ class SQLiteComputerExecutionStore:
         ).fetchone()
         return None if row is None else _operation_from_row(row)
 
+    def inspect_operation(
+        self,
+        operation_id: str,
+    ) -> ComputerExecutionOperationInspection | None:
+        operation = self.get_operation(operation_id)
+        if operation is None:
+            return None
+        challenge = self.get_challenge(operation.challenge_id)
+        authority = self.get_authority(operation.authority_id)
+        if challenge is None or authority is None:
+            raise ComputerExecutionPersistenceError(
+                "computer execution operation lacks its durable admission records."
+            )
+        intent = self._validated_intent_fact(
+            operation=operation,
+            challenge=challenge,
+            authority=authority,
+        )
+        terminal_present = operation.state is ComputerExecutionOperationState.TERMINAL_RECORDED
+        if terminal_present:
+            self._validate_terminal_fact(operation=operation, intent=intent)
+            quarantine = None
+        else:
+            if self._canonical_terminal_evidence_for_operation(
+                operation=operation,
+                intent=intent,
+            ):
+                raise ComputerExecutionPersistenceError(
+                    "intent operation has conflicting canonical terminal evidence."
+                )
+            try:
+                quarantine = computer_resource_quarantine_for_operation(operation)
+            except ComputerExecutionSupervisionValidationError as exc:
+                raise ComputerExecutionPersistenceError(
+                    "computer execution quarantine cannot be reconstructed exactly."
+                ) from exc
+        try:
+            return ComputerExecutionOperationInspection(
+                schema_id=COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
+                operation=operation,
+                authority=authority,
+                binding=intent.binding,
+                policy=intent.policy,
+                limits=intent.limits,
+                quarantine=quarantine,
+                terminal_present=terminal_present,
+            )
+        except ComputerExecutionSupervisionValidationError as exc:
+            raise ComputerExecutionPersistenceError(
+                "computer execution inspection provenance is inconsistent."
+            ) from exc
+
+    def list_quarantining_operations(
+        self,
+    ) -> tuple[ComputerExecutionOperationRecord, ...]:
+        """Enumerate diagnostic projections in canonical intent-event order."""
+
+        self._raise_for_orphan_operation_projection()
+        quarantining: list[ComputerExecutionOperationRecord] = []
+        for event, fact in self._canonical_intent_evidence():
+            operation = self._operation_projection_for_intent(event)
+            if operation is None:
+                raise ComputerExecutionPersistenceError(
+                    "canonical computer execution intent lacks its operation projection."
+                )
+            if self._operation_is_quarantining(
+                operation,
+                intent=fact,
+                intent_event_id=event.id,
+            ):
+                quarantining.append(operation)
+        return tuple(quarantining)
+
+    def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]:
+        """Enumerate authoritative locks in first canonical intent-event order."""
+
+        self._raise_for_orphan_operation_projection()
+        locks: list[str] = []
+        seen: set[str] = set()
+        for event, fact in self._canonical_intent_evidence():
+            operation: ComputerExecutionOperationRecord | None
+            try:
+                operation = self._operation_projection_for_intent(event)
+            except ComputerExecutionPersistenceError:
+                operation = None
+            if operation is not None and not self._operation_is_quarantining(
+                operation,
+                intent=fact,
+                intent_event_id=event.id,
+            ):
+                continue
+            lock_id = fact.physical_resource_lock_id
+            if lock_id not in seen:
+                seen.add(lock_id)
+                locks.append(lock_id)
+        return tuple(locks)
+
     def get_unresolved_operation_by_physical_resource_lock(
         self,
         physical_resource_lock_id: str,
@@ -576,6 +677,70 @@ class SQLiteComputerExecutionStore:
             )
         return None if not quarantining else quarantining[0]
 
+    def _canonical_intent_evidence(
+        self,
+    ) -> tuple[tuple[Event, ComputerExecutionIntentFact], ...]:
+        rows = self._connection.execute(
+            f"""
+            SELECT {_EVENT_COLUMNS_SQL}
+            FROM events
+            WHERE event_type = ?
+                AND source = ?
+            ORDER BY sequence
+            """,
+            (
+                COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+                COMPUTER_EXECUTION_EVENT_SOURCE,
+            ),
+        ).fetchall()
+        evidence: list[tuple[Event, ComputerExecutionIntentFact]] = []
+        for row in rows:
+            event = _canonical_event_from_row(
+                row,
+                expected_event_id=None,
+                expected_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+                expected_actor_id=None,
+            )
+            evidence.append((event, self._intent_fact_from_event(event)))
+        return tuple(evidence)
+
+    def _operation_projection_for_intent(
+        self,
+        event: Event,
+    ) -> ComputerExecutionOperationRecord | None:
+        row = self._connection.execute(
+            f"""
+            SELECT {_OPERATION_COLUMNS_SQL}
+            FROM computer_execution_operations
+            WHERE intent_event_id = ?
+            """,
+            (event.id,),
+        ).fetchone()
+        return None if row is None else _operation_from_row(row)
+
+    def _operation_is_quarantining(
+        self,
+        operation: ComputerExecutionOperationRecord,
+        *,
+        intent: ComputerExecutionIntentFact,
+        intent_event_id: str,
+    ) -> bool:
+        try:
+            validate_computer_execution_intent_operation(
+                intent,
+                operation=operation,
+                intent_event_id=intent_event_id,
+            )
+        except ComputerExecutionFactValidationError:
+            return True
+        return (
+            operation.state is ComputerExecutionOperationState.INTENT_RECORDED
+            or not self._terminal_projection_is_proven(
+                operation,
+                intent=intent,
+            )
+        )
+
     def _raise_for_orphan_operation_projection(self) -> None:
         row = self._connection.execute(
             """
@@ -633,6 +798,15 @@ class SQLiteComputerExecutionStore:
             raise ComputerExecutionPersistenceError(
                 "intent operation lacks its exact canonical fact."
             ) from exc
+        matches = tuple(
+            (candidate_event, candidate_fact)
+            for candidate_event, candidate_fact in self._canonical_intent_evidence()
+            if candidate_fact.operation_id == operation.operation_id
+        )
+        if len(matches) != 1 or matches[0][0].id != event.id or matches[0][1] != fact:
+            raise ComputerExecutionPersistenceError(
+                "computer execution operation has ambiguous canonical intent evidence."
+            )
         return fact
 
     def _intent_fact_from_event(
@@ -680,17 +854,25 @@ class SQLiteComputerExecutionStore:
             raise ComputerExecutionPersistenceError(
                 "terminal operation lacks its canonical event identity."
             )
-        event = self._required_event(
-            operation.terminal_event_id,
-            expected_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+        intent_event = self._required_event(
+            operation.intent_event_id,
+            expected_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
             expected_actor_id=operation.actor_id,
         )
-        try:
-            fact = parse_computer_execution_terminal_fact(
-                event.payload,
-                intent=intent,
-                intent_event_id=operation.intent_event_id,
+        evidence = self._canonical_terminal_evidence_for_operation(
+            operation=operation,
+            intent=intent,
+        )
+        if len(evidence) != 1 or evidence[0][0].id != operation.terminal_event_id:
+            raise ComputerExecutionPersistenceError(
+                "terminal operation has ambiguous canonical terminal evidence."
             )
+        event, fact = evidence[0]
+        if event.sequence <= intent_event.sequence:
+            raise ComputerExecutionPersistenceError(
+                "terminal event does not follow its canonical intent event."
+            )
+        try:
             validate_computer_execution_terminal_operation(
                 fact,
                 intent=intent,
@@ -702,6 +884,67 @@ class SQLiteComputerExecutionStore:
             raise ComputerExecutionPersistenceError(
                 "terminal operation lacks its exact canonical fact."
             ) from exc
+
+    def _canonical_terminal_evidence_for_operation(
+        self,
+        *,
+        operation: ComputerExecutionOperationRecord,
+        intent: ComputerExecutionIntentFact,
+    ) -> tuple[tuple[Event, ComputerExecutionTerminalFact], ...]:
+        rows = self._connection.execute(
+            f"""
+            SELECT {_EVENT_COLUMNS_SQL}
+            FROM events
+            WHERE event_type = ?
+                AND source = ?
+            ORDER BY sequence
+            """,
+            (
+                COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+                COMPUTER_EXECUTION_EVENT_SOURCE,
+            ),
+        ).fetchall()
+        evidence: list[tuple[Event, ComputerExecutionTerminalFact]] = []
+        for row in rows:
+            event = _canonical_event_from_row(
+                row,
+                expected_event_id=None,
+                expected_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+                expected_actor_id=None,
+            )
+            try:
+                candidate_operation_id = _require_uuid(
+                    "terminal operation_id",
+                    event.payload.get("operation_id"),
+                )
+            except ComputerExecutionPersistenceError as exc:
+                message = (
+                    "terminal operation lacks its exact canonical fact."
+                    if event.id == operation.terminal_event_id
+                    else "canonical computer execution terminal is invalid."
+                )
+                raise ComputerExecutionPersistenceError(message) from exc
+            if candidate_operation_id != operation.operation_id:
+                continue
+            if event.actor_id != operation.actor_id:
+                raise ComputerExecutionPersistenceError(
+                    "terminal operation lacks its exact canonical fact."
+                )
+            try:
+                fact = parse_computer_execution_terminal_fact(
+                    event.payload,
+                    intent=intent,
+                    intent_event_id=operation.intent_event_id,
+                )
+            except ComputerExecutionFactValidationError as exc:
+                message = (
+                    "terminal operation lacks its exact canonical fact."
+                    if event.id == operation.terminal_event_id
+                    else "canonical computer execution terminal is invalid."
+                )
+                raise ComputerExecutionPersistenceError(message) from exc
+            evidence.append((event, fact))
+        return tuple(evidence)
 
     def _terminal_projection_is_proven(
         self,

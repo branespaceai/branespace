@@ -51,6 +51,35 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
             mounted.open_operation_scope()
         self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
 
+    def test_stop_closes_computer_catalog_before_generic_operation_scopes(self) -> None:
+        mounted = mounted_runtime()
+        catalog_type = type(mounted.computer_resources)
+        registry_type = type(mounted._operation_scope_registry)
+        original_catalog_stop = catalog_type.stop
+        original_registry_stop = registry_type.stop
+        order: list[str] = []
+
+        def stop_catalog(catalog) -> None:
+            order.append("catalog_enter")
+            original_catalog_stop(catalog)
+            order.append("catalog_exit")
+
+        def stop_registry(registry) -> None:
+            order.append("registry_enter")
+            original_registry_stop(registry)
+            order.append("registry_exit")
+
+        with (
+            patch.object(catalog_type, "stop", new=stop_catalog),
+            patch.object(registry_type, "stop", new=stop_registry),
+        ):
+            asyncio.run(mounted.stop())
+
+        self.assertEqual(
+            order,
+            ["catalog_enter", "catalog_exit", "registry_enter", "registry_exit"],
+        )
+
     def test_host_work_runs_only_while_the_scope_is_active(self) -> None:
         mounted = mounted_runtime()
         scope = mounted.open_operation_scope()
@@ -92,11 +121,18 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
     def test_computer_catalog_is_fenced_by_the_same_runtime_stop(self) -> None:
         mounted = mounted_runtime()
 
-        self.assertEqual(mounted.computer_resources.inspection_records(), ())
+        self.assertEqual(
+            mounted.computer_resources.inspection_records(
+                durable_quarantined_physical_resource_lock_ids=()
+            ),
+            (),
+        )
         asyncio.run(mounted.stop())
 
         with self.assertRaises(PluginRuntimeOperationScopeUnavailable) as raised:
-            mounted.computer_resources.inspection_records()
+            mounted.computer_resources.inspection_records(
+                durable_quarantined_physical_resource_lock_ids=()
+            )
         self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
 
     def test_stop_waits_for_active_host_work_before_computer_catalog_teardown(self) -> None:
@@ -137,7 +173,9 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
         self.assertTrue(stopped.is_set())
         self.assertFalse(scope.active)
         with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
-            mounted.computer_resources.inspection_records()
+            mounted.computer_resources.inspection_records(
+                durable_quarantined_physical_resource_lock_ids=()
+            )
 
     def test_concurrent_first_computer_inspection_materializes_once(self) -> None:
         mounted = mounted_runtime()
@@ -157,7 +195,11 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
         def inspect_catalog() -> None:
             barrier.wait()
             try:
-                results.append(mounted.computer_resources.inspection_records())
+                results.append(
+                    mounted.computer_resources.inspection_records(
+                        durable_quarantined_physical_resource_lock_ids=()
+                    )
+                )
             except BaseException as exc:
                 errors.append(exc)
 

@@ -10,6 +10,13 @@ from branespace.kernel.domain.command_idempotency import (
 
 
 class CommandIdempotencyRegistry(Protocol):
+    def get(
+        self,
+        *,
+        scope: CommandIdempotencyScope,
+        idempotency_key: str,
+    ) -> CommandIdempotencyRecord | None: ...
+
     def reserve(
         self,
         *,

@@ -1345,6 +1345,78 @@ def revalidate_computer_execution_binding(value: Any) -> ComputerExecutionBindin
     return value
 
 
+def revalidate_computer_execution_binding_against_mounted_resource(
+    value: Any,
+    *,
+    mounted_resource: ComputerResourceMountedSeal,
+    declaration: ComputerResourceDescriptorDeclaration,
+) -> ComputerExecutionBinding:
+    """Require one binding to equal the identity of one freshly resolved mount."""
+
+    mounted_resource = revalidate_mounted_computer_resource(
+        mounted_resource,
+        declaration=declaration,
+    )
+    binding = revalidate_computer_execution_binding(value)
+    descriptor = mounted_resource._descriptor
+    mounted_declaration = mounted_resource._declaration_snapshot
+    expected = (
+        COMPUTER_EXECUTION_DIRECT_PROFILE_ID,
+        COMPUTER_EXECUTE_CAPABILITY_NAME,
+        mounted_resource._host_generation_id,
+        mounted_resource._provider_id,
+        mounted_resource._provider_plugin_id,
+        mounted_resource._activated_manifest_digest,
+        mounted_resource._runtime_artifact_revision,
+        descriptor.contract_steward_plugin_id,
+        descriptor.contract_id,
+        descriptor.contract_digest,
+        mounted_resource._runtime_sidecar_steward_plugin_id,
+        mounted_resource._runtime_sidecar_contract_id,
+        mounted_resource._runtime_sidecar_contract_digest,
+        descriptor.resource_reference,
+        mounted_declaration.provider_resource_id,
+        descriptor.descriptor_revision,
+        descriptor.descriptor_digest,
+        computer_resource_physical_lock_id(),
+        descriptor.platform_family,
+        descriptor.principal_class,
+        descriptor.trust_class,
+        descriptor.containment,
+        computer_execution_limits_digest(descriptor.limits),
+    )
+    observed = (
+        binding.profile_id,
+        binding.capability_name,
+        binding.host_generation_id,
+        binding.provider_id,
+        binding.provider_plugin_id,
+        binding.activated_manifest_digest,
+        binding.runtime_artifact_revision,
+        binding.contract_steward_plugin_id,
+        binding.contract_id,
+        binding.contract_digest,
+        binding.runtime_sidecar_steward_plugin_id,
+        binding.runtime_sidecar_contract_id,
+        binding.runtime_sidecar_contract_digest,
+        binding.resource_reference,
+        binding.provider_resource_id,
+        binding.resource_descriptor_revision,
+        binding.resource_descriptor_digest,
+        binding.physical_resource_lock_id,
+        binding.platform_family,
+        binding.principal_class,
+        binding.trust_class,
+        binding.containment,
+        binding.limits_digest,
+    )
+    if observed != expected:
+        raise ComputerResourceBindingValidationError(
+            "computer execution binding does not match the mounted resource."
+        )
+    return binding
+
+
 def computer_execution_binding_digest(binding: ComputerExecutionBinding) -> str:
     revalidate_computer_execution_binding(binding)
     return _computer_execution_binding_digest_unchecked(binding)

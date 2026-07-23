@@ -1186,6 +1186,18 @@ a plan, authority, durable binding, event, or database input. After T1 no
 worker may substitute. Worker crash, pipe loss, malformed frame, handshake
 drift, parent loss, or teardown uncertainty is operation uncertainty, never a
 retry.
+
+Worker completion is known only when the sole host custody object obtains
+operating-system termination evidence for the exact direct child. On POSIX,
+that means an exact-PID wait returns the expected PID and raw wait status;
+`Popen` convenience lifecycle state is non-authoritative. `ECHILD`,
+`ChildProcessError`, or an impossible returned identity is custody loss:
+unavailable before T1 and `outcome_unknown` after freeze. Custody loss can
+never authorize replacement or synthesize exit zero. A non-`ECHILD` wait or
+signal failure does not authorize forgetting a potentially live child;
+cleanup ownership remains retryable. Other platforms require equivalent exact
+process-handle termination evidence.
+
 The supervisor observes parent-channel closure, performs its bounded
 provider-private cancellation/cleanup attempt, and exits; this still makes no
 claim about detached descendants or hostile-plugin containment.

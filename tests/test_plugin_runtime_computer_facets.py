@@ -1,20 +1,25 @@
 from __future__ import annotations
 
+import copy
+import inspect
 import pickle
 import unittest
 from dataclasses import asdict
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.computer_supervisor_recipe import (
+    ComputerSupervisorLaunchRecipe,
+    validate_computer_execution_handler,
+    validate_computer_resource_resolver,
+)
+from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.services.plugin_runtime import commands
 from branespace.app.services.plugin_runtime.computer_facets import (
     ComputerProviderRuntimeFacet,
     ComputerProviderRuntimeFacetValidationError,
     ComputerResourceResolverReference,
     materialize_computer_provider_runtime_facets,
-    validate_computer_execution_handler,
-    validate_computer_resource_resolver,
 )
 from branespace.app.services.plugin_runtime.dtos import (
     PluginRuntimeLoadResult,
@@ -35,6 +40,7 @@ from branespace.kernel.domain.computer_resources import (
 )
 from branespace.kernel.domain.permissions import RiskClass
 from branespace.kernel.domain.plugins import PluginManifest
+from branespace.kernel.domain.runtime_artifacts import RuntimeArtifactFile
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActivePluginDescriptor,
@@ -77,6 +83,11 @@ class ComputerRuntimeSignatureTests(unittest.TestCase):
         async def async_generator():
             yield object()
 
+        def forged(value: object) -> object:
+            return value
+
+        forged.__signature__ = inspect.Signature()  # type: ignore[attr-defined]
+
         validate_computer_resource_resolver(resource_resolver)
         for invalid in (
             object(),
@@ -86,6 +97,7 @@ class ComputerRuntimeSignatureTests(unittest.TestCase):
             coroutine,
             generator,
             async_generator,
+            forged,
         ):
             with self.subTest(invalid=invalid), self.assertRaises(TypeError):
                 validate_computer_resource_resolver(invalid)  # type: ignore[arg-type]
@@ -112,6 +124,16 @@ class ComputerRuntimeSignatureTests(unittest.TestCase):
         async def async_generator(request: object, context: object):
             yield request, context
 
+        def forged(request: object) -> object:
+            return request
+
+        forged.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+            parameters=(
+                inspect.Parameter("request", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+                inspect.Parameter("context", inspect.Parameter.POSITIONAL_OR_KEYWORD),
+            )
+        )
+
         validate_computer_execution_handler(execution_handler)
         for invalid in (
             object(),
@@ -122,6 +144,7 @@ class ComputerRuntimeSignatureTests(unittest.TestCase):
             coroutine,
             generator,
             async_generator,
+            forged,
         ):
             with self.subTest(invalid=invalid), self.assertRaises(TypeError):
                 validate_computer_execution_handler(invalid)  # type: ignore[arg-type]
@@ -181,6 +204,8 @@ class ComputerRuntimeFacetTests(unittest.TestCase):
             handlers=(computer_handler_reference(),),
             resolvers=(resolver,),
             sidecars=(sidecar,),
+            runtime_artifact_snapshot=computer_artifact_snapshot(),
+            runtime_entrypoint="runtime:register",
         )
 
         self.assertEqual(len(resolver_only), 1)
@@ -189,7 +214,22 @@ class ComputerRuntimeFacetTests(unittest.TestCase):
         registration = with_handler[0].handler_registration
         self.assertIsNotNone(registration)
         assert registration is not None
+        recipe = with_handler[0].supervisor_launch_recipe
+        self.assertIsNotNone(recipe)
+        assert recipe is not None
+        self.assertEqual(recipe.provider_id, PROVIDER_ID)
+        self.assertEqual(recipe.provider_plugin_id, PLUGIN_ID)
+        self.assertEqual(recipe.capability_name, COMPUTER_EXECUTE_CAPABILITY_NAME)
+        self.assertEqual(recipe.activated_manifest_digest, MANIFEST_DIGEST)
+        self.assertEqual(recipe.runtime_artifact_revision, ARTIFACT_REVISION)
+        self.assertEqual(recipe.runtime_artifact_paths, ("runtime.py",))
+        self.assertEqual(recipe.runtime_entrypoint, "runtime:register")
+        self.assertEqual(
+            recipe.contract_sidecar_identity,
+            (sidecar.steward_plugin_id, sidecar.contract_id, sidecar.contract_digest),
+        )
         self.assertFalse(hasattr(registration, "handler"))
+        self.assertFalse(hasattr(recipe, "handler"))
         self.assertNotIn("execution_handler", repr(with_handler[0]))
         self.assertNotIn(PROVIDER_ID, repr(with_handler[0]))
 
@@ -265,6 +305,45 @@ class ComputerRuntimeFacetTests(unittest.TestCase):
                     sidecars=(computer_sidecar(),),
                 )
 
+    def test_handler_launch_recipe_requires_exact_snapshot_and_entrypoint(self) -> None:
+        activated = activated_computer_plugin()
+        common = {
+            "providers": (computer_provider(),),
+            "handlers": (computer_handler_reference(),),
+            "resolvers": (computer_resolver_reference(),),
+            "sidecars": (computer_sidecar(),),
+        }
+
+        with self.assertRaisesRegex(
+            ComputerProviderRuntimeFacetValidationError,
+            "exact verified runtime artifact snapshot",
+        ):
+            materialize_computer_provider_runtime_facets(activated, **common)
+
+        with self.assertRaisesRegex(
+            ComputerProviderRuntimeFacetValidationError,
+            "entrypoint does not match",
+        ):
+            materialize_computer_provider_runtime_facets(
+                activated,
+                **common,
+                runtime_artifact_snapshot=computer_artifact_snapshot(),
+                runtime_entrypoint="runtime:replacement",
+            )
+
+        mismatched_snapshot = computer_artifact_snapshot()
+        object.__setattr__(mismatched_snapshot, "plugin_id", "ai.branespace.fixture.other")
+        with self.assertRaisesRegex(
+            ComputerProviderRuntimeFacetValidationError,
+            "snapshot does not match activation",
+        ):
+            materialize_computer_provider_runtime_facets(
+                activated,
+                **common,
+                runtime_artifact_snapshot=mismatched_snapshot,
+                runtime_entrypoint="runtime:register",
+            )
+
     def test_handler_callable_never_enters_generic_publication_or_inspection(self) -> None:
         facet = computer_facet(with_handler=True)
         contribution = computer_contribution((facet,))
@@ -301,10 +380,7 @@ class ComputerRuntimeFacetTests(unittest.TestCase):
 
     def test_loader_replaces_verified_computer_handler_with_identity_evidence(self) -> None:
         activated = activated_computer_plugin()
-        snapshot = SimpleNamespace(
-            root_path=Path("/fixture/runtime-artifact"),
-            artifacts=(SimpleNamespace(path="runtime.py"),),
-        )
+        snapshot = computer_artifact_snapshot()
 
         def register_from_snapshot(
             entrypoint: str,
@@ -363,15 +439,26 @@ class ComputerRuntimeFacetTests(unittest.TestCase):
         self.assertEqual(len(loaded[13]), 1)
         self.assertTrue(loaded[13][0].handler_registered)
         self.assertFalse(hasattr(loaded[13][0].handler_registration, "handler"))
+        self.assertEqual(
+            loaded[13][0].supervisor_launch_recipe.runtime_artifact_snapshot_identity,
+            (PLUGIN_ID, ARTIFACT_REVISION, ("runtime.py",)),
+        )
 
     def test_resolver_and_facet_are_process_local_and_nonserializable(self) -> None:
         facet = computer_facet(with_handler=True)
         resolver = facet.resource_resolver
+        recipe = facet.supervisor_launch_recipe
+        self.assertIsNotNone(recipe)
+        assert recipe is not None
 
-        for value in (resolver, facet):
+        for value in (resolver, recipe, facet):
             with self.subTest(value=type(value).__name__):
                 with self.assertRaises(TypeError):
                     pickle.dumps(value)
+                with self.assertRaises(TypeError):
+                    copy.copy(value)
+                with self.assertRaises(TypeError):
+                    copy.deepcopy(value)
                 with self.assertRaises(TypeError):
                     asdict(value)  # type: ignore[arg-type]
         self.assertNotIn("resource_resolver", repr(facet))
@@ -382,6 +469,8 @@ class ComputerRuntimeFacetTests(unittest.TestCase):
             facet._provider = computer_provider(  # type: ignore[method-assign]
                 "ai.branespace.fixture.computer_provider.replacement"
             )
+        with self.assertRaises(AttributeError):
+            recipe._runtime_entrypoint = "replacement:register"  # type: ignore[misc]
 
     def test_handler_and_resolver_must_originate_from_verified_artifact_code(self) -> None:
         resolver = computer_resolver_reference()
@@ -513,6 +602,41 @@ def computer_sidecar(
     )
 
 
+def computer_artifact_snapshot() -> PluginRuntimeArtifactSnapshot:
+    content = b"def register(context):\n    pass\n"
+    return PluginRuntimeArtifactSnapshot(
+        plugin_id=PLUGIN_ID,
+        runtime_artifact_revision=ARTIFACT_REVISION,
+        root_path=Path("/fixture/runtime-artifact"),
+        artifacts=(
+            RuntimeArtifactFile(
+                path="runtime.py",
+                executable=False,
+                size_bytes=len(content),
+                content_digest=(
+                    "sha256:30fd59ddbcf0c8a71b4fc1f899efbbeac4b8b245c8924316f78c52c20a514133"
+                ),
+            ),
+        ),
+        contents=(("runtime.py", content),),
+    )
+
+
+def computer_launch_recipe(provider_id: str = PROVIDER_ID) -> ComputerSupervisorLaunchRecipe:
+    return ComputerSupervisorLaunchRecipe(
+        provider_id=provider_id,
+        provider_plugin_id=PLUGIN_ID,
+        capability_name=COMPUTER_EXECUTE_CAPABILITY_NAME,
+        activated_manifest_digest=MANIFEST_DIGEST,
+        runtime_artifact_revision=ARTIFACT_REVISION,
+        runtime_artifact_paths=("runtime.py",),
+        runtime_entrypoint="runtime:register",
+        steward_plugin_id=COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
+        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+        contract_digest=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
+    )
+
+
 def computer_facet(
     provider_id: str = PROVIDER_ID,
     *,
@@ -525,15 +649,7 @@ def computer_facet(
         runtime_artifact_revision=ARTIFACT_REVISION,
         contract_sidecar=computer_sidecar(provider_id),
         resource_resolver=computer_resolver_reference(provider_id, resolver=resolver),
-        handler_registration=(
-            commands.ComputerExecutionHandlerRegistration(
-                provider_id=provider_id,
-                provider_plugin_id=PLUGIN_ID,
-                capability_name=COMPUTER_EXECUTE_CAPABILITY_NAME,
-            )
-            if with_handler
-            else None
-        ),
+        supervisor_launch_recipe=computer_launch_recipe(provider_id) if with_handler else None,
     )
 
 

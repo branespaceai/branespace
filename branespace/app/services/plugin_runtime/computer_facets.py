@@ -1,10 +1,18 @@
 from __future__ import annotations
 
-import inspect
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, NoReturn, final
 
+from branespace.app.runtime.computer_supervisor_recipe import (
+    ComputerSupervisorLaunchRecipe,
+    rematerialize_computer_supervisor_launch_recipe,
+    validate_computer_execution_handler,
+    validate_computer_resource_resolver,
+)
+from branespace.app.runtime.plugin_runtime_artifacts import (
+    PluginRuntimeArtifactSnapshot,
+)
 from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
@@ -14,6 +22,7 @@ from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
+from branespace.kernel.domain.runtime_artifacts import validate_runtime_artifact_paths
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
@@ -149,6 +158,7 @@ class ComputerProviderRuntimeFacet:
         "_provider",
         "_resource_resolver",
         "_runtime_artifact_revision",
+        "_supervisor_launch_recipe",
     )
 
     def __init__(
@@ -159,7 +169,7 @@ class ComputerProviderRuntimeFacet:
         runtime_artifact_revision: str,
         contract_sidecar: ProviderContractSidecarResult,
         resource_resolver: ComputerResourceResolverReference,
-        handler_registration: ComputerExecutionHandlerRegistration | None = None,
+        supervisor_launch_recipe: ComputerSupervisorLaunchRecipe | None = None,
     ) -> None:
         if type(provider) is not ActiveCapabilityProviderDescriptor:
             raise TypeError("computer runtime facet provider declaration is malformed.")
@@ -181,20 +191,6 @@ class ComputerProviderRuntimeFacet:
         resolver = rematerialize_computer_resource_resolver_reference(resource_resolver)
         if resolver_identity(resolver) != provider_identity(exact_provider):
             raise ValueError("computer resource resolver does not match its exact provider.")
-
-        handler = handler_registration
-        if handler is not None:
-            if type(handler) is not ComputerExecutionHandlerRegistration:
-                raise TypeError("computer execution handler evidence is malformed.")
-            exact_handler = ComputerExecutionHandlerRegistration(
-                provider_id=object.__getattribute__(handler, "provider_id"),
-                provider_plugin_id=object.__getattribute__(handler, "provider_plugin_id"),
-                capability_name=object.__getattribute__(handler, "capability_name"),
-            )
-            if exact_handler != handler or handler_identity(exact_handler) != provider_identity(
-                exact_provider
-            ):
-                raise ValueError("computer execution handler does not match its exact provider.")
 
         if type(contract_sidecar) is not ProviderContractSidecarResult:
             raise TypeError("computer runtime facet contract sidecar is malformed.")
@@ -224,12 +220,40 @@ class ComputerProviderRuntimeFacet:
                 "computer runtime facet sidecar does not match its activated runtime artifact."
             )
 
+        recipe = supervisor_launch_recipe
+        handler = None
+        if recipe is not None:
+            if type(recipe) is not ComputerSupervisorLaunchRecipe:
+                raise TypeError("computer supervisor launch recipe is malformed.")
+            exact_recipe = rematerialize_computer_supervisor_launch_recipe(recipe)
+            if (
+                launch_recipe_identity(exact_recipe) != provider_identity(exact_provider)
+                or exact_recipe.activated_manifest_digest != manifest_digest
+                or exact_recipe.runtime_artifact_revision != artifact_revision
+                or exact_recipe.contract_sidecar_identity
+                != (
+                    sidecar.steward_plugin_id,
+                    sidecar.contract_id,
+                    sidecar.contract_digest,
+                )
+            ):
+                raise ValueError(
+                    "computer supervisor launch recipe does not match its exact runtime facet."
+                )
+            recipe = exact_recipe
+            handler = ComputerExecutionHandlerRegistration(
+                provider_id=exact_provider.provider_id,
+                provider_plugin_id=exact_provider.provider_plugin_id,
+                capability_name=exact_provider.capability_name,
+            )
+
         object.__setattr__(self, "_provider", exact_provider)
         object.__setattr__(self, "_resource_resolver", resolver)
         object.__setattr__(self, "_contract_sidecar", sidecar)
         object.__setattr__(self, "_activated_manifest_digest", manifest_digest)
         object.__setattr__(self, "_runtime_artifact_revision", artifact_revision)
         object.__setattr__(self, "_handler_registration", handler)
+        object.__setattr__(self, "_supervisor_launch_recipe", recipe)
 
     @property
     def provider(self) -> ActiveCapabilityProviderDescriptor:
@@ -254,6 +278,10 @@ class ComputerProviderRuntimeFacet:
     @property
     def handler_registration(self) -> ComputerExecutionHandlerRegistration | None:
         return self._handler_registration
+
+    @property
+    def supervisor_launch_recipe(self) -> ComputerSupervisorLaunchRecipe | None:
+        return self._supervisor_launch_recipe
 
     @property
     def provider_id(self) -> str:
@@ -289,53 +317,6 @@ class ComputerProviderRuntimeFacet:
         raise TypeError("computer provider runtime facets are process-local.")
 
 
-def _declared_call(resolver_or_handler: Any) -> Any:
-    return inspect.getattr_static(type(resolver_or_handler), "__call__", None)
-
-
-def _reject_async_or_generator(value: Any, *, subject: str) -> None:
-    declared_call = _declared_call(value)
-    if inspect.iscoroutinefunction(value) or inspect.iscoroutinefunction(declared_call):
-        raise TypeError(f"{subject} must be synchronous.")
-    if inspect.isgeneratorfunction(value) or inspect.isgeneratorfunction(declared_call):
-        raise TypeError(f"{subject} must not be a generator.")
-    if inspect.isasyncgenfunction(value) or inspect.isasyncgenfunction(declared_call):
-        raise TypeError(f"{subject} must not be an async generator.")
-
-
-def validate_computer_resource_resolver(resolver: ComputerResourceResolver) -> None:
-    if not callable(resolver):
-        raise TypeError("computer resource resolver must be callable.")
-    _reject_async_or_generator(resolver, subject="computer resource resolver")
-    try:
-        signature = inspect.signature(resolver)
-    except (TypeError, ValueError) as exc:
-        raise TypeError("computer resource resolver signature must be inspectable.") from exc
-    if signature.parameters:
-        raise TypeError("computer resource resolver must accept exactly zero arguments.")
-
-
-def validate_computer_execution_handler(handler: Callable[..., Any]) -> None:
-    if not callable(handler):
-        raise TypeError("computer execution handler must be callable.")
-    _reject_async_or_generator(handler, subject="computer execution handler")
-    try:
-        signature = inspect.signature(handler)
-    except (TypeError, ValueError) as exc:
-        raise TypeError("computer execution handler signature must be inspectable.") from exc
-    parameters = tuple(signature.parameters.values())
-    if len(parameters) != 2 or any(
-        parameter.kind
-        not in {
-            inspect.Parameter.POSITIONAL_ONLY,
-            inspect.Parameter.POSITIONAL_OR_KEYWORD,
-        }
-        or parameter.default is not inspect.Parameter.empty
-        for parameter in parameters
-    ):
-        raise TypeError("computer execution handler must accept exactly request and context.")
-
-
 def provider_identity(
     provider: ActiveCapabilityProviderDescriptor,
 ) -> tuple[str, str, str]:
@@ -363,6 +344,16 @@ def handler_identity(
         handler.provider_id,
         handler.provider_plugin_id,
         handler.capability_name,
+    )
+
+
+def launch_recipe_identity(
+    recipe: ComputerSupervisorLaunchRecipe,
+) -> tuple[str, str, str]:
+    return (
+        recipe.provider_id,
+        recipe.provider_plugin_id,
+        recipe.capability_name,
     )
 
 
@@ -413,6 +404,8 @@ def materialize_computer_provider_runtime_facets(
     handlers: Iterable[ProviderHandlerReference],
     resolvers: Iterable[ComputerResourceResolverReference],
     sidecars: Iterable[ProviderContractSidecarResult],
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None = None,
+    runtime_entrypoint: str | None = None,
 ) -> tuple[ComputerProviderRuntimeFacet, ...]:
     handler_items = tuple(
         handler
@@ -471,7 +464,7 @@ def materialize_computer_provider_runtime_facets(
             raise ComputerProviderRuntimeFacetValidationError(
                 f"computer.execute provider handler is already registered: {provider.provider_id}."
             )
-        handler_registration = None
+        supervisor_launch_recipe = None
         if matching_handlers:
             handler = matching_handlers[0]
             if handler_identity(handler) != provider_identity(provider):
@@ -483,11 +476,6 @@ def materialize_computer_provider_runtime_facets(
                 validate_computer_execution_handler(handler.handler)
             except TypeError as exc:
                 raise ComputerProviderRuntimeFacetValidationError(str(exc)) from exc
-            handler_registration = ComputerExecutionHandlerRegistration(
-                provider_id=handler.provider_id,
-                provider_plugin_id=handler.provider_plugin_id,
-                capability_name=handler.capability_name,
-            )
 
         matching_sidecars = tuple(
             sidecar
@@ -511,6 +499,35 @@ def materialize_computer_provider_runtime_facets(
                 "computer.execute provider contract sidecar does not match the activated "
                 f"runtime artifact: {provider.provider_id}."
             )
+        if matching_handlers:
+            artifact_paths = verified_computer_runtime_artifact_paths(
+                activated,
+                runtime_artifact_snapshot=runtime_artifact_snapshot,
+            )
+            try:
+                exact_entrypoint = require_non_empty("runtime_entrypoint", runtime_entrypoint)
+            except ValueError as exc:
+                raise ComputerProviderRuntimeFacetValidationError(str(exc)) from exc
+            if exact_entrypoint != activated.manifest.entrypoints.get("python"):
+                raise ComputerProviderRuntimeFacetValidationError(
+                    "computer supervisor launch recipe entrypoint does not match the activated "
+                    f"runtime: {provider.provider_id}."
+                )
+            try:
+                supervisor_launch_recipe = ComputerSupervisorLaunchRecipe(
+                    provider_id=provider.provider_id,
+                    provider_plugin_id=provider.provider_plugin_id,
+                    capability_name=provider.capability_name,
+                    activated_manifest_digest=activated.manifest_digest,
+                    runtime_artifact_revision=artifact_revision,
+                    runtime_artifact_paths=artifact_paths,
+                    runtime_entrypoint=exact_entrypoint,
+                    steward_plugin_id=sidecar.steward_plugin_id,
+                    contract_id=sidecar.contract_id,
+                    contract_digest=sidecar.contract_digest,
+                )
+            except (TypeError, ValueError) as exc:
+                raise ComputerProviderRuntimeFacetValidationError(str(exc)) from exc
         facets.append(
             ComputerProviderRuntimeFacet(
                 provider=provider,
@@ -518,7 +535,7 @@ def materialize_computer_provider_runtime_facets(
                 runtime_artifact_revision=artifact_revision,
                 contract_sidecar=sidecar,
                 resource_resolver=resolver,
-                handler_registration=handler_registration,
+                supervisor_launch_recipe=supervisor_launch_recipe,
             )
         )
 
@@ -544,3 +561,42 @@ def materialize_computer_provider_runtime_facets(
             f"{unbound_handler_ids[0]}."
         )
     return tuple(facets)
+
+
+def verified_computer_runtime_artifact_paths(
+    activated: ActivatedPluginManifest,
+    *,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> tuple[str, ...]:
+    if type(runtime_artifact_snapshot) is not PluginRuntimeArtifactSnapshot:
+        raise ComputerProviderRuntimeFacetValidationError(
+            "computer execution handler requires an exact verified runtime artifact snapshot."
+        )
+    try:
+        snapshot_plugin_id = object.__getattribute__(runtime_artifact_snapshot, "plugin_id")
+        snapshot_revision = object.__getattribute__(
+            runtime_artifact_snapshot,
+            "runtime_artifact_revision",
+        )
+        snapshot_artifacts = object.__getattribute__(runtime_artifact_snapshot, "artifacts")
+        snapshot_contents = object.__getattribute__(runtime_artifact_snapshot, "contents")
+        artifact_paths = validate_runtime_artifact_paths(
+            tuple(artifact.path for artifact in snapshot_artifacts)
+        )
+        content_paths = validate_runtime_artifact_paths(
+            tuple(path for path, _content in snapshot_contents)
+        )
+    except Exception as exc:
+        raise ComputerProviderRuntimeFacetValidationError(
+            "computer execution handler runtime artifact snapshot is malformed."
+        ) from exc
+    if (
+        snapshot_plugin_id != activated.plugin_id
+        or snapshot_revision != activated.runtime_artifact_revision
+        or artifact_paths != activated.manifest.runtime_artifacts
+        or content_paths != artifact_paths
+    ):
+        raise ComputerProviderRuntimeFacetValidationError(
+            "computer execution handler runtime artifact snapshot does not match activation."
+        )
+    return artifact_paths

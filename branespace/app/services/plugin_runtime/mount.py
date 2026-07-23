@@ -133,8 +133,10 @@ class MountedPluginRuntime:
         return self._operation_scope_registry.open_scope()
 
     async def stop(self) -> None:
-        self._operation_scope_registry.stop()
-        self._computer_resources.stop()
+        try:
+            self._computer_resources.stop()
+        finally:
+            self._operation_scope_registry.stop()
 
 
 def mount_plugin_runtime(
@@ -159,6 +161,7 @@ def mount_plugin_runtime(
             source_roots=canonical_source_roots,
         ),
         _computer_resources=mount_computer_resources(
+            app_home=app_home,
             facets=loading_result.computer_provider_runtime_facets,
             operation_scope_registry=operation_scope_registry,
         ),

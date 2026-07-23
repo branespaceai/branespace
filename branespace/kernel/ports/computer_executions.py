@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from branespace.kernel.domain.computer_execution_supervision import (
+    ComputerExecutionOperationInspection,
     ComputerExecutionOperationRecord,
     ComputerSupervisedAuthority,
     ComputerSupervisedChallenge,
@@ -54,9 +55,10 @@ class ComputerChallengePreparationResult:
 class ComputerExecutionStore(Protocol):
     """Persistence port for direct-supervised operational records only.
 
-    The port deliberately cannot represent a challenge token, displayed plan,
-    computer request or response, provider callback, private binding, or
-    quarantine record. Every write participates in an outer transaction.
+    The port deliberately cannot accept a challenge token, displayed plan,
+    computer request or response, provider callback, or private binding, and it
+    cannot persist an independent quarantine record. Every write participates
+    in an outer transaction.
     """
 
     def prepare_challenge(
@@ -113,6 +115,33 @@ class ComputerExecutionStore(Protocol):
         self,
         operation_id: str,
     ) -> ComputerExecutionOperationRecord | None: ...
+
+    def inspect_operation(
+        self,
+        operation_id: str,
+    ) -> ComputerExecutionOperationInspection | None:
+        """Reconstruct one unambiguous, correctly ordered event-backed operation."""
+        ...
+
+    def list_quarantining_operations(
+        self,
+    ) -> tuple[ComputerExecutionOperationRecord, ...]:
+        """Return deterministic diagnostic projections lacking proven terminals.
+
+        These operation projections are not authority for their physical lock
+        fields. Admission and startup must use
+        ``list_quarantining_physical_resource_lock_ids`` instead.
+        """
+        ...
+
+    def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]:
+        """Return deduplicated locks derived from canonical intent facts.
+
+        A missing, corrupt, mismatched, or unterminated operation projection is
+        conservatively quarantining. The result is ordered by first canonical
+        intent-event sequence.
+        """
+        ...
 
     def get_unresolved_operation_by_physical_resource_lock(
         self,

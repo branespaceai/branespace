@@ -4193,13 +4193,22 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_runtime_loading_imports_are_confined_to_app_plugin_runtime_service(self) -> None:
+    def test_runtime_loading_imports_are_confined_to_admitted_composition_paths(self) -> None:
         allowed_prefix = ("app", "services", "plugin_runtime")
+        allowed_runtime_paths = {
+            # ADR-122's clean provider supervisor reuses the verified snapshot loader
+            # without importing the plugin-runtime command composition module.
+            Path("app/runtime/plugin_runtime_snapshot_imports.py"),
+            # ADR-122's exact dedicated host supervisor is the only runtime process
+            # composition allowed to load that verified snapshot and callback.
+            Path("app/runtime/computer_supervisor.py"),
+            Path("app/runtime/computer_supervisor_worker.py"),
+        }
         offenders = []
 
         for path in python_source_files():
             relative_path = path.relative_to(PACKAGE_ROOT)
-            if relative_path.parts[:3] == allowed_prefix:
+            if relative_path.parts[:3] == allowed_prefix or relative_path in allowed_runtime_paths:
                 continue
             offenders.extend(runtime_loading_symbol_references(path))
 
@@ -12015,6 +12024,57 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
 
 class MountedComputerResourcesArchitectureTests(unittest.TestCase):
+    def test_verified_snapshot_importer_is_runtime_owned_and_feature_neutral(self) -> None:
+        importer_path = PACKAGE_ROOT / "app" / "runtime" / "plugin_runtime_snapshot_imports.py"
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references_with_package_context(importer_path, PACKAGE_ROOT)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        self.assertTrue(branespace_imports)
+        self.assertTrue(
+            all(
+                imported == "branespace.app.runtime.plugin_runtime_artifacts"
+                or imported.startswith("branespace.app.runtime.plugin_runtime_artifacts.")
+                for imported in branespace_imports
+            )
+        )
+        source = importer_path.read_text(encoding="utf-8")
+        for forbidden in (
+            "computer.execute",
+            "ComputerSupervisor",
+            "RuntimeRegistrationContext",
+            "subprocess",
+            "multiprocessing",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
+    def test_computer_supervisor_recipe_is_primitive_and_service_neutral(self) -> None:
+        recipe_path = PACKAGE_ROOT / "app" / "runtime" / "computer_supervisor_recipe.py"
+        branespace_imports = {
+            reference.module_name
+            for reference in import_references_with_package_context(recipe_path, PACKAGE_ROOT)
+            if reference.module_name.startswith("branespace.")
+        }
+
+        self.assertTrue(branespace_imports)
+        self.assertTrue(
+            all(imported.startswith("branespace.kernel.domain.") for imported in branespace_imports)
+        )
+        source = recipe_path.read_text(encoding="utf-8")
+        for forbidden in (
+            "ProviderContractSidecarResult",
+            "ProviderHandlerReference",
+            "RuntimeRegistrationContext",
+            "subprocess",
+            "multiprocessing",
+            "socket",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, source)
+
     def test_trusted_computer_host_adapter_is_plugin_and_persistence_neutral(self) -> None:
         host_path = PACKAGE_ROOT / "app" / "runtime" / "computer_host.py"
         branespace_imports = {
@@ -12048,6 +12108,7 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         mount_path = PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "computer_mounts.py"
         allowed_prefixes = (
             "branespace.app.runtime.computer_host",
+            "branespace.app.runtime.computer_supervisor",
             "branespace.app.services.plugin_runtime.computer_facets",
             "branespace.app.services.plugin_runtime.scopes",
             "branespace.kernel.domain.computer_resource_bindings",
@@ -12083,6 +12144,24 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
+        tree = ast.parse(mount_path.read_text(encoding="utf-8"))
+        supervisor_imports = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom)
+            and node.module == "branespace.app.runtime.computer_supervisor"
+            for alias in node.names
+        }
+        self.assertEqual(
+            supervisor_imports,
+            {
+                "ComputerProviderSupervisorLease",
+                "ComputerProviderSupervisorManager",
+                "ComputerProviderSupervisorProxy",
+                "ComputerProviderSupervisorUnavailableError",
+            },
+        )
+
     def test_raw_host_principal_revision_stays_in_immediate_binding_composition(
         self,
     ) -> None:
@@ -12104,15 +12183,24 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
         package_source = (
             PACKAGE_ROOT / "app" / "services" / "plugin_runtime" / "__init__.py"
         ).read_text(encoding="utf-8")
+        runtime_package_source = (PACKAGE_ROOT / "app" / "runtime" / "__init__.py").read_text(
+            encoding="utf-8"
+        )
 
         for forbidden in (
+            "ComputerResourcePreparationIdentity",
             "ComputerProviderRuntimeFacet",
             "ComputerResourceResolverReference",
+            "ComputerSupervisorLaunchRecipe",
             "MountedComputerResourceCatalog",
+            "MountedComputerResourceIdentityDrift",
+            "MountedComputerResourceIdentityDriftCode",
+            "PreparedComputerResource",
             "mount_computer_resources",
         ):
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, package_source)
+                self.assertNotIn(forbidden, runtime_package_source)
 
 
 class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.TestCase):
@@ -12130,6 +12218,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
         self.assertEqual(
             imported_names,
             {
+                "ComputerExecutionOperationInspection",
                 "ComputerExecutionOperationRecord",
                 "ComputerSupervisedAuthority",
                 "ComputerSupervisedChallenge",
@@ -12201,6 +12290,7 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(unittest.Tes
                 "COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE",
                 "ComputerExecutionFactValidationError",
                 "ComputerExecutionIntentFact",
+                "ComputerExecutionTerminalFact",
                 "parse_computer_execution_intent_fact",
                 "parse_computer_execution_terminal_fact",
                 "validate_computer_execution_intent_operation",

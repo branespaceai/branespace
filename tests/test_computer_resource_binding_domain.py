@@ -38,6 +38,7 @@ from branespace.kernel.domain.computer_resource_bindings import (
     parse_computer_resource_descriptor_declaration,
     parse_computer_resource_inspection_record,
     revalidate_computer_execution_binding,
+    revalidate_computer_execution_binding_against_mounted_resource,
     revalidate_computer_resource_descriptor,
     revalidate_mounted_computer_resource,
     seal_computer_execution_binding,
@@ -238,6 +239,7 @@ def _mounted_resource(
     provider_id: str = "provider.local.alpha",
     provider_plugin_id: str = "ai.branespace.computer.local",
     activated_manifest_digest: str = _MANIFEST_DIGEST,
+    runtime_artifact_revision: str = _ARTIFACT_REVISION,
 ) -> ComputerResourceMountedSeal:
     return seal_mounted_computer_resource(
         host_generation_id=host_generation_id,
@@ -248,7 +250,7 @@ def _mounted_resource(
         capability_name=COMPUTER_EXECUTE_CAPABILITY_NAME,
         risk_class="critical",
         activated_manifest_digest=activated_manifest_digest,
-        runtime_artifact_revision=_ARTIFACT_REVISION,
+        runtime_artifact_revision=runtime_artifact_revision,
         contract_steward_plugin_id=COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
         contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
         contract_digest=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
@@ -870,6 +872,115 @@ class ComputerResourceBindingDomainTests(unittest.TestCase):
         unknown["request"] = {"executable": "/bin/sh"}
         with self.assertRaises(ComputerResourceBindingValidationError):
             parse_computer_execution_binding(unknown)
+
+    def test_binding_revalidation_requires_exact_fresh_mounted_resource(self) -> None:
+        declaration = _declaration()
+        mounted_resource = _mounted_resource(declaration=declaration)
+        binding = _binding(mounted_resource=mounted_resource)
+
+        self.assertIs(
+            revalidate_computer_execution_binding_against_mounted_resource(
+                binding,
+                mounted_resource=mounted_resource,
+                declaration=declaration,
+            ),
+            binding,
+        )
+
+        for drifted_declaration in (
+            _declaration(display_label="Drifted label"),
+            _declaration(provider_resource_id="drifted.current_host"),
+            _declaration(provider_principal_revision="drifted-provider-principal"),
+        ):
+            with (
+                self.subTest(drifted_declaration=drifted_declaration),
+                self.assertRaises(ComputerResourceBindingValidationError),
+            ):
+                revalidate_computer_execution_binding_against_mounted_resource(
+                    binding,
+                    mounted_resource=mounted_resource,
+                    declaration=drifted_declaration,
+                )
+
+    def test_binding_revalidation_rejects_every_mounted_identity_drift(self) -> None:
+        declaration = _declaration()
+        mounted_resource = _mounted_resource(declaration=declaration)
+        windows_mounted_resource = seal_mounted_computer_resource(
+            host_generation_id=_HOST_GENERATION_ID,
+            declaration=_windows_declaration(),
+            resource_reference=_RESOURCE_REFERENCE,
+            provider_id="provider.local.windows",
+            provider_plugin_id="ai.branespace.computer.local",
+            capability_name=COMPUTER_EXECUTE_CAPABILITY_NAME,
+            risk_class="critical",
+            activated_manifest_digest=_MANIFEST_DIGEST,
+            runtime_artifact_revision=_ARTIFACT_REVISION,
+            contract_steward_plugin_id=COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
+            contract_id=(COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID),
+            contract_digest=(COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST),
+            runtime_sidecar_steward_plugin_id=(COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID),
+            runtime_sidecar_contract_id=(
+                COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID
+            ),
+            runtime_sidecar_contract_digest=(
+                COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST
+            ),
+            argument_transport_id=COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_WINDOWS_MSVCRT,
+            host_platform_family="windows",
+            host_platform_release="11",
+            host_platform_build="26100",
+            host_architecture="amd64",
+        )
+        drifted_mounts = (
+            _mounted_resource(
+                declaration=declaration,
+                host_generation_id="00000000-0000-4000-8000-000000000003",
+            ),
+            _mounted_resource(
+                declaration=declaration,
+                provider_id="provider.local.beta",
+            ),
+            _mounted_resource(
+                declaration=declaration,
+                provider_plugin_id="ai.branespace.computer.alternative",
+            ),
+            _mounted_resource(
+                declaration=declaration,
+                activated_manifest_digest="sha256:" + ("3" * 64),
+            ),
+            _mounted_resource(
+                declaration=declaration,
+                runtime_artifact_revision="sha256:" + ("4" * 64),
+            ),
+            _mounted_resource(
+                declaration=declaration,
+                resource_reference=_OTHER_RESOURCE_REFERENCE,
+            ),
+            _mounted_resource(
+                declaration=_declaration(provider_resource_id="alternative.current_host"),
+            ),
+            _mounted_resource(
+                declaration=_declaration(display_label="Alternative label"),
+            ),
+            _mounted_resource(
+                declaration=_declaration(
+                    limits=_limits(deadline_milliseconds=119_999),
+                ),
+            ),
+            windows_mounted_resource,
+        )
+
+        for drifted_mount in drifted_mounts:
+            drifted_binding = _binding(mounted_resource=drifted_mount)
+            with (
+                self.subTest(drifted_binding=drifted_binding),
+                self.assertRaises(ComputerResourceBindingValidationError),
+            ):
+                revalidate_computer_execution_binding_against_mounted_resource(
+                    drifted_binding,
+                    mounted_resource=mounted_resource,
+                    declaration=declaration,
+                )
 
     def test_provider_aliases_share_one_physical_lock_but_not_one_binding(self) -> None:
         alpha = _binding()
