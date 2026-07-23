@@ -780,13 +780,19 @@ action is denied.
 One preparation transaction then:
 
 1. expires every stale active challenge as above;
-2. checks `(authority_scope, physical_resource_lock_id)`;
-3. denies if that tuple already has an `approved` challenge;
-4. atomically invalidates an older `prepared` challenge for that tuple with
+2. authoritatively checks the canonical intent/terminal evidence for the
+   requested `physical_resource_lock_id` and denies with
+   `resource_quarantined` when one intent lacks one proven matching terminal;
+   this check runs in the same transaction before inspecting or changing an
+   active challenge tuple, so denial preserves any non-stale `prepared` or
+   `approved` row;
+3. checks `(authority_scope, physical_resource_lock_id)`;
+4. denies if that tuple already has an `approved` challenge;
+5. atomically invalidates an older `prepared` challenge for that tuple with
    code `replaced` and `state_changed_at=now`;
-5. fails closed if 256 database-wide `prepared` or `approved` challenges remain
+6. fails closed if 256 database-wide `prepared` or `approved` challenges remain
    before insertion; and
-6. inserts exactly one new `prepared` row.
+7. inserts exactly one new `prepared` row.
 
 A partial unique constraint permits at most one active challenge for that
 tuple. If preparation commit or exact fresh readback is uncertain, no usable
@@ -1132,9 +1138,11 @@ must exercise every exact field and cross-field nullability rule.
 
 Challenge tests must prove access-time atomic expiry for both active states,
 prepared replacement with code `replaced`, refusal to replace an approved
-challenge, the database-wide and tuple active limits, `presenter_denied` only
-for an exact identified packet with the wrong phrase, and unchanged state for
-TTY establishment failure or malformed, MAC-bad, or unidentified packets.
+challenge, authoritative same-transaction quarantine denial before active
+tuple replacement, preservation of a non-stale active row on that denial, the
+database-wide and tuple active limits, `presenter_denied` only for an exact
+identified packet with the wrong phrase, and unchanged state for TTY
+establishment failure or malformed, MAC-bad, or unidentified packets.
 They must prove generation/binding/policy/limits drift irreversibly invalidates
 approved authority, operational unavailability alone leaves it approved until
 expiry, equal later digests never revive it, and retention/pruning obeys the

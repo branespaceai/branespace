@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from uuid import RFC_4122, UUID
 
@@ -61,6 +62,7 @@ from branespace.kernel.ports.transactions import TransactionScope
 
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$", re.ASCII)
+_EVENT_EVIDENCE_PAGE_SIZE = 256
 
 _CHALLENGE_COLUMNS = (
     "schema_id",
@@ -176,6 +178,11 @@ class SQLiteComputerExecutionStore:
             )
 
         self._expire_stale_active_challenges(now=now, now_value=now_value)
+        if self._physical_resource_is_quarantined_for_preparation(exact.physical_resource_lock_id):
+            return ComputerChallengePreparationResult(
+                state=ComputerChallengePreparationState.RESOURCE_QUARANTINED,
+                challenge=None,
+            )
         existing = self._active_challenge_for_tuple(
             authority_scope=exact.authority_scope,
             physical_resource_lock_id=exact.physical_resource_lock_id,
@@ -606,6 +613,36 @@ class SQLiteComputerExecutionStore:
             excluded_intent_event_id=None,
         )
 
+    def _physical_resource_is_quarantined_for_preparation(
+        self,
+        physical_resource_lock_id: str,
+    ) -> bool:
+        """Derive admission quarantine from canonical intent evidence.
+
+        The operation projection's partial index can locate ordinary unresolved
+        rows, but its absence cannot clear a resource whose canonical projection
+        was moved, corrupted, or lost.
+        """
+
+        self._raise_for_orphan_operation_projection()
+        for event in self._canonical_events_in_fixed_pages(
+            event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+        ):
+            fact = self._intent_fact_from_event(event)
+            if fact.physical_resource_lock_id != physical_resource_lock_id:
+                continue
+            try:
+                operation = self._operation_projection_for_intent(event)
+            except ComputerExecutionPersistenceError:
+                return True
+            if operation is None or self._operation_is_quarantining(
+                operation,
+                intent=fact,
+                intent_event_id=event.id,
+            ):
+                return True
+        return False
+
     def _quarantining_operation_for_physical_resource_lock(
         self,
         physical_resource_lock_id: str,
@@ -613,27 +650,10 @@ class SQLiteComputerExecutionStore:
         excluded_intent_event_id: str | None,
     ) -> ComputerExecutionOperationRecord | None:
         self._raise_for_orphan_operation_projection()
-        rows = self._connection.execute(
-            f"""
-            SELECT {_EVENT_COLUMNS_SQL}
-            FROM events
-            WHERE event_type = ?
-                AND source = ?
-            ORDER BY sequence
-            """,
-            (
-                COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
-                COMPUTER_EXECUTION_EVENT_SOURCE,
-            ),
-        ).fetchall()
         quarantining: list[ComputerExecutionOperationRecord] = []
-        for row in rows:
-            event = _canonical_event_from_row(
-                row,
-                expected_event_id=None,
-                expected_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
-                expected_actor_id=None,
-            )
+        for event in self._canonical_events_in_fixed_pages(
+            event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+        ):
             if event.id == excluded_intent_event_id:
                 continue
             fact = self._intent_fact_from_event(event)
@@ -680,29 +700,54 @@ class SQLiteComputerExecutionStore:
     def _canonical_intent_evidence(
         self,
     ) -> tuple[tuple[Event, ComputerExecutionIntentFact], ...]:
-        rows = self._connection.execute(
-            f"""
-            SELECT {_EVENT_COLUMNS_SQL}
-            FROM events
-            WHERE event_type = ?
-                AND source = ?
-            ORDER BY sequence
-            """,
-            (
-                COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
-                COMPUTER_EXECUTION_EVENT_SOURCE,
-            ),
-        ).fetchall()
         evidence: list[tuple[Event, ComputerExecutionIntentFact]] = []
-        for row in rows:
-            event = _canonical_event_from_row(
-                row,
-                expected_event_id=None,
-                expected_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
-                expected_actor_id=None,
-            )
+        for event in self._canonical_events_in_fixed_pages(
+            event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+        ):
             evidence.append((event, self._intent_fact_from_event(event)))
         return tuple(evidence)
+
+    def _canonical_events_in_fixed_pages(
+        self,
+        *,
+        event_type: str,
+    ) -> Iterator[Event]:
+        """Read exhaustive canonical evidence through fixed-size SQL pages."""
+
+        after_sequence = 0
+        while True:
+            rows = self._connection.execute(
+                f"""
+                SELECT {_EVENT_COLUMNS_SQL}
+                FROM events
+                WHERE event_type = ?
+                    AND source = ?
+                    AND sequence > ?
+                ORDER BY sequence
+                LIMIT ?
+                """,
+                (
+                    event_type,
+                    COMPUTER_EXECUTION_EVENT_SOURCE,
+                    after_sequence,
+                    _EVENT_EVIDENCE_PAGE_SIZE,
+                ),
+            ).fetchall()
+            if not rows:
+                return
+            for row in rows:
+                event = _canonical_event_from_row(
+                    row,
+                    expected_event_id=None,
+                    expected_type=event_type,
+                    expected_actor_id=None,
+                )
+                if event.sequence <= after_sequence:
+                    raise ComputerExecutionPersistenceError(
+                        "computer execution canonical event order is invalid."
+                    )
+                after_sequence = event.sequence
+                yield event
 
     def _operation_projection_for_intent(
         self,
@@ -891,27 +936,10 @@ class SQLiteComputerExecutionStore:
         operation: ComputerExecutionOperationRecord,
         intent: ComputerExecutionIntentFact,
     ) -> tuple[tuple[Event, ComputerExecutionTerminalFact], ...]:
-        rows = self._connection.execute(
-            f"""
-            SELECT {_EVENT_COLUMNS_SQL}
-            FROM events
-            WHERE event_type = ?
-                AND source = ?
-            ORDER BY sequence
-            """,
-            (
-                COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-                COMPUTER_EXECUTION_EVENT_SOURCE,
-            ),
-        ).fetchall()
         evidence: list[tuple[Event, ComputerExecutionTerminalFact]] = []
-        for row in rows:
-            event = _canonical_event_from_row(
-                row,
-                expected_event_id=None,
-                expected_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-                expected_actor_id=None,
-            )
+        for event in self._canonical_events_in_fixed_pages(
+            event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+        ):
             try:
                 candidate_operation_id = _require_uuid(
                     "terminal operation_id",

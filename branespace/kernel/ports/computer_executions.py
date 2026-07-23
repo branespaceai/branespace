@@ -29,6 +29,7 @@ class ComputerExecutionResourceLockedError(ComputerExecutionPersistenceError):
 
 class ComputerChallengePreparationState(StrEnum):
     PREPARED = "prepared"
+    RESOURCE_QUARANTINED = "resource_quarantined"
     APPROVED_EXISTS = "approved_exists"
     ACTIVE_LIMIT_REACHED = "active_limit_reached"
 
