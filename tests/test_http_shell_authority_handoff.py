@@ -40,6 +40,7 @@ class StubMountedRuntime:
     def __init__(self) -> None:
         self.runtime_inspection = StubRuntimeInspection()
         self.loading_result = None
+        self.computer_resources = object()
         self.started = False
 
     async def start(self) -> None:

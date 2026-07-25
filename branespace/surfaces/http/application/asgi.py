@@ -26,6 +26,9 @@ from branespace.surfaces.http.routes.capability_invocation_traces import (
 from branespace.surfaces.http.routes.capability_invocations import (
     router as capability_invocations_router,
 )
+from branespace.surfaces.http.routes.computer_executions import (
+    router as computer_executions_router,
+)
 from branespace.surfaces.http.routes.connections import router as connections_router
 from branespace.surfaces.http.routes.events import router as events_router
 from branespace.surfaces.http.routes.memory_aware_agent_runs import (
@@ -94,6 +97,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(capability_invocation_traces_router)
     app.include_router(secrets_router)
     app.include_router(connections_router)
+    app.include_router(computer_executions_router)
     app.include_router(events_router)
     app.include_router(memory_aware_agent_runs_router)
     app.include_router(memory_revectorizations_router)
@@ -115,12 +119,24 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
 def _requires_no_store(path: str) -> bool:
     protected_paths = (
         "/api/v1/agent-runs/memory-aware",
+        "/api/v1/computer-execution-challenges",
+        "/api/v1/computer-executions",
+        "/api/v1/computer-resources",
         "/api/v1/model-provider-options",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
 
 
 def _sensitive_surface_unavailable_detail(path: str) -> str:
+    if any(
+        path == prefix or path.startswith(f"{prefix}/")
+        for prefix in (
+            "/api/v1/computer-execution-challenges",
+            "/api/v1/computer-executions",
+            "/api/v1/computer-resources",
+        )
+    ):
+        return "Computer execution endpoint is unavailable."
     if path == "/api/v1/agent-runs/memory-aware" or path.startswith(
         "/api/v1/agent-runs/memory-aware/"
     ):

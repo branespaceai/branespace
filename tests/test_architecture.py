@@ -7796,6 +7796,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ("routes/connections.py", "/connections/{connection_id}", "put"): 1,
             ("routes/connections.py", "/connections/{connection_id}/disable", "post"): 1,
             ("routes/connections.py", "/connection-defaults/global", "put"): 1,
+            (
+                "routes/computer_executions.py",
+                "/api/v1/computer-execution-challenges",
+                "post",
+            ): 1,
+            (
+                "routes/computer_executions.py",
+                "/api/v1/computer-executions",
+                "post",
+            ): 1,
             ("routes/memory_revectorizations.py", "", "post"): 1,
             (
                 "routes/memory_revectorizations.py",

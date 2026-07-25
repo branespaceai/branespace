@@ -37,6 +37,7 @@ __all__ = (
 _CONTROLLING_TERMINAL_PATH = "/dev/tty"
 _MAX_APPROVAL_PACKET_CONTENT_BYTES = 131_072
 _MAX_APPROVAL_PHRASE_CONTENT_BYTES = 80
+_MAX_EXACT_SELECTION_PHRASES = 256
 _READ_CHUNK_BYTES = 4_096
 _CLEANUP_ATTEMPTS = 2
 
@@ -216,16 +217,18 @@ class ComputerExecutionControllingTerminalSession:
         """Read one bounded LF-terminated packet while echo remains disabled."""
 
         packet: bytes | None = None
+        packet_buffer: bytearray | None = None
         failure: str | None = None
         try:
             self._require_operation_custody(expected_state="opened")
             with self._lock:
                 self._require_operation_custody_locked(expected_state="opened")
                 self._enter_hidden_input_locked()
-                packet = _read_bounded_line(
+                packet_buffer = _read_bounded_line(
                     self._descriptor_or_raise_locked(),
                     maximum_content_bytes=_MAX_APPROVAL_PACKET_CONTENT_BYTES,
                 )
+                packet = bytes(packet_buffer)
                 if _queued_input_bytes(self._descriptor_or_raise_locked()) != 0:
                     raise _TerminalInputRejected
                 object.__setattr__(self, "_state", "packet_read")
@@ -233,6 +236,8 @@ class ComputerExecutionControllingTerminalSession:
             failure = "input"
         except BaseException:
             failure = "unavailable"
+        finally:
+            _wipe_bytearray(packet_buffer)
         if failure is not None:
             self._cleanup_after_failure()
             if failure == "input":
@@ -257,14 +262,70 @@ class ComputerExecutionControllingTerminalSession:
         than a wrong approval phrase.
         """
 
-        matched: bool | None = None
+        selected = self._present_and_match_exact(
+            display_bytes=display_bytes,
+            expected_phrases=(expected_phrase,),
+            expected_state="packet_read",
+            reject_unmatched=False,
+        )
+        return selected == 0
+
+    def present_and_confirm_prepared(
+        self,
+        *,
+        display_bytes: bytes,
+        expected_phrase: bytes,
+    ) -> bool:
+        """Confirm one in-memory prepared packet without a hidden packet read."""
+
+        selected = self._present_and_match_exact(
+            display_bytes=display_bytes,
+            expected_phrases=(expected_phrase,),
+            expected_state="opened",
+            reject_unmatched=False,
+        )
+        return selected == 0
+
+    def present_and_select_exact(
+        self,
+        *,
+        display_bytes: bytes,
+        accepted_phrases: tuple[bytes, ...],
+    ) -> int:
+        """Return only the index of one exact visible resource selection.
+
+        The complete input line is compared against every unique accepted
+        phrase before it is wiped. A wrong phrase is refused rather than
+        returned to the caller.
+        """
+
+        selected = self._present_and_match_exact(
+            display_bytes=display_bytes,
+            expected_phrases=accepted_phrases,
+            expected_state="opened",
+            reject_unmatched=True,
+        )
+        if selected is None:  # defensive: reject_unmatched prevents this
+            raise ComputerExecutionControllingTerminalInputError from None
+        return selected
+
+    def _present_and_match_exact(
+        self,
+        *,
+        display_bytes: bytes,
+        expected_phrases: tuple[bytes, ...],
+        expected_state: str,
+        reject_unmatched: bool,
+    ) -> int | None:
+        selected: int | None = None
+        phrase: bytearray | None = None
         failure: str | None = None
         try:
             safe_display = _require_safe_display_bytes(display_bytes)
-            safe_expected_phrase = _require_expected_phrase(expected_phrase)
-            self._require_operation_custody(expected_state="packet_read")
+            safe_expected_phrases = _require_unique_expected_phrases(expected_phrases)
+            self._require_operation_custody(expected_state=expected_state)
             with self._lock:
-                self._require_operation_custody_locked(expected_state="packet_read")
+                self._require_operation_custody_locked(expected_state=expected_state)
                 descriptor = self._descriptor_or_raise_locked()
                 self._reverify_terminal_locked(require_empty_input_queue=True)
                 self._restore_original_attributes_locked()
@@ -288,24 +349,35 @@ class ComputerExecutionControllingTerminalSession:
                     self._purge_input_and_reconcile_original_attributes_locked()
                     if queued_input_bytes != 0:
                         raise _TerminalInputRejected
-                    matched = hmac.compare_digest(phrase, safe_expected_phrase)
+                    matched_indexes = tuple(
+                        index
+                        for index, expected_phrase in enumerate(safe_expected_phrases)
+                        if hmac.compare_digest(phrase, expected_phrase)
+                    )
+                    if len(matched_indexes) == 1:
+                        selected = matched_indexes[0]
+                    elif reject_unmatched:
+                        raise _TerminalInputRejected
                 finally:
-                    phrase = b""
+                    _wipe_bytearray(phrase)
+                    phrase = None
                 object.__setattr__(self, "_state", "phrase_read")
             self.close()
         except _TerminalInputRejected:
             failure = "input"
         except BaseException:
             failure = "unavailable"
+        finally:
+            _wipe_bytearray(phrase)
         if failure is not None:
             self._cleanup_after_failure()
             if failure == "input":
                 raise ComputerExecutionControllingTerminalInputError from None
             raise ComputerExecutionControllingTerminalUnavailableError from None
-        if matched is None:  # defensive fail-closed guard
+        if reject_unmatched and selected is None:
             self._cleanup_after_failure()
-            raise ComputerExecutionControllingTerminalUnavailableError from None
-        return matched
+            raise ComputerExecutionControllingTerminalInputError from None
+        return selected
 
     def close(self) -> None:
         """Restore exact attributes before relinquishing descriptor custody."""
@@ -695,7 +767,11 @@ def _hidden_terminal_attributes(original_attributes: list[Any]) -> list[Any]:
     return hidden
 
 
-def _read_bounded_line(descriptor: int, *, maximum_content_bytes: int) -> bytes:
+def _read_bounded_line(
+    descriptor: int,
+    *,
+    maximum_content_bytes: int,
+) -> bytearray:
     collected = bytearray()
     try:
         while True:
@@ -713,13 +789,13 @@ def _read_bounded_line(descriptor: int, *, maximum_content_bytes: int) -> bytes:
                 collected.extend(chunk[:newline_offset])
                 if newline_offset != len(chunk) - 1 or len(collected) > maximum_content_bytes:
                     raise _TerminalInputRejected
-                return bytes(collected)
+                return collected
             collected.extend(chunk)
             if len(collected) > maximum_content_bytes:
                 raise _TerminalInputRejected
-    finally:
-        for index in range(len(collected)):
-            collected[index] = 0
+    except BaseException:
+        _wipe_bytearray(collected)
+        raise
 
 
 def _queued_input_bytes(descriptor: int) -> int:
@@ -776,6 +852,21 @@ def _require_expected_phrase(value: object) -> bytes:
     ):
         raise _TerminalInputRejected
     return value
+
+
+def _require_unique_expected_phrases(value: object) -> tuple[bytes, ...]:
+    if type(value) is not tuple or not value or len(value) > _MAX_EXACT_SELECTION_PHRASES:
+        raise _TerminalInputRejected
+    phrases = tuple(_require_expected_phrase(phrase) for phrase in value)
+    if len(set(phrases)) != len(phrases):
+        raise _TerminalInputRejected
+    return phrases
+
+
+def _wipe_bytearray(value: object) -> None:
+    if type(value) is bytearray:
+        for index in range(len(value)):
+            value[index] = 0
 
 
 def _unregister_open_session_locked(

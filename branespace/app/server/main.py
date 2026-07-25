@@ -19,12 +19,13 @@ from branespace.app.server.capability_invocation_traces import (
     AppCapabilityInvocationTraceReader,
 )
 from branespace.app.server.capability_invocations import AppCapabilityInvocationCommand
+from branespace.app.server.computer_executions import AppComputerExecutionEndpoint
 from branespace.app.server.connections import AppConnectionCommand
 from branespace.app.server.events import AppEventLedgerReader
+from branespace.app.server.lifespan import AppServerLifespan
 from branespace.app.server.memory_aware_agent_runs import AppMemoryAwareAgentRunCommand
 from branespace.app.server.memory_revectorizations import (
     AppMemoryRevectorizationEndpoint,
-    AppMemoryRevectorizationLifespan,
 )
 from branespace.app.server.model_provider_options import AppModelProviderOptionsReader
 from branespace.app.server.objects import AppObjectStoreReader
@@ -120,21 +121,27 @@ def create_server_app(
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
     )
+    computer_execution_endpoint = AppComputerExecutionEndpoint(
+        app_home=app_home,
+        mounted_runtime=mounted_runtime,
+    )
     database_inspection = inspect_database(database_path(app_home))
     if (
         database_inspection.exists
         and database_inspection.reachable
         and database_inspection.migration_problem is None
     ):
-        lifespan_service = AppMemoryRevectorizationLifespan(
-            mounted_runtime=mounted_runtime,
-            wake_worker=memory_revectorization_wake_worker,
-        )
+        memory_wake_worker = memory_revectorization_wake_worker
     else:
         # Keep diagnostics available for an uninitialized, unreachable, or
         # migration-incompatible node without pretending that the optional
         # operation-specific wake lane is running.
-        lifespan_service = mounted_runtime
+        memory_wake_worker = None
+    lifespan_service = AppServerLifespan(
+        mounted_runtime=mounted_runtime,
+        computer_executions=computer_execution_endpoint,
+        memory_wake_worker=memory_wake_worker,
+    )
 
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.contracts.services import HttpServices
@@ -207,6 +214,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),
+        computer_execution_endpoint=computer_execution_endpoint,
         event_ledger_reader=AppEventLedgerReader(app_home=app_home),
         memory_aware_agent_run_command=AppMemoryAwareAgentRunCommand(
             app_home=app_home,

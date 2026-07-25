@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from branespace import __version__
+from branespace.app.cli.computer_executions import (
+    has_malformed_computer_execution_leaf,
+    is_computer_execution_cli_argv,
+    register_computer_execution_parsers,
+)
 from branespace.app.runtime.environment import (
     REQUIRED_PYTHON_SERIES,
     is_virtual_environment,
@@ -1425,6 +1430,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     conversations_window_parser.set_defaults(func=run_conversations_window)
 
+    register_computer_execution_parsers(
+        subcommands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
+
     memory_parser = subcommands.add_parser(
         "memory",
         description="Run trusted local Memory operations.",
@@ -2154,6 +2165,7 @@ def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
     return (
         is_secret_bearing_command_argv(argv)
+        or is_computer_execution_cli_argv(argv)
         or is_agent_runs_command_argv(argv)
         or is_memory_command_argv(argv)
         or is_model_inference_authority_command_argv(argv)
@@ -2187,6 +2199,8 @@ def raise_sanitized_parse_error() -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
     if requires_sanitized_parse_errors(argv):
+        if has_malformed_computer_execution_leaf(argv):
+            raise_sanitized_parse_error()
         if has_malformed_agent_runs_leaf(argv):
             raise_sanitized_parse_error()
         if has_malformed_memory_leaf(argv):

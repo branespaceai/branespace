@@ -47,6 +47,21 @@ class LocalHttpCommandAuthorityVerifier:
             authority_scope=self._authority_scope,
         )
 
+    def idempotency_key_collides_with_authority(
+        self,
+        *,
+        idempotency_key: str,
+    ) -> bool:
+        raw_token_collision = hmac.compare_digest(
+            idempotency_key,
+            self._expected_token,
+        )
+        authorization_header_collision = hmac.compare_digest(
+            idempotency_key,
+            f"{AUTHORIZATION_BEARER_PREFIX}{self._expected_token}",
+        )
+        return raw_token_collision or authorization_header_collision
+
 
 def bearer_token_from_authorization_header(value: str | None) -> str:
     if not isinstance(value, str):

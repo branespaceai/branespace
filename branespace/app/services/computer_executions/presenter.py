@@ -23,10 +23,12 @@ from branespace.kernel.domain.computer_execution_supervision import (
 from branespace.kernel.domain.json_values import json_object_without_duplicate_keys
 
 from .challenge_packets import (
+    ParsedComputerExecutionChallengePacket,
     VerifiedComputerExecutionChallengePacket,
     parse_unique_computer_execution_challenge_packet,
     verify_computer_execution_challenge_packet,
 )
+from .commands import admit_local_cli_supervised_computer_execution_approval
 from .persistence import (
     ComputerChallengePresenterDecisionReceipt,
     ComputerChallengePresenterDecisionResult,
@@ -40,6 +42,7 @@ from .persistence import (
 
 __all__ = (
     "LocalComputerExecutionPresenterState",
+    "approve_prepared_supervised_computer_execution_from_local_controlling_terminal",
     "approve_supervised_computer_execution_from_local_controlling_terminal",
 )
 
@@ -70,24 +73,61 @@ def approve_supervised_computer_execution_from_local_controlling_terminal(
 ) -> LocalComputerExecutionPresenterState:
     """Present and decide one exact challenge packet from the local terminal."""
 
+    return _approve_from_local_controlling_terminal(
+        app_home=app_home,
+        prepared_packet_payload=None,
+        read_hidden_packet=True,
+    )
+
+
+def approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+    *,
+    app_home: Path,
+    packet_payload: object,
+) -> LocalComputerExecutionPresenterState:
+    """Present one just-prepared in-memory packet and read only its phrase."""
+
+    return _approve_from_local_controlling_terminal(
+        app_home=app_home,
+        prepared_packet_payload=packet_payload,
+        read_hidden_packet=False,
+    )
+
+
+def _approve_from_local_controlling_terminal(
+    *,
+    app_home: Path,
+    prepared_packet_payload: object,
+    read_hidden_packet: bool,
+) -> LocalComputerExecutionPresenterState:
+    if not admit_local_cli_supervised_computer_execution_approval():
+        return LocalComputerExecutionPresenterState.APPROVAL_DENIED
     if not isinstance(app_home, Path):
         return LocalComputerExecutionPresenterState.UNAVAILABLE
+
+    parsed_in_memory: ParsedComputerExecutionChallengePacket | None = None
+    if not read_hidden_packet:
+        parsed_in_memory = parse_unique_computer_execution_challenge_packet(prepared_packet_payload)
+        if parsed_in_memory is None:
+            return LocalComputerExecutionPresenterState.APPROVAL_DENIED
 
     verified_after_access: VerifiedComputerExecutionChallengePacket | None = None
     presenter_approved: bool | None = None
     persistence_outcome_unknown = False
     try:
         with open_local_computer_execution_controlling_terminal() as terminal:
-            packet_bytes = terminal.read_hidden_approval_packet()
-            packet_payload = _decode_exact_canonical_packet(packet_bytes)
-            packet_bytes = b""
-            if packet_payload is None:
-                return LocalComputerExecutionPresenterState.APPROVAL_DENIED
-
-            parsed = parse_unique_computer_execution_challenge_packet(packet_payload)
-            packet_payload = {}
-            if parsed is None:
-                return LocalComputerExecutionPresenterState.APPROVAL_DENIED
+            if read_hidden_packet:
+                packet_bytes = terminal.read_hidden_approval_packet()
+                packet_payload = _decode_exact_canonical_packet(packet_bytes)
+                packet_bytes = b""
+                if packet_payload is None:
+                    return LocalComputerExecutionPresenterState.APPROVAL_DENIED
+                parsed = parse_unique_computer_execution_challenge_packet(packet_payload)
+                packet_payload = {}
+                if parsed is None:
+                    return LocalComputerExecutionPresenterState.APPROVAL_DENIED
+            else:
+                parsed = parsed_in_memory
 
             try:
                 immutable_challenge = read_durable_challenge(
@@ -138,10 +178,16 @@ def approve_supervised_computer_execution_from_local_controlling_terminal(
                 return LocalComputerExecutionPresenterState.APPROVAL_DENIED
 
             display_bytes, expected_phrase = _render_presenter_display(verified_after_access)
-            presenter_approved = terminal.present_and_confirm(
-                display_bytes=display_bytes,
-                expected_phrase=expected_phrase,
-            )
+            if read_hidden_packet:
+                presenter_approved = terminal.present_and_confirm(
+                    display_bytes=display_bytes,
+                    expected_phrase=expected_phrase,
+                )
+            else:
+                presenter_approved = terminal.present_and_confirm_prepared(
+                    display_bytes=display_bytes,
+                    expected_phrase=expected_phrase,
+                )
     except ComputerExecutionControllingTerminalInputError:
         if persistence_outcome_unknown:
             return LocalComputerExecutionPresenterState.OUTCOME_UNKNOWN

@@ -38,6 +38,7 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
     MountedComputerResourceIdentityDriftCode,
     MountedComputerResourcesUnavailable,
 )
+from branespace.kernel.domain.commands import CommandRequest
 from branespace.kernel.domain.computer_execution_supervision import (
     COMPUTER_EXECUTION_ACTOR_ID,
     COMPUTER_EXECUTION_APPROVAL_METHOD,
@@ -931,6 +932,58 @@ class _PreparationHarness:
 
 
 class DirectSupervisedComputerExecutionServiceTests(unittest.TestCase):
+    def test_command_policy_origins_are_closed_per_operation(self) -> None:
+        cases = (
+            (commands.COMPUTER_EXECUTION_PREPARE_COMMAND, "local.cli", True),
+            (commands.COMPUTER_EXECUTION_PREPARE_COMMAND, "local.http", True),
+            (COMPUTER_EXECUTION_COMMAND_NAME, "local.cli", True),
+            (COMPUTER_EXECUTION_COMMAND_NAME, "local.http", True),
+            (commands.COMPUTER_EXECUTION_APPROVE_COMMAND, "local.cli", True),
+            (commands.COMPUTER_EXECUTION_APPROVE_COMMAND, "local.http", False),
+            (commands.COMPUTER_EXECUTION_PREPARE_COMMAND, "plugin.runtime", False),
+            (COMPUTER_EXECUTION_COMMAND_NAME, "plugin.runtime", False),
+            (commands.COMPUTER_EXECUTION_APPROVE_COMMAND, "plugin.runtime", False),
+        )
+        for command_name, origin, expected in cases:
+            with self.subTest(command_name=command_name, origin=origin):
+                decision = commands.COMPUTER_EXECUTION_COMMAND_POLICY.decide(
+                    CommandRequest(
+                        command_name=command_name,
+                        origin=origin,
+                    )
+                )
+                self.assertIs(decision.allowed, expected)
+
+    def test_command_policy_denial_precedes_prepare_and_execute_effects(self) -> None:
+        class _DeniedPolicy:
+            def require_allowed(self, request: object) -> None:
+                del request
+                raise PermissionError("denied")
+
+        fixture = _fixture(origin="local.http")
+        preparation = _PreparationHarness(fixture)
+        execution = _Harness(fixture)
+        with patch.object(
+            commands,
+            "COMPUTER_EXECUTION_COMMAND_POLICY",
+            _DeniedPolicy(),
+        ):
+            approval_admitted = commands.admit_local_cli_supervised_computer_execution_approval()
+            prepare_result = preparation.prepare()
+            execute_result = execution.execute()
+
+        self.assertFalse(approval_admitted)
+        self.assertIs(
+            prepare_result.state,
+            PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+        )
+        self.assertIs(
+            execute_result.state,
+            ComputerExecutionDirectResultState.COMMAND_DENIED,
+        )
+        self.assertEqual(preparation.events, [])
+        self.assertEqual(execution.events, [])
+
     def test_prepare_success_obeys_exact_validation_construction_and_persistence_order(
         self,
     ) -> None:

@@ -23,6 +23,12 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.command_idempotency import CommandIdempotencyScope
+from branespace.kernel.domain.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+    CommandDescriptor,
+    CommandRequest,
+)
 from branespace.kernel.domain.computer_execution_supervision import (
     COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
     COMPUTER_EXECUTION_CHALLENGE_TOKEN_BYTES,
@@ -62,6 +68,7 @@ from branespace.kernel.domain.computer_resources import (
 from branespace.kernel.ports.computer_executions import (
     ComputerChallengePreparationState,
 )
+from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 from .challenge_packets import (
     parse_unique_computer_execution_challenge_packet,
@@ -111,8 +118,37 @@ from .resource_preparations import (
 )
 
 __all__ = (
+    "COMPUTER_EXECUTION_APPROVE_COMMAND",
+    "COMPUTER_EXECUTION_COMMAND_POLICY",
+    "COMPUTER_EXECUTION_PREPARE_COMMAND",
     "DirectSupervisedComputerExecutionService",
+    "admit_local_cli_supervised_computer_execution_approval",
     "utc_now",
+)
+
+COMPUTER_EXECUTION_PREPARE_COMMAND = "kernel.computer_executions.prepare_supervised"
+COMPUTER_EXECUTION_APPROVE_COMMAND = "kernel.computer_executions.approve_supervised"
+COMPUTER_EXECUTION_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=COMPUTER_EXECUTION_PREPARE_COMMAND,
+            allowed_origins=(
+                LOCAL_CLI_COMMAND_ORIGIN,
+                LOCAL_HTTP_COMMAND_ORIGIN,
+            ),
+        ),
+        CommandDescriptor(
+            name=COMPUTER_EXECUTION_APPROVE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+        CommandDescriptor(
+            name=COMPUTER_EXECUTION_COMMAND_NAME,
+            allowed_origins=(
+                LOCAL_CLI_COMMAND_ORIGIN,
+                LOCAL_HTTP_COMMAND_ORIGIN,
+            ),
+        ),
+    )
 )
 
 _IDEMPOTENCY_TTL = timedelta(hours=24)
@@ -170,6 +206,34 @@ def utc_now() -> datetime:
 
 def _challenge_token_entropy() -> bytes:
     return secrets.token_bytes(COMPUTER_EXECUTION_CHALLENGE_TOKEN_BYTES)
+
+
+def admit_local_cli_supervised_computer_execution_approval() -> bool:
+    """Admit only the host-fixed local controlling-terminal approval command."""
+
+    return _command_origin_is_allowed(
+        command_name=COMPUTER_EXECUTION_APPROVE_COMMAND,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+    )
+
+
+def _command_origin_is_allowed(
+    *,
+    command_name: str,
+    command_origin: str,
+) -> bool:
+    try:
+        COMPUTER_EXECUTION_COMMAND_POLICY.require_allowed(
+            CommandRequest(
+                command_name=command_name,
+                origin=command_origin,
+            )
+        )
+    except CommandPolicyDenied:
+        return False
+    except Exception:
+        return False
+    return True
 
 
 @dataclass(slots=True)
@@ -233,6 +297,13 @@ class DirectSupervisedComputerExecutionService:
             return _prepare_command_result(
                 state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
             )
+        if not _command_origin_is_allowed(
+            command_name=COMPUTER_EXECUTION_PREPARE_COMMAND,
+            command_origin=command.command_origin,
+        ):
+            return _prepare_command_result(
+                state=PrepareSupervisedComputerCommandState.COMMAND_DENIED,
+            )
         try:
             return self._prepare_supervised(command=command)
         except Exception:
@@ -245,6 +316,19 @@ class DirectSupervisedComputerExecutionService:
         command: ExecuteSupervisedComputerCommand,
     ) -> ComputerExecutionDirectResult:
         custody = _ExecutionCustody()
+        if type(command) is not ExecuteSupervisedComputerCommand:
+            return _direct_result(
+                state=ComputerExecutionDirectResultState.COMMAND_DENIED,
+                reason_code=_INVALID_COMMAND_REASON,
+            )
+        if not _command_origin_is_allowed(
+            command_name=COMPUTER_EXECUTION_COMMAND_NAME,
+            command_origin=command.command_origin,
+        ):
+            return _direct_result(
+                state=ComputerExecutionDirectResultState.COMMAND_DENIED,
+                reason_code=_INVALID_COMMAND_REASON,
+            )
         try:
             return self._execute_supervised(command=command, custody=custody)
         except BaseException as error:

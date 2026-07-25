@@ -642,6 +642,68 @@ class ComputerExecutionControllingTerminalTests(unittest.TestCase):
         self.assertEqual(fake.attributes, _initial_attributes())
         self.assertEqual(fake.close_calls, [9])
 
+    def test_prepared_confirmation_reads_visible_phrase_from_opened_state(self) -> None:
+        with _fake_terminal(reads=[_EXPECTED_PHRASE + b"\n"]) as fake:
+            session = open_local_computer_execution_controlling_terminal()
+            self.assertTrue(
+                session.present_and_confirm_prepared(
+                    display_bytes=_DISPLAY,
+                    expected_phrase=_EXPECTED_PHRASE,
+                )
+            )
+
+        self.assertEqual(fake.writes, [_DISPLAY])
+        self.assertEqual(fake.read_chunks, [])
+        self.assertEqual(fake.attributes, _initial_attributes())
+        self.assertEqual(fake.close_calls, [9])
+
+    def test_exact_selection_returns_only_matching_index_and_closes(self) -> None:
+        accepted = (
+            b"select 00000000-0000-4000-8000-000000000001",
+            b"select 00000000-0000-4000-8000-000000000002",
+        )
+        with _fake_terminal(reads=[accepted[1] + b"\n"]) as fake:
+            session = open_local_computer_execution_controlling_terminal()
+            selected = session.present_and_select_exact(
+                display_bytes=_DISPLAY,
+                accepted_phrases=accepted,
+            )
+
+        self.assertEqual(selected, 1)
+        self.assertEqual(fake.writes, [_DISPLAY])
+        self.assertEqual(fake.attributes, _initial_attributes())
+        self.assertEqual(fake.close_calls, [9])
+
+    def test_exact_selection_refuses_wrong_duplicate_or_non_ascii_phrases(self) -> None:
+        cases = (
+            (
+                [b"select wrong\n"],
+                (
+                    b"select 00000000-0000-4000-8000-000000000001",
+                    b"select 00000000-0000-4000-8000-000000000002",
+                ),
+            ),
+            (
+                [],
+                (
+                    b"select 00000000-0000-4000-8000-000000000001",
+                    b"select 00000000-0000-4000-8000-000000000001",
+                ),
+            ),
+            ([], (b"select \xff",)),
+        )
+        for reads, accepted in cases:
+            with self.subTest(accepted=accepted), _fake_terminal(reads=reads) as fake:
+                session = open_local_computer_execution_controlling_terminal()
+                with self.assertRaises(ComputerExecutionControllingTerminalInputError):
+                    session.present_and_select_exact(
+                        display_bytes=_DISPLAY,
+                        accepted_phrases=accepted,
+                    )
+
+            self.assertEqual(fake.attributes, _initial_attributes())
+            self.assertEqual(fake.close_calls, [9])
+
     def test_packet_accepts_exact_content_ceiling_plus_lf(self) -> None:
         packet = b"x" * terminal_module._MAX_APPROVAL_PACKET_CONTENT_BYTES
         with _fake_terminal(reads=[packet, b"\n"]) as fake:

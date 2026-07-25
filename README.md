@@ -114,8 +114,10 @@ token-keyed plan, records intent before one provider attempt, and quarantines
 every alias of a physical resource after an unknown outcome. CLI and
 authenticated HTTP call the same application service, but raw HTTP cannot
 self-approve and only HTTP execute uses idempotency. Execution-handler
-registration remains blocked until the exact provider runs under a dedicated
-single-purpose supervisor with exclusive child-process custody.
+registration is admitted only when the exact provider runs under a dedicated
+single-purpose supervisor with exclusive child-process custody. This
+direct-supervised profile does not grant an agent computer authority; finite
+Run-bound delegation remains a separately gated decision.
 
 ## Development Environment
 
@@ -164,6 +166,45 @@ python -m branespace serve --help
 python -m branespace plugins list --home /tmp/branespace-home --plugin-source-root plugins
 python -m branespace plugins install ai.branespace.core.settings --home /tmp/branespace-home --plugin-source-root plugins
 ```
+
+For an installed, enabled, and activated computer provider that satisfies
+ADR-122's supervisor gate, the direct local surface is:
+
+```sh
+python -m branespace computer-resources list \
+  --home /tmp/branespace-home \
+  --plugin-source-root plugins \
+  --plugin-source-root /path/to/provider-catalog
+
+python -m branespace computer-executions execute \
+  --home /tmp/branespace-home \
+  --plugin-source-root plugins \
+  --plugin-source-root /path/to/provider-catalog \
+  --executable /usr/bin/printf \
+  --cwd /tmp \
+  --argument=%s \
+  --argument=hello
+
+python -m branespace computer-executions show <operation-id> \
+  --home /tmp/branespace-home
+```
+
+`execute` mounts one runtime generation, presents its safe resource records on
+the controlling terminal, and requires exact resource selection and exact
+plan approval there. It never auto-selects a sole provider. References printed
+by the standalone `list` command are diagnostic and expire with that process.
+Both source roots are required here: the Core catalog supplies the exact
+source-only contract steward, while the external catalog supplies the activated
+provider.
+
+Authenticated HTTP exposes only `GET /api/v1/computer-resources`,
+`POST /api/v1/computer-execution-challenges`,
+`POST /api/v1/computer-executions`, and metadata-only
+`GET /api/v1/computer-executions/{operation_id}`. The exact challenge packet
+returned by preparation must first be approved out of band with
+`computer-executions approve`, then submitted unchanged for execution. Only
+the execute request has an `Idempotency-Key`; neither the raw bearer token nor
+its full `Bearer ...` presentation is a valid key.
 
 ## Local Web Shell Development
 

@@ -22,6 +22,9 @@ from branespace.surfaces.http.contracts.capability_invocation_traces import (
 from branespace.surfaces.http.contracts.capability_invocations import (
     CapabilityInvocationCommand,
 )
+from branespace.surfaces.http.contracts.computer_executions import (
+    ComputerExecutionEndpoint,
+)
 from branespace.surfaces.http.contracts.connections import ConnectionCommand
 from branespace.surfaces.http.contracts.events import EventLedgerReader
 from branespace.surfaces.http.contracts.memory_aware_agent_runs import (
@@ -84,6 +87,12 @@ class LocalHttpCommandAuthorityVerifier(Protocol):
         authorization_header: str | None,
     ) -> LocalHttpCommandAuthorityDecision: ...
 
+    def idempotency_key_collides_with_authority(
+        self,
+        *,
+        idempotency_key: str,
+    ) -> bool: ...
+
 
 @dataclass(frozen=True)
 class HttpServices:
@@ -101,6 +110,7 @@ class HttpServices:
     ) = None
     capability_invocation_trace_reader: CapabilityInvocationTraceReader | None = None
     connection_command: ConnectionCommand | None = None
+    computer_execution_endpoint: ComputerExecutionEndpoint | None = None
     event_ledger_reader: EventLedgerReader | None = None
     memory_aware_agent_run_command: MemoryAwareAgentRunCommand | None = None
     memory_revectorization_endpoint: MemoryRevectorizationEndpoint | None = None

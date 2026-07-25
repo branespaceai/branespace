@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import unittest
 from unittest.mock import patch
 
@@ -82,6 +83,34 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         self.assertNotIn("local-secret", repr(verifier))
         self.assertNotIn("wrong-secret", repr(denied))
 
+    def test_verifier_detects_authority_idempotency_collisions_without_disclosure(
+        self,
+    ) -> None:
+        verifier = LocalHttpCommandAuthorityVerifier(
+            expected_token="local-secret",
+            authority_scope="app_home:/tmp/branespace",
+        )
+
+        with patch(
+            "branespace.app.services.http_command_authority.service.hmac.compare_digest",
+            wraps=hmac.compare_digest,
+        ) as compare_digest:
+            raw_collision = verifier.idempotency_key_collides_with_authority(
+                idempotency_key="local-secret",
+            )
+            header_collision = verifier.idempotency_key_collides_with_authority(
+                idempotency_key="Bearer local-secret",
+            )
+            distinct = verifier.idempotency_key_collides_with_authority(
+                idempotency_key="independent-attempt",
+            )
+
+        self.assertTrue(raw_collision)
+        self.assertTrue(header_collision)
+        self.assertFalse(distinct)
+        self.assertEqual(compare_digest.call_count, 6)
+        self.assertNotIn("local-secret", repr(verifier))
+
     def test_generated_authority_token_is_non_empty_and_unpadded(self) -> None:
         token = generate_local_http_command_authority_token()
 
@@ -139,6 +168,8 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             "/api/v1/connections/onboard": {"POST"},
             "/api/v1/connections/{connection_id}": {"DELETE", "PUT"},
             "/api/v1/connections/{connection_id}/disable": {"POST"},
+            "/api/v1/computer-execution-challenges": {"POST"},
+            "/api/v1/computer-executions": {"POST"},
             "/api/v1/memory-revectorizations": {"POST"},
             "/api/v1/memory-revectorizations/{job_id}/cancel": {"POST"},
             "/api/v1/plugin-settings/{plugin_id}": {"PUT"},

@@ -27,6 +27,7 @@ from branespace.app.services.computer_executions.persistence import (
 )
 from branespace.app.services.computer_executions.presenter import (
     LocalComputerExecutionPresenterState,
+    approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
     approve_supervised_computer_execution_from_local_controlling_terminal,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -249,6 +250,19 @@ class _FakeTerminal:
             raise self.present_error
         return self.presenter_approved
 
+    def present_and_confirm_prepared(
+        self,
+        *,
+        display_bytes: bytes,
+        expected_phrase: bytes,
+    ) -> bool:
+        self.events.append("terminal_present_prepared")
+        self.display_bytes = display_bytes
+        self.expected_phrase = expected_phrase
+        if self.present_error is not None:
+            raise self.present_error
+        return self.presenter_approved
+
 
 def _open_fake_terminal(terminal: _FakeTerminal):
     def open_terminal() -> _FakeTerminal:
@@ -426,6 +440,124 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             "approved",
         ):
             self.assertNotIn(forbidden, str(signature).lower())
+
+    def test_prepared_boundary_accepts_only_app_home_and_in_memory_packet(self) -> None:
+        signature = inspect.signature(
+            approve_prepared_supervised_computer_execution_from_local_controlling_terminal
+        )
+
+        self.assertEqual(tuple(signature.parameters), ("app_home", "packet_payload"))
+        self.assertTrue(
+            all(
+                parameter.kind is inspect.Parameter.KEYWORD_ONLY
+                for parameter in signature.parameters.values()
+            )
+        )
+
+    def test_prepared_packet_uses_same_persistence_flow_without_hidden_read(self) -> None:
+        _, packet, _, prepared = _fixture(command_origin="local.cli")
+        events: list[str] = []
+        terminal = _FakeTerminal(packet_bytes=b"must-not-be-read", events=events)
+        applied: dict[str, object] = {}
+
+        def read_challenge(**kwargs: object) -> ComputerSupervisedChallenge:
+            del kwargs
+            events.append("immutable_read")
+            return prepared
+
+        def access_challenge(**kwargs: object) -> ComputerSupervisedChallenge:
+            del kwargs
+            events.append("access")
+            return prepared
+
+        def apply_decision(**kwargs: object) -> ComputerChallengePresenterDecisionResult:
+            events.append("apply")
+            applied["terminal_closed"] = terminal.closed
+            return _decision_result(
+                state=ComputerChallengePresenterDecisionState.APPROVED,
+                expected=kwargs["expected"],
+                presenter_approved=kwargs["presenter_approved"],
+                transitioned_at=kwargs["transitioned_at"],
+            )
+
+        with (
+            patch.object(
+                presenter,
+                "open_local_computer_execution_controlling_terminal",
+                side_effect=_open_fake_terminal(terminal),
+            ),
+            patch.object(
+                presenter,
+                "read_durable_challenge",
+                side_effect=read_challenge,
+            ),
+            patch.object(
+                presenter,
+                "access_durable_challenge",
+                side_effect=access_challenge,
+            ),
+            patch.object(
+                presenter,
+                "apply_presenter_decision",
+                side_effect=apply_decision,
+            ),
+            patch.object(
+                presenter,
+                "_current_utc_timestamp",
+                side_effect=(ACCESS_AT, DECIDED_AT),
+            ),
+        ):
+            state = approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+                app_home=APP_HOME,
+                packet_payload=packet.to_transport_payload(),
+            )
+
+        self.assertIs(state, LocalComputerExecutionPresenterState.APPROVED)
+        self.assertNotIn("terminal_read", events)
+        self.assertEqual(
+            events,
+            [
+                "terminal_open",
+                "terminal_enter",
+                "immutable_read",
+                "access",
+                "terminal_present_prepared",
+                "terminal_exit",
+                "apply",
+            ],
+        )
+        self.assertEqual(applied, {"terminal_closed": True})
+
+    def test_approval_command_policy_denial_precedes_terminal_and_durability(self) -> None:
+        _, packet, _, _ = _fixture()
+        denied_admission = Mock(return_value=False)
+        with (
+            patch.object(
+                presenter,
+                "admit_local_cli_supervised_computer_execution_approval",
+                denied_admission,
+            ),
+            patch.object(
+                presenter,
+                "open_local_computer_execution_controlling_terminal",
+            ) as open_terminal,
+            patch.object(presenter, "read_durable_challenge") as durable_read,
+        ):
+            pasted = approve_supervised_computer_execution_from_local_controlling_terminal(
+                app_home=APP_HOME
+            )
+            prepared = (
+                approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+                    app_home=APP_HOME,
+                    packet_payload=packet.to_transport_payload(),
+                )
+            )
+
+        self.assertIs(pasted, LocalComputerExecutionPresenterState.APPROVAL_DENIED)
+        self.assertIs(prepared, LocalComputerExecutionPresenterState.APPROVAL_DENIED)
+        self.assertEqual(denied_admission.call_count, 2)
+        open_terminal.assert_not_called()
+        durable_read.assert_not_called()
 
     def test_exact_order_keeps_packet_hidden_until_access_reverification_and_closes_before_write(
         self,
@@ -1099,8 +1231,9 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
         expected_result: LocalComputerExecutionPresenterState,
         expected_challenge_state: str,
         expected_invalidation: ComputerSupervisedChallengeInvalidationCode | None,
+        prepared_in_memory: bool = False,
     ) -> None:
-        packet_bytes, _, _, prepared = _fixture()
+        packet_bytes, packet, _, prepared = _fixture()
         persisted = prepare_durable_challenge(
             app_home=self.app_home,
             challenge=prepared,
@@ -1123,9 +1256,17 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
                 side_effect=(ACCESS_AT, DECIDED_AT),
             ),
         ):
-            result = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=self.app_home
-            )
+            if prepared_in_memory:
+                result = (
+                    approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+                        app_home=self.app_home,
+                        packet_payload=packet.to_transport_payload(),
+                    )
+                )
+            else:
+                result = approve_supervised_computer_execution_from_local_controlling_terminal(
+                    app_home=self.app_home
+                )
 
         self.assertIs(result, expected_result)
         durable = read_durable_challenge(
@@ -1152,6 +1293,15 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
             expected_result=LocalComputerExecutionPresenterState.PRESENTER_DENIED,
             expected_challenge_state="invalidated",
             expected_invalidation=(ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED),
+        )
+
+    def test_in_memory_prepared_packet_uses_identical_durable_decision(self) -> None:
+        self._assert_durable_transition(
+            approved=False,
+            expected_result=LocalComputerExecutionPresenterState.PRESENTER_DENIED,
+            expected_challenge_state="invalidated",
+            expected_invalidation=(ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED),
+            prepared_in_memory=True,
         )
 
     def test_challenge_expiring_during_human_review_cannot_be_approved(self) -> None:
