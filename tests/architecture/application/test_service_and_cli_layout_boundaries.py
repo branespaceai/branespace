@@ -1,0 +1,412 @@
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+
+from tests.support.architecture.import_references import (
+    imported_module_names,
+    imports_forbidden_prefix,
+)
+from tests.support.architecture.paths import (
+    PACKAGE_ROOT,
+    python_source_files,
+)
+from tests.support.architecture.source_references import (
+    text_symbol_references,
+)
+
+
+class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_app_services_use_explicit_package_layout(self) -> None:
+        service_root = PACKAGE_ROOT / "app" / "services"
+        root_modules = sorted(
+            path.name for path in service_root.glob("*.py") if path.name != "__init__.py"
+        )
+        missing_modules = []
+        unexpected_modules = []
+        allowed_modules = {"__init__.py", "dtos.py", "queries.py", "commands.py", "results.py"}
+        allowed_modules_by_package = {
+            Path("app/services/computer_executions"): {
+                *("challenge_packets.py", "execution_lifecycle.py"),
+                *("persistence.py", "persistence_dtos.py", "persistence_proofs.py"),
+                "presenter.py",
+                *("process_gate_primitives.py", "process_gates.py"),
+                "resource_preparations.py",
+            },
+            Path("app/services/conversations"): {
+                "capability_result_messages.py",
+                "capability_result_provenance_queries.py",
+                "contracts.py",
+                "context_model_turns.py",
+                "context_preview.py",
+                "main_conversation.py",
+                "message_graph.py",
+                "model_capability_causality.py",
+                "model_provenance_queries.py",
+                "model_turns.py",
+                "relation_shapes.py",
+                "turn_step_chain.py",
+            },
+            Path("app/services/connections"): {
+                "contract_resolution.py",
+                "onboarding.py",
+                "secret_cleanup.py",
+            },
+            Path("app/services/local_access/http_command_authority"): {"service.py"},
+            Path("app/services/models/inference"): {
+                "authority_commands.py",
+                "binding_inspection.py",
+                "bindings.py",
+                "bound_invocations.py",
+                "contracts.py",
+                "delegation_runtime.py",
+                "invocation_event_queries.py",
+                "invocation_events.py",
+            },
+            Path("app/services/models/embedding"): {
+                "authority_commands.py",
+                *("binding_evidence.py", "bindings.py"),
+                "bound_invocations.py",
+                "invocation_events.py",
+            },
+            Path("app/services/models/provider_options"): {
+                "foreground.py",
+            },
+            Path("app/services/permissions"): {
+                "audit_queries.py",
+                "decision_queries.py",
+                "promptability_queries.py",
+                "recovery_commands.py",
+            },
+            Path("app/services/plugin_runtime"): {
+                *("computer_facets.py", "computer_mount_state.py", "computer_mounts.py"),
+                *("contribution_materialization.py", "contribution_publication.py"),
+                *("facet_normalization.py", "health.py"),
+                *("lifecycle.py", "mount.py"),
+                *("registration.py", "requirement_normalization.py"),
+                *("runtime_loading.py", "scopes.py"),
+            },
+        }
+        for service_package in sorted(
+            path
+            for path in service_root.iterdir()
+            if path.is_dir()
+            and path.name != "__pycache__"
+            and (any(path.glob("*.py")) or any(path.glob("*/__init__.py")))
+        ):
+            module_names = {path.name for path in service_package.glob("*.py")}
+            is_hub = any(service_package.glob("*/__init__.py"))
+            relative_package = service_package.relative_to(PACKAGE_ROOT)
+            extras = allowed_modules_by_package.get(relative_package, set())
+            required_modules = {"__init__.py"} if is_hub else {"__init__.py", "dtos.py"}
+            package_allowed_modules = {"__init__.py"} if is_hub else allowed_modules | extras
+            for module_name in sorted(required_modules - module_names):
+                missing_modules.append(f"{relative_package}/{module_name}")
+            if not is_hub and not {"queries.py", "commands.py"} & module_names:
+                missing_modules.append(f"{relative_package}/queries.py or commands.py")
+            for module_name in sorted(module_names - package_allowed_modules):
+                unexpected_modules.append(f"{relative_package}/{module_name}")
+
+        memory_root = service_root / "memory"
+        expected_memory_subagendas = {
+            "operation_authority",
+            "operation_contracts",
+            "operation_coordination",
+            "operation_databases",
+            "operation_invocations",
+            "provider_databases",
+            "revectorizations",
+        }
+        actual_memory_subagendas = {
+            path.name
+            for path in memory_root.iterdir()
+            if path.is_dir() and path.name != "__pycache__"
+        }
+        self.assertEqual(actual_memory_subagendas, expected_memory_subagendas)
+        self.assertEqual(
+            {
+                path.name
+                for path in (memory_root / "operation_coordination").iterdir()
+                if path.is_dir() and path.name != "__pycache__"
+            },
+            {"active_generation", "plans"},
+        )
+        expected_memory_modules = {
+            Path("operation_contracts"): {
+                "__init__.py",
+                "active_generation_pin_values.py",
+                "bindings.py",
+                "dtos.py",
+                "execution_profiles.py",
+                "observations.py",
+            },
+            Path("operation_authority"): {
+                "__init__.py",
+                "authority_checks.py",
+                "authority_commands.py",
+                "caller_evidence.py",
+                "caller_operations.py",
+                "caller_owners.py",
+                "invocation_events.py",
+                "queries.py",
+            },
+            Path("operation_coordination"): {"__init__.py"},
+            Path("operation_coordination/active_generation"): {
+                "__init__.py",
+                "admission.py",
+                "binding_resolution.py",
+                "custody_types.py",
+                "lane_claims.py",
+                "lane_database.py",
+                "lane_state.py",
+                "participant_materialization.py",
+                "plan_admission.py",
+                "profile_binding.py",
+                "profile_database_admission.py",
+                "profile_database_cleanup.py",
+                "profile_participant_admission.py",
+                "profile_validation.py",
+            },
+            Path("operation_coordination/plans"): {
+                "__init__.py",
+                "currentness.py",
+                "models.py",
+                "preparation.py",
+                "retention_dependencies.py",
+                "runtime_evidence.py",
+            },
+            Path("operation_databases"): {
+                "__init__.py",
+                "database_facets.py",
+                "profile_database_facets.py",
+            },
+            Path("operation_invocations"): {
+                "__init__.py",
+                "coordinator.py",
+                "fanout_execution.py",
+                "fanout_types.py",
+                "fanout_validation.py",
+                "observe_context.py",
+                "observe_context_values.py",
+                "observe_execution.py",
+                "observe_outcomes.py",
+                "profile_coordination.py",
+                "recall_context.py",
+                "recall_execution.py",
+                "recall_outcomes.py",
+            },
+            Path("provider_databases"): {
+                "__init__.py",
+                "binding_evidence.py",
+                "commands.py",
+                "dtos.py",
+                "pin_reads.py",
+                "queries.py",
+            },
+            Path("revectorizations"): {
+                "__init__.py",
+                "acquisition.py",
+                "cancel_commands.py",
+                "cancel_dtos.py",
+                "commands.py",
+                "context_checkpoints.py",
+                "driver.py",
+                "dtos.py",
+                "foreground.py",
+                "provider_context.py",
+                "provider_context_contracts.py",
+                "queries.py",
+                "reacquisition.py",
+                "runner.py",
+                "target_admission.py",
+                "terminal_reconciliation.py",
+                "wake_worker.py",
+            },
+        }
+        for relative_package, expected_modules in expected_memory_modules.items():
+            with self.subTest(memory_package=relative_package.as_posix()):
+                self.assertEqual(
+                    {path.name for path in (memory_root / relative_package).glob("*.py")},
+                    expected_modules,
+                )
+
+        active_generation_root = memory_root / "operation_coordination" / "active_generation"
+        active_generation_fragment_classes = {
+            "lane_claims.py": "_MemoryProfileLaneClaimsMixin",
+            "lane_database.py": "_MemoryProfileLaneDatabaseMixin",
+            "lane_state.py": "_MemoryProfileLaneStateMixin",
+            "profile_binding.py": "_MemoryProfileBindingMixin",
+            "profile_database_admission.py": "_MemoryProfileDatabaseAdmissionMixin",
+            "profile_database_cleanup.py": "_MemoryProfileDatabaseCleanupMixin",
+            "profile_validation.py": "_MemoryProfileValidationMixin",
+        }
+        for module_name, expected_class_name in active_generation_fragment_classes.items():
+            tree = ast.parse((active_generation_root / module_name).read_text(encoding="utf-8"))
+            with self.subTest(active_generation_fragment=module_name):
+                self.assertEqual(
+                    tuple(node.name for node in tree.body if isinstance(node, ast.ClassDef)),
+                    (expected_class_name,),
+                )
+        for module_name, expected_function_name in (
+            (
+                "profile_database_admission.py",
+                "_require_memory_profile_database_lane_eligible",
+            ),
+            (
+                "profile_database_cleanup.py",
+                "_require_memory_profile_database_cleanup_lane_identity",
+            ),
+        ):
+            tree = ast.parse((active_generation_root / module_name).read_text(encoding="utf-8"))
+            with self.subTest(active_generation_function=module_name):
+                self.assertIn(
+                    expected_function_name,
+                    tuple(
+                        node.name
+                        for node in tree.body
+                        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
+                    ),
+                )
+        custody_tree = ast.parse(
+            (active_generation_root / "custody_types.py").read_text(encoding="utf-8")
+        )
+        custody_bases = {
+            node.name: tuple(base.id for base in node.bases if isinstance(base, ast.Name))
+            for node in custody_tree.body
+            if isinstance(node, ast.ClassDef)
+        }
+        self.assertEqual(
+            custody_bases["_MemoryProfileLaneExecutionCustody"],
+            (
+                "_MemoryProfileLaneClaimsMixin",
+                "_MemoryProfileLaneDatabaseMixin",
+                "_MemoryProfileLaneStateMixin",
+            ),
+        )
+        self.assertEqual(
+            custody_bases["_VolatileMemoryProfilePlanCoordinationCapsule"],
+            (
+                "_MemoryProfileBindingMixin",
+                "_MemoryProfileDatabaseAdmissionMixin",
+                "_MemoryProfileDatabaseCleanupMixin",
+                "_MemoryProfileValidationMixin",
+            ),
+        )
+
+        self.assertEqual(root_modules, [])
+        self.assertEqual(missing_modules, [])
+        self.assertEqual(unexpected_modules, [])
+
+    def test_http_command_authority_service_owns_verifier_implementation(self) -> None:
+        service_package = PACKAGE_ROOT / "app/services/local_access/http_command_authority"
+        service_source = (service_package / "service.py").read_text(encoding="utf-8")
+        commands_source = (service_package / "commands.py").read_text(encoding="utf-8")
+
+        service_owned_markers = (
+            "import hmac",
+            "import secrets",
+            "class LocalHttpCommandAuthorityVerifier:",
+            "def bearer_token_from_authorization_header(",
+            "def generate_local_http_command_authority_token(",
+        )
+
+        for marker in service_owned_markers:
+            with self.subTest(marker=marker):
+                self.assertIn(marker, service_source)
+                self.assertNotIn(marker, commands_source)
+
+    def test_command_idempotency_does_not_add_background_worker_or_scheduler(
+        self,
+    ) -> None:
+        command_idempotency_paths = tuple(
+            sorted(
+                path
+                for path in python_source_files()
+                if "command_idempotency" in path.relative_to(PACKAGE_ROOT).parts
+            )
+        )
+        forbidden_import_roots = (
+            "asyncio",
+            "threading",
+            "multiprocessing",
+            "sched",
+        )
+        forbidden_symbols = (
+            "BackgroundTasks",
+            "create_task",
+            "ensure_future",
+            "while True",
+            "APScheduler",
+            "schedule",
+            "daemon",
+        )
+        offenders = []
+
+        self.assertTrue(command_idempotency_paths)
+
+        for path in command_idempotency_paths:
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_import_roots):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_command_idempotency_registry_does_not_persist_payloads_responses_or_tokens(
+        self,
+    ) -> None:
+        registry_paths = (
+            PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations" / "0004_command_idempotency.sql",
+            PACKAGE_ROOT / "data_layer" / "sqlite" / "command_idempotency" / "store.py",
+        )
+        forbidden_symbols = (
+            "payload_json",
+            "response_json",
+            "response_data",
+            "authority_token",
+            "raw_token",
+            "secret",
+            "handler_name",
+            "module_name",
+            "traceback",
+            "locals",
+        )
+        offenders = []
+
+        for path in registry_paths:
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_app_service_dtos_are_transport_and_adapter_neutral(self) -> None:
+        forbidden_prefixes = (
+            "branespace",
+            "fastapi",
+            "starlette",
+            "uvicorn",
+            "pydantic",
+            "sqlite3",
+            "plugins",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "app" / "services").glob("*/dtos.py"):
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_app_services_do_not_import_surfaces_server_or_cli(self) -> None:
+        forbidden_prefixes = (
+            "branespace.surfaces",
+            "branespace.app.server",
+            "branespace.app.cli",
+        )
+        offenders = []
+        for path in (PACKAGE_ROOT / "app" / "services").rglob("*.py"):
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])

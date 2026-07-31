@@ -1,0 +1,676 @@
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable
+from contextlib import closing
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from uuid import UUID
+
+from branespace.app.services.plugin_runtime import MountedPluginRuntime
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.memory_revectorizations.store import (
+    MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
+    SQLiteMemoryRevectorizeJobAuthorizationStore,
+)
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.extensions.runtime import (
+    Job,
+    JobState,
+)
+from branespace.kernel.domain.memory.revectorization_jobs import (
+    MemoryRevectorizeJobAuthorization,
+    MemoryRevectorizeJobAuthorizationState,
+    MemoryRevectorizeJobMetadata,
+)
+from branespace.kernel.domain.memory.revectorization_primitives import (
+    MEMORY_REVECTORIZE_JOB_TYPE,
+)
+from branespace.kernel.ports.memory_revectorizations import (
+    MemoryRevectorizeJobAuthorizationRecord,
+)
+
+from .acquisition import (
+    _MemoryRevectorizationJobAcquisitionLane,
+    _revalidate_loaded_job_authorization,
+)
+from .runner import (
+    _MemoryRevectorizationRunnerResult,
+    _MemoryRevectorizationRunnerResultState,
+    _run_memory_revectorization_job_once,
+)
+
+__all__: tuple[str, ...] = ()
+
+_MAX_RUNNER_ATTEMPTS_PER_WAKE = 3
+_UNKNOWN_OUTCOME_RETRY_LIMIT = 1
+
+
+class _MemoryRevectorizationJobDriveState(StrEnum):
+    TERMINAL = "terminal"
+    LIVE_UNAVAILABLE = "live_unavailable"
+    UNAVAILABLE = "unavailable"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRevectorizationJobDriveResult:
+    """Content-free result of synchronously driving one exact Job wakeup."""
+
+    state: _MemoryRevectorizationJobDriveState
+    runner_attempt_count: int
+    terminal_job_state: JobState | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not _MemoryRevectorizationJobDriveState:
+            raise ValueError("Memory revectorization Job drive result is invalid.")
+        if (
+            type(self.runner_attempt_count) is not int
+            or self.runner_attempt_count < 0
+            or self.runner_attempt_count > _MAX_RUNNER_ATTEMPTS_PER_WAKE
+        ):
+            raise ValueError("Memory revectorization Job drive result is invalid.")
+        if self.state is _MemoryRevectorizationJobDriveState.TERMINAL:
+            if type(self.terminal_job_state) is not JobState or self.terminal_job_state not in (
+                JobState.COMPLETED,
+                JobState.CANCELLED,
+            ):
+                raise ValueError("Memory revectorization Job drive result is invalid.")
+        elif self.terminal_job_state is not None:
+            raise ValueError("Memory revectorization Job drive result is invalid.")
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization Job drive result>"
+
+
+class _MemoryRevectorizationStartupRecoveryState(StrEnum):
+    COMPLETED = "completed"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRevectorizationStartupRecoveryResult:
+    """Bounded aggregate without Job, provider, scope, or payload identities."""
+
+    state: _MemoryRevectorizationStartupRecoveryState
+    candidate_count: int
+    terminal_count: int
+    live_unavailable_count: int
+    unavailable_count: int
+    outcome_unknown_count: int
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not _MemoryRevectorizationStartupRecoveryState:
+            raise ValueError("Memory revectorization startup recovery result is invalid.")
+        counts = (
+            self.candidate_count,
+            self.terminal_count,
+            self.live_unavailable_count,
+            self.unavailable_count,
+            self.outcome_unknown_count,
+        )
+        if any(type(count) is not int or count < 0 for count in counts):
+            raise ValueError("Memory revectorization startup recovery result is invalid.")
+        classified_count = sum(counts[1:])
+        if self.state is _MemoryRevectorizationStartupRecoveryState.COMPLETED:
+            if (
+                self.candidate_count > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT
+                or classified_count != self.candidate_count
+            ):
+                raise ValueError("Memory revectorization startup recovery result is invalid.")
+        elif any(counts):
+            raise ValueError("Memory revectorization startup recovery result is invalid.")
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization startup recovery result>"
+
+
+class _MemoryRevectorizationStartupDiscoveryState(StrEnum):
+    COMPLETED = "completed"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRevectorizationStartupDiscoveryResult:
+    """One bounded, repr-hidden snapshot of exact live Job identities."""
+
+    state: _MemoryRevectorizationStartupDiscoveryState
+    job_ids: tuple[str, ...] = field(repr=False)
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not _MemoryRevectorizationStartupDiscoveryState:
+            raise ValueError("Memory revectorization startup discovery result is invalid.")
+        if type(self.job_ids) is not tuple:
+            raise ValueError("Memory revectorization startup discovery result is invalid.")
+        if self.state is _MemoryRevectorizationStartupDiscoveryState.UNAVAILABLE:
+            if self.job_ids:
+                raise ValueError("Memory revectorization startup discovery result is invalid.")
+            return
+        if (
+            len(self.job_ids) > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT
+            or any(_require_job_id(job_id) is None for job_id in self.job_ids)
+            or len(set(self.job_ids)) != len(self.job_ids)
+        ):
+            raise ValueError("Memory revectorization startup discovery result is invalid.")
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization startup discovery result>"
+
+
+class _MemoryRevectorizationCoreDecisionState(StrEnum):
+    LIVE = "live"
+    TERMINAL = "terminal"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _MemoryRevectorizationCoreDecision:
+    state: _MemoryRevectorizationCoreDecisionState
+    lane: _MemoryRevectorizationJobAcquisitionLane | None = None
+    terminal_job_state: JobState | None = None
+
+    def __post_init__(self) -> None:
+        if type(self.state) is not _MemoryRevectorizationCoreDecisionState:
+            raise ValueError("Memory revectorization Core decision is invalid.")
+        if self.state is _MemoryRevectorizationCoreDecisionState.LIVE:
+            if (
+                type(self.lane) is not _MemoryRevectorizationJobAcquisitionLane
+                or self.terminal_job_state is not None
+            ):
+                raise ValueError("Memory revectorization Core decision is invalid.")
+        elif self.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+            if (
+                self.lane is not None
+                or type(self.terminal_job_state) is not JobState
+                or self.terminal_job_state not in (JobState.COMPLETED, JobState.CANCELLED)
+            ):
+                raise ValueError("Memory revectorization Core decision is invalid.")
+        elif self.lane is not None or self.terminal_job_state is not None:
+            raise ValueError("Memory revectorization Core decision is invalid.")
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization Core decision>"
+
+
+_MemoryRevectorizationRunner = Callable[..., _MemoryRevectorizationRunnerResult]
+
+
+class _MemoryRevectorizationDriver:
+    """Synchronous, operation-specific Memory revectorization recovery driver."""
+
+    __slots__ = (
+        "_app_home",
+        "_mounted_runtime",
+        "_plugin_source_roots",
+        "_runner",
+    )
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[Path],
+        mounted_runtime: MountedPluginRuntime,
+        _runner: _MemoryRevectorizationRunner = _run_memory_revectorization_job_once,
+    ) -> None:
+        exact_home, exact_roots = _require_driver_host(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+        )
+        if not callable(_runner):
+            raise ValueError("Memory revectorization driver is unavailable.")
+        self._app_home = exact_home
+        self._plugin_source_roots = exact_roots
+        self._mounted_runtime = mounted_runtime
+        self._runner = _runner
+
+    def __repr__(self) -> str:
+        return "<Memory revectorization driver>"
+
+    def recover_startup(
+        self,
+        *,
+        limit: int = MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
+    ) -> _MemoryRevectorizationStartupRecoveryResult:
+        """Drive one deterministic, bounded snapshot of live Jobs exactly once.
+
+        A full page deliberately schedules no follow-up page and performs no
+        polling.  Any remaining live Jobs are eligible for a later explicit
+        wakeup or process-start recovery snapshot.
+        """
+
+        discovery = self.discover_startup_job_ids(limit=limit)
+        if (
+            type(discovery) is not _MemoryRevectorizationStartupDiscoveryResult
+            or discovery.state is not _MemoryRevectorizationStartupDiscoveryState.COMPLETED
+        ):
+            return _unavailable_recovery_result()
+
+        counts = {
+            _MemoryRevectorizationJobDriveState.TERMINAL: 0,
+            _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE: 0,
+            _MemoryRevectorizationJobDriveState.UNAVAILABLE: 0,
+            _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN: 0,
+        }
+        for job_id in discovery.job_ids:
+            result = self.wake_job(job_id=job_id)
+            counts[result.state] += 1
+        return _MemoryRevectorizationStartupRecoveryResult(
+            state=_MemoryRevectorizationStartupRecoveryState.COMPLETED,
+            candidate_count=len(discovery.job_ids),
+            terminal_count=counts[_MemoryRevectorizationJobDriveState.TERMINAL],
+            live_unavailable_count=counts[_MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE],
+            unavailable_count=counts[_MemoryRevectorizationJobDriveState.UNAVAILABLE],
+            outcome_unknown_count=counts[_MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN],
+        )
+
+    def discover_startup_job_ids(
+        self,
+        *,
+        limit: int = MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
+    ) -> _MemoryRevectorizationStartupDiscoveryResult:
+        """Read one deterministic live-Job snapshot without driving providers."""
+
+        if (
+            type(limit) is not int
+            or limit < 1
+            or limit > MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT
+        ):
+            return _unavailable_discovery_result()
+        try:
+            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
+                candidates = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).list_live(
+                    limit=limit
+                )
+            return _MemoryRevectorizationStartupDiscoveryResult(
+                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
+                job_ids=tuple(candidate.job.id for candidate in candidates),
+            )
+        except Exception:
+            return _unavailable_discovery_result()
+
+    def wake_job(self, *, job_id: str) -> _MemoryRevectorizationJobDriveResult:
+        """Synchronously drive one exact Job with bounded in-call reconciliation."""
+
+        exact_job_id = _require_job_id(job_id)
+        if exact_job_id is None:
+            return _drive_result(_MemoryRevectorizationJobDriveState.UNAVAILABLE)
+        decision = _read_memory_revectorization_core_decision(
+            app_home=self._app_home,
+            job_id=exact_job_id,
+        )
+        if decision.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+            return _terminal_drive_result(
+                runner_attempt_count=0,
+                terminal_job_state=decision.terminal_job_state,
+            )
+        if decision.state is not _MemoryRevectorizationCoreDecisionState.LIVE:
+            return _drive_result(_MemoryRevectorizationJobDriveState.UNAVAILABLE)
+        lane = decision.lane
+        if type(lane) is not _MemoryRevectorizationJobAcquisitionLane:
+            return _drive_result(_MemoryRevectorizationJobDriveState.UNAVAILABLE)
+
+        attempts = 0
+        followed_monotonic_transition = False
+        unknown_outcome_retry_count = 0
+        while attempts < _MAX_RUNNER_ATTEMPTS_PER_WAKE:
+            attempts += 1
+            try:
+                result = self._runner(
+                    app_home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    mounted_runtime=self._mounted_runtime,
+                    job_id=exact_job_id,
+                    lane=lane,
+                )
+            except Exception:
+                return _drive_result(
+                    _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                    runner_attempt_count=attempts,
+                )
+            if type(result) is not _MemoryRevectorizationRunnerResult:
+                return _drive_result(
+                    _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                    runner_attempt_count=attempts,
+                )
+
+            if result.state is _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED:
+                terminal = _read_memory_revectorization_core_decision(
+                    app_home=self._app_home,
+                    job_id=exact_job_id,
+                )
+                if (
+                    _lane_permits_terminal_state(lane, result.terminal_job_state)
+                    and terminal.state is _MemoryRevectorizationCoreDecisionState.TERMINAL
+                    and terminal.terminal_job_state is result.terminal_job_state
+                ):
+                    return _terminal_drive_result(
+                        runner_attempt_count=attempts,
+                        terminal_job_state=terminal.terminal_job_state,
+                    )
+                return _drive_result(
+                    _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
+                    runner_attempt_count=attempts,
+                )
+
+            if result.state is _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE:
+                reread = _read_memory_revectorization_core_decision(
+                    app_home=self._app_home,
+                    job_id=exact_job_id,
+                )
+                if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    return _terminal_drive_result(
+                        runner_attempt_count=attempts,
+                        terminal_job_state=reread.terminal_job_state,
+                    )
+                return _drive_result(
+                    _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                    runner_attempt_count=attempts,
+                )
+
+            if result.state is _MemoryRevectorizationRunnerResultState.REACQUIRE_REQUIRED:
+                next_lane = result.next_lane
+                if followed_monotonic_transition or not _is_monotonic_lane_successor(
+                    lane, next_lane
+                ):
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                        runner_attempt_count=attempts,
+                    )
+                reread = _read_memory_revectorization_core_decision(
+                    app_home=self._app_home,
+                    job_id=exact_job_id,
+                )
+                if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    return _terminal_drive_result(
+                        runner_attempt_count=attempts,
+                        terminal_job_state=reread.terminal_job_state,
+                    )
+                if (
+                    reread.state is not _MemoryRevectorizationCoreDecisionState.LIVE
+                    or reread.lane is not next_lane
+                ):
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                        runner_attempt_count=attempts,
+                    )
+                followed_monotonic_transition = True
+                lane = next_lane
+                continue
+
+            if result.state is _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN:
+                reread = _read_memory_revectorization_core_decision(
+                    app_home=self._app_home,
+                    job_id=exact_job_id,
+                )
+                if reread.state is _MemoryRevectorizationCoreDecisionState.TERMINAL:
+                    return _terminal_drive_result(
+                        runner_attempt_count=attempts,
+                        terminal_job_state=reread.terminal_job_state,
+                    )
+                if reread.state is not _MemoryRevectorizationCoreDecisionState.LIVE:
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
+                        runner_attempt_count=attempts,
+                    )
+                next_lane = reread.lane
+                lane_changed = next_lane is not lane
+                if (
+                    type(next_lane) is not _MemoryRevectorizationJobAcquisitionLane
+                    or unknown_outcome_retry_count >= _UNKNOWN_OUTCOME_RETRY_LIMIT
+                    or (
+                        lane_changed
+                        and (
+                            followed_monotonic_transition
+                            or not _is_monotonic_lane_successor(lane, next_lane)
+                        )
+                    )
+                ):
+                    return _drive_result(
+                        _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
+                        runner_attempt_count=attempts,
+                    )
+                unknown_outcome_retry_count += 1
+                if lane_changed:
+                    followed_monotonic_transition = True
+                lane = next_lane
+                continue
+
+            return _drive_result(
+                _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE,
+                runner_attempt_count=attempts,
+            )
+
+        return _drive_result(
+            _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN,
+            runner_attempt_count=attempts,
+        )
+
+
+def _read_memory_revectorization_core_decision(
+    *,
+    app_home: Path,
+    job_id: str,
+) -> _MemoryRevectorizationCoreDecision:
+    try:
+        with (
+            closing(connect_existing_database(database_path(app_home))) as connection,
+            SQLiteUnitOfWork(connection).transaction(),
+        ):
+            job = SQLiteRuntimeStore(connection).get_job(job_id)
+            record = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(job_id)
+            return _decision_from_records(job=job, record=record)
+    except Exception:
+        return _MemoryRevectorizationCoreDecision(
+            state=_MemoryRevectorizationCoreDecisionState.UNAVAILABLE
+        )
+
+
+def _decision_from_records(
+    *,
+    job: Job | None,
+    record: MemoryRevectorizeJobAuthorizationRecord | None,
+) -> _MemoryRevectorizationCoreDecision:
+    if type(job) is not Job or type(record) is not MemoryRevectorizeJobAuthorizationRecord:
+        return _MemoryRevectorizationCoreDecision(
+            state=_MemoryRevectorizationCoreDecisionState.UNAVAILABLE
+        )
+    authorization_state = record.state
+    if type(authorization_state) is not MemoryRevectorizeJobAuthorizationState:
+        return _MemoryRevectorizationCoreDecision(
+            state=_MemoryRevectorizationCoreDecisionState.UNAVAILABLE
+        )
+    lane = {
+        MemoryRevectorizeJobAuthorizationState.ACTIVE: (
+            _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
+        ),
+        MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED: (
+            _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION
+        ),
+        MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED: (
+            _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION
+        ),
+    }.get(authorization_state)
+    if lane is not None:
+        try:
+            _revalidate_loaded_job_authorization(job=job, record=record, lane=lane)
+        except Exception:
+            return _MemoryRevectorizationCoreDecision(
+                state=_MemoryRevectorizationCoreDecisionState.UNAVAILABLE
+            )
+        return _MemoryRevectorizationCoreDecision(
+            state=_MemoryRevectorizationCoreDecisionState.LIVE,
+            lane=lane,
+        )
+    if (
+        authorization_state is MemoryRevectorizeJobAuthorizationState.INVALIDATED
+        and _terminal_records_match(job=job, record=record)
+    ):
+        return _MemoryRevectorizationCoreDecision(
+            state=_MemoryRevectorizationCoreDecisionState.TERMINAL,
+            terminal_job_state=job.state,
+        )
+    return _MemoryRevectorizationCoreDecision(
+        state=_MemoryRevectorizationCoreDecisionState.UNAVAILABLE
+    )
+
+
+def _terminal_records_match(
+    *,
+    job: Job,
+    record: MemoryRevectorizeJobAuthorizationRecord,
+) -> bool:
+    try:
+        metadata = MemoryRevectorizeJobMetadata.from_payload(job.payload)
+        authorization = MemoryRevectorizeJobAuthorization.from_payload(record.authorization.payload)
+    except Exception:
+        return False
+    if (
+        job.job_type != MEMORY_REVECTORIZE_JOB_TYPE
+        or job.state not in (JobState.COMPLETED, JobState.CANCELLED)
+        or record.job_id != job.id
+        or record.authorization_digest != authorization.digest
+        or authorization.job_id != job.id
+        or metadata.payload != job.payload
+        or metadata.digest != authorization.payload["job_metadata_digest"]
+        or record.acquisition_generation < 1
+        or record.last_acquired_at is None
+        or (
+            job.state is JobState.CANCELLED
+            and (record.cancel_requested_at is None or record.cutover_reserved_at is not None)
+        )
+        or (
+            job.state is JobState.COMPLETED
+            and (record.cutover_reserved_at is None or record.cancel_requested_at is not None)
+        )
+    ):
+        return False
+    return all(
+        authorization.payload[field_name] == metadata.payload[field_name]
+        for field_name in (
+            "job_type",
+            "provider",
+            "memory_scope",
+            "target_embedding",
+            "desired_settings_revision",
+            "binding",
+            "authority_scope",
+        )
+    )
+
+
+def _is_monotonic_lane_successor(
+    current: _MemoryRevectorizationJobAcquisitionLane,
+    candidate: object,
+) -> bool:
+    return (
+        type(current) is _MemoryRevectorizationJobAcquisitionLane
+        and type(candidate) is _MemoryRevectorizationJobAcquisitionLane
+        and current is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
+        and candidate
+        in (
+            _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
+            _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION,
+        )
+    )
+
+
+def _lane_permits_terminal_state(
+    lane: _MemoryRevectorizationJobAcquisitionLane,
+    terminal_job_state: JobState | None,
+) -> bool:
+    return (
+        type(lane) is _MemoryRevectorizationJobAcquisitionLane
+        and type(terminal_job_state) is JobState
+        and lane is _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION
+        and terminal_job_state is JobState.COMPLETED
+    ) or (
+        type(lane) is _MemoryRevectorizationJobAcquisitionLane
+        and type(terminal_job_state) is JobState
+        and lane is _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION
+        and terminal_job_state is JobState.CANCELLED
+    )
+
+
+def _require_driver_host(
+    *,
+    app_home: Path,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+) -> tuple[Path, tuple[Path, ...]]:
+    if not isinstance(app_home, Path) or isinstance(
+        plugin_source_roots,
+        str | bytes | Path,
+    ):
+        raise ValueError("Memory revectorization driver is unavailable.")
+    try:
+        home = resolve_home(app_home)
+        roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
+    except Exception:
+        raise ValueError("Memory revectorization driver is unavailable.") from None
+    if type(
+        mounted_runtime
+    ) is not MountedPluginRuntime or not mounted_runtime._matches_host_identity(
+        app_home=home,
+        source_roots=roots,
+    ):
+        raise ValueError("Memory revectorization driver is unavailable.")
+    return home, roots
+
+
+def _require_job_id(value: object) -> str | None:
+    if type(value) is not str or not value or value != value.strip():
+        return None
+    try:
+        parsed = UUID(value)
+    except ValueError, AttributeError, TypeError:
+        return None
+    return value if str(parsed) == value else None
+
+
+def _drive_result(
+    state: _MemoryRevectorizationJobDriveState,
+    *,
+    runner_attempt_count: int = 0,
+) -> _MemoryRevectorizationJobDriveResult:
+    return _MemoryRevectorizationJobDriveResult(
+        state=state,
+        runner_attempt_count=runner_attempt_count,
+    )
+
+
+def _terminal_drive_result(
+    *,
+    runner_attempt_count: int,
+    terminal_job_state: JobState | None,
+) -> _MemoryRevectorizationJobDriveResult:
+    return _MemoryRevectorizationJobDriveResult(
+        state=_MemoryRevectorizationJobDriveState.TERMINAL,
+        runner_attempt_count=runner_attempt_count,
+        terminal_job_state=terminal_job_state,
+    )
+
+
+def _unavailable_recovery_result() -> _MemoryRevectorizationStartupRecoveryResult:
+    return _MemoryRevectorizationStartupRecoveryResult(
+        state=_MemoryRevectorizationStartupRecoveryState.UNAVAILABLE,
+        candidate_count=0,
+        terminal_count=0,
+        live_unavailable_count=0,
+        unavailable_count=0,
+        outcome_unknown_count=0,
+    )
+
+
+def _unavailable_discovery_result() -> _MemoryRevectorizationStartupDiscoveryResult:
+    return _MemoryRevectorizationStartupDiscoveryResult(
+        state=_MemoryRevectorizationStartupDiscoveryState.UNAVAILABLE,
+        job_ids=(),
+    )

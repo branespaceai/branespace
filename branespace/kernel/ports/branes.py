@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.branes import Brane
+from branespace.kernel.domain.substrate.branes import Brane
 
 
 class BraneStore(Protocol):

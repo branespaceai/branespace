@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping
 
-from branespace.kernel.domain.model_embedding import (
+from branespace.plugin_api.contracts.models.embed_v1 import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_CONTRACT_DIGEST,
     MODEL_EMBED_CONTRACT_ID,
@@ -20,8 +20,11 @@ from branespace.kernel.domain.model_embedding import (
     ModelEmbeddingVectorSpace,
     validate_model_embed_response_for_vector_space,
 )
-from branespace.kernel.domain.model_inference import (
+from branespace.plugin_api.contracts.models.infer_v1 import (
     MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
     ModelInferenceContractValidationError,
@@ -47,11 +50,6 @@ OPENAI_EMBEDDING_MODELS = (
 )
 OPENAI_INFERENCE_MODELS = ("gpt-5.5",)
 MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
-MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
-MODEL_INFER_CONTRACT_ID = "model.infer.v1"
-MODEL_INFER_CONTRACT_DIGEST = (
-    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
-)
 _OPENAI_EMBEDDING_DIMENSIONS = dict(OPENAI_EMBEDDING_MODELS)
 _MODEL_PROVIDER_OPTIONS_MAX_OPTIONS = 256
 

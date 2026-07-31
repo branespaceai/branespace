@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginManifest
+from branespace.kernel.domain.extensions.plugins import (
+    PluginLifecycleRecord,
+    PluginManifest,
+)
 from branespace.kernel.services.plugins.activation import (
     PluginActivationStatus,
     manifest_contract_digest,

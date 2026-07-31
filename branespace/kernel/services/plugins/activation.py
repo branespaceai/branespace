@@ -6,14 +6,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.capability_contracts import (
+from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_package_manifest_value,
     capability_contract_reference_manifest_value,
     required_capability_contract_requirement_manifest_value,
 )
-from branespace.kernel.domain.events import Event
-from branespace.kernel.domain.json_values import to_json_compatible
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
@@ -23,11 +21,13 @@ from branespace.kernel.domain.plugins import (
     validate_lifecycle_identifier,
     validate_lifecycle_string,
 )
-from branespace.kernel.domain.runtime_artifacts import (
+from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
     validate_runtime_artifact_digest,
     validate_runtime_artifact_paths,
 )
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.transactions import TransactionManager
 from branespace.kernel.services.plugins.activation_preflight import (

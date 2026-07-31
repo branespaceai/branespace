@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from branespace.kernel.domain.json_values import (
+from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     json_object_without_duplicate_keys,
     to_json_compatible,

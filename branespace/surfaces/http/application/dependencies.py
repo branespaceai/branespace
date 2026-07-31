@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import Request
 
-from branespace.surfaces.http.contracts.services import HttpServices
+from branespace.surfaces.http.application.services import HttpServices
 
 
 def get_http_services(request: Request) -> HttpServices:

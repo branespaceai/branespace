@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from branespace.kernel.domain.commands import CommandDecision, CommandDescriptor, CommandRequest
+from branespace.kernel.domain.governance.commands import (
+    CommandDecision,
+    CommandDescriptor,
+    CommandRequest,
+)
 
 
 class CommandPolicyConfigurationError(ValueError):

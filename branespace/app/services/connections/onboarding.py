@@ -13,14 +13,14 @@ from branespace.data_layer.sqlite.connections.store import SQLiteConnectionStore
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.commands import (
+from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.connections import (
+from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     ConnectionOrigin,
     ConnectionValidationError,
@@ -28,8 +28,8 @@ from branespace.kernel.domain.connections import (
     new_connection_id,
     validate_secret_requirement_name,
 )
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.secrets import (
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.secrets import (
     SECRET_EVENT_SOURCE,
     SECRET_STORED_EVENT_TYPE,
     SECRET_UPDATED_EVENT_TYPE,

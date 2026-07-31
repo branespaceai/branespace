@@ -1,0 +1,1 @@
+"""Memory HTTP feature adapters."""

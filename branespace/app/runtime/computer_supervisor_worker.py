@@ -19,7 +19,7 @@ from types import CodeType
 from typing import Any, NoReturn
 from uuid import uuid4
 
-from branespace.app.runtime.computer_supervisor import (
+from branespace.app.runtime.computer_supervisor_protocol import (
     _handshake_identity_for_worker_launch,
     _receive_execution_request,
     _receive_worker_launch,
@@ -43,19 +43,19 @@ from branespace.app.runtime.plugin_runtime_snapshot_imports import (
     RuntimeArtifactModuleFinder,
     runtime_entrypoint_target,
 )
-from branespace.kernel.domain.computer_execution_provider_context import (
+from branespace.kernel.domain.computer.resources.computer_execution_provider_context import (
     ComputerExecutionProviderContextUnavailableError,
     seal_computer_execution_provider_context,
 )
-from branespace.kernel.domain.computer_resource_bindings import (
-    parse_computer_resource_descriptor_declaration,
-    revalidate_computer_resource_descriptor_declaration,
-)
-from branespace.kernel.domain.computer_resources import (
+from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTION_OUTCOME_DEADLINE_EXCEEDED,
     ComputerExecutionResponse,
 )
-from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.computer.resources.resource_declarations import (
+    parse_computer_resource_descriptor_declaration,
+    revalidate_computer_resource_descriptor_declaration,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
 
 _PARENT_LOSS_EXIT_SECONDS = 31.0
 _PARENT_LIVENESS_POLL_SECONDS = 0.05

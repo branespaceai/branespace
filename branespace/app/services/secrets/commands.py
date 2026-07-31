@@ -16,15 +16,15 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
 )
-from branespace.kernel.domain.commands import (
+from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.secrets import (
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.secrets import (
     SECRET_DELETED_EVENT_TYPE,
     SECRET_EVENT_SOURCE,
     SECRET_STORED_EVENT_TYPE,

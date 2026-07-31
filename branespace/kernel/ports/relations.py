@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from branespace.kernel.domain.branes import Relation, RelationParticipant
+from branespace.kernel.domain.substrate.branes import (
+    Relation,
+    RelationParticipant,
+)
 
 
 class RelationStore(Protocol):

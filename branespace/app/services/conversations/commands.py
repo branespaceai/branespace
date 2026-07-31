@@ -20,24 +20,24 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
 )
-from branespace.kernel.domain.branes import (
-    BraneValidationError,
-    RelationParticipant,
-    RelationTargetType,
-)
-from branespace.kernel.domain.commands import (
+from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.message_content import (
+from branespace.kernel.domain.substrate.branes import (
+    BraneValidationError,
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     MessageContentValidationError,
     message_content_bytes_from_text,
 )
-from branespace.kernel.domain.objects import ObjectStoreIntegrityError
+from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.plugins.contract_catalog import (

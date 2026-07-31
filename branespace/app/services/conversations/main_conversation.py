@@ -26,14 +26,14 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
 )
-from branespace.kernel.domain.branes import (
+from branespace.kernel.domain.substrate.branes import (
     Brane,
     BraneValidationError,
     Relation,
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.domain.events import EventValidationError
+from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .commands import (

@@ -5,7 +5,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
-from branespace.kernel.domain.events import Event, require_non_empty
+from branespace.kernel.domain.substrate.events import (
+    Event,
+    require_non_empty,
+)
 from branespace.kernel.ports.events import EventAppender, EventHandler, EventPublisher
 from branespace.kernel.ports.transactions import ScopedTransactionManager, TransactionScope
 

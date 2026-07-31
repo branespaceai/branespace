@@ -8,13 +8,13 @@ from branespace.app.services.secrets import SecretCommandError
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.connections import (
+from branespace.kernel.domain.substrate.connections import (
     ConnectionOrigin,
     ConnectionRecord,
     ConnectionValidationError,
     validate_connection_id,
 )
-from branespace.kernel.domain.secrets import (
+from branespace.kernel.domain.substrate.secrets import (
     SECRET_DELETED_EVENT_TYPE,
     SECRET_EVENT_SOURCE,
     SECRET_STORED_EVENT_TYPE,
@@ -25,7 +25,7 @@ from branespace.kernel.domain.secrets import (
     parse_secret_stored_payload,
     secret_deleted_payload,
 )
-from branespace.kernel.domain.secrets import (
+from branespace.kernel.domain.substrate.secrets import (
     validate_requirement_name as validate_secret_requirement_name,
 )
 from branespace.kernel.ports.secrets import SecretVaultError

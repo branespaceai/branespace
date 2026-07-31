@@ -3,14 +3,14 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.kernel.domain.commands import (
+from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 from .commands import PermissionGrantCommandError, _grant_permission_through_lifecycle

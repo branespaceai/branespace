@@ -3,7 +3,10 @@ from __future__ import annotations
 from os import PathLike
 from pathlib import Path
 
-from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.substrate.secrets import (
+    SecretRef,
+    SecretValue,
+)
 from branespace.kernel.ports.secrets import (
     SecretBackendUnavailable,
     SecretNamespaceReadOnly,

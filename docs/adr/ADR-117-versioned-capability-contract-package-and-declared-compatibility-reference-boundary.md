@@ -14,6 +14,12 @@ Builds on ADR-016, ADR-097, and ADR-115. ADR-118 adds exact runtime artifact
 identity and provider contract sidecars without making source declarations
 authority or binding.
 
+Clarified on 2026-07-26: ADR-123 accepts one exact dynamic sequential agent
+profile but does not publish its ADR-117 capability-contract package. A
+provider still cannot claim or execute that profile until the exact package,
+independently reproduced digests, sidecars, pins, and conformance evidence
+exist. This clarification does not change ADR-117's package boundary.
+
 ## Context
 
 An unversioned capability family such as `model.infer` or `agent.run` is enough
@@ -241,8 +247,9 @@ contract string is a Unicode scalar sequence compatible with canonical UTF-8.
 
 The inert `ai.branespace.core.agent_runtime` manifest likewise does not claim
 `provides: agent.run`. ADR-116's proof profile has distinct provider-result and
-public-response membranes, while general dynamic profile semantics remain
-unaccepted. This ADR does not invent an `agent.run` package from source
+public-response membranes. At this decision's acceptance, general dynamic
+profile semantics remained unaccepted. ADR-123 later accepts one exact dynamic
+profile but neither invents nor publishes its `agent.run` package from source
 stewardship alone.
 
 ## Runtime Relationship

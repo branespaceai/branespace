@@ -1,11 +1,5 @@
 from branespace.app.services.plugin_runtime.commands import (
-    PluginRuntimeLoadingResult,
-    RuntimeRegistrationContext,
-    handler_ready_active_capabilities,
-    inspect_plugin_runtime_loading,
-    load_plugin_runtime_providers,
     record_plugin_runtime_observation,
-    runtime_inspection_from_loading_result,
 )
 from branespace.app.services.plugin_runtime.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
@@ -51,22 +45,36 @@ from branespace.app.services.plugin_runtime.mount import (
     load_and_mount_plugin_runtime,
     mount_plugin_runtime,
 )
+from branespace.app.services.plugin_runtime.queries import (
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    runtime_inspection_from_loading_result,
+)
+from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
+from branespace.app.services.plugin_runtime.runtime_loading import (
+    inspect_plugin_runtime_loading,
+    load_plugin_runtime_providers,
+)
 from branespace.app.services.plugin_runtime.scopes import (
     PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON,
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeRegistry,
     PluginRuntimeOperationScopeUnavailable,
 )
-from branespace.kernel.domain.agent_runs import (
-    AGENT_RUN_CAPABILITY_NAME,
-    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
-from branespace.kernel.domain.memory_aware_agent_runs import (
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_CAPABILITY_NAME,
+    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
-from branespace.kernel.domain.model_inference_composites import (
+from branespace.kernel.domain.models.model_inference_composites import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     MODEL_INFERENCE_DOWNSTREAM_PROVIDER_ROLE,
     ModelInferenceDownstreamProviderRequirementDescriptor,

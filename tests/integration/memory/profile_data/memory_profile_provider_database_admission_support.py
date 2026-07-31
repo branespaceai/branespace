@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from typing import Any
+
+from branespace.app.services.memory.operation_coordination.active_generation.admission import (
+    _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+)
+from branespace.app.services.memory.provider_databases.dtos import (
+    MemoryProviderDatabaseOperationSnapshot,
+)
+from branespace.data_layer.sqlite.plugins.provider_database import (
+    MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON,
+    MemoryProviderDatabaseUnavailable,
+)
+from tests.support.memory.profile_coordination import _prepare_joined
+from tests.support.memory.provider_database import _grant_exact_authority
+
+
+class _FatalProbe(BaseException):
+    pass
+
+
+class MemoryProfileProviderDatabaseAdmissionSupport:
+    def _assert_provider_unavailable(self, work: object) -> None:
+        with self.assertRaises(MemoryProviderDatabaseUnavailable) as raised:
+            work()  # type: ignore[operator]
+        self.assertEqual(str(raised.exception), MEMORY_PROVIDER_DATABASE_UNAVAILABLE_REASON)
+        self.assertIsNone(raised.exception.__cause__)
+
+
+def _claim_one_recall_lane(joined: object):
+    recall, observe = _prepare_joined(joined)  # type: ignore[arg-type]
+    recall._claim_for_fanout()
+    custody = recall._ordered_lane_execution_custodies_for_fanout()[0]
+    participant, _operation_nonce = custody._participant_and_operation_nonce_for_fanout(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=recall,
+    )
+    _grant_exact_authority(joined, participant)
+    custody._claim_for_recall_execution(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=recall,
+    )
+    admitted_lane = custody._admitted_lane_for_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=recall,
+    )
+    return recall, observe, custody, admitted_lane
+
+
+def _claim_recall_lanes(joined: object, *, count: int):
+    recall, observe = _prepare_joined(joined)  # type: ignore[arg-type]
+    recall._claim_for_fanout()
+    custodies = recall._ordered_lane_execution_custodies_for_fanout()
+    if len(custodies) != count:
+        raise AssertionError("unexpected Recall lane count")
+    lanes = []
+    for custody in custodies:
+        participant, _operation_nonce = custody._participant_and_operation_nonce_for_fanout(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=recall,
+        )
+        _grant_exact_authority(joined, participant)
+        custody._claim_for_recall_execution(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=recall,
+        )
+        lanes.append(
+            custody._admitted_lane_for_effect(
+                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                prepared_owner=recall,
+            )
+        )
+    return recall, observe, custodies, tuple(lanes)
+
+
+def _activate_recall_database_with_terminal_claim(joined: object):
+    recall, observe, custody, admitted_lane = _claim_one_recall_lane(joined)
+    admission = custody._prepare_profile_provider_database_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=recall,
+        admitted_lane=admitted_lane,
+    )
+    terminal_claim = (
+        custody._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
+            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+            prepared_owner=recall,
+            admitted_lane=admitted_lane,
+            admission=admission,
+        )
+    )
+    rows = custody._with_profile_provider_database_transaction_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=recall,
+        admitted_lane=admitted_lane,
+        admission=admission,
+        work=lambda database: database.fetch_all("SELECT item_key FROM memory_items"),
+    )
+    if rows != ():
+        raise AssertionError("unexpected Recall provider-database rows")
+    return recall, observe, custody, admitted_lane, admission, terminal_claim
+
+
+def _exercise_recall_database_lane(
+    *,
+    owner: Any,
+    custody: Any,
+    admitted_lane: Any,
+) -> MemoryProviderDatabaseOperationSnapshot:
+    admission = custody._prepare_profile_provider_database_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=owner,
+        admitted_lane=admitted_lane,
+    )
+    custody._activate_profile_provider_database_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=owner,
+        admitted_lane=admitted_lane,
+        admission=admission,
+    )
+    rows = custody._with_profile_provider_database_transaction_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=owner,
+        admitted_lane=admitted_lane,
+        admission=admission,
+        work=lambda database: database.fetch_all("SELECT item_key FROM memory_items"),
+    )
+    if rows != ():
+        raise AssertionError("unexpected Recall provider-database rows")
+    return custody._close_profile_provider_database_for_claimed_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=owner,
+        admitted_lane=admitted_lane,
+        admission=admission,
+        interrupt=False,
+    )

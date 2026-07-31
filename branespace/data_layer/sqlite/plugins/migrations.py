@@ -14,7 +14,7 @@ from branespace.data_layer.sqlite.database.manager import (
     DATABASE_BUSY_TIMEOUT_MS,
     configure_writable_database_connection,
 )
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     validate_lifecycle_identifier,
     validate_lifecycle_string,
     validate_lifecycle_version,

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.objects import ObjectId, StoredObject
+from branespace.kernel.domain.substrate.objects import (
+    ObjectId,
+    StoredObject,
+)
 
 
 class ObjectStore(Protocol):

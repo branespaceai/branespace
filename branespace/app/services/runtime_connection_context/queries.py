@@ -15,8 +15,15 @@ from branespace.app.services.connections.contract_resolution import (
     ConnectionContractResolutionError,
     resolve_activated_connection_type,
 )
-from branespace.kernel.domain.json_values import freeze_json_like, to_json_compatible
-from branespace.kernel.domain.secrets import SecretRef, SecretRefValidationError, SecretValue
+from branespace.kernel.domain.substrate.json_values import (
+    freeze_json_like,
+    to_json_compatible,
+)
+from branespace.kernel.domain.substrate.secrets import (
+    SecretRef,
+    SecretRefValidationError,
+    SecretValue,
+)
 from branespace.kernel.ports.secrets import SecretNotFound, SecretVault, SecretVaultError
 
 from .dtos import RuntimeConnectionResolutionError

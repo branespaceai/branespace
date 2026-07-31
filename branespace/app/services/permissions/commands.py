@@ -12,13 +12,13 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.commands import (
+from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PermissionGrantStatus,
     PermissionValidationError,
     validate_risk_class,

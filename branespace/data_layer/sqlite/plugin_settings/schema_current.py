@@ -7,8 +7,10 @@ from pathlib import Path
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
-from branespace.kernel.domain.plugin_settings import PluginSettingsSchemaArtifact
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsSchemaArtifact,
+)
+from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )

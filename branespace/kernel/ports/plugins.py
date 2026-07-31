@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.plugins import PluginLifecycleRecord, PluginLifecycleState
+from branespace.kernel.domain.extensions.plugins import (
+    PluginLifecycleRecord,
+    PluginLifecycleState,
+)
 
 
 class PluginLifecycleStore(Protocol):

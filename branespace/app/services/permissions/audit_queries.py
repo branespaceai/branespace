@@ -9,8 +9,7 @@ from branespace.data_layer.sqlite.events.store import (
     EventReadResult,
     read_event_results_by_types_after,
 )
-from branespace.kernel.domain.events import Event
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PERMISSION_GRANTED_EVENT_TYPE,
     PERMISSION_REVOKED_EVENT_TYPE,
     PermissionValidationError,
@@ -18,6 +17,7 @@ from branespace.kernel.domain.permissions import (
     permission_grant_audit_action_for_event_type,
     require_non_empty,
 )
+from branespace.kernel.domain.substrate.events import Event
 
 from .dtos import (
     InvalidPermissionGrantAuditEntry,

@@ -1,21 +1,43 @@
-"""Private callback-free inspection of exact plugin runtime provider routes."""
+"""Callback-free plugin runtime read models and exact provider route inspection."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from inspect import getattr_static
+from pathlib import Path
 from typing import Any
 
-from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunModelRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.memory_aware_requirements import (
+    AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.models.model_inference_composites import (
+    ModelInferenceDownstreamProviderRequirementDescriptor,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
+    ActivePluginDescriptor,
 )
 
-from .commands import PluginRuntimeLoadingResult
+from .computer_facets import (
+    ComputerExecutionHandlerRegistration,
+    ComputerProviderRuntimeFacet,
+)
 from .dtos import (
     ActivatedPluginManifestDigest,
+    ActiveProviderInspectionResult,
+    AppLifecycleHookDescriptor,
+    AppLifecycleHookInspectionResult,
+    MemoryActiveGenerationPinResolverReference,
+    ModelEmbeddingProviderAuthorityDescriptor,
+    ModelInferenceProviderAuthorityDescriptor,
+    ModelProviderOptionsResolverReference,
+    PluginRuntimeInspectionResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     ProviderContractSidecarResult,
@@ -23,6 +45,250 @@ from .dtos import (
     require_non_empty,
     validate_sha256_digest,
 )
+from .lifecycle import AppLifecycleHookHandlerReference
+
+RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
+RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
+
+
+@dataclass(frozen=True)
+class PluginRuntimeLoadingResult:
+    plugin_results: tuple[PluginRuntimeLoadResult, ...]
+    active_capabilities: ActiveCapabilityRegistry
+    activated_manifest_digests: tuple[ActivatedPluginManifestDigest, ...] = ()
+    provider_handlers: tuple[ProviderHandlerReference, ...] = ()
+    provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
+    model_inference_authorities: tuple[ModelInferenceProviderAuthorityDescriptor, ...] = ()
+    model_embedding_authorities: tuple[ModelEmbeddingProviderAuthorityDescriptor, ...] = ()
+    model_provider_option_resolvers: tuple[ModelProviderOptionsResolverReference, ...] = ()
+    model_inference_downstream_requirements: tuple[
+        ModelInferenceDownstreamProviderRequirementDescriptor, ...
+    ] = ()
+    agent_run_model_requirements: tuple[AgentRunModelRequirementDescriptor, ...] = ()
+    app_lifecycle_hooks: tuple[AppLifecycleHookDescriptor, ...] = ()
+    app_lifecycle_hook_handlers: tuple[AppLifecycleHookHandlerReference, ...] = ()
+    source_error_count: int = 0
+    source_conflict_count: int = 0
+    lifecycle_error: str | None = None
+    activation_error: str | None = None
+    memory_active_generation_pin_resolvers: tuple[
+        MemoryActiveGenerationPinResolverReference, ...
+    ] = ()
+    agent_run_memory_aware_requirements: tuple[
+        AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
+    ] = ()
+    computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
+
+    @classmethod
+    def empty(cls) -> PluginRuntimeLoadingResult:
+        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
+            active_plugins=(),
+            providers=(),
+        )
+        active_capabilities.seal()
+        return cls(plugin_results=(), active_capabilities=active_capabilities)
+
+    @property
+    def provider_handler_count(self) -> int:
+        return len(self.provider_handlers) + sum(
+            facet.handler_registration is not None
+            for facet in self.computer_provider_runtime_facets
+        )
+
+    @property
+    def provider_contract_sidecar_count(self) -> int:
+        return len(self.provider_contract_sidecars)
+
+
+def handler_ready_active_capabilities(
+    runtime: PluginRuntimeLoadingResult,
+    *,
+    capability_name: str,
+) -> ActiveCapabilityRegistry:
+    """Return complete active provider identities backed by exact handlers."""
+    capability_name = require_non_empty("capability_name", capability_name)
+    handler_counts: dict[tuple[str, str, str], int] = {}
+    for handler in runtime.provider_handlers:
+        if handler.capability_name != capability_name:
+            continue
+        identity = (
+            handler.provider_id,
+            handler.provider_plugin_id,
+            handler.capability_name,
+        )
+        handler_counts[identity] = handler_counts.get(identity, 0) + 1
+    unique_handler_identities = {
+        identity for identity, count in handler_counts.items() if count == 1
+    }
+    providers = tuple(
+        provider
+        for provider in runtime.active_capabilities.descriptors_for(capability_name)
+        if (
+            provider.provider_id,
+            provider.provider_plugin_id,
+            provider.capability_name,
+        )
+        in unique_handler_identities
+    )
+    plugin_ids = tuple(sorted({provider.provider_plugin_id for provider in providers}))
+    registry = ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=tuple(ActivePluginDescriptor(plugin_id) for plugin_id in plugin_ids),
+        providers=providers,
+    )
+    registry.seal()
+    return registry
+
+
+def runtime_inspection_from_loading_result(
+    result: PluginRuntimeLoadingResult,
+    *,
+    source_roots: Iterable[Path],
+) -> PluginRuntimeInspectionResult:
+    source_roots = tuple(source_roots)
+    sidecars, sidecar_omitted_count = bounded_runtime_identity_records(
+        result.provider_contract_sidecars,
+        field_names=(
+            "provider_id",
+            "provider_plugin_id",
+            "capability_name",
+            "activated_manifest_digest",
+            "runtime_artifact_revision",
+            "steward_plugin_id",
+            "contract_id",
+            "contract_digest",
+        ),
+    )
+    activated_plugins, activated_plugin_omitted_count = bounded_runtime_identity_records(
+        result.activated_manifest_digests,
+        field_names=("plugin_id", "manifest_digest", "runtime_artifact_revision"),
+    )
+    provider_handlers_by_id: dict[
+        str,
+        ProviderHandlerReference | ComputerExecutionHandlerRegistration,
+    ] = {handler.provider_id: handler for handler in result.provider_handlers}
+    provider_handlers_by_id.update(
+        {
+            registration.provider_id: registration
+            for facet in result.computer_provider_runtime_facets
+            if (registration := facet.handler_registration) is not None
+        }
+    )
+    return PluginRuntimeInspectionResult(
+        source_roots=source_roots,
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        lifecycle_error=result.lifecycle_error,
+        activation_error=result.activation_error,
+        plugin_results=tuple(
+            replace(
+                plugin_result,
+                provider_contract_sidecars=(),
+            )
+            for plugin_result in result.plugin_results
+        ),
+        loaded_plugin_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.LOADED,
+        ),
+        skipped_not_activated_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+        ),
+        skipped_no_runtime_entrypoint_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+        ),
+        failed_import_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.FAILED_IMPORT,
+        ),
+        failed_entrypoint_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+        ),
+        failed_provider_validation_count=count_plugin_results(
+            result.plugin_results,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+        ),
+        active_provider_count=len(result.active_capabilities.descriptors()),
+        active_providers=tuple(
+            active_provider_inspection_result(
+                descriptor,
+                handler=provider_handlers_by_id.get(descriptor.provider_id),
+            )
+            for descriptor in result.active_capabilities.descriptors()
+        ),
+        app_lifecycle_hook_count=len(result.app_lifecycle_hooks),
+        app_lifecycle_hooks=tuple(
+            app_lifecycle_hook_inspection_result(descriptor)
+            for descriptor in result.app_lifecycle_hooks
+        ),
+        provider_handler_count=result.provider_handler_count,
+        provider_contract_sidecar_count=result.provider_contract_sidecar_count,
+        provider_contract_sidecar_omitted_count=sidecar_omitted_count,
+        provider_contract_sidecars=sidecars,
+        activated_plugin_count=len(result.activated_manifest_digests),
+        activated_plugin_omitted_count=activated_plugin_omitted_count,
+        activated_plugins=activated_plugins,
+    )
+
+
+def bounded_runtime_identity_records(
+    records: Iterable[Any],
+    *,
+    field_names: tuple[str, ...],
+) -> tuple[tuple[Any, ...], int]:
+    selected: list[Any] = []
+    omitted_count = 0
+    used_bytes = 0
+    for record in records:
+        record_bytes = sum(
+            len(value.encode("utf-8"))
+            for field_name in field_names
+            if (value := getattr(record, field_name)) is not None
+        )
+        if (
+            len(selected) == RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT
+            or used_bytes + record_bytes > RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT
+        ):
+            omitted_count += 1
+            continue
+        selected.append(record)
+        used_bytes += record_bytes
+    return tuple(selected), omitted_count
+
+
+def count_plugin_results(
+    plugin_results: Iterable[PluginRuntimeLoadResult],
+    state: PluginRuntimeLoadState,
+) -> int:
+    return sum(1 for result in plugin_results if result.state is state)
+
+
+def active_provider_inspection_result(
+    descriptor: ActiveCapabilityProviderDescriptor,
+    *,
+    handler: ProviderHandlerReference | ComputerExecutionHandlerRegistration | None = None,
+) -> ActiveProviderInspectionResult:
+    return ActiveProviderInspectionResult(
+        provider_id=descriptor.provider_id,
+        provider_plugin_id=descriptor.provider_plugin_id,
+        capability_name=descriptor.capability_name,
+        risk_class=descriptor.risk_class.value,
+        handler_registered=handler is not None,
+        handler_accepts_context=handler.accepts_context if handler is not None else False,
+    )
+
+
+def app_lifecycle_hook_inspection_result(
+    descriptor: AppLifecycleHookDescriptor,
+) -> AppLifecycleHookInspectionResult:
+    return AppLifecycleHookInspectionResult(
+        hook_id=descriptor.hook_id,
+        hook_plugin_id=descriptor.hook_plugin_id,
+        signal_name=descriptor.signal_name,
+    )
+
 
 _EXACT_PROVIDER_RUNTIME_ROUTE_UNAVAILABLE_REASON = "exact provider runtime route unavailable."
 

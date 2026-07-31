@@ -6,8 +6,14 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.json_values import freeze_json_like, to_json_compatible
-from branespace.kernel.domain.plugins import PluginConnectionType, PluginManifest
+from branespace.kernel.domain.extensions.plugins import (
+    PluginConnectionType,
+    PluginManifest,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    freeze_json_like,
+    to_json_compatible,
+)
 
 
 @dataclass(frozen=True)

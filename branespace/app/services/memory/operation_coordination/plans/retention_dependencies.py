@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from branespace.app.services.memory.operation_contracts.bindings import (
+    MemoryRetentionInferenceDependency,
+)
+from branespace.app.services.models.inference.bindings import (
+    model_inference_provider_binding_context_from_plan,
+    plan_model_inference_provider_bindings,
+)
+from branespace.app.services.models.provider_options import (
+    MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
+    inspect_model_provider_option,
+)
+from branespace.app.services.plugin_management.settings import (
+    PluginSettingsInspectResult,
+    PluginSettingsSnapshotResult,
+    get_plugin_settings,
+)
+from branespace.app.services.plugin_management.settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
+from branespace.app.services.plugin_runtime import (
+    ActivatedPluginManifestDigest,
+    ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
+    ProviderContractSidecarResult,
+    handler_ready_active_capabilities,
+)
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsModelSelector,
+    PluginSettingsSchemaArtifact,
+    PluginSettingsValidationError,
+    validate_plugin_settings_document,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.memory.memory_operations import (
+    MEMORY_OBSERVE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.domain.models.model_inference_authority import (
+    DATA_EGRESS_CLASS_DELEGATED,
+    PROVIDER_CLASS_COMPOSITE_MODEL,
+    ModelInferenceAuthorityScope,
+)
+from branespace.kernel.services.capabilities.registry import (
+    ActiveCapabilityProviderDescriptor,
+)
+
+__all__: tuple[str, ...] = ()
+
+_UNAVAILABLE_REASON = "Memory retention dependency unavailable."
+
+
+class _MemoryRetentionDependencyUnavailable(RuntimeError):
+    """Fixed host-only failure for unavailable retention-model evidence."""
+
+
+def _resolve_memory_retention_dependency_from_settings(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    memory_observe_provider_id: str,
+) -> MemoryRetentionInferenceDependency | None:
+    """Resolve one exact terminal retention model from the Memory owner's settings."""
+
+    try:
+        if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
+            raise _unavailable()
+        if isinstance(plugin_source_roots, str | bytes | Path):
+            raise _unavailable()
+        source_roots = tuple(Path(root).expanduser() for root in plugin_source_roots)
+        canonical_source_roots = tuple(root.resolve() for root in source_roots)
+        if (
+            not source_roots
+            or len(canonical_source_roots) != len(set(canonical_source_roots))
+            or any(not root.is_dir() for root in source_roots)
+        ):
+            raise _unavailable()
+        memory_provider = _exact_provider(
+            runtime_snapshot,
+            capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+            provider_id=memory_observe_provider_id,
+        )
+        memory_activation = _exact_activation(
+            runtime_snapshot,
+            memory_provider.provider_plugin_id,
+        )
+        if not runtime_snapshot.active_capabilities.plugin_requires(
+            memory_provider.provider_plugin_id,
+            MODEL_INFER_CAPABILITY_NAME,
+        ):
+            return None
+
+        selector = _retention_selector(
+            home=home,
+            source_roots=source_roots,
+            memory_activation=memory_activation,
+        )
+        model_provider = _exact_provider(
+            runtime_snapshot,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            provider_id=selector.provider_id,
+        )
+        model_activation = _exact_activation(
+            runtime_snapshot,
+            model_provider.provider_plugin_id,
+        )
+        model_contract = _exact_sidecar(runtime_snapshot, model_provider.provider_id)
+        model_authority = _exact_model_authority(
+            runtime_snapshot,
+            model_provider.provider_id,
+        )
+        if (
+            model_provider.risk_class is not RiskClass.HIGH
+            or model_authority.provider_class == PROVIDER_CLASS_COMPOSITE_MODEL
+            or model_authority.data_egress_class == DATA_EGRESS_CLASS_DELEGATED
+        ):
+            raise _unavailable()
+        option_inspection = inspect_model_provider_option(
+            home=home,
+            plugin_source_roots=source_roots,
+            runtime_snapshot=runtime_snapshot,
+            provider_id=model_provider.provider_id,
+            model_id=selector.model_id,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+        )
+        if option_inspection.state == MODEL_PROVIDER_OPTION_INSPECTION_REJECTED:
+            raise _unavailable()
+        plan = plan_model_inference_provider_bindings(
+            active_capabilities=handler_ready_active_capabilities(
+                runtime_snapshot,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+            ),
+            primary_provider_id=model_provider.provider_id,
+            downstream_provider_id=None,
+            downstream_requirements=(runtime_snapshot.model_inference_downstream_requirements),
+        )
+        binding_context = model_inference_provider_binding_context_from_plan(plan)
+        if binding_context is None or binding_context.downstream_required:
+            raise _unavailable()
+        authority_scope = ModelInferenceAuthorityScope.from_parts(
+            provider_id=model_provider.provider_id,
+            provider_plugin_id=model_provider.provider_plugin_id,
+            provider_class=model_authority.provider_class,
+            model_id=selector.model_id,
+            data_egress_class=model_authority.data_egress_class,
+            connection_type_id=model_authority.connection_type_id,
+        )
+        return MemoryRetentionInferenceDependency(
+            caller_activation=memory_activation,
+            provider=model_provider,
+            provider_activation=model_activation,
+            provider_contract=model_contract,
+            authority_scope=authority_scope,
+            binding_context=binding_context,
+        )
+    except _MemoryRetentionDependencyUnavailable:
+        raise
+    except Exception:
+        raise _unavailable() from None
+
+
+def _retention_selector(
+    *,
+    home: Path | None,
+    source_roots: tuple[Path, ...],
+    memory_activation: ActivatedPluginManifestDigest,
+) -> PluginSettingsModelSelector:
+    artifact = resolve_activated_plugin_settings_schema(
+        home=home,
+        plugin_source_roots=source_roots,
+        plugin_id=memory_activation.plugin_id,
+    )
+    inspection = get_plugin_settings(
+        home=home,
+        plugin_id=memory_activation.plugin_id,
+    )
+    if (
+        type(artifact) is not PluginSettingsSchemaArtifact
+        or type(inspection) is not PluginSettingsInspectResult
+        or type(inspection.snapshot) is not PluginSettingsSnapshotResult
+    ):
+        raise _unavailable()
+    snapshot = inspection.snapshot
+    if (
+        artifact.plugin_id != memory_activation.plugin_id
+        or artifact.manifest_digest != memory_activation.manifest_digest
+        or snapshot.plugin_id != artifact.plugin_id
+        or snapshot.plugin_version != artifact.plugin_version
+        or snapshot.manifest_digest != artifact.manifest_digest
+    ):
+        raise _unavailable()
+    try:
+        document = validate_plugin_settings_document(snapshot.settings, artifact.schema)
+    except PluginSettingsValidationError:
+        raise _unavailable() from None
+    selectors = tuple(
+        selector
+        for selector in document.model_selectors
+        if selector.capability_name == MODEL_INFER_CAPABILITY_NAME
+    )
+    if len(selectors) != 1 or type(selectors[0]) is not PluginSettingsModelSelector:
+        raise _unavailable()
+    return selectors[0]
+
+
+def _exact_provider(
+    runtime: PluginRuntimeLoadingResult,
+    *,
+    capability_name: str,
+    provider_id: str,
+) -> ActiveCapabilityProviderDescriptor:
+    matches = tuple(
+        provider
+        for provider in handler_ready_active_capabilities(
+            runtime,
+            capability_name=capability_name,
+        ).descriptors_for(capability_name)
+        if provider.provider_id == provider_id
+    )
+    if len(matches) != 1 or type(matches[0]) is not ActiveCapabilityProviderDescriptor:
+        raise _unavailable()
+    return matches[0]
+
+
+def _exact_activation(
+    runtime: PluginRuntimeLoadingResult,
+    plugin_id: str,
+) -> ActivatedPluginManifestDigest:
+    matches = tuple(
+        activation
+        for activation in runtime.activated_manifest_digests
+        if activation.plugin_id == plugin_id
+    )
+    if (
+        len(matches) != 1
+        or type(matches[0]) is not ActivatedPluginManifestDigest
+        or matches[0].runtime_artifact_revision is None
+    ):
+        raise _unavailable()
+    return matches[0]
+
+
+def _exact_sidecar(
+    runtime: PluginRuntimeLoadingResult,
+    provider_id: str,
+) -> ProviderContractSidecarResult:
+    matches = tuple(
+        sidecar
+        for sidecar in runtime.provider_contract_sidecars
+        if sidecar.provider_id == provider_id
+    )
+    if len(matches) != 1 or type(matches[0]) is not ProviderContractSidecarResult:
+        raise _unavailable()
+    return matches[0]
+
+
+def _exact_model_authority(
+    runtime: PluginRuntimeLoadingResult,
+    provider_id: str,
+) -> ModelInferenceProviderAuthorityDescriptor:
+    matches = tuple(
+        authority
+        for authority in runtime.model_inference_authorities
+        if authority.provider_id == provider_id
+    )
+    if len(matches) != 1 or type(matches[0]) is not ModelInferenceProviderAuthorityDescriptor:
+        raise _unavailable()
+    return matches[0]
+
+
+def _unavailable() -> _MemoryRetentionDependencyUnavailable:
+    return _MemoryRetentionDependencyUnavailable(_UNAVAILABLE_REASON)

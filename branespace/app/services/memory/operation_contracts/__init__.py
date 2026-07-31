@@ -1,0 +1,1 @@
+"""Memory operation contract composition."""

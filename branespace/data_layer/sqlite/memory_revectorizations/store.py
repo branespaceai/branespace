@@ -9,20 +9,26 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
-from branespace.kernel.domain.memory_revectorizations import (
-    MEMORY_REVECTORIZE_JOB_TYPE,
-    MemoryRevectorizationValidationError,
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PLUGIN_SETTINGS_DOCUMENT_KEY,
+    PLUGIN_SETTINGS_SCOPE_TYPE,
+)
+from branespace.kernel.domain.extensions.runtime import (
+    Job,
+    JobState,
+    RuntimeValidationError,
+)
+from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorization,
     MemoryRevectorizeJobAuthorizationState,
     MemoryRevectorizeJobMetadata,
     validate_memory_revectorize_job_authorization_state,
     validate_memory_revectorize_job_authorization_transition,
 )
-from branespace.kernel.domain.plugin_settings import (
-    PLUGIN_SETTINGS_DOCUMENT_KEY,
-    PLUGIN_SETTINGS_SCOPE_TYPE,
+from branespace.kernel.domain.memory.revectorization_primitives import (
+    MEMORY_REVECTORIZE_JOB_TYPE,
+    MemoryRevectorizationValidationError,
 )
-from branespace.kernel.domain.runtime import Job, JobState, RuntimeValidationError
 from branespace.kernel.ports.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )

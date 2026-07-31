@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifest,
 )

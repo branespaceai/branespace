@@ -4,15 +4,23 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from branespace.kernel.domain.capability_contracts import capability_contract_digest
-from branespace.kernel.domain.json_values import freeze_json_like, to_json_compatible
-from branespace.kernel.domain.memory_operations import (
+from branespace.kernel.domain.capabilities.contract_manifests import (
+    capability_contract_digest,
+)
+from branespace.kernel.domain.extensions.plugins import (
+    PluginManifest,
+    PluginSettingsAction,
+)
+from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_REVECTORIZE_CONTRACT_DIGEST,
     MEMORY_REVECTORIZE_CONTRACT_ID,
     MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
     MemorySettingsActionHostCommandName,
 )
-from branespace.kernel.domain.plugins import PluginManifest, PluginSettingsAction
+from branespace.kernel.domain.substrate.json_values import (
+    freeze_json_like,
+    to_json_compatible,
+)
 
 PLUGIN_SETTINGS_ACTION_SCHEMA_ID = "plugin.settings.action.v1"
 

@@ -6,6 +6,12 @@ Date: 2026-06-19
 
 Accepted
 
+Amended by ADR-123 on 2026-07-26 to admit one narrow exception to the
+exclusive-import rule: only the exact per-Run clean-exec child bootstrap for
+`agent.run.sequential.trusted_host.v1` may import its already-validated
+dynamic-handler module from the sealed launch recipe. Parent runtime loading
+and every other profile retain the existing rule.
+
 ## Context
 
 An activated manifest proves that the local node admitted a release's

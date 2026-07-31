@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from branespace.kernel.domain.plugin_settings import (
+from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_EVENT_SOURCE,
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
     PluginSettingsSchemaArtifact,

@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.plugin_settings.store import (
+    PluginSettingsReadError,
+    read_plugin_settings,
+)
+from branespace.data_layer.sqlite.plugin_settings.store import (
+    list_plugin_settings as read_plugin_settings_list,
+)
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsSnapshot,
+    PluginSettingsValidationError,
+    validate_plugin_settings_plugin_id,
+)
+
+from .dtos import (
+    PluginSettingsInspectResult,
+    PluginSettingsListResult,
+    PluginSettingsSnapshotResult,
+)
+
+DEFAULT_PLUGIN_SETTINGS_LIMIT = 50
+MAX_PLUGIN_SETTINGS_LIMIT = 100
+PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON = "plugin settings registry is unavailable."
+
+
+class PluginSettingsQueryError(RuntimeError):
+    """Raised when operational plugin settings cannot be inspected safely."""
+
+
+class PluginSettingsNotFoundError(PluginSettingsQueryError):
+    """Raised when an exact plugin has no operational settings snapshot."""
+
+
+def get_plugin_settings(
+    *,
+    home: Path | None,
+    plugin_id: str,
+) -> PluginSettingsInspectResult:
+    app_home = resolve_home(home)
+    normalized_plugin_id = _validate_plugin_id(plugin_id)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON)
+    try:
+        snapshot = read_plugin_settings(db_path, plugin_id=normalized_plugin_id)
+    except (PluginSettingsReadError, ValueError) as exc:
+        raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON) from exc
+    if snapshot is None:
+        raise PluginSettingsNotFoundError("plugin settings snapshot not found.")
+    return PluginSettingsInspectResult(
+        app_home=app_home,
+        snapshot=plugin_settings_snapshot_result(snapshot),
+    )
+
+
+def list_plugin_settings(
+    *,
+    home: Path | None,
+    limit: int = DEFAULT_PLUGIN_SETTINGS_LIMIT,
+) -> PluginSettingsListResult:
+    app_home = resolve_home(home)
+    normalized_limit = _validate_limit(limit)
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON)
+    try:
+        snapshots = read_plugin_settings_list(db_path, limit=normalized_limit)
+    except (PluginSettingsReadError, ValueError) as exc:
+        raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON) from exc
+    results = tuple(plugin_settings_snapshot_result(snapshot) for snapshot in snapshots)
+    return PluginSettingsListResult(
+        app_home=app_home,
+        limit=normalized_limit,
+        returned_count=len(results),
+        snapshots=results,
+    )
+
+
+def plugin_settings_snapshot_result(
+    snapshot: PluginSettingsSnapshot,
+) -> PluginSettingsSnapshotResult:
+    return PluginSettingsSnapshotResult(
+        plugin_id=snapshot.plugin_id,
+        plugin_version=snapshot.plugin_version,
+        manifest_digest=snapshot.manifest_digest,
+        revision=snapshot.revision,
+        settings=snapshot.settings,
+        created_at=snapshot.created_at,
+        updated_at=snapshot.updated_at,
+    )
+
+
+def _validate_plugin_id(value: str) -> str:
+    try:
+        return validate_plugin_settings_plugin_id(value)
+    except PluginSettingsValidationError as exc:
+        raise PluginSettingsQueryError(str(exc)) from exc
+
+
+def _validate_limit(value: int) -> int:
+    if type(value) is not int:
+        raise PluginSettingsQueryError("limit must be an integer.")
+    if not 1 <= value <= MAX_PLUGIN_SETTINGS_LIMIT:
+        raise PluginSettingsQueryError(f"limit must be between 1 and {MAX_PLUGIN_SETTINGS_LIMIT}.")
+    return value

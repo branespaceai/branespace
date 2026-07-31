@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.kernel.domain.runtime import (
+from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     JOB_STATE_CHANGED_EVENT_TYPE,
     MOVE_CREATED_EVENT_TYPE,

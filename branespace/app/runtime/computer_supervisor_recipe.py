@@ -8,10 +8,7 @@ from collections.abc import Callable
 from types import CodeType
 from typing import Any, NoReturn, final
 
-from branespace.kernel.domain.computer_resource_bindings import (
-    COMPUTER_RESOURCE_MAX_IDENTIFIER_BYTES,
-)
-from branespace.kernel.domain.computer_resources import (
+from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
@@ -19,7 +16,12 @@ from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
-from branespace.kernel.domain.runtime_artifacts import validate_runtime_artifact_paths
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_RESOURCE_MAX_IDENTIFIER_BYTES,
+)
+from branespace.kernel.domain.extensions.runtime_artifacts import (
+    validate_runtime_artifact_paths,
+)
 
 __all__: tuple[str, ...] = ()
 

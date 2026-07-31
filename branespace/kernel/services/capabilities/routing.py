@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from branespace.kernel.domain.capability_routing import (
+from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteDecision,
     CapabilityRouteProvider,
     CapabilityRouteRequest,

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from branespace.kernel.domain.permissions import RiskClass
+from branespace.kernel.domain.governance.permissions import RiskClass
 
 
 class ActiveCapabilityRegistryError(ValueError):

@@ -15,13 +15,17 @@ from branespace.data_layer.sqlite.relations.store import (
     RelationReadError,
     read_relation_adjacency_latest_window,
 )
-from branespace.kernel.domain.branes import Brane, BraneValidationError, RelationTargetType
-from branespace.kernel.domain.message_content import (
+from branespace.kernel.domain.substrate.branes import (
+    Brane,
+    BraneValidationError,
+    RelationTargetType,
+)
+from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     MessageContentValidationError,
     message_content_payload_from_bytes,
 )
-from branespace.kernel.domain.objects import (
+from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,

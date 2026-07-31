@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.services.capability_invocation_preflights import (
+from branespace.app.services.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
 )
@@ -13,8 +13,11 @@ from branespace.data_layer.sqlite.permissions.store import (
     PermissionGrantReadError,
     read_permission_grants,
 )
-from branespace.kernel.domain.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.domain.permissions import PermissionGrantStatus, RiskClass
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.permissions import (
+    PermissionGrantStatus,
+    RiskClass,
+)
 
 from .dtos import PermissionPromptabilityInspectionResult
 

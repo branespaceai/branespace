@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginLifecycleValidationError,

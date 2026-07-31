@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.substrate.secrets import (
+    SecretRef,
+    SecretValue,
+)
 
 
 class SecretVaultError(RuntimeError):

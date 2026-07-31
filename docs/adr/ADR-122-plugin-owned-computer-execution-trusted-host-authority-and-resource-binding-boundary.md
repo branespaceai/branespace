@@ -17,6 +17,16 @@ Amends: ADR-034, ADR-040
 Builds on ADR-004, ADR-010, ADR-016, ADR-023, ADR-028, ADR-065, ADR-097,
 ADR-116, ADR-117, and ADR-118.
 
+Amended by ADR-123 on 2026-07-26 to admit the previously reserved finite
+Run-bound delegation and `agent.run.computer_resource` role for one exact
+trusted-host resource in `agent.run.sequential.trusted_host.v1`, including
+presenter-bound approval, revocation/admission serialization, shared
+physical-resource quarantine, durable terminalization of each known validated
+response, and automatic delivery only while the same callback and worker
+remain live and unfrozen and the delegation remains non-revoked under the
+fixed bound destination invariant. The direct-supervised profile remains
+unchanged.
+
 ## Context
 
 A production agent engine and direct local operator now need to execute work on

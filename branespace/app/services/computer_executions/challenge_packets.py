@@ -2,20 +2,24 @@ from __future__ import annotations
 
 from typing import Any, NoReturn, final
 
-from branespace.kernel.domain.computer_execution_supervision import (
-    COMPUTER_EXECUTION_PLAN_SCHEMA_ID,
+from branespace.kernel.domain.computer.executions.supervised_challenges import (
+    ComputerSupervisedChallenge,
+    parse_computer_supervised_challenge,
+    revalidate_computer_supervised_challenge,
+)
+from branespace.kernel.domain.computer.executions.supervision_plans import (
     ComputerExecutionChallengePacket,
     ComputerExecutionPlan,
-    ComputerExecutionSupervisionValidationError,
-    ComputerSupervisedChallenge,
     computer_execution_plan_commitment,
     computer_execution_plan_commitment_matches,
     computer_execution_plan_fingerprint,
     parse_computer_execution_challenge_packet,
-    parse_computer_supervised_challenge,
-    revalidate_computer_supervised_challenge,
 )
-from branespace.kernel.domain.computer_resources import (
+from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    COMPUTER_EXECUTION_PLAN_SCHEMA_ID,
+    ComputerExecutionSupervisionValidationError,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
     ComputerExecutionContractValidationError,

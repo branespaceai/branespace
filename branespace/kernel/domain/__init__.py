@@ -1,1 +1,3 @@
-"""Pure kernel domain objects and invariants."""
+"""Kernel domain packages and primitives."""
+
+__all__ = ()

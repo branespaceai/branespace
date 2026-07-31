@@ -1,0 +1,465 @@
+from __future__ import annotations
+
+import subprocess
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+
+from tools.architecture_guard import (
+    ArchitectureConfig,
+    ArchitecturePolicyInputError,
+    ExceptionEntry,
+    evaluate_architecture,
+    git_owned_paths,
+    git_tracked_paths,
+    inspect_python_packages,
+    load_exception_ledger,
+    render_exception_candidates,
+)
+
+TODAY = date(2026, 7, 26)
+CONFIG = ArchitectureConfig(
+    source_line_warning=800,
+    source_line_hard_limit=1000,
+    package_direct_child_review=16,
+    package_direct_child_hard_limit=32,
+    exception_ledger="architecture-exceptions.toml",
+    exception_max_days=180,
+)
+
+
+class ArchitectureGuardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary_directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary_directory.cleanup)
+        self.root = Path(self.temporary_directory.name)
+
+    def write_source(self, path: str, line_count: int = 1) -> str:
+        destination = self.root / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text("line\n" * line_count, encoding="utf-8")
+        return path
+
+    def make_package(
+        self,
+        path: str,
+        *,
+        module_count: int = 0,
+        child_package_count: int = 0,
+        include_main: bool = False,
+    ) -> tuple[str, ...]:
+        paths = [self.write_source(f"{path}/__init__.py")]
+        if include_main:
+            paths.append(self.write_source(f"{path}/__main__.py"))
+        for index in range(module_count):
+            paths.append(self.write_source(f"{path}/module_{index:03}.py"))
+        for index in range(child_package_count):
+            paths.append(self.write_source(f"{path}/child_{index:03}/__init__.py"))
+        return tuple(paths)
+
+    def exception(
+        self,
+        rule: str,
+        path: str,
+        ceiling: int,
+        *,
+        review_by: date | None = None,
+    ) -> ExceptionEntry:
+        return ExceptionEntry(
+            rule=rule,
+            path=path,
+            ceiling=ceiling,
+            owner="architecture",
+            reason="Temporary test debt.",
+            review_by=review_by or TODAY + timedelta(days=30),
+        )
+
+    def evaluate(
+        self,
+        paths: tuple[str, ...],
+        exceptions: tuple[ExceptionEntry, ...] = (),
+        *,
+        tracked_paths: tuple[str, ...] = (),
+    ):
+        return evaluate_architecture(
+            self.root,
+            CONFIG,
+            exceptions,
+            tuple(sorted(paths)),
+            tracked_paths=tuple(sorted(tracked_paths)),
+            today=TODAY,
+        )
+
+    def test_source_line_boundaries_are_800_801_1000_and_1001(self) -> None:
+        paths = tuple(
+            self.write_source(f"arbitrary/new/path/lines_{line_count}.py", line_count)
+            for line_count in (800, 801, 1000, 1001)
+        )
+
+        report = self.evaluate(paths)
+
+        warning_paths = {
+            finding.path for finding in report.warnings if finding.rule == "source_file_lines"
+        }
+        error_paths = {
+            finding.path for finding in report.errors if finding.rule == "source_file_lines"
+        }
+        self.assertEqual(
+            warning_paths,
+            {
+                "arbitrary/new/path/lines_801.py",
+                "arbitrary/new/path/lines_1000.py",
+                "arbitrary/new/path/lines_1001.py",
+            },
+        )
+        self.assertEqual(error_paths, {"arbitrary/new/path/lines_1001.py"})
+
+    def test_exact_line_exception_suppresses_only_error_not_warning(self) -> None:
+        path = self.write_source("generated/large.generated.py", 1001)
+        exception = self.exception("tracked_generated_source", path, 1001)
+
+        report = self.evaluate((path,), (exception,), tracked_paths=(path,))
+
+        self.assertFalse(report.errors)
+        self.assertEqual(len(report.warnings), 1)
+        self.assertEqual(report.warnings[0].path, path)
+
+    def test_generated_source_exception_requires_git_tracked_provenance(self) -> None:
+        path = self.write_source("generated/untracked.generated.py", 1001)
+        exception = self.exception("tracked_generated_source", path, 1001)
+
+        report = self.evaluate((path,), (exception,))
+
+        self.assertIn(
+            "is not a git-tracked source path",
+            "\n".join(finding.message for finding in report.errors),
+        )
+
+    def test_package_fanout_boundaries_are_16_17_32_and_33(self) -> None:
+        paths: list[str] = []
+        for child_count in (16, 17, 32, 33):
+            paths.extend(self.make_package(f"packages/p{child_count}", module_count=child_count))
+
+        report = self.evaluate(tuple(paths))
+
+        error_paths = {
+            finding.path for finding in report.errors if finding.rule == "package_direct_children"
+        }
+        self.assertEqual(
+            error_paths,
+            {"packages/p17", "packages/p32", "packages/p33"},
+        )
+
+        exceptions = tuple(
+            self.exception("package_direct_children", f"packages/p{count}", count)
+            for count in (17, 32, 33)
+        )
+        waived_report = self.evaluate(tuple(paths), exceptions)
+        self.assertFalse(waived_report.errors)
+        self.assertEqual(
+            {
+                finding.path
+                for finding in waived_report.warnings
+                if finding.rule == "package_direct_children"
+            },
+            {"packages/p17", "packages/p32", "packages/p33"},
+        )
+
+    def test_package_shape_classifies_hub_leaf_mixed_and_neutral(self) -> None:
+        paths = (
+            self.make_package("packages/hub", child_package_count=1)
+            + self.make_package("packages/leaf", module_count=1)
+            + self.make_package("packages/mixed", module_count=1, child_package_count=1)
+            + self.make_package("packages/neutral", include_main=True)
+        )
+        paths += (
+            self.write_source("packages/namespace_mixed/__init__.py"),
+            self.write_source("packages/namespace_mixed/direct.py"),
+            self.write_source("packages/namespace_mixed/namespace/child.py"),
+        )
+
+        packages = {
+            package.path: package for package in inspect_python_packages(tuple(sorted(paths)))
+        }
+
+        self.assertEqual(packages["packages/hub"].shape, "hub")
+        self.assertEqual(packages["packages/leaf"].shape, "leaf")
+        self.assertEqual(packages["packages/mixed"].shape, "mixed")
+        self.assertEqual(packages["packages/neutral"].shape, "neutral")
+        self.assertEqual(packages["packages/namespace_mixed"].shape, "mixed")
+        self.assertEqual(
+            packages["packages/namespace_mixed"].child_packages,
+            ("namespace",),
+        )
+        report = self.evaluate(paths)
+        self.assertEqual(
+            {finding.path for finding in report.errors if finding.rule == "package_shape"},
+            {"packages/mixed", "packages/namespace_mixed"},
+        )
+
+        self.assertEqual(
+            {finding.message for finding in report.errors if finding.rule == "package_shape"},
+            {"mixed hub/leaf package is forbidden"},
+        )
+
+    def test_dunder_main_is_structural_for_shape_but_still_line_checked(self) -> None:
+        paths = list(self.make_package("packages/entrypoint"))
+        paths.append(self.write_source("packages/entrypoint/__main__.py", 1001))
+
+        report = self.evaluate(tuple(paths))
+
+        package = next(
+            package for package in report.packages if package.path == "packages/entrypoint"
+        )
+        self.assertEqual(package.shape, "neutral")
+        self.assertEqual(package.direct_child_count, 0)
+        self.assertIn(
+            "packages/entrypoint/__main__.py",
+            {finding.path for finding in report.errors},
+        )
+
+    def test_new_arbitrary_source_path_is_discovered_without_a_catalog(self) -> None:
+        path = self.write_source("future/surface/unknown/widget.tsx", 1001)
+
+        report = self.evaluate((path,))
+
+        self.assertEqual([source.path for source in report.sources], [path])
+        self.assertEqual({finding.path for finding in report.errors}, {path})
+
+    def test_git_discovery_includes_tracked_and_untracked_but_not_ignored(self) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / ".gitignore").write_text("ignored/\n*.generated.py\n", encoding="utf-8")
+        tracked = self.write_source("generated/tracked.generated.py")
+        untracked = self.write_source("new/untracked.py")
+        ignored = self.write_source("ignored/omitted.py")
+        subprocess.run(["git", "add", "-f", tracked], cwd=self.root, check=True)
+
+        owned_paths = git_owned_paths(self.root)
+        tracked_paths = git_tracked_paths(self.root)
+
+        self.assertIn(tracked, owned_paths)
+        self.assertIn(untracked, owned_paths)
+        self.assertNotIn(ignored, owned_paths)
+        self.assertIn(tracked, tracked_paths)
+        self.assertNotIn(untracked, tracked_paths)
+        self.assertNotIn(ignored, tracked_paths)
+
+    def test_source_symlink_fails_closed(self) -> None:
+        target = self.write_source("targets/real.py")
+        symlink = self.root / "links/source.py"
+        symlink.parent.mkdir(parents=True)
+        symlink.symlink_to(self.root / target)
+
+        report = self.evaluate(("links/source.py", target))
+
+        self.assertEqual(
+            [
+                (finding.rule, finding.path)
+                for finding in report.errors
+                if finding.rule == "source_symlink"
+            ],
+            [("source_symlink", "links/source.py")],
+        )
+
+    def test_line_exception_fails_on_growth_reduction_resolution_and_missing_path(
+        self,
+    ) -> None:
+        grown = self.write_source("debt/grown.py", 1002)
+        reduced = self.write_source("debt/reduced.py", 1001)
+        resolved = self.write_source("debt/resolved.py", 1000)
+        exceptions = (
+            self.exception("source_file_lines", grown, 1001),
+            self.exception("source_file_lines", reduced, 1002),
+            self.exception("source_file_lines", resolved, 1000),
+            self.exception("source_file_lines", "debt/missing.py", 1001),
+        )
+
+        report = self.evaluate((grown, reduced, resolved), exceptions)
+        messages = "\n".join(finding.message for finding in report.errors)
+
+        self.assertIn("records 1001 lines but current count is 1002", messages)
+        self.assertIn("records 1002 lines but current count is 1001", messages)
+        self.assertIn("is resolved at 1000 lines", messages)
+        self.assertIn("does not target an owned source file", messages)
+
+    def test_package_exception_fails_on_changed_resolved_and_missing_package(
+        self,
+    ) -> None:
+        paths = self.make_package("packages/changed", module_count=18) + self.make_package(
+            "packages/resolved", module_count=16
+        )
+        exceptions = (
+            self.exception("package_direct_children", "packages/changed", 17),
+            self.exception("package_direct_children", "packages/resolved", 16),
+            self.exception("package_direct_children", "packages/missing", 17),
+        )
+
+        report = self.evaluate(paths, exceptions)
+        messages = "\n".join(finding.message for finding in report.errors)
+
+        self.assertIn("records 17 direct children but current count is 18", messages)
+        self.assertIn("is resolved at 16 direct children", messages)
+        self.assertIn("does not target an owned Python package", messages)
+
+    def test_exception_review_date_must_be_current_and_within_maximum(self) -> None:
+        path = self.write_source("debt/large.py", 1001)
+        exceptions = (
+            self.exception(
+                "source_file_lines",
+                path,
+                1001,
+                review_by=TODAY - timedelta(days=1),
+            ),
+        )
+        expired = self.evaluate((path,), exceptions)
+        self.assertIn("expired", "\n".join(item.message for item in expired.errors))
+
+        too_distant_exception = self.exception(
+            "source_file_lines",
+            path,
+            1001,
+            review_by=TODAY + timedelta(days=181),
+        )
+        too_distant = self.evaluate((path,), (too_distant_exception,))
+        self.assertIn(
+            "exceeds the 180-day maximum",
+            "\n".join(item.message for item in too_distant.errors),
+        )
+
+    def test_exception_ledger_rejects_globs_traversal_duplicates_and_aliases(
+        self,
+    ) -> None:
+        invalid_paths = ("../outside.py", "/absolute.py", "tests/*.py", "tests//file.py")
+        for index, invalid_path in enumerate(invalid_paths):
+            with self.subTest(path=invalid_path):
+                ledger = self.root / f"invalid-{index}.toml"
+                ledger.write_text(
+                    _ledger_text(
+                        [
+                            (
+                                "source_file_lines",
+                                invalid_path,
+                                1001,
+                                "architecture",
+                                "Temporary debt.",
+                                TODAY,
+                            )
+                        ]
+                    ),
+                    encoding="utf-8",
+                )
+                with self.assertRaises(ArchitecturePolicyInputError):
+                    load_exception_ledger(ledger)
+
+        duplicate_ledger = self.root / "duplicates.toml"
+        duplicate_entry = (
+            "source_file_lines",
+            "tests/large.py",
+            1001,
+            "architecture",
+            "Temporary debt.",
+            TODAY,
+        )
+        duplicate_ledger.write_text(
+            _ledger_text([duplicate_entry, duplicate_entry]),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ArchitecturePolicyInputError):
+            load_exception_ledger(duplicate_ledger)
+
+        alias_ledger = self.root / "aliases.toml"
+        alias_ledger.write_text(
+            _ledger_text(
+                [
+                    duplicate_entry,
+                    (
+                        "tracked_generated_source",
+                        "tests/large.py",
+                        1001,
+                        "architecture",
+                        "Generated debt.",
+                        TODAY,
+                    ),
+                ]
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ArchitecturePolicyInputError):
+            load_exception_ledger(alias_ledger)
+
+        shape_ledger = self.root / "shape.toml"
+        shape_ledger.write_text(
+            _ledger_text(
+                [
+                    (
+                        "package_shape",
+                        "packages/mixed",
+                        2,
+                        "architecture",
+                        "Mixed package.",
+                        TODAY,
+                    )
+                ]
+            ),
+            encoding="utf-8",
+        )
+        with self.assertRaises(ArchitecturePolicyInputError):
+            load_exception_ledger(shape_ledger)
+
+    def test_exception_candidate_render_is_deterministic_and_does_not_write(
+        self,
+    ) -> None:
+        source = self.write_source("future/large.py", 1001)
+        package_paths = self.make_package("future/wide", module_count=17)
+        report = self.evaluate((source, *package_paths))
+
+        candidate = render_exception_candidates(report, CONFIG, today=TODAY)
+
+        self.assertIn('path = "future/large.py"', candidate)
+        self.assertIn('path = "future/wide"', candidate)
+        self.assertIn("review_by = 2027-01-22", candidate)
+        self.assertEqual(sorted(self.root.rglob("*.toml")), [])
+
+    def test_empty_exception_candidate_render_is_a_loadable_ledger(self) -> None:
+        report = self.evaluate((self.write_source("small.py"),))
+        candidate = render_exception_candidates(report, CONFIG, today=TODAY)
+        ledger = self.root / "architecture-exceptions.toml"
+        ledger.write_text(candidate, encoding="utf-8")
+
+        self.assertEqual(load_exception_ledger(ledger), ())
+
+    def test_exception_candidates_escape_unusual_git_path_characters(self) -> None:
+        path = self.write_source('odd/quote"name\t.py', 1001)
+        report = self.evaluate((path,))
+        candidate = render_exception_candidates(report, CONFIG, today=TODAY)
+        ledger = self.root / "architecture-exceptions.toml"
+        ledger.write_text(candidate, encoding="utf-8")
+
+        entries = load_exception_ledger(ledger)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0].path, path)
+
+
+def _ledger_text(
+    entries: list[tuple[str, str, int, str, str, date]],
+) -> str:
+    lines = ["version = 1"]
+    for rule, path, ceiling, owner, reason, review_by in entries:
+        lines.extend(
+            [
+                "",
+                "[[exceptions]]",
+                f'rule = "{rule}"',
+                f'path = "{path}"',
+                f"ceiling = {ceiling}",
+                f'owner = "{owner}"',
+                f'reason = "{reason}"',
+                f"review_by = {review_by.isoformat()}",
+            ]
+        )
+    return "\n".join(lines) + "\n"
+
+
+if __name__ == "__main__":
+    unittest.main()

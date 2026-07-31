@@ -5,20 +5,28 @@ from typing import Any, NoReturn, final
 from branespace.app.services.plugin_runtime.computer_mounts import (
     PreparedComputerResource,
 )
-from branespace.kernel.domain.computer_resource_bindings import (
+from branespace.kernel.domain.computer.resources.execution_bindings import (
     ComputerExecutionBinding,
+    parse_computer_execution_binding,
+    revalidate_computer_execution_binding_against_mounted_resource,
+)
+from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     ComputerExecutionDirectPolicy,
     ComputerExecutionLimits,
-    ComputerResourceDescriptorDeclaration,
-    ComputerResourceMountedSeal,
-    parse_computer_execution_binding,
     parse_computer_execution_direct_policy,
     parse_computer_execution_limits,
-    parse_computer_resource_descriptor_declaration,
-    revalidate_computer_execution_binding_against_mounted_resource,
     revalidate_computer_execution_direct_policy,
     revalidate_computer_execution_limits,
+)
+from branespace.kernel.domain.computer.resources.resource_declarations import (
+    ComputerResourceDescriptorDeclaration,
+    parse_computer_resource_descriptor_declaration,
     revalidate_computer_resource_descriptor_declaration,
+)
+from branespace.kernel.domain.computer.resources.resource_descriptors import (
+    ComputerResourceMountedSeal,
+)
+from branespace.kernel.domain.computer.resources.resource_sealing import (
     revalidate_mounted_computer_resource,
 )
 

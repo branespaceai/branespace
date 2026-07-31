@@ -1,0 +1,407 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.support.architecture.boundary_references import (
+    runtime_loading_symbol_references,
+    trace_storage_and_mutation_import_offenders,
+)
+from tests.support.architecture.paths import (
+    python_source_and_plugin_manifest_files_under,
+    write_temporary_source,
+)
+from tests.support.architecture.python_ast import (
+    source_without_function_symbols,
+    source_without_trusted_local_conversation_cli_blocks,
+)
+from tests.support.architecture.source_references import (
+    disallowed_services_attribute_references,
+    exact_symbol_references,
+    runtime_context_assembly_role_claim_offenders,
+)
+
+
+class RuntimeLoadingSymbolReferenceTests(unittest.TestCase):
+    def test_detects_importlib_import_module_alias_calls(self) -> None:
+        source = "\n".join(
+            (
+                "import importlib as module_loader",
+                "import importlib.util",
+                "from importlib import import_module as load_module",
+                "",
+                "module_loader.import_module('example_plugin')",
+                "importlib.import_module('example_plugin')",
+                "load_module('example_plugin')",
+            )
+        )
+        offenders = runtime_loading_symbol_references(write_temporary_source(source))
+        self.assertIn(
+            "architecture_helper_fixture.py calls importlib.import_module "
+            "via module_loader.import_module on line 5",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py calls importlib.import_module "
+            "via importlib.import_module on line 6",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py calls importlib.import_module "
+            "via load_module on line 7",
+            offenders,
+        )
+
+    def test_detects_dunder_import_and_runtime_process_modules(self) -> None:
+        source = "\n".join(
+            (
+                "import runpy",
+                "import subprocess as process_runner",
+                "",
+                "__import__('example_plugin')",
+                "runpy.run_path('plugin.py')",
+                "process_runner.run(['python', 'plugin.py'])",
+                "runner = process_runner",
+            )
+        )
+        offenders = runtime_loading_symbol_references(write_temporary_source(source))
+        self.assertIn(
+            "architecture_helper_fixture.py imports runpy on line 1",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py imports subprocess on line 2",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py calls __import__ on line 4",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py references runpy on line 5",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py references subprocess via process_runner on line 6",
+            offenders,
+        )
+        self.assertIn(
+            "architecture_helper_fixture.py references subprocess via process_runner on line 7",
+            offenders,
+        )
+
+
+class TextSymbolReferenceTests(unittest.TestCase):
+    def test_exact_symbol_references_ignore_longer_identifiers_and_strings(self) -> None:
+        source = "\n".join(
+            (
+                "exception_handler = None",
+                "route_handler = None",
+                "handler_name = None",
+                "handler: str",
+                'field = {"handler": "redacted"}',
+                "projection.handler",
+            )
+        )
+
+        offenders = exact_symbol_references(
+            write_temporary_source(source),
+            {"handler"},
+        )
+
+        self.assertEqual(
+            offenders,
+            (
+                "architecture_helper_fixture.py references handler on line 4",
+                "architecture_helper_fixture.py references handler on line 5",
+                "architecture_helper_fixture.py references handler on line 6",
+            ),
+        )
+
+    def test_python_source_and_plugin_manifest_files_under_includes_plugin_json_only(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "plugin_a").mkdir()
+            (root / "plugin_a" / "plugin.json").write_text("{}", encoding="utf-8")
+            (root / "plugin_a" / "package.json").write_text("{}", encoding="utf-8")
+            (root / "plugin_a" / "runtime.py").write_text("", encoding="utf-8")
+            (root / "__pycache__").mkdir()
+            (root / "__pycache__" / "ignored.py").write_text("", encoding="utf-8")
+
+            files = python_source_and_plugin_manifest_files_under(root)
+
+        self.assertEqual(
+            tuple(path.relative_to(root) for path in files),
+            (
+                Path("plugin_a") / "plugin.json",
+                Path("plugin_a") / "runtime.py",
+            ),
+        )
+
+    def test_runtime_context_assembly_role_claim_offenders_detect_runtime_manifest(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plugin_dir = root / "context_runtime"
+            plugin_dir.mkdir()
+            (plugin_dir / "plugin.json").write_text(
+                json.dumps(
+                    {
+                        "id": "fixture.context_runtime",
+                        "entrypoints": {"python": "runtime:register"},
+                        "capabilities": {
+                            "provides": [
+                                {
+                                    "name": "context.composer",
+                                    "risk_class": "high",
+                                }
+                            ],
+                            "requires": [],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = runtime_context_assembly_role_claim_offenders(root)
+
+        self.assertEqual(
+            offenders,
+            (
+                "context_runtime/plugin.json declares runtime entrypoints for "
+                "context assembly roles: context.composer",
+            ),
+        )
+
+    def test_source_without_function_symbols_removes_only_named_symbols(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "def print_text_message_creation_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "    print(result.model_catalog)",
+                "",
+                "def unrelated(result):",
+                "    print(result.conversation_id)",
+            )
+        )
+
+        cleaned = source_without_function_symbols(
+            source,
+            "print_text_message_creation_result",
+            {"conversation_id", "message_id"},
+        )
+
+        self.assertNotIn("result.conversation_id)\n    print(result.message_id)", cleaned)
+        self.assertIn("result.model_catalog", cleaned)
+        self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
+
+    def test_source_without_trusted_local_conversation_cli_blocks_strips_model_turn_ids(
+        self,
+    ) -> None:
+        source = "\n".join(
+            (
+                "def run_conversations_model_turn(args):",
+                "    print(args.conversation_id)",
+                "    print(args.message_id)",
+                "",
+                "def print_conversation_model_turn_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "",
+                "def run_conversations_context_model_turn(args):",
+                "    print(args.conversation_id)",
+                "",
+                "def run_conversations_append_capability_result_message(args):",
+                "    print(args.conversation_id)",
+                "    print(args.trace_event_id)",
+                "",
+                "def print_context_bound_conversation_model_turn_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.submitted_message_id)",
+                "    print(result.selected_context_message_ids)",
+                "",
+                "def print_capability_result_message_append_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "    print(result.trace_event_id)",
+                "",
+                "def run_conversations_context_preview(args):",
+                "    print(args.conversation_id)",
+                "",
+                "def print_context_preview_result(result):",
+                "    print(result.conversation_id)",
+                "    print(result.message_id)",
+                "",
+                "def run_conversations_provenance_message(args):",
+                "    print(args.message_id)",
+                "",
+                "def run_conversations_provenance_capability_result_message(args):",
+                "    print(args.message_id)",
+                "",
+                "def run_conversations_provenance_capability_invocation(args):",
+                "    print(args.trace_event_id)",
+                "",
+                "def print_message_model_provenance_result(result):",
+                "    print(result.message_id)",
+                "",
+                "def provenance_relation_payload(relation):",
+                "    return {'message_id': relation.message_id}",
+                "",
+                "def print_message_capability_result_provenance_result(result):",
+                "    print(result.message_id)",
+                "",
+                "def print_capability_invocation_message_links_result(result):",
+                "    print(result.trace_event_id)",
+                "",
+                "def capability_result_provenance_relation_payload(relation):",
+                "    return {'message_id': relation.message_id}",
+                "",
+                "def capability_invocation_trace_event_payload(event):",
+                "    return {'event_id': event.event_id}",
+                "",
+                "def unrelated(result):",
+                "    print(result.conversation_id)",
+            )
+        )
+
+        cleaned = source_without_trusted_local_conversation_cli_blocks(source)
+
+        self.assertNotIn("args.conversation_id", cleaned)
+        self.assertNotIn("args.message_id", cleaned)
+        self.assertNotIn("args.trace_event_id", cleaned)
+        self.assertNotIn("result.conversation_id)\n    print(result.message_id)", cleaned)
+        self.assertNotIn("result.message_id", cleaned)
+        self.assertNotIn("result.trace_event_id", cleaned)
+        self.assertNotIn("relation.message_id", cleaned)
+        self.assertIn("def unrelated(result):\n    print(result.conversation_id)", cleaned)
+
+
+class ServicesAttributeReferenceTests(unittest.TestCase):
+    def test_flags_services_attributes_outside_allowlist(self) -> None:
+        source = "\n".join(
+            (
+                "def route(services):",
+                "    command = services.shell_authority_handoff_command",
+                "    reader = services.event_ledger_reader",
+            )
+        )
+
+        offenders = disallowed_services_attribute_references(
+            write_temporary_source(source),
+            allowed_attributes={"shell_authority_handoff_command"},
+        )
+
+        self.assertEqual(
+            offenders,
+            ("architecture_helper_fixture.py accesses services.event_ledger_reader on line 3",),
+        )
+
+
+class TraceArchitectureGuardTests(unittest.TestCase):
+    def test_rejects_query_data_layer_module_alias_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            query_path = trace_root / "queries.py"
+            query_path.write_text(
+                "\n".join(
+                    (
+                        "import branespace.data_layer.sqlite.events.store as event_store",
+                        "",
+                        "event_store.read_events_by_type('db', event_type='x')",
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (query_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(
+            offenders,
+            [
+                "queries.py imports branespace.data_layer.sqlite.events.store on line 1",
+            ],
+        )
+
+    def test_allows_query_direct_allowed_data_layer_member_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            query_path = trace_root / "queries.py"
+            query_path.write_text(
+                "\n".join(
+                    (
+                        "from branespace.data_layer.sqlite.database.manager import database_path",
+                        (
+                            "from branespace.data_layer.sqlite.events.store import "
+                            "EventReadError, EventReadResult, read_event_results_by_type_after"
+                        ),
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (query_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(offenders, [])
+
+    def test_allows_command_direct_allowed_data_layer_member_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            command_path = trace_root / "commands.py"
+            command_path.write_text(
+                "\n".join(
+                    (
+                        (
+                            "from branespace.data_layer.sqlite.database.manager import "
+                            "connect_existing_database, database_path, inspect_database"
+                        ),
+                        "from branespace.data_layer.sqlite.events.store import SQLiteEventStore",
+                    )
+                ),
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (command_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(offenders, [])
+
+    def test_nested_query_basename_does_not_inherit_trace_query_permissions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            trace_root = Path(directory)
+            query_path = trace_root / "nested" / "queries.py"
+            query_path.parent.mkdir()
+            query_path.write_text(
+                "from branespace.data_layer.sqlite.database.manager import database_path\n",
+                encoding="utf-8",
+            )
+
+            offenders = trace_storage_and_mutation_import_offenders(
+                (query_path,),
+                trace_root=trace_root,
+            )
+
+        self.assertEqual(
+            offenders,
+            [
+                (
+                    "nested/queries.py imports "
+                    "branespace.data_layer.sqlite.database.manager.database_path on line 1"
+                ),
+            ],
+        )

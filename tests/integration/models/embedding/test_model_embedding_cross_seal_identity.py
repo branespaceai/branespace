@@ -1,0 +1,106 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from branespace.app.services.models.embedding import bindings
+from branespace.app.services.plugin_runtime import queries as runtime_queries
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from tests.support.models.embedding_provider import (
+    FIXTURE_CALLER_PLUGIN_ID,
+    FIXTURE_MODEL_ID,
+    FIXTURE_PROVIDER_ID,
+    MODEL_EMBED_CONTRACT_DIGEST,
+    MODEL_EMBED_CONTRACT_ID,
+    MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+)
+from tests.support.models.embedding_routes import (
+    _UNRELATED_PLUGIN_ID,
+    _UNRELATED_PROVIDER_ID,
+    _build_profile_embedding_fixture,
+    _runtime,
+    _with_unrelated_route_noise,
+)
+
+
+class ModelEmbeddingCrossSealIdentityTests(unittest.TestCase):
+    def test_profile_seal_rejects_source_root_set_substitution(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            fixture = _build_profile_embedding_fixture(root)
+            runtime = _runtime(fixture)
+            _, seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+                runtime_snapshot=runtime,
+                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+                provider_id=FIXTURE_PROVIDER_ID,
+                model_id=FIXTURE_MODEL_ID,
+                host_revalidate=lambda: None,
+            )
+            unrelated_root = root / "unrelated-plugins"
+            unrelated_root.mkdir()
+
+            with self.assertRaises(bindings.ModelEmbeddingBindingError) as raised:
+                bindings._revalidate_profile_scoped_model_embedding_operation_binding(
+                    plugin_source_roots=(fixture.plugin_source_root, unrelated_root),
+                    runtime_snapshot=runtime,
+                    seal=seal,
+                )
+
+            self.assertEqual(
+                str(raised.exception),
+                bindings.MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
+            )
+            self.assertEqual(fixture.provider_call_count, 0)
+
+    def test_valid_route_seal_from_another_provider_cannot_be_cross_wired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_profile_embedding_fixture(Path(tmpdir))
+            selected_runtime = _runtime(fixture)
+            runtime = _with_unrelated_route_noise(selected_runtime)
+            unrelated_route = runtime_queries._seal_exact_provider_runtime_route(
+                runtime_snapshot=runtime,
+                provider_id=_UNRELATED_PROVIDER_ID,
+                provider_plugin_id=_UNRELATED_PLUGIN_ID,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                risk_class=RiskClass.HIGH,
+                contract_steward_plugin_id=MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
+                contract_id=MODEL_EMBED_CONTRACT_ID,
+                contract_digest=MODEL_EMBED_CONTRACT_DIGEST,
+                require_context=True,
+            )
+            _, binding_seal = bindings._resolve_profile_scoped_model_embedding_operation_binding(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+                runtime_snapshot=selected_runtime,
+                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+                provider_id=FIXTURE_PROVIDER_ID,
+                model_id=FIXTURE_MODEL_ID,
+                host_revalidate=lambda: None,
+            )
+            cross_wired_route = replace(
+                binding_seal._route,
+                _runtime_route=unrelated_route,
+            )
+            cross_wired_seal = replace(binding_seal, _route=cross_wired_route)
+
+            with self.assertRaises(bindings.ModelEmbeddingBindingError) as raised:
+                bindings._revalidate_profile_scoped_model_embedding_operation_binding(
+                    plugin_source_roots=(fixture.plugin_source_root,),
+                    runtime_snapshot=runtime,
+                    seal=cross_wired_seal,
+                )
+
+            self.assertEqual(
+                str(raised.exception),
+                bindings.MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
+            )
+            self.assertEqual(fixture.provider_call_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

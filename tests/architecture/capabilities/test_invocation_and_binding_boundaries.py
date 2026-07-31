@@ -1,0 +1,675 @@
+from __future__ import annotations
+
+import ast
+import unittest
+from pathlib import Path
+
+from tests.support.architecture.boundary_references import (
+    ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
+    trace_storage_and_mutation_import_offenders,
+)
+from tests.support.architecture.http_routes import (
+    registered_http_mutating_route_path_methods,
+    registered_http_route_path_methods,
+)
+from tests.support.architecture.import_references import (
+    import_references,
+    imports_forbidden_prefix,
+)
+from tests.support.architecture.paths import (
+    HTTP_FEATURES_ROOT,
+    HTTP_SURFACE_ROOT,
+    PACKAGE_ROOT,
+    PROJECT_ROOT,
+    display_path,
+    http_route_source_paths,
+    python_source_files,
+)
+from tests.support.architecture.source_references import (
+    exact_symbol_references,
+    function_text_symbol_references,
+    runtime_context_assembly_role_claim_offenders,
+    text_symbol_references,
+)
+from tests.support.architecture.web_shell import (
+    shell_web_source_map,
+)
+
+
+class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
+    def test_adr_079_active_provider_descriptor_stays_minimal(self) -> None:
+        source = (PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py").read_text(
+            encoding="utf-8"
+        )
+        tree = ast.parse(source)
+        descriptor = next(
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ClassDef)
+                and node.name == "ActiveCapabilityProviderDescriptor"
+            ),
+            None,
+        )
+        self.assertIsNotNone(descriptor)
+        assert descriptor is not None
+        annotated = tuple(
+            statement.target.id
+            for statement in descriptor.body
+            if isinstance(statement, ast.AnnAssign)
+            if isinstance(statement.target, ast.Name)
+        )
+
+        self.assertEqual(
+            annotated,
+            ("provider_id", "provider_plugin_id", "capability_name", "risk_class"),
+        )
+
+    def test_adr_079_does_not_add_mutating_http_scoped_model_authority_routes(
+        self,
+    ) -> None:
+        route_path_terms = (
+            "scoped-permission",
+            "scoped-permissions",
+            "model-authority",
+            "model-authorities",
+        )
+        route_paths = http_route_source_paths()
+        server_paths = tuple(sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")))
+        offenders = []
+
+        for path in (*route_paths, *server_paths):
+            for route_path, method in sorted(registered_http_mutating_route_path_methods(path)):
+                if any(route_path_term in route_path for route_path_term in route_path_terms):
+                    offenders.append(
+                        f"{display_path(path)} registers {method.upper()} {route_path}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_adr_079_first_party_provider_plugin_source_does_not_import_provider_sdks(
+        self,
+    ) -> None:
+        provider_plugin_roots = (
+            PROJECT_ROOT / "plugins" / "provider.openai",
+            PROJECT_ROOT / "plugins" / "provider.anthropic",
+            PROJECT_ROOT / "plugins" / "provider.gemini",
+            PROJECT_ROOT / "plugins" / "provider.ollama",
+        )
+        offenders = []
+
+        for plugin_root in provider_plugin_roots:
+            if not plugin_root.is_dir():
+                offenders.append(f"{plugin_root.relative_to(PROJECT_ROOT)} is missing")
+                continue
+            for path in sorted(plugin_root.rglob("*.py")):
+                for reference in import_references(path):
+                    if imports_forbidden_prefix(
+                        reference.module_name,
+                        ADR_074_PROVIDER_SDK_FORBIDDEN_PREFIXES,
+                    ):
+                        offenders.append(
+                            f"{path.relative_to(PROJECT_ROOT)} imports "
+                            f"{reference.module_name} on line {reference.lineno}"
+                        )
+
+        self.assertEqual(offenders, [])
+
+    def test_adr_079_untyped_capability_invocation_helpers_are_confined(self) -> None:
+        helper_names = (
+            "_invoke_untyped_prepared_capability_provider",
+            "_prepare_untyped_capability_provider_invocation",
+        )
+        allowed_paths = {
+            PACKAGE_ROOT / "app/services/capabilities/invocations/queries.py",
+            PACKAGE_ROOT / "app" / "services" / "models" / "inference" / "commands.py",
+            # ADR-116's strict child uses the already-prepared leaf handler exactly once.
+            PACKAGE_ROOT / "app/services/agent_runs/core/model_child.py",
+        }
+        offenders = []
+
+        for path in sorted(PACKAGE_ROOT.rglob("*.py")):
+            if path in allowed_paths:
+                continue
+            source = path.read_text(encoding="utf-8")
+            if any(helper_name in source for helper_name in helper_names):
+                offenders.append(display_path(path))
+
+        self.assertEqual(offenders, [])
+
+
+class CapabilityBindingArchitectureTests(unittest.TestCase):
+    def test_capability_binding_inspection_has_no_http_or_web_shell_surface(
+        self,
+    ) -> None:
+        route_terms = (
+            "capability-binding",
+            "capability_bind",
+            "capability/binding",
+            "capability-bindings",
+        )
+        source_terms = (
+            "CapabilityBindingInspection",
+            "capability_bindings",
+            "capability-bindings",
+            "requirements-json",
+        )
+        offenders = []
+
+        for path in sorted(HTTP_SURFACE_ROOT.rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            for route_path, method in sorted(registered_http_route_path_methods(path)):
+                if any(term in route_path for term in route_terms):
+                    offenders.append(
+                        f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
+                    )
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in source_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        for path in sorted((PACKAGE_ROOT / "app" / "server").rglob("*.py")):
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in source_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        for relative_path, source in shell_web_source_map(include_tests=False).items():
+            if "generated" in Path(relative_path).parts:
+                continue
+            for term in (*route_terms, *source_terms):
+                if term in source:
+                    offenders.append(
+                        f"{Path('shell') / 'web' / 'src' / relative_path} contains {term}"
+                    )
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_binding_inspection_adds_no_profile_or_plan_persistence(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "capability_binding",
+            "capability-bindings",
+            "binding_plan",
+            "context_profile",
+            "context_binding",
+            "ContextAssemblyProfile",
+            "ContextBindingPlan",
+        )
+        offenders = []
+
+        for root in (
+            PACKAGE_ROOT / "data_layer",
+            PACKAGE_ROOT / "kernel" / "ports",
+        ):
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*")):
+                if not path.is_file() or "__pycache__" in path.parts:
+                    continue
+                if path.suffix not in {".py", ".sql"}:
+                    continue
+                source = path.read_text(encoding="utf-8", errors="ignore")
+                for term in forbidden_terms:
+                    if term in source:
+                        offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_context_binding_profile_runtime_terms_stay_out_of_python_runtime(
+        self,
+    ) -> None:
+        forbidden_terms = (
+            "ContextAssemblyProfile",
+            "ContextBindingPlan",
+            "ContextPacket",
+            "ContextTrace",
+            "context_profile",
+            "context_binding_plan",
+        )
+        offenders = []
+
+        for path in python_source_files():
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+    def test_context_assembly_role_capabilities_have_no_runtime_provider_claims(
+        self,
+    ) -> None:
+        offenders = runtime_context_assembly_role_claim_offenders(PROJECT_ROOT / "plugins")
+
+        self.assertEqual(offenders, ())
+
+    def test_capability_binding_inspection_service_remains_read_only(
+        self,
+    ) -> None:
+        service_root = PACKAGE_ROOT / "app/services/capabilities/bindings"
+        forbidden_terms = (
+            "append(",
+            ".append(",
+            "initialize_database",
+            "initialize_database_with_result",
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "install_plugin",
+            "enable_plugin",
+            "activate_plugin",
+            "invoke_capability_provider",
+            "invoke_local_model_inference",
+            "run_conversation_model_turn",
+        )
+        offenders = []
+
+        for path in sorted(service_root.glob("*.py")):
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            for term in forbidden_terms:
+                if term in source:
+                    offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
+
+        self.assertEqual(offenders, [])
+
+
+class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_capability_route_inspection_does_not_import_mutation_or_permission_paths(
+        self,
+    ) -> None:
+        capability_route_paths = tuple(
+            sorted((PACKAGE_ROOT / "app/services/capabilities/routes").rglob("*.py"))
+        ) + (
+            PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "capability_routing.py",
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "routing.py",
+            PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "__init__.py",
+        )
+        forbidden_import_roots = (
+            "branespace.app.services.permissions",
+            "branespace.kernel.services.permissions",
+            "branespace.kernel.domain.governance.commands",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.permissions",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "PermissionBroker",
+            "PermissionGrant",
+            "read_permission_grants",
+            "grant_permission",
+            "LOCAL_CLI_COMMAND_ORIGIN",
+            "CommandAdmission",
+            "CommandPolicy",
+            "CommandRequest",
+            "CommandDecision",
+            "CommandDescriptor",
+            "append_event",
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+        )
+        offenders = []
+
+        for path in capability_route_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_admission_inspection_does_not_import_invocation_or_mutation_paths(
+        self,
+    ) -> None:
+        admission_paths = tuple(
+            sorted((PACKAGE_ROOT / "app/services/capabilities/admissions").rglob("*.py"))
+        ) + (PACKAGE_ROOT / "kernel" / "services" / "permissions" / "broker.py",)
+        forbidden_import_roots = (
+            "branespace.kernel.domain.governance.commands",
+            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.app.services.permissions.commands",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "LOCAL_CLI_COMMAND_ORIGIN",
+            "CommandAdmission",
+            "CommandPolicy",
+            "CommandRequest",
+            "CommandDecision",
+            "CommandDescriptor",
+            "append_event",
+            "SQLiteEventStore",
+            "SQLitePluginLifecycleStore",
+            "activate_plugin",
+            "enable_plugin",
+            "install_plugin",
+            "disable_plugin",
+            "grant_permission",
+            "invoke_provider",
+            "ProviderInvocation",
+            "ProviderHandler",
+        )
+        offenders = []
+
+        for path in admission_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocation_preflight_does_not_import_provider_invocation_or_mutation_paths(
+        self,
+    ) -> None:
+        preflight_paths = tuple(
+            sorted((PACKAGE_ROOT / "app/services/capabilities/invocation_preflights").rglob("*.py"))
+        )
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.capabilities.invocation_envelopes",
+            "branespace.app.services.capabilities.invocation_traces.commands",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.data_layer.sqlite.events",
+            "branespace.data_layer.sqlite.permissions",
+            "branespace.data_layer.sqlite.plugins",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "activate_plugin",
+            "append_event",
+            "create_job",
+            "create_move",
+            "create_run",
+            "disable_plugin",
+            "enable_plugin",
+            "grant_permission",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "install_plugin",
+            "invoke_provider",
+            "prepare_capability_invocation_envelope",
+            "record_capability_invocation_trace",
+            "record_plugin_runtime_observation",
+            "CapabilityInvocationRequestEnvelope",
+            "CapabilityInvocationResponseEnvelope",
+            "CallableProvider",
+            "ProviderHandler",
+            "ProviderHandlerReference",
+            "ProviderInvocation",
+            "provider_handlers",
+        )
+        offenders = []
+
+        self.assertTrue(preflight_paths)
+
+        for path in preflight_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocation_envelopes_do_not_import_invocation_or_mutation_paths(
+        self,
+    ) -> None:
+        envelope_paths = tuple(
+            sorted((PACKAGE_ROOT / "app/services/capabilities/invocation_envelopes").rglob("*.py"))
+        ) + (PACKAGE_ROOT / "kernel" / "domain" / "capabilities" / "capability_invocations.py",)
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.app.services.plugin_runtime",
+            "branespace.data_layer",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "activate_plugin",
+            "append_event",
+            "create_job",
+            "disable_plugin",
+            "enable_plugin",
+            "grant_permission",
+            "install_plugin",
+            "invoke_provider",
+            "CallableProvider",
+            "ProviderHandler",
+            "ProviderHandlerReference",
+            "ProviderInvocation",
+            "provider_handlers",
+        )
+        offenders = []
+
+        for path in envelope_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocations_do_not_import_http_sql_or_mutation_paths(
+        self,
+    ) -> None:
+        invocation_paths = tuple(
+            sorted((PACKAGE_ROOT / "app/services/capabilities/invocations").rglob("*.py"))
+        )
+        forbidden_import_roots = (
+            "branespace.app.server",
+            "branespace.app.services.permissions.commands",
+            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.data_layer",
+            "branespace.kernel.ports.events",
+            "branespace.kernel.ports.permissions",
+            "branespace.kernel.services.events",
+            "branespace.kernel.services.permissions.grants",
+            "branespace.kernel.services.runtime",
+            "branespace.surfaces.http",
+            "plugins",
+        )
+        forbidden_symbols = (
+            "EventAppender",
+            "EventBus",
+            "EventPublisher",
+            "InMemoryEventBus",
+            "PermissionGrantService",
+            "PermissionGrantStore",
+            "PublishingEventAppender",
+            "PublishingTransactionManager",
+            "SQLiteEventStore",
+            "SQLitePermissionGrantStore",
+            "SQLitePluginLifecycleStore",
+            "SQLiteRuntimeStore",
+            "RuntimeService",
+            "activate_plugin",
+            "append_event",
+            "create_job",
+            "create_run",
+            "create_move",
+            "disable_plugin",
+            "enable_plugin",
+            "grant_permission",
+            "install_plugin",
+            "record_plugin_runtime_observation",
+        )
+        offenders = []
+
+        for path in invocation_paths:
+            for reference in import_references(path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocation_traces_confine_storage_and_mutation_imports(
+        self,
+    ) -> None:
+        trace_root = PACKAGE_ROOT / "app/services/capabilities/invocation_traces"
+        trace_paths = tuple(sorted(trace_root.rglob("*.py")))
+
+        self.assertEqual(
+            trace_storage_and_mutation_import_offenders(trace_paths, trace_root=trace_root),
+            [],
+        )
+
+    def test_capability_invocation_http_routes_do_not_import_mutation_paths(
+        self,
+    ) -> None:
+        route_paths = (HTTP_FEATURES_ROOT / "capabilities/routes.py",)
+        forbidden_import_roots = (
+            "branespace.kernel.ports.events",
+            "branespace.kernel.ports.permissions",
+            "branespace.kernel.services.events",
+            "branespace.kernel.services.permissions.grants",
+            "branespace.kernel.services.runtime",
+            "branespace.app.services.capabilities.invocations",
+            "branespace.app.services.capabilities.invocation_envelopes",
+            "branespace.app.services.capabilities.invocation_traces.commands",
+        )
+        forbidden_symbols = (
+            "append_event",
+            "create_job",
+            "create_run",
+            "create_move",
+            "grant_permission",
+            "invoke_capability_provider",
+            "invoke_capability_provider_with_trace",
+            "prepare_capability_invocation_envelope",
+            "record_plugin_runtime_observation",
+            "reserve_command_idempotency",
+            "complete_command_idempotency",
+            "fail_command_idempotency",
+            "Idempotency-Key",
+        )
+        offenders = []
+
+        for route_path in route_paths:
+            for reference in import_references(route_path):
+                if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                    offenders.append(
+                        f"{route_path.relative_to(PACKAGE_ROOT)} imports "
+                        f"{reference.module_name} on line {reference.lineno}"
+                    )
+            for function_name in (
+                "get_capability_invocation_traces",
+                "get_capability_invocation_preflight",
+                "get_local_http_capability_invocation_preflight",
+                "optional_query_string",
+                "require_optional_unpadded_query_string",
+                "require_query_string",
+                "require_unpadded_query_string",
+            ):
+                offenders.extend(
+                    function_text_symbol_references(
+                        route_path,
+                        function_name=function_name,
+                        forbidden_symbols=forbidden_symbols,
+                    )
+                )
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocation_public_outputs_do_not_expose_handler_callables(
+        self,
+    ) -> None:
+        public_output_paths = (
+            PACKAGE_ROOT / "app/services/capabilities/invocations/dtos.py",
+            PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
+            PACKAGE_ROOT / "app" / "cli" / "capabilities.py",
+            PACKAGE_ROOT / "app" / "cli" / "rendering_invocations.py",
+        )
+        trace_public_output_paths = (
+            PACKAGE_ROOT / "app/services/capabilities/invocation_traces/dtos.py",
+            HTTP_FEATURES_ROOT / "capabilities/schemas.py",
+            HTTP_FEATURES_ROOT / "capabilities/routes.py",
+        )
+        forbidden_symbols = (
+            "ProviderHandlerReference",
+            "ProviderHandler",
+            "handler_ref",
+            "__module__",
+            "__qualname__",
+            "__name__",
+            "traceback",
+            "format_exc",
+        )
+        forbidden_public_output_substring_tokens = {
+            "handler_name",
+            "handler_ref",
+            "module_name",
+            "payload_json",
+            "provider_handler_ids",
+            "response_data_json",
+            "source_path",
+            "traceback",
+        }
+        forbidden_public_output_exact_tokens = {"handler"}
+        offenders = []
+
+        for path in public_output_paths:
+            offenders.extend(text_symbol_references(path, forbidden_symbols))
+        for path in trace_public_output_paths:
+            offenders.extend(text_symbol_references(path, forbidden_public_output_substring_tokens))
+            offenders.extend(exact_symbol_references(path, forbidden_public_output_exact_tokens))
+        offenders.extend(
+            function_text_symbol_references(
+                PACKAGE_ROOT / "app" / "cli" / "rendering_invocations.py",
+                function_name="print_capability_invocation_trace_list_result",
+                forbidden_symbols=forbidden_public_output_substring_tokens
+                | forbidden_public_output_exact_tokens,
+            )
+        )
+
+        self.assertEqual(offenders, [])
+
+    def test_capability_invocation_http_route_remains_thin(self) -> None:
+        route_path = HTTP_FEATURES_ROOT / "capabilities/routes.py"
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.data_layer",
+            "branespace.kernel.services.commands",
+            "branespace.app.services.plugin_runtime",
+        )
+        offenders = []
+        for reference in import_references(route_path):
+            if imports_forbidden_prefix(reference.module_name, forbidden_prefixes):
+                offenders.append(
+                    f"{route_path.relative_to(PACKAGE_ROOT)} imports "
+                    f"{reference.module_name} on line {reference.lineno}"
+                )
+
+        self.assertEqual(offenders, [])

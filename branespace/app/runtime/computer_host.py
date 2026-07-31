@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any, NoReturn, final
 
-from branespace.kernel.domain.computer_resource_bindings import (
+from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_PLATFORM_MACOS,
 )
 

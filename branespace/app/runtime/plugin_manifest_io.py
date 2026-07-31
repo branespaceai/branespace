@@ -6,15 +6,15 @@ import stat
 from collections.abc import Mapping
 from pathlib import Path
 
-from branespace.kernel.domain.json_values import (
-    JsonValueValidationError,
-    json_object_without_duplicate_keys,
-    to_json_compatible,
-)
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifest,
     PluginManifestValidationError,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    JsonValueValidationError,
+    json_object_without_duplicate_keys,
+    to_json_compatible,
 )
 from branespace.kernel.services.plugins.manifest_loader import validate_plugin_manifest
 

@@ -3,7 +3,14 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from branespace.kernel.domain.runtime import Job, JobState, Move, MoveState, Run, RunState
+from branespace.kernel.domain.extensions.runtime import (
+    Job,
+    JobState,
+    Move,
+    MoveState,
+    Run,
+    RunState,
+)
 
 
 class RuntimeStore(Protocol):

@@ -3,11 +3,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from branespace.kernel.domain.memory_revectorizations import (
-    MemoryRevectorizationValidationError,
+from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorization,
     MemoryRevectorizeJobAuthorizationState,
     validate_memory_revectorize_job_authorization_state,
+)
+from branespace.kernel.domain.memory.revectorization_primitives import (
+    MemoryRevectorizationValidationError,
 )
 
 

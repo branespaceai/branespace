@@ -27,6 +27,15 @@ computer profile is direct-supervised only, has no HTTP approval route, and
 requires out-of-band `local.cli` controlling-terminal approval before the
 idempotent execute command.
 
+Amended by ADR-123 on 2026-07-26 to admit dedicated challenge preparation,
+host-owned controlling-terminal and trusted Web Shell approval ceremonies,
+start, in-Run computer-operation approval, cancellation, and metadata-only
+inspection for `agent.run.sequential.trusted_host.v1`, with separate bounded
+HTTP idempotency namespaces. The HTTP bearer remains origin authority only;
+neither it nor raw `approved`, `confirmed`, or equivalent fields can supply
+human consent. ADR-122's direct-supervised no-HTTP-approval profile remains
+unchanged.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served

@@ -1,0 +1,607 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+from branespace.app.services.capabilities.invocation_traces import list_capability_invocation_traces
+from branespace.app.services.models.inference import (
+    MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
+    MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+    ModelInferenceProviderBindingContext,
+    ModelInferenceProviderBindingContextBinding,
+    invoke_model_inference_with_trace,
+    invoke_prepared_model_inference_provider,
+    prepare_model_inference_provider_invocation,
+)
+from branespace.app.services.plugin_management.lifecycle.commands import disable_plugin
+from branespace.app.services.plugin_runtime import (
+    load_plugin_runtime_providers,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+)
+from tests.support.models.inference_provider import (
+    DOWNSTREAM_MODEL_PROVIDER_ID,
+    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+    MODEL_CALLER_PLUGIN_ID,
+    MODEL_PROVIDER_ID,
+    MODEL_PROVIDER_PLUGIN_ID,
+    grant_model_infer,
+    model_request,
+    write_model_caller_fixture,
+    write_model_provider_fixture,
+)
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import initialized_home
+
+DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
+
+
+class ModelInferenceInvocationTests(unittest.TestCase):
+    def test_prepared_model_invocation_revalidates_downstream_binding_context(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                context_aware_binding_context=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            disable_plugin(
+                home=app_home,
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+            prepared = replace(
+                prepared,
+                runtime_loading_result=load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                ),
+            )
+            result = invoke_prepared_model_inference_provider(prepared)
+
+            self.assertEqual(result.invocation_state, "not_routed")
+            self.assertEqual(
+                result.invocation_reason,
+                "prepared model invocation no longer matches current capability admission.",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_prepared_model_invocation_rejects_handlerless_downstream_binding(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                requires_model_infer=True,
+                context_aware_binding_context=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+                handlerless=True,
+            )
+            prepared = replace(
+                prepared,
+                runtime_loading_result=load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                ),
+            )
+            result = invoke_prepared_model_inference_provider(prepared)
+
+            self.assertEqual(result.invocation_state, "not_routed")
+            self.assertEqual(
+                result.invocation_reason,
+                "prepared model invocation no longer matches current capability admission.",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_downstream_binding_requires_context_aware_primary_handler(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            invocation = traced.invocation_result
+            self.assertEqual(invocation.invocation_state, "unavailable")
+            self.assertEqual(
+                invocation.invocation_reason,
+                "capability admission unavailable.",
+            )
+            self.assertEqual(
+                invocation.preparation.preflight.runtime_failed_provider_validation_count,
+                1,
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_prepared_model_invocation_rejects_deactivated_primary_authority(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                context_aware_binding_context=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+            )
+            prepared = replace(
+                prepared,
+                runtime_loading_result=load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=(plugin_source_root,),
+                ),
+            )
+            result = invoke_prepared_model_inference_provider(prepared)
+
+            self.assertEqual(result.invocation_state, "admission_denied")
+            self.assertEqual(
+                result.invocation_reason,
+                "model authority scope unavailable",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_prepared_model_invocation_rejects_mismatched_binding_primary(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                context_aware_binding_context=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            forged_primary = ModelInferenceProviderBindingContextBinding(
+                role=MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                provider_plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class="high",
+            )
+            forged_prepared = replace(
+                prepared,
+                operation_binding_context=ModelInferenceProviderBindingContext(
+                    state="ready",
+                    downstream_required=False,
+                    execution_profile=None,
+                    binding_digest="sha256:" + ("0" * 64),
+                    primary=forged_primary,
+                    downstream=None,
+                    bindings=(forged_primary,),
+                ),
+            )
+
+            result = invoke_prepared_model_inference_provider(forged_prepared)
+
+            self.assertEqual(result.invocation_state, "not_routed")
+            self.assertEqual(
+                result.invocation_reason,
+                "prepared model invocation no longer matches current capability admission.",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_prepared_model_invocation_rejects_self_recursive_binding_context(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                context_aware_binding_context=True,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            prepared = prepare_model_inference_provider_invocation(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+            primary = ModelInferenceProviderBindingContextBinding(
+                role=MODEL_INFER_PRIMARY_PROVIDER_ROLE,
+                provider_id=MODEL_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class="high",
+            )
+            downstream = ModelInferenceProviderBindingContextBinding(
+                role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
+                provider_id=MODEL_PROVIDER_ID,
+                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class="high",
+            )
+            forged_prepared = replace(
+                prepared,
+                operation_binding_context=ModelInferenceProviderBindingContext(
+                    state="ready",
+                    downstream_required=True,
+                    execution_profile="model.infer.composite.single_hop.v1",
+                    binding_digest="sha256:" + ("0" * 64),
+                    primary=primary,
+                    downstream=downstream,
+                    bindings=(primary, downstream),
+                ),
+            )
+
+            result = invoke_prepared_model_inference_provider(forged_prepared)
+
+            self.assertEqual(result.invocation_state, "not_routed")
+            self.assertEqual(
+                result.invocation_reason,
+                "prepared model invocation no longer matches current capability admission.",
+            )
+            self.assertFalse(call_log_path.exists())
+
+    def test_explicit_undeclared_downstream_binding_fails_before_provider(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                context_aware_binding_context=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            invocation = traced.invocation_result
+            self.assertEqual(invocation.invocation_state, "not_routed")
+            self.assertEqual(
+                invocation.invocation_reason,
+                "downstream provider binding is not declared for primary provider.",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_handlerless_downstream_binding_fails_before_provider(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            downstream_call_log_path = root / "downstream-model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                context_aware_binding_context=True,
+                requires_model_infer=True,
+            )
+            write_model_provider_fixture(
+                plugin_source_root,
+                plugin_dir_name="downstream_model_provider",
+                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                call_log_path=downstream_call_log_path,
+                handlerless=True,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(
+                app_home,
+                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
+                plugin_source_root,
+            )
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello context"),
+                provider_id=MODEL_PROVIDER_ID,
+                downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            invocation = traced.invocation_result
+            self.assertEqual(invocation.invocation_state, "not_routed")
+            self.assertEqual(
+                invocation.invocation_reason,
+                "one or more model inference provider roles could not be bound.",
+            )
+            self.assertFalse(call_log_path.exists())
+            self.assertFalse(downstream_call_log_path.exists())
+
+    def test_invalid_model_infer_payload_short_circuits_before_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(plugin_source_root, call_log_path=call_log_path)
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+            payload = {
+                "schema_version": 1,
+                "input": [
+                    {
+                        "type": "image",
+                        "text": "secret-token-123",
+                    },
+                ],
+                "model": {"requested_model_id": "deterministic.echo"},
+            }
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=payload,
+                provider_id=MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            invocation = traced.invocation_result
+            self.assertEqual(invocation.invocation_state, "payload_invalid")
+            self.assertEqual(traced.trace_state, "skipped")
+            self.assertIsNone(invocation.response_envelope)
+            self.assertFalse(call_log_path.exists())
+            self.assertNotIn("secret-token-123", invocation.invocation_reason)
+
+    def test_invalid_model_infer_response_maps_to_response_invalid_without_secret_leakage(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            plugin_source_root = root / "plugins"
+            call_log_path = root / "model-provider-calls.log"
+            write_model_provider_fixture(
+                plugin_source_root,
+                call_log_path=call_log_path,
+                invalid_response=True,
+            )
+            write_model_caller_fixture(plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
+            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+            grant_model_infer(app_home)
+
+            traced = invoke_model_inference_with_trace(
+                home=app_home,
+                caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                payload=model_request("hello model"),
+                provider_id=MODEL_PROVIDER_ID,
+                plugin_source_roots=(plugin_source_root,),
+            )
+
+            invocation = traced.invocation_result
+            self.assertEqual(invocation.invocation_state, "response_invalid")
+            self.assertEqual(traced.trace_state, "recorded")
+            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+            self.assertIsNone(invocation.response_envelope)
+            self.assertIsNotNone(invocation.response_error)
+            self.assertNotIn("secret-token-123", invocation.invocation_reason)
+            self.assertNotIn("secret-token-123", invocation.response_error or "")
+            traces = list_capability_invocation_traces(home=app_home)
+            trace = traces.traces[-1]
+            self.assertEqual(trace.invocation_state, "response_invalid")
+            self.assertNotIn("secret-token-123", trace.response_error or "")
+            self.assertFalse(trace.payload_persisted)
+            self.assertFalse(trace.response_data_persisted)
+
+
+if __name__ == "__main__":
+    unittest.main()

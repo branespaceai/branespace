@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from branespace.kernel.domain.plugin_settings import (
+from branespace.kernel.domain.extensions.plugin_settings import (
     is_plugin_settings_document_coordinate,
 )
-from branespace.kernel.domain.settings import (
+from branespace.kernel.domain.substrate.settings import (
     SETTING_EVENT_SOURCE,
     SETTING_EVENT_TYPE,
     Setting,

@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PermissionGrant,
     PermissionGrantRecord,
     PermissionGrantStatus,

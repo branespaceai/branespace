@@ -16,7 +16,7 @@ from branespace.data_layer.sqlite.permissions.store import (
     PermissionGrantReadError,
     read_permission_grants,
 )
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PermissionGrantStatus,
     PermissionRequest,
     require_non_empty,

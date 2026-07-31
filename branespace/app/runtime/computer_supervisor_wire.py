@@ -10,8 +10,10 @@ from dataclasses import dataclass
 from typing import Any, NoReturn, final
 from uuid import RFC_4122, UUID
 
-from branespace.kernel.domain.capability_contracts import canonical_json_bytes
-from branespace.kernel.domain.json_values import json_object_without_duplicate_keys
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+)
 
 # This module is a private host transport detail. These values are deliberately
 # not exported from branespace.app.runtime and are not plugin contract identities.

@@ -3,12 +3,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from branespace.kernel.domain.events import Event
-from branespace.kernel.domain.plugin_settings import (
+from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSchemaArtifact,
     PluginSettingsSnapshot,
 )
-from branespace.kernel.domain.plugins import PluginLifecycleRecord
+from branespace.kernel.domain.extensions.plugins import PluginLifecycleRecord
+from branespace.kernel.domain.substrate.events import Event
 
 
 class PluginSettingsSchemaCurrentReader(Protocol):

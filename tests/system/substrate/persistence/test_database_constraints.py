@@ -1,0 +1,733 @@
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from tests.support.substrate.database import (
+    seed_event,
+)
+
+
+class DatabaseConstraintTests(unittest.TestCase):
+    def test_command_idempotency_schema_rejects_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                valid_values = {
+                    "command_name": "kernel.capability_invocations.invoke",
+                    "command_origin": "local.http",
+                    "authority_scope": "app_home:/tmp/branespace",
+                    "profile_namespace": "",
+                    "caller_plugin_id": "",
+                    "capability_name": "",
+                    "requested_provider_id": "",
+                    "idempotency_key": "request-1",
+                    "request_digest": f"sha256:{'a' * 64}",
+                    "state": "in_progress",
+                    "selected_provider_id": "",
+                    "invocation_id": "",
+                    "trace_event_id": "",
+                    "trace_event_sequence": None,
+                    "failure_category": "",
+                    "failure_reason": "",
+                    "created_at": "2026-06-24T10:00:00Z",
+                    "updated_at": "2026-06-24T10:00:00Z",
+                    "expires_at": "2026-06-25T10:00:00Z",
+                }
+                insert_sql = """
+                    INSERT INTO command_idempotency (
+                        command_name,
+                        command_origin,
+                        authority_scope,
+                        profile_namespace,
+                        caller_plugin_id,
+                        capability_name,
+                        requested_provider_id,
+                        idempotency_key,
+                        request_digest,
+                        state,
+                        selected_provider_id,
+                        invocation_id,
+                        trace_event_id,
+                        trace_event_sequence,
+                        failure_category,
+                        failure_reason,
+                        created_at,
+                        updated_at,
+                        expires_at
+                    )
+                    VALUES (
+                        :command_name,
+                        :command_origin,
+                        :authority_scope,
+                        :profile_namespace,
+                        :caller_plugin_id,
+                        :capability_name,
+                        :requested_provider_id,
+                        :idempotency_key,
+                        :request_digest,
+                        :state,
+                        :selected_provider_id,
+                        :invocation_id,
+                        :trace_event_id,
+                        :trace_event_sequence,
+                        :failure_category,
+                        :failure_reason,
+                        :created_at,
+                        :updated_at,
+                        :expires_at
+                    )
+                """
+                invalid_writes = (
+                    ("command name must not be padded", {"command_name": " padded.command "}),
+                    (
+                        "profile namespace must be a lowercase dotted identifier",
+                        {"profile_namespace": "Agent.run.v1"},
+                    ),
+                    (
+                        "profile namespace segments must start with a letter",
+                        {"profile_namespace": "agent.1run.v1"},
+                    ),
+                    (
+                        "profile namespace must be bounded",
+                        {"profile_namespace": "a" * 256},
+                    ),
+                    (
+                        "profile namespace must not contain an embedded NUL",
+                        {"profile_namespace": "agent.run\x00PRIVATE.v1"},
+                    ),
+                    ("state must be supported", {"state": "unknown"}),
+                    ("idempotency key must not be blank", {"idempotency_key": "   "}),
+                    ("digest must not be short", {"request_digest": f"sha256:{'a' * 63}"}),
+                    ("digest must be lowercase", {"request_digest": f"sha256:{'A' * 64}"}),
+                    ("digest must be hex", {"request_digest": f"sha256:{'g' * 64}"}),
+                    (
+                        "trace event sequence must be positive",
+                        {"trace_event_id": "event-1", "trace_event_sequence": 0},
+                    ),
+                    (
+                        "trace event sequence must reject real values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": 1.5},
+                    ),
+                    (
+                        "trace event sequence must reject numeric text values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": "1.5"},
+                    ),
+                    (
+                        "trace event sequence must reject integer text values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": "1"},
+                    ),
+                    (
+                        "trace event sequence must reject text values",
+                        {"trace_event_id": "event-1", "trace_event_sequence": "abc"},
+                    ),
+                    (
+                        "trace event id requires sequence",
+                        {"trace_event_id": "event-1", "trace_event_sequence": None},
+                    ),
+                    (
+                        "trace event sequence requires id",
+                        {"trace_event_id": "", "trace_event_sequence": 1},
+                    ),
+                    (
+                        "failure category must be bounded",
+                        {"failure_category": "c" * 65},
+                    ),
+                    (
+                        "failure category must reject spaces",
+                        {"failure_category": "provider error"},
+                    ),
+                    (
+                        "failure category must reject uppercase",
+                        {"failure_category": "ProviderError"},
+                    ),
+                    (
+                        "failure category must reject source paths",
+                        {"failure_category": "/tmp/plugin.py"},
+                    ),
+                    (
+                        "failure category must reject secret-shaped text",
+                        {"failure_category": "secret=abc"},
+                    ),
+                    (
+                        "failure category must reject leading dot",
+                        {"failure_category": ".hidden"},
+                    ),
+                    (
+                        "failure category must reject numeric text",
+                        {"failure_category": "123"},
+                    ),
+                    (
+                        "failure category must reject direct numeric values",
+                        {"failure_category": 123},
+                    ),
+                    (
+                        "failure reason must be bounded",
+                        {"failure_reason": "r" * 257},
+                    ),
+                    (
+                        "failure reason must reject spaces",
+                        {"failure_reason": "provider error"},
+                    ),
+                    (
+                        "failure reason must reject uppercase",
+                        {"failure_reason": "ProviderError"},
+                    ),
+                    (
+                        "failure reason must reject source paths",
+                        {"failure_reason": "/tmp/plugin.py"},
+                    ),
+                    (
+                        "failure reason must reject secret-shaped text",
+                        {"failure_reason": "secret=abc"},
+                    ),
+                    (
+                        "failure reason must reject leading dot",
+                        {"failure_reason": ".hidden"},
+                    ),
+                    (
+                        "failure reason must reject numeric text",
+                        {"failure_reason": "123"},
+                    ),
+                    (
+                        "failure reason must reject direct numeric values",
+                        {"failure_reason": 123},
+                    ),
+                )
+
+                for index, (label, overrides) in enumerate(invalid_writes, start=1):
+                    values = valid_values | {"idempotency_key": f"request-{index}"} | overrides
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(insert_sql, values)
+
+    def test_brane_relation_schema_rejects_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                event_id = seed_event(connection)
+                connection.execute(
+                    """
+                    INSERT INTO branes (id, brane_type, source_event_id)
+                    VALUES (?, ?, ?)
+                    """,
+                    ("brane-1", "core.message", event_id),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO relations (id, relation_type, source_event_id)
+                    VALUES (?, ?, ?)
+                    """,
+                    ("relation-1", "derived_from", event_id),
+                )
+
+                invalid_writes = (
+                    (
+                        "brane id must not be null",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        (None, "core.message", event_id),
+                    ),
+                    (
+                        "brane id must not be blank",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("   ", "core.message", event_id),
+                    ),
+                    (
+                        "brane id must not be padded",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        (" brane-padded-id ", "core.message", event_id),
+                    ),
+                    (
+                        "brane type must not be blank",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("brane-blank-type", "   ", event_id),
+                    ),
+                    (
+                        "brane type must not be padded",
+                        """
+                        INSERT INTO branes (id, brane_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("brane-padded-type", " core.message ", event_id),
+                    ),
+                    (
+                        "relation id must not be null",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        (None, "derived_from", event_id),
+                    ),
+                    (
+                        "relation id must not be blank",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("   ", "derived_from", event_id),
+                    ),
+                    (
+                        "relation id must not be padded",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        (" relation-padded-id ", "derived_from", event_id),
+                    ),
+                    (
+                        "relation type must not be blank",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("relation-blank-type", "   ", event_id),
+                    ),
+                    (
+                        "relation type must not be padded",
+                        """
+                        INSERT INTO relations (id, relation_type, source_event_id)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("relation-padded-type", " derived_from ", event_id),
+                    ),
+                    (
+                        "participant role must not be blank",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, "   ", "brane", "brane-1"),
+                    ),
+                    (
+                        "participant role must not be padded",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, " source ", "brane", "brane-1"),
+                    ),
+                    (
+                        "participant target type must be supported",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, "source", "unsupported", "target-1"),
+                    ),
+                    (
+                        "participant target id must not be padded",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, "source", "event", " event-1 "),
+                    ),
+                    (
+                        "participant target id must not be blank",
+                        """
+                        INSERT INTO relation_participants (
+                            relation_id,
+                            position,
+                            role,
+                            target_type,
+                            target_id
+                        )
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        ("relation-1", 1, "source", "event", "   "),
+                    ),
+                )
+
+                for label, sql, parameters in invalid_writes:
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(sql, parameters)
+
+    def test_runtime_schema_rejects_invalid_direct_ids(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    ("job-1", "user.request", "queued", "{}"),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO runs (id, job_id, state)
+                    VALUES (?, ?, ?)
+                    """,
+                    ("run-1", "job-1", "queued"),
+                )
+
+                invalid_writes = (
+                    (
+                        "job id must not be null",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (None, "user.request", "queued", "{}"),
+                    ),
+                    (
+                        "job id must not be blank",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("   ", "user.request", "queued", "{}"),
+                    ),
+                    (
+                        "job id must not be padded",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        (" job-padded-id ", "user.request", "queued", "{}"),
+                    ),
+                    (
+                        "job type must not be padded",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("job-padded-type", " user.request ", "queued", "{}"),
+                    ),
+                    (
+                        "run id must not be null",
+                        """
+                        INSERT INTO runs (id, job_id, state)
+                        VALUES (?, ?, ?)
+                        """,
+                        (None, "job-1", "queued"),
+                    ),
+                    (
+                        "run id must not be blank",
+                        """
+                        INSERT INTO runs (id, job_id, state)
+                        VALUES (?, ?, ?)
+                        """,
+                        ("   ", "job-1", "queued"),
+                    ),
+                    (
+                        "run id must not be padded",
+                        """
+                        INSERT INTO runs (id, job_id, state)
+                        VALUES (?, ?, ?)
+                        """,
+                        (" run-padded-id ", "job-1", "queued"),
+                    ),
+                    (
+                        "move id must not be null",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (None, "run-1", 1, "capability.request", "pending", "{}"),
+                    ),
+                    (
+                        "move id must not be padded",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (" move-padded-id ", "run-1", 1, "capability.request", "pending", "{}"),
+                    ),
+                    (
+                        "move type must not be padded",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("move-padded-type", "run-1", 1, " capability.request ", "pending", "{}"),
+                    ),
+                    (
+                        "move id must not be blank",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("   ", "run-1", 1, "capability.request", "pending", "{}"),
+                    ),
+                )
+
+                for label, sql, parameters in invalid_writes:
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(sql, parameters)
+
+    def test_plugin_lifecycle_schema_rejects_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                valid_insert = """
+                    INSERT INTO plugin_lifecycle (
+                        plugin_id,
+                        name,
+                        version,
+                        state,
+                        source_root,
+                        manifest_path
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?)
+                """
+                connection.execute(
+                    valid_insert,
+                    (
+                        "ai.branespace.fixture.valid",
+                        "Fixture",
+                        "0.1.0",
+                        "installed",
+                        "/fixture/plugins",
+                        "/fixture/plugins/fixture/plugin.json",
+                    ),
+                )
+                invalid_writes = (
+                    (
+                        "plugin id must not be null",
+                        valid_insert,
+                        (
+                            None,
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin id must not be blank",
+                        valid_insert,
+                        (
+                            "   ",
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin id must not be padded",
+                        valid_insert,
+                        (
+                            " ai.branespace.fixture.padded ",
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin lifecycle state must be durable only",
+                        valid_insert,
+                        (
+                            "ai.branespace.fixture.activated",
+                            "Fixture",
+                            "0.1.0",
+                            "activated",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "plugin lifecycle state must not be source discovered",
+                        valid_insert,
+                        (
+                            "ai.branespace.fixture.source",
+                            "Fixture",
+                            "0.1.0",
+                            "source_discovered",
+                            "/fixture/plugins",
+                            "/fixture/plugins/fixture/plugin.json",
+                        ),
+                    ),
+                    (
+                        "manifest path must not be padded",
+                        valid_insert,
+                        (
+                            "ai.branespace.fixture.path",
+                            "Fixture",
+                            "0.1.0",
+                            "installed",
+                            "/fixture/plugins",
+                            " /fixture/plugins/fixture/plugin.json ",
+                        ),
+                    ),
+                )
+
+                for label, sql, parameters in invalid_writes:
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(sql, parameters)
+
+    def test_json_columns_reject_invalid_direct_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                invalid_writes = (
+                    (
+                        "event payload must be valid JSON object",
+                        """
+                        INSERT INTO events (id, event_type, source, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("event-bad-json", "kernel.test", "test", "not-json"),
+                    ),
+                    (
+                        "event payload must not be JSON array",
+                        """
+                        INSERT INTO events (id, event_type, source, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("event-array", "kernel.test", "test", "[]"),
+                    ),
+                    (
+                        "setting value must be valid JSON",
+                        """
+                        INSERT INTO settings (scope_type, scope_id, key, value_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("global", "default", "bad-json", "not-json"),
+                    ),
+                    (
+                        "job payload must be valid JSON object",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("job-bad-json", "user.request", "queued", "not-json"),
+                    ),
+                    (
+                        "job payload must not be JSON scalar",
+                        """
+                        INSERT INTO jobs (id, job_type, state, payload_json)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        ("job-scalar", "user.request", "queued", "1"),
+                    ),
+                )
+
+                connection.execute(
+                    """
+                    INSERT INTO jobs (id, job_type, state, payload_json)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    ("job-1", "user.request", "queued", "{}"),
+                )
+                connection.execute(
+                    """
+                    INSERT INTO runs (id, job_id, state)
+                    VALUES (?, ?, ?)
+                    """,
+                    ("run-1", "job-1", "queued"),
+                )
+
+                invalid_writes += (
+                    (
+                        "move payload must be valid JSON object",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("move-bad-json", "run-1", 1, "capability.request", "pending", "not-json"),
+                    ),
+                    (
+                        "move payload must not be JSON array",
+                        """
+                        INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        ("move-array", "run-1", 1, "capability.request", "pending", "[]"),
+                    ),
+                )
+
+                for label, sql, parameters in invalid_writes:
+                    with self.subTest(label=label), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(sql, parameters)
+
+    def test_event_sequence_must_be_positive_at_database_boundary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                for sequence in (0, -1):
+                    with self.subTest(sequence=sequence), self.assertRaises(sqlite3.IntegrityError):
+                        connection.execute(
+                            """
+                            INSERT INTO events (
+                                sequence,
+                                id,
+                                event_type,
+                                source,
+                                payload_json
+                            )
+                            VALUES (?, ?, ?, ?, ?)
+                            """,
+                            (
+                                sequence,
+                                f"event-{sequence}",
+                                "kernel.test",
+                                "test",
+                                "{}",
+                            ),
+                        )
+
+
+if __name__ == "__main__":
+    unittest.main()

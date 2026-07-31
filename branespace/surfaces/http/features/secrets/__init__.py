@@ -1,0 +1,1 @@
+"""Secret HTTP feature adapters."""

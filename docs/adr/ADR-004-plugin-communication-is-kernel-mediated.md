@@ -6,6 +6,10 @@ Date: 2026-06-08
 
 Accepted
 
+Amended in place on 2026-07-28: four exact versioned
+`branespace.plugin_api` leaves are the only approved Core import surface for
+external production plugin artifacts.
+
 ## Context
 
 branespace must allow plugins to complement, substitute, and compose with one
@@ -83,6 +87,49 @@ bound through a finite, typed, operation-scoped contract; engine-local abstract
 classes, registries, and algorithms remain plugin implementation details. A
 composite plugin receives neither a generic capability invoker nor ambient
 knowledge of concrete downstream providers.
+
+## In-Place Amendment — 2026-07-28: Versioned Plugin-Author Imports
+
+**Old rule:** ADR-004 required contract-mediated composition but did not name a
+supported Python import surface through which an external production plugin
+artifact could use the exact Core-owned objects that implement an admitted
+contract. Private `branespace.kernel.*` paths therefore remained physical
+implementation details rather than approved plugin dependencies.
+
+**New rule:** Core exposes only the following closed, versioned
+`branespace.plugin_api` leaves as supported import aliases for external
+production plugin artifacts:
+
+| Versioned leaf | Exact aliases |
+| --- | --- |
+| `branespace.plugin_api.contracts.models.infer_v1` | `MODEL_INFER_CAPABILITY_NAME`, `MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_INFER_CONTRACT_ID`, `MODEL_INFER_CONTRACT_DIGEST`, `MODEL_INFER_REQUEST_SCHEMA_ID`, `MODEL_INFER_RESPONSE_SCHEMA_ID`, `ModelInferenceContractValidationError`, `ModelInferenceRequest`, `ModelInferenceResponse`, `selected_model_id` |
+| `branespace.plugin_api.contracts.models.embed_v1` | `MODEL_EMBED_CAPABILITY_NAME`, `MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID`, `MODEL_EMBED_CONTRACT_ID`, `MODEL_EMBED_CONTRACT_DIGEST`, `ModelEmbeddingContractValidationError`, `ModelEmbeddingRequest`, `ModelEmbeddingResponse`, `ModelEmbeddingVectorSpace`, `validate_model_embed_response_for_vector_space` |
+| `branespace.plugin_api.contracts.computer.trusted_host_v1` | `COMPUTER_EXECUTE_CAPABILITY_NAME`, `COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID`, `COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST`, `COMPUTER_EXECUTE_REQUIRED_RISK_CLASS`, `COMPUTER_EXECUTE_MAX_STREAM_BYTES`, `COMPUTER_EXECUTE_RESPONSE_SCHEMA_VERSION`, `ComputerExecutionRequest`, `ComputerExecutionResponse`, `COMPUTER_EXECUTION_LIMITS_SCHEMA_ID`, `COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID`, `ComputerExecutionLimits`, `ComputerResourceAffordances`, `ComputerResourceDescriptorDeclaration`, `ComputerResourceShellProfile` |
+| `branespace.plugin_api.runtime.computer.execution_v1` | `ComputerExecutionProviderContext` |
+
+Every named export is the exact underlying Core object, not a copy, subclass,
+wrapper, or independently maintained constant. Each versioned leaf declares a
+closed `__all__`; every intermediate `plugin_api` package declares an empty
+`__all__` and provides no convenience re-export. Core production code outside
+`branespace.plugin_api` must not import the facade or any descendant: the
+dependency direction is external plugin artifact to versioned facade leaf to
+canonical private Core owner. External production plugin artifacts must not
+import any `branespace.kernel.*` path; their only approved Core plugin-author
+import surface is the four exact versioned leaves above.
+
+This is a narrow import facade, not a broad plugin SDK. It exposes no generic
+`RiskClass`, registry, loader, mounted runtime, app service, store, port,
+authority object or sealer, generic invoker, service locator, or parent-package
+aggregate. Import success and exact object identity prove only availability of
+the approved alias. They grant no source trust, activation, compatibility,
+artifact identity, semantic or runtime conformance, provider registration,
+binding, routing, policy decision, permission, authority, or invocation.
+
+**Reason:** deployed provider artifacts need stable access to exact shared
+contract identities while Core's private package topology evolves. A closed
+alias-only edge surface removes their dependency on physical kernel layout
+without duplicating contract objects, creating a second invocation path, or
+weakening the Interaction Membrane.
 
 ## Consequences
 

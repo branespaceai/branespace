@@ -11,7 +11,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
-from branespace.kernel.domain.connections import (
+from branespace.kernel.domain.substrate.connections import (
     ConnectionDefaultRecord,
     ConnectionRecord,
     ConnectionStatus,
@@ -22,7 +22,10 @@ from branespace.kernel.domain.connections import (
     validate_connection_type_id,
     validate_secret_ref_map,
 )
-from branespace.kernel.domain.json_values import JsonValueValidationError, validate_json_object
+from branespace.kernel.domain.substrate.json_values import (
+    JsonValueValidationError,
+    validate_json_object,
+)
 
 
 class ConnectionReadError(RuntimeError):

@@ -12,7 +12,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
-from branespace.kernel.domain.runtime import (
+from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
     Move,

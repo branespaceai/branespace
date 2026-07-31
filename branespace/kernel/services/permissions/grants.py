@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PERMISSION_EVENT_SOURCE,
     PERMISSION_GRANTED_EVENT_TYPE,
     PERMISSION_REVOKED_EVENT_TYPE,

@@ -1,0 +1,450 @@
+# ADR-123: Dynamic Sequential Agent Run, Memory, Computer, And Run-Delegation Boundary
+
+Date: 2026-07-26
+
+## Status
+
+Accepted
+
+Accepted on 2026-07-26.
+
+Normative companion: docs/superpowers/specs/2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md
+
+Amends: ADR-016, ADR-040, ADR-116, ADR-121, ADR-122
+
+Builds on ADR-004, ADR-023, ADR-034, ADR-042, ADR-071, ADR-079, ADR-097,
+ADR-115, ADR-117, and ADR-118.
+
+The companion is incorporated only for the exact identities, schemas, limits,
+state machines, effect ordering, vectors, surfaces, and conformance
+requirements inside this decision's scope. Acceptance does not by itself
+publish an ADR-117 package, prove provider conformance, or make this profile
+production-eligible.
+
+Architecture review deliberately accepts this ADR above 400 lines because one
+security boundary must reconcile the agent, optional Memory, computer,
+approval, worker, and restart decisions without splitting their authority
+invariants. Mechanical schemas, matrices, and vectors remain only in the
+single named companion.
+
+## Context
+
+The first model-only and Memory-aware `agent.run` profiles have proved exact
+binding, authority, one-Move lifecycle, strict child provenance, and
+metadata-only restart inspection. The independent Memory and trusted-host
+computer contracts are also implemented, and direct supervised computer
+execution is available through CLI and HTTP.
+
+The first product proof now needs all four real plugin families together:
+
+```text
+agentic-engine plugin
+-> exact model provider
+-> optional exact Memory provider
+-> exact trusted-host computer resource
+```
+
+The engine must own a dynamic loop. One model or computer operation may be
+followed by another depending on transient results, and the number of Moves is
+not a useful proxy for token or inference cost. Core must not impose an
+arbitrary Move ceiling, parse an engine's action grammar, or turn an exact-N
+proof into the general runtime.
+
+The current Accepted corpus deliberately withholds this authority:
+
+- ADR-116 keeps both current profiles at one Move and requires a new profile
+  for dynamic execution;
+- ADR-121 admits Memory only through its fixed Memory-aware profile and leaves
+  dynamic computer integration unavailable; and
+- ADR-122 accepts the computer contract and direct-supervised path but
+  explicitly reserves the computer agent role and finite Run delegation for a
+  later decision.
+
+Trusted-host computer execution is critical. Approving one dynamic Run is not
+equivalent to approving one displayed command: the agent may choose later
+commands from model results. A finite delegation therefore needs exact human
+consent, resource and principal binding, executable predicates, expiry,
+allowance reservation, revocation serialization, shared physical-resource
+quarantine, and honest output-disclosure policy.
+
+A synchronous in-process engine callback is also not safely operable as a
+production dynamic loop. A provider may hang after its last mediated callback.
+The selected engine execution therefore needs a process that the host can
+terminate and reap without claiming that same-user Python code is sandboxed.
+
+The ADR admission gate is met. Real external plugins and the completed
+multi-Move proof force durable choices over a public profile, critical
+authority, dynamic lifecycle, process custody, and cross-plugin disclosure.
+Deferral, per-command supervision, in-process execution, a kernel-owned loop,
+and a generic capability invoker are materially different alternatives.
+
+## Decision
+
+### One closed product profile
+
+branespace admits one new `agent.run` execution profile:
+
+```text
+agent.run.sequential.trusted_host.v1
+```
+
+It is synchronous, sequential, and non-resumable. Before Job creation, one
+host-authored binding seals exactly:
+
+- one selected agent provider;
+- one different-plugin leaf `model.infer.v1` provider and model;
+- `memory_mode=disabled|bound`; `disabled` binds no Memory participant, while
+  `bound` selects one Memory plugin contributing one `memory.recall.v1` and
+  one `memory.observe.v1` provider for the same scope; and
+- one `computer.execute` trusted-host resource under exactly one accepted
+  ADR-122 platform contract.
+
+Many plugins may remain installed, enabled, activated, and runtime-active.
+This profile selects only the exact participants admitted by its mode.
+`memory_mode=disabled` means zero Memory provider, scope, grant, preflight,
+pin, callback, Move, disclosure, observation, retention, or Memory cost.
+Registry order, sole availability, settings, request content, provider code,
+and fallback never select or replace a role. The agent provider's
+manifest-wide requirements are not widened for its older profiles; the new
+runtime requirement owns the optional Memory roles and required computer role.
+
+The host may publish a profile-specific, non-authorizing composition-options
+projection for eligible model, Memory, and computer choices. Agent-plugin
+settings or UI may keep preferences and propose a default, including whether
+Memory is enabled, but the host validates and seals every exact Run binding.
+The plugin receives neither registries nor provider discovery, and a saved
+preference is never authority or fallback.
+
+The first public initiation path is the direct local operator through
+`local.cli` or authority-verified `local.http`, including the host-owned Web
+Shell presenter. Plugin-delegated, scheduled, remote, and child-agent
+initiation remain unavailable.
+
+### Plugin-owned loop and typed host mediation
+
+The agentic-engine plugin owns goal interpretation, prompt and transcript
+construction, action parsing, planning, task/subtask decomposition, semantic
+result verification, critique, retry/replan decisions, continuation,
+termination, and token/cost/time policy. Core verifies only structure,
+authority, lifecycle, policy, binding, and provenance. Core has no Move ceiling
+and never interprets an engine's Move-limit, token, cost, or time setting. The
+first-party
+`agentic_engine` plugin owns `max_moves: int | None = None`; an absent optional
+positive-integer setting maps internally to `None`, which means no engine-local
+Move limit. Other conforming engines may own a different private continuation
+policy.
+
+Core's generic plugin-settings custody may validate, persist, and transport the
+selected agent plugin's own non-secret settings document without knowing any
+key. No Core-owned schema, request, binding, authority, runtime requirement,
+fact, inspection result, or setting vocabulary names `max_moves`.
+
+The engine receives only an execution-profile-specific operation context with:
+
+- opaque base, recalled-Memory, and transient-content handles;
+- the exact `memory_mode`, with recall callable only in `bound` mode;
+- one safe, provider-free computer-resource planning projection;
+- at most one recall operation over the original input;
+- repeatable bound leaf-model inference; and
+- repeatable bound computer execution while finite delegation remains.
+
+The callbacks accept canonical role-specific inputs. They accept no provider,
+plugin, model, resource, authority, risk, route, deadline, retry, lifecycle,
+or budget override. There is no `invoke_role`, generic capability invoker,
+provider discovery, registry, service locator, database, event appender,
+relation writer, or Job/Run/Move mutator.
+
+The engine's private model-output grammar is not a Branespace contract. Core
+does not parse `continue`, `computer_execute`, `final`, or any equivalent
+engine strategy value.
+
+### Dynamic just-in-time Moves
+
+Initialization atomically creates and starts one Job and one Run and creates no
+Move. Zero-Move success is valid.
+
+Every accepted top-level role callback requested by the engine creates one
+next-sequence Move just in time:
+
+- Memory recall;
+- leaf-model inference; or
+- computer execution.
+
+At most one Move is active. Committed Move sequences are contiguous. The host
+records the role-specific pre-effect intent, invokes exactly one bound role
+outside Core transactions, commits mandatory terminal provenance, and closes
+and strictly reads back the Move before returning its closed, bounded,
+provider-free callback result to the engine. For a computer Move, this includes
+the exact validated ADR-122 response and retained stream prefixes; Core does
+not classify or redact their content. Pure engine computation, content sealing,
+and final-result construction are not Moves. Nested effects already owned by a
+role contract, such as Memory's embedding call, retain their own accepted facts
+rather than becoming peer agent Moves.
+
+Core imposes no successful Move-count ceiling and carries no agent token,
+monetary-cost, inference-cost, or time budget. Generic sequence overflow,
+bounded IPC, one-active-Move enforcement, cancellation, authority revocation,
+critical computer allowance, and process custody remain platform safeguards,
+not engine strategy or inference accounting.
+
+A contract-valid empty Memory result or known computer response, including a
+nonzero exit or a valid launch/cancel/deadline/output-limit observation,
+completes its Move and may inform the engine's next decision. A model or
+Memory provider failure, malformed callback/result, authority or binding
+drift, worker protocol violation, or structural provenance failure is
+Run-fatal in this first profile. A known failure preserves the completed
+prefix and may add at most one final failed Move. No recoverable failed-Move
+grammar is admitted.
+
+### Optional Memory remains autonomous
+
+In `bound` mode, Memory remains pull-based and plugin-owned. Recall receives
+only the original input and uses ADR-121's exact binding, active-generation,
+vector-space, authority, recipient, and downstream-flow rules. Recalled
+content remains untrusted data and gains no instruction or computer authority.
+
+The initiating surface explicitly selects `memory_mode`. Bound mode also
+selects one Memory scope. A process-local, challenge-affine owner prepares the
+exact Recall and Observe coordination once and transfers that same ownership
+into the consumed Run; Core never reconstructs a provider binding or opaque
+active-generation pin from a digest. Disabled mode creates no such owner.
+
+Only in bound mode, ADR-121's observation remains host-coordinated over the
+original input after a known terminal agent outcome. On every live
+known-terminal path, the owning process must attempt it exactly once before the
+effect-owning start winner or terminalizing cancellation winner finalizes or
+returns that outcome; the engine cannot suppress or replace it. It remains its
+own Memory operation rather than reopening a terminal Run or manufacturing an
+agent Move. Observation uncertainty does not rewrite an already known agent
+outcome. Process or owner loss before claim may omit delivery, but that path
+cannot finalize or return the effect-owning terminal command and restart never
+redispatches it. Disabled mode reports its observation lane as `disabled`.
+
+### Finite trusted-host Run delegation
+
+Computer authority is computer-specific. Before Job creation, a one-use
+challenge must be approved over the exact Run and role plan through either the
+`local.cli` controlling-terminal presenter or the host-owned trusted Web Shell
+presenter. An HTTP bearer proves only `local.http` origin and authority scope;
+it is not human consent. The Web Shell transports a one-use presenter proof
+produced under its exact host-issued, memory-only presenter-session key and
+bound to the exact challenge, plan commitment, fingerprint, operator scope,
+presenter session, nonce, and expiry. Plugin UI may ask the Shell to present
+approval but cannot render trusted approval chrome, produce or hold that
+proof, or approve its own request. Raw `confirmed`, `approved`, or equivalent
+Boolean fields always reject.
+
+The approved Run delegation binds one pre-lifecycle invocation identity, its
+eventual Job and Run, the agent profile and provider artifact, complete role
+binding, exact computer provider contract and artifact, resource, principal,
+physical-resource lock, `trusted_host` /
+`containment=none` claims, exact working directory, closed executable or
+advertised-shell predicates and each predicate's
+`run_delegated|per_operation` approval requirement, finite positive operation
+allowance, finite expiry, concurrency one, provider limits, and the fixed
+transient computer-result destinations to the same worker, exact bound
+model/egress, and initiating local operator.
+
+`run_delegated` predicates need no later command approval. A request matching a
+`per_operation` predicate enters one bounded pending-approval state before
+computer T1, Move creation, allowance reservation, intent, lock, or provider
+work. The trusted CLI or Web Shell presenter shows the exact request and binds
+one-use consent to its Run, worker generation, delegation revision, predicate,
+request commitment, resource, principal, destinations, nonce, and expiry.
+Denial or approval expiry creates no Move, consumes no allowance, performs no
+computer effect, and fails this first-profile Run; cancellation cancels the
+Run, and owner or proof uncertainty fails closed. This fatal v1 rule prevents
+an engine from generating unbounded approval prompts outside Move or computer-
+allowance accounting. Approval cannot widen, alter, or replay the request.
+
+The delegation cannot be widened, renewed, extended, rebound, or replenished.
+The engine receives no authority token. A shell predicate explicitly
+authorizes agent-selected shell arguments under the displayed dialect and
+warning; one shell invocation may produce arbitrarily broad or persistent
+effects despite finite admission count.
+
+Revocation and operation admission serialize on the same delegation revision.
+If revocation wins, no Move, allowance reservation, intent, or provider work
+occurs. If admission wins, its allowance ordinal is permanently consumed;
+revocation blocks later admissions and supplies only best-effort
+operation-affine cancellation. Expiry blocks later admissions and does not
+claim rollback or automatic cleanup of an in-flight effect.
+
+Every computer effect atomically reserves its allowance ordinal, creates and
+starts its Move, records its metadata-only intent and operation, and acquires
+the same alias-collapsed physical-resource lock used by the direct-supervised
+path before one provider attempt. The agent path does not call the
+direct-supervised application service; both paths converge only on the lower
+mounted resource, provider-supervisor, reservation, and quarantine safety
+spine.
+
+Unknown dispatch, provider custody, IPC, terminal commit, or readback never
+refunds authority, retries, selects another provider, returns output, or admits
+another Move. An intent without a proven terminal quarantines every alias of
+the physical resource across both direct and agent paths.
+
+Every known, bounded, validated ADR-122 response admitted by computer T1
+records terminal provenance, completes its Move, clears the active operation,
+and is strictly read back even if cancellation has revoked the Run. After that
+durable path, a gate serialized with revocation returns the transient response
+automatically and exactly once only while the same callback owner and worker
+remain live and unfrozen and the delegation remains
+`active|exhausted|expired`. Revocation, freeze, or worker death suppresses the
+frame without undoing the known operation. On the delivered branch, the engine
+may use the response to plan later work and may include response-derived
+content in later inference only through the exact bound
+leaf-model/provider/egress callback already displayed and sealed for the Run.
+That later call still requires ordinary exact model authority, but computer
+output creates no additional approval, grant, permission lookup, or per-output
+seal. `computer_output_flow_id` is an auditable destination invariant, not
+bearer authority or a second permission system. Host-mediated delivery to
+Memory, durable storage, another plugin/agent, an alternate model/egress, or
+an external destination remains forbidden without a separate contract and
+authority.
+
+### Killable per-Run engine worker
+
+The selected dynamic handler executes only through one dedicated clean-exec
+worker process for that Run. Atomic challenge consumption plus Job, Run, and
+delegation creation is the one launch fence. Only after strict readback may the
+winner launch one worker, load the exact activated handler artifact, and
+complete a bounded identity handshake before receiving semantic input. An
+ordinary in-process handler is ineligible for this profile.
+
+This is one narrow amendment to ADR-016's exclusive-import rule. Ordinary
+runtime loading still imports and validates the plugin registration entrypoint
+and stages the immutable worker launch recipe. Only the new profile's
+per-Run child bootstrap may subsequently import the one exact activated
+dynamic-handler module from that recipe. The parent, source inspection,
+queries, generic invocation, and every other profile remain unable to lazy-load
+plugin code.
+
+The host remains the only lifecycle, model, Memory, and computer mutator.
+Typed callback traffic crosses bounded, ordered, one-in-flight IPC. Retained,
+reentrant, concurrent, trailing, cross-Run, stale-generation, or malformed
+traffic revokes the session. Success requires callback freeze, no active Move,
+one valid final result, normal protocol close, and exact termination evidence
+for the same worker generation. No worker substitutes after Run admission.
+
+Operator cancellation, outer authority revocation, host shutdown, worker
+protocol failure, or session failure terminates and reaps the exact worker,
+using bounded graceful termination followed by forced termination when
+needed. Killing the engine does not prove that an already dispatched provider
+effect, trusted-host descendant, or side effect stopped.
+
+This boundary provides process-lifetime, callback-custody, and failure
+isolation only:
+
+```text
+plugin_code_containment = none
+```
+
+It does not claim filesystem, network, credential, subprocess, descendant,
+confidentiality, resource-quota, secure-erasure, or hostile-plugin
+containment. The selected agent plugin is trusted same-user code and can bypass
+the mediated computer callback through ordinary operating-system access. The
+finite allowance, predicates, quarantine, and output-destination invariant
+constrain only conforming host-mediated callbacks; the trusted approval plan
+and warning must say so explicitly. Marketplace execution of untrusted plugin
+code remains gated on a separately accepted sandbox and trust policy.
+
+### Terminalization, cancellation, and restart
+
+Success requires a frozen context, a canonical contiguous terminal Move
+prefix, no active computer operation, no prepared or approved operation
+approval, unchanged immutable authority scope and binding, normal worker
+termination, exact terminal provenance, atomic Job/Run completion, and strict
+readback. Normal computer-delegation exhaustion or admission-only expiry may
+still close successfully; revocation or quarantine cannot. Previously
+terminal Moves are never rewritten.
+
+Known failure or cancellation closes the Job and Run once when every relevant
+effect outcome is known. Commit or effect uncertainty preserves the exact
+running prefix, returns `outcome_unknown`, and creates no guessed lifecycle,
+terminal fact, relation, retry, refund, or response.
+
+The first profile has no checkpoint, lease, yield, rebinding, background
+continuation, or restart resumption. Process or worker-generation loss revokes
+every live handle and makes the old delegation inadmissible. Fresh inspection
+is read-only; the first later mutating access must fail closed and attempt the
+companion's exact stale-generation revocation without recreating the engine,
+redispatching a role, reconstructing transient history, or recovering lost
+final text. A new Run requires a new exact selection and fresh approval
+through either the trusted CLI controlling-terminal presenter or the
+host-owned Web Shell presenter.
+
+CLI and HTTP use the same transport-neutral application service for challenge
+preparation, trusted presentation and approval, invocation, optional
+operation approval, cancellation, and metadata-only inspection. HTTP
+invocation and cancellation use separate opaque idempotency-key namespaces;
+approval proof consumption uses its own one-use presenter state, never command
+idempotency or bearer authority. CLI creates no HTTP idempotency rows. CLI
+cancellation is only a foreground interrupt handled by the live invocation
+coordinator; there is no standalone fresh-process CLI cancel command.
+Duplicate, disconnected, serialization, or response-delivery paths never
+reinvoke the engine or a role.
+
+### Stewardship and evolution
+
+`ai.branespace.core.agent_runtime` stewards the new agent contract/profile
+identities and any later exact ADR-117 package, plus the binding, authority,
+runtime requirement, provider membrane, lifecycle metadata, event, relation,
+and response identities.
+`ai.branespace.core.computer_resources` stewards the distinct Run-delegation
+and run-delegated computer-execution identities. Stewardship grants no
+provider monopoly, selection, authority, or implementation ownership.
+
+The existing model-only and Memory-aware profiles, the ADR-122 platform
+packages, and the direct-supervised normative companion remain unchanged.
+Any incompatible callback, authority, trust, lifecycle, or resumption
+semantic requires a new versioned profile or contract.
+
+Kernel domain/services own closed values, generic policy and grants, lifecycle
+validation, facts, and relations. The exact agent-run application coordinator
+owns callback lifetime; the computer-execution application boundary owns Run
+delegation and the shared reservation/quarantine spine; app runtime owns worker
+and provider-supervisor process custody; the data layer owns SQLite CAS; and
+plugins own strategies, effects, settings, and private data. Kernel imports no
+process/IPC, presenter, Memory-strategy, or provider implementation code.
+
+## Alternatives Considered
+
+- **Defer the all-plugin proof.** Rejected because all four real plugin
+  families and the completed dynamic substrate now create concrete product
+  pressure.
+- **Require approval for every command.** Rejected because it prevents ordinary
+  autonomous runs. The plan instead seals each predicate as Run-delegated or
+  per-operation; the independent direct-supervised profile remains available.
+- **Let the engine own process execution or import the computer plugin.**
+  Rejected because resource authority and provider substitution would become
+  private engine behavior.
+- **Expose a generic capability or role invoker.** Rejected because it creates
+  ambient authority and a speculative plugin RPC platform.
+- **Place a fixed Move cap, token accounting, or cost accounting in Core.**
+  Rejected because those are engine/provider semantics; only critical
+  computer authority is finitely delegated here.
+- **Run the dynamic handler in process.** Rejected because a stuck engine
+  cannot be terminated reliably.
+- **Claim the worker is a sandbox.** Rejected because a same-user process does
+  not contain trusted Python code from the host.
+- **Resume after restart.** Rejected because transient engine state,
+  checkpoint fencing, leases, and deterministic re-entry are not available.
+
+## Consequences
+
+branespace now has authority to implement the first complete local agent loop
+through independently installed agent, model, optional Memory, and computer
+plugins without moving their behavior into Core or coupling them directly.
+
+The cost is deliberate profile-specific coordination, a new computer
+delegation state machine, a killable worker and IPC membrane, strict
+cross-profile physical-resource serialization, and content-free lifecycle
+provenance. The trusted-host role remains powerful and honestly uncontained.
+
+This decision adds no generic role framework, hostile-plugin sandbox,
+multi-agent delegation, parallel Moves, multiple Memory participants,
+multiple computer resources, isolated-workspace fallback, PTY/background
+session, artifact materialization, secret injection, automatic retry,
+checkpoint, recovery, rebinding, scheduler, or worker pool. It admits only the
+host-owned approval surfaces needed by CLI and the Web Shell, not plugin-owned
+security UI or a generic GUI framework.

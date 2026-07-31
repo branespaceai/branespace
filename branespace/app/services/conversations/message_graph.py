@@ -18,19 +18,22 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
 )
-from branespace.kernel.domain.branes import (
+from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     Relation,
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.message_content import (
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     MessageContentValidationError,
     message_content_bytes_from_text_blocks,
 )
-from branespace.kernel.domain.objects import ObjectStoreIntegrityError, StoredObject
+from branespace.kernel.domain.substrate.objects import (
+    ObjectStoreIntegrityError,
+    StoredObject,
+)
 from branespace.kernel.ports.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
 

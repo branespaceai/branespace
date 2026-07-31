@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from branespace.kernel.domain.status import KernelStatus, StatusCheck
+from branespace.kernel.domain.substrate.status import (
+    KernelStatus,
+    StatusCheck,
+)
 from branespace.kernel.ports.status import StatusProbe
 
 

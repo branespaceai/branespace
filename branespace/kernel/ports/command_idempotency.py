@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from branespace.kernel.domain.command_idempotency import (
+from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyReservationResult,
     CommandIdempotencyScope,

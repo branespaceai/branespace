@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_DISABLED_EVENT_TYPE,
     PLUGIN_ENABLED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,

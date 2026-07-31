@@ -1,0 +1,859 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from enum import StrEnum
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.app.services.capabilities.invocation_envelopes.dtos import (
+    CapabilityInvocationEnvelopePreparationResult,
+)
+from branespace.app.services.capabilities.invocation_traces import (
+    trace_capability_provider_invocation_result,
+)
+from branespace.app.services.capabilities.invocations.dtos import (
+    CapabilityProviderInvocationResult,
+    PreparedCapabilityProviderInvocation,
+)
+from branespace.app.services.capabilities.invocations.queries import (
+    _invoke_typed_model_embedding_provider,
+)
+from branespace.app.services.plugin_runtime import (
+    ActiveProviderInspectionResult,
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    load_plugin_runtime_providers,
+    runtime_admission_unavailable_reason,
+    runtime_inspection_from_loading_result,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.permissions.scoped_store import (
+    read_scoped_permission_grant_snapshot,
+)
+from branespace.kernel.domain.agents.capability_invocation_traces import (
+    CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
+    CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+    CAPABILITY_INVOCATION_SUCCEEDED_REASON,
+)
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+)
+from branespace.kernel.domain.governance.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
+from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
+    ScopedPermissionGrantRecord,
+    ScopedPermissionGrantStatus,
+)
+from branespace.kernel.domain.models.model_embedding import (
+    MODEL_EMBED_BINDING_SCHEMA_ID,
+    MODEL_EMBED_CAPABILITY_NAME,
+    MODEL_EMBED_DOCUMENT_PURPOSE,
+    MODEL_EMBED_INVOKE_COMMAND_NAME,
+    MODEL_EMBED_QUERY_PURPOSE,
+    MODEL_EMBED_REQUEST_SCHEMA_VERSION,
+    MODEL_EMBED_REQUIRED_RISK_CLASS,
+    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+    ModelEmbeddingContractValidationError,
+    ModelEmbeddingRequest,
+    ModelEmbeddingResponse,
+    validate_model_embed_response_for_vector_space,
+)
+from branespace.kernel.domain.models.model_embedding_authority import (
+    ModelEmbeddingAuthorityScope,
+    ModelEmbeddingAuthorityValidationError,
+)
+from branespace.kernel.domain.models.model_embedding_invocations import (
+    MODEL_EMBEDDING_AUTHORITY_DENIED_REASON,
+    MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+    MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+    MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+    MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
+    MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+    MODEL_EMBEDDING_RESPONSE_VALID_REASON,
+    MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+)
+from branespace.kernel.ports.secrets import SecretVault
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError
+
+from . import invocation_events as embedding_invocation_events
+from .bindings import (
+    ModelEmbeddingBindingError,
+    ModelEmbeddingOperationBindingContext,
+    resolve_model_embedding_operation_binding,
+)
+from .invocation_events import ModelEmbeddingInvocationEventContext
+
+__all__: tuple[str, ...] = ()
+
+_BOUND_EMBEDDING_SUCCEEDED_REASON = "Bound model embedding succeeded."
+_BOUND_EMBEDDING_AUTHORITY_DENIED_REASON = "Bound model embedding authority denied."
+_BOUND_EMBEDDING_UNAVAILABLE_REASON = "Bound model embedding unavailable."
+_BOUND_EMBEDDING_REQUEST_INVALID_REASON = "Bound model embedding request invalid."
+_BOUND_EMBEDDING_PROVIDER_FAILED_REASON = "Bound model embedding provider failed."
+_BOUND_EMBEDDING_RESPONSE_INVALID_REASON = "Bound model embedding response invalid."
+_BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON = "Bound model embedding outcome is unknown."
+
+_BOUND_RESULT_REASONS = {
+    "succeeded": _BOUND_EMBEDDING_SUCCEEDED_REASON,
+    "authority_denied": _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON,
+    "unavailable": _BOUND_EMBEDDING_UNAVAILABLE_REASON,
+    "request_invalid": _BOUND_EMBEDDING_REQUEST_INVALID_REASON,
+    "provider_failed": _BOUND_EMBEDDING_PROVIDER_FAILED_REASON,
+    "response_invalid": _BOUND_EMBEDDING_RESPONSE_INVALID_REASON,
+    "outcome_unknown": _BOUND_EMBEDDING_OUTCOME_UNKNOWN_REASON,
+}
+_BOUND_COMMAND_ORIGINS = (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
+_BOUND_PURPOSES = (MODEL_EMBED_QUERY_PURPOSE, MODEL_EMBED_DOCUMENT_PURPOSE)
+
+
+class _CurrentEmbeddingChildState(StrEnum):
+    READY = "ready"
+    DENIED = "denied"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PresealedModelEmbeddingChild:
+    """Exact content-free model-native child evidence for one parent operation."""
+
+    binding: ModelEmbeddingOperationBindingContext = field(repr=False)
+    authority_scope: ModelEmbeddingAuthorityScope = field(repr=False)
+    purpose: str
+
+    def __post_init__(self) -> None:
+        try:
+            if (
+                type(self.binding) is not ModelEmbeddingOperationBindingContext
+                or type(self.authority_scope) is not ModelEmbeddingAuthorityScope
+                or type(self.purpose) is not str
+                or self.purpose not in _BOUND_PURPOSES
+                or self.binding.schema_id != MODEL_EMBED_BINDING_SCHEMA_ID
+                or self.binding.capability_name != MODEL_EMBED_CAPABILITY_NAME
+                or self.binding.risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
+                or _scope_from_binding(self.binding) != self.authority_scope
+            ):
+                raise ValueError
+        except Exception:
+            raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON) from None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _BoundModelEmbeddingInvocationResult:
+    invocation_state: str
+    invocation_reason: str
+    response: ModelEmbeddingResponse | None = field(repr=False)
+
+    def __post_init__(self) -> None:
+        expected_reason = (
+            _BOUND_RESULT_REASONS.get(self.invocation_state)
+            if type(self.invocation_state) is str
+            else None
+        )
+        if (
+            expected_reason is None
+            or type(self.invocation_reason) is not str
+            or self.invocation_reason != expected_reason
+            or (
+                self.invocation_state == "succeeded"
+                and type(self.response) is not ModelEmbeddingResponse
+            )
+            or (self.invocation_state != "succeeded" and self.response is not None)
+        ):
+            raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _CurrentEmbeddingChild:
+    state: _CurrentEmbeddingChildState
+    runtime: PluginRuntimeLoadingResult | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.state) is not _CurrentEmbeddingChildState
+            or (
+                self.state is _CurrentEmbeddingChildState.READY
+                and type(self.runtime) is not PluginRuntimeLoadingResult
+            )
+            or (self.state is not _CurrentEmbeddingChildState.READY and self.runtime is not None)
+        ):
+            raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+
+
+def _invoke_presealed_model_embedding(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    child: _PresealedModelEmbeddingChild,
+    text_inputs: tuple[str, ...],
+    command_origin: str,
+    vault: SecretVault | None,
+    pre_provider_revalidation: Callable[[], str | None],
+) -> _BoundModelEmbeddingInvocationResult:
+    """Invoke one exact child without accepting route, model, or purpose overrides.
+
+    The required host callback is the immediate outer-operation checkpoint and
+    is never supplied by a provider plugin. This executor independently
+    revalidates the exact child binding, runtime, handler, and grant immediately
+    before that callback, then performs one final exact grant read before
+    entering the typed provider sink.
+    """
+
+    try:
+        if not isinstance(app_home, Path):
+            raise ValueError
+        resolved_home = resolve_home(app_home)
+        source_roots = _require_source_roots(plugin_source_roots)
+        if (
+            type(child) is not _PresealedModelEmbeddingChild
+            or type(command_origin) is not str
+            or command_origin not in _BOUND_COMMAND_ORIGINS
+            or not callable(pre_provider_revalidation)
+        ):
+            raise ValueError
+        _validate_child(child)
+    except Exception:
+        return _bound_result("unavailable")
+
+    current = _inspect_current_embedding_child(
+        app_home=resolved_home,
+        plugin_source_roots=source_roots,
+        child=child,
+    )
+    if current.state is not _CurrentEmbeddingChildState.READY:
+        return _bound_result(
+            "authority_denied"
+            if current.state is _CurrentEmbeddingChildState.DENIED
+            else "unavailable"
+        )
+
+    try:
+        request = _host_authored_request(
+            child=child,
+            text_inputs=text_inputs,
+        )
+    except Exception:
+        return _bound_result("request_invalid")
+
+    try:
+        prepared = _prepared_child_invocation(
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            runtime=current.runtime,
+            child=child,
+            request=request,
+            command_origin=command_origin,
+            vault=vault,
+        )
+    except Exception:
+        return _bound_result("unavailable")
+    try:
+        event_context = _event_context(
+            request_envelope=prepared.request_envelope,
+            child=child,
+        )
+    except Exception:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="unavailable",
+        )
+    try:
+        embedding_invocation_events.record_model_embedding_started_event(
+            app_home=resolved_home,
+            context=event_context,
+        )
+    except TransactionOutcomeUnknownError:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="outcome_unknown",
+            trace_state="unavailable",
+        )
+    except Exception:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="unavailable",
+        )
+
+    current = _inspect_current_embedding_child(
+        app_home=resolved_home,
+        plugin_source_roots=source_roots,
+        child=child,
+    )
+    if current.state is not _CurrentEmbeddingChildState.READY:
+        return _terminal_revalidation_failure(
+            app_home=resolved_home,
+            prepared=prepared,
+            event_context=event_context,
+            authority_denied=current.state is _CurrentEmbeddingChildState.DENIED,
+        )
+
+    try:
+        outer_state = pre_provider_revalidation()
+    except Exception:
+        outer_state = "unavailable"
+    if outer_state is not None:
+        authority_denied = type(outer_state) is str and outer_state == "authority_denied"
+        return _terminal_revalidation_failure(
+            app_home=resolved_home,
+            prepared=prepared,
+            event_context=event_context,
+            authority_denied=authority_denied,
+        )
+
+    final_grant_state = _exact_grant_state(
+        app_home=resolved_home,
+        child=child,
+    )
+    if final_grant_state is not _CurrentEmbeddingChildState.READY:
+        return _terminal_revalidation_failure(
+            app_home=resolved_home,
+            prepared=prepared,
+            event_context=event_context,
+            authority_denied=final_grant_state is _CurrentEmbeddingChildState.DENIED,
+        )
+
+    try:
+        provider_result = _invoke_typed_model_embedding_provider(
+            _replace_runtime(prepared, runtime=current.runtime),
+            expected_command_origin=command_origin,
+        )
+    except Exception:
+        result_state, response, generic_trace_state = (
+            "outcome_unknown",
+            None,
+            "outcome_unknown",
+        )
+    else:
+        result_state, response, generic_trace_state = _validated_provider_response(
+            result=provider_result,
+            request=request,
+            child=child,
+        )
+    terminal = _terminal_metadata(result_state)
+    try:
+        embedding_invocation_events.record_model_embedding_terminal_event(
+            app_home=resolved_home,
+            context=event_context,
+            **terminal,
+        )
+    except TransactionOutcomeUnknownError:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="outcome_unknown",
+            trace_state=generic_trace_state,
+        )
+    except Exception:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="unavailable",
+            trace_state=generic_trace_state,
+        )
+    return _bound_result_with_trace(
+        prepared=prepared,
+        state=result_state,
+        response=response,
+        trace_state=generic_trace_state,
+    )
+
+
+def _inspect_current_embedding_child(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    child: _PresealedModelEmbeddingChild,
+) -> _CurrentEmbeddingChild:
+    try:
+        _validate_child(child)
+        runtime = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+        )
+        if (
+            type(runtime) is not PluginRuntimeLoadingResult
+            or runtime_admission_unavailable_reason(
+                runtime,
+                caller_plugin_id=child.binding.caller_plugin_id,
+            )
+            is not None
+        ):
+            return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
+        current_binding = resolve_model_embedding_operation_binding(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            runtime_snapshot=runtime,
+            caller_plugin_id=child.binding.caller_plugin_id,
+            provider_id=child.binding.provider_id,
+            model_id=child.binding.model_id,
+        )
+        current_scope = _scope_from_binding(current_binding)
+        ready_registry = handler_ready_active_capabilities(
+            runtime,
+            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        )
+        ready_descriptors = tuple(
+            descriptor
+            for descriptor in ready_registry.descriptors_for(MODEL_EMBED_CAPABILITY_NAME)
+            if descriptor.provider_id == child.binding.provider_id
+            and descriptor.provider_plugin_id == child.binding.provider_plugin_id
+        )
+        inspection = runtime_inspection_from_loading_result(
+            runtime,
+            source_roots=plugin_source_roots,
+        )
+        provider_inspections = tuple(
+            candidate
+            for candidate in inspection.active_providers
+            if candidate.provider_id == child.binding.provider_id
+            and candidate.provider_plugin_id == child.binding.provider_plugin_id
+            and candidate.capability_name == MODEL_EMBED_CAPABILITY_NAME
+        )
+        if (
+            len(ready_descriptors) != 1
+            or len(provider_inspections) != 1
+            or type(provider_inspections[0]) is not ActiveProviderInspectionResult
+            or provider_inspections[0].risk_class != MODEL_EMBED_REQUIRED_RISK_CLASS.value
+            or provider_inspections[0].handler_registered is not True
+            or provider_inspections[0].handler_accepts_context is not True
+        ):
+            return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
+    except (
+        AttributeError,
+        ModelEmbeddingAuthorityValidationError,
+        ModelEmbeddingBindingError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ):
+        return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.UNAVAILABLE)
+    if current_binding != child.binding or current_scope != child.authority_scope:
+        return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.DENIED)
+    grant_state = _exact_grant_state(
+        app_home=app_home,
+        child=child,
+    )
+    if grant_state is not _CurrentEmbeddingChildState.READY:
+        return _CurrentEmbeddingChild(grant_state)
+    return _CurrentEmbeddingChild(
+        _CurrentEmbeddingChildState.READY,
+        runtime=runtime,
+    )
+
+
+def _exact_grant_state(
+    *,
+    app_home: Path,
+    child: _PresealedModelEmbeddingChild,
+) -> _CurrentEmbeddingChildState:
+    try:
+        expected = ScopedPermissionGrant(
+            caller_plugin_id=child.binding.caller_plugin_id,
+            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
+            authority_scope_schema_id=child.authority_scope.schema_id,
+            authority_scope_digest=child.authority_scope.digest,
+        )
+        records = read_scoped_permission_grant_snapshot(
+            database_path(app_home),
+            grants=(expected,),
+        )
+    except Exception:
+        return _CurrentEmbeddingChildState.UNAVAILABLE
+    if type(records) is not tuple or len(records) != 1:
+        return _CurrentEmbeddingChildState.UNAVAILABLE
+    record = records[0]
+    if record is None or (
+        type(record) is ScopedPermissionGrantRecord
+        and record.status is ScopedPermissionGrantStatus.REVOKED
+    ):
+        return _CurrentEmbeddingChildState.DENIED
+    if (
+        type(record) is not ScopedPermissionGrantRecord
+        or record.caller_plugin_id != expected.caller_plugin_id
+        or record.capability_name != expected.capability_name
+        or record.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS
+        or record.authority_scope_schema_id != expected.authority_scope_schema_id
+        or record.authority_scope_digest != expected.authority_scope_digest
+        or record.authority_scope != child.authority_scope.payload
+        or record.status is not ScopedPermissionGrantStatus.ACTIVE
+    ):
+        return _CurrentEmbeddingChildState.UNAVAILABLE
+    return _CurrentEmbeddingChildState.READY
+
+
+def _host_authored_request(
+    *,
+    child: _PresealedModelEmbeddingChild,
+    text_inputs: tuple[str, ...],
+) -> ModelEmbeddingRequest:
+    if type(text_inputs) is not tuple:
+        raise ValueError
+    request = ModelEmbeddingRequest.from_payload(
+        {
+            "schema_version": MODEL_EMBED_REQUEST_SCHEMA_VERSION,
+            "input": [{"type": "text", "text": text} for text in text_inputs],
+            "purpose": child.purpose,
+            "model": {"requested_model_id": child.binding.model_id},
+            "metadata": {},
+        }
+    )
+    if request.requested_model_id != child.binding.model_id or request.purpose != child.purpose:
+        raise ValueError
+    return request
+
+
+def _prepared_child_invocation(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    runtime: PluginRuntimeLoadingResult | None,
+    child: _PresealedModelEmbeddingChild,
+    request: ModelEmbeddingRequest,
+    command_origin: str,
+    vault: SecretVault | None,
+) -> PreparedCapabilityProviderInvocation:
+    request_envelope = CapabilityInvocationRequestEnvelope(
+        invocation_id=str(uuid4()),
+        command_name=MODEL_EMBED_INVOKE_COMMAND_NAME,
+        command_origin=command_origin,
+        caller_plugin_id=child.binding.caller_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        requested_provider_id=child.binding.provider_id,
+        selected_provider_id=child.binding.provider_id,
+        selected_provider_plugin_id=child.binding.provider_plugin_id,
+        selected_capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        selected_risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS.value,
+        payload=request.payload,
+    )
+    preparation = CapabilityInvocationEnvelopePreparationResult(
+        app_home=app_home,
+        command_name=MODEL_EMBED_INVOKE_COMMAND_NAME,
+        command_origin=command_origin,
+        command_allowed=True,
+        command_reason="bound child model embedding origin admitted",
+        caller_plugin_id=child.binding.caller_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        requested_provider_id=child.binding.provider_id,
+        preparation_state="ready",
+        preparation_reason="exact bound model embedding authority matched",
+        payload_error=None,
+        preflight=None,
+        request_envelope=request_envelope,
+    )
+    return PreparedCapabilityProviderInvocation(
+        preparation=preparation,
+        request_envelope=request_envelope,
+        response_envelope=None,
+        plugin_source_roots=plugin_source_roots,
+        vault=vault,
+        operation_binding_context=child.binding,
+        runtime_loading_result=runtime,
+    )
+
+
+def _replace_runtime(
+    prepared: PreparedCapabilityProviderInvocation,
+    *,
+    runtime: PluginRuntimeLoadingResult | None,
+) -> PreparedCapabilityProviderInvocation:
+    return PreparedCapabilityProviderInvocation(
+        preparation=prepared.preparation,
+        request_envelope=prepared.request_envelope,
+        response_envelope=None,
+        plugin_source_roots=prepared.plugin_source_roots,
+        vault=prepared.vault,
+        operation_binding_context=prepared.operation_binding_context,
+        runtime_loading_result=runtime,
+    )
+
+
+def _event_context(
+    *,
+    request_envelope: CapabilityInvocationRequestEnvelope | None,
+    child: _PresealedModelEmbeddingChild,
+) -> ModelEmbeddingInvocationEventContext:
+    if type(request_envelope) is not CapabilityInvocationRequestEnvelope:
+        raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+    binding = child.binding
+    scope = child.authority_scope
+    return ModelEmbeddingInvocationEventContext(
+        invocation_id=request_envelope.invocation_id,
+        command_name=request_envelope.command_name,
+        command_origin=request_envelope.command_origin,
+        caller_plugin_id=request_envelope.caller_plugin_id,
+        capability_name=MODEL_EMBED_CAPABILITY_NAME,
+        selected_provider_id=binding.provider_id,
+        selected_provider_plugin_id=binding.provider_plugin_id,
+        selected_model_id=binding.model_id,
+        provider_class=binding.provider_class,
+        data_egress_class=binding.data_egress_class,
+        connection_type_id=binding.connection_type_id,
+        contract_steward_plugin_id=binding.contract_steward_plugin_id,
+        contract_id=binding.contract_id,
+        contract_digest=binding.contract_digest,
+        activated_manifest_digest=binding.provider_activated_manifest_digest,
+        runtime_artifact_revision=binding.provider_runtime_artifact_revision,
+        binding_schema_id=binding.schema_id,
+        binding_digest=binding.digest,
+        vector_space_schema_id=MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
+        vector_space_digest=binding.vector_space_digest,
+        authority_scope_schema_id=scope.schema_id,
+        authority_scope_digest=scope.digest,
+    )
+
+
+def _validated_provider_response(
+    *,
+    result: CapabilityProviderInvocationResult,
+    request: ModelEmbeddingRequest,
+    child: _PresealedModelEmbeddingChild,
+) -> tuple[str, ModelEmbeddingResponse | None, str]:
+    if type(result) is not CapabilityProviderInvocationResult:
+        return "unavailable", None, "unavailable"
+    if result.invocation_state in {
+        "admission_denied",
+        "command_denied",
+        "handler_missing",
+        "not_routed",
+        "payload_invalid",
+        "unavailable",
+    }:
+        return "unavailable", None, "unavailable"
+    if (
+        result.invocation_state == "outcome_unknown"
+        or result.provider_error_reason == MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON
+    ):
+        return "outcome_unknown", None, "provider_outcome_unknown"
+    if result.invocation_state == "response_invalid":
+        return "response_invalid", None, "response_invalid"
+    if result.invocation_state == "provider_failed":
+        return "provider_failed", None, "provider_failed"
+    if result.invocation_state != "succeeded" or result.response_envelope is None:
+        return "unavailable", None, "unavailable"
+    try:
+        response = ModelEmbeddingResponse.from_payload(result.response_envelope.data)
+        validate_model_embed_response_for_vector_space(
+            request,
+            response,
+            child.binding.vector_space,
+        )
+    except AttributeError, ModelEmbeddingContractValidationError:
+        return "response_invalid", None, "response_invalid"
+    return "succeeded", response, "succeeded"
+
+
+def _terminal_revalidation_failure(
+    *,
+    app_home: Path,
+    prepared: PreparedCapabilityProviderInvocation,
+    event_context: ModelEmbeddingInvocationEventContext,
+    authority_denied: bool,
+) -> _BoundModelEmbeddingInvocationResult:
+    result_state = "authority_denied" if authority_denied else "unavailable"
+    try:
+        embedding_invocation_events.record_model_embedding_terminal_event(
+            app_home=app_home,
+            context=event_context,
+            terminal_state="failed",
+            terminal_reason=(
+                MODEL_EMBEDDING_AUTHORITY_DENIED_REASON
+                if authority_denied
+                else MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON
+            ),
+            provider_error_type=None,
+            provider_error_reason=None,
+            response_error=None,
+        )
+    except TransactionOutcomeUnknownError:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="outcome_unknown",
+            trace_state=result_state,
+        )
+    except Exception:
+        return _bound_result_with_trace(
+            prepared=prepared,
+            state="unavailable",
+            trace_state=result_state,
+        )
+    return _bound_result_with_trace(
+        prepared=prepared,
+        state=result_state,
+    )
+
+
+def _terminal_metadata(result_state: str) -> dict[str, str | None]:
+    if result_state == "succeeded":
+        return {
+            "terminal_state": "completed",
+            "terminal_reason": MODEL_EMBEDDING_RESPONSE_VALID_REASON,
+            "provider_error_type": None,
+            "provider_error_reason": None,
+            "response_error": None,
+        }
+    if result_state == "outcome_unknown":
+        return {
+            "terminal_state": "failed",
+            "terminal_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+            "provider_error_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            "response_error": None,
+        }
+    if result_state == "response_invalid":
+        return {
+            "terminal_state": "response_invalid",
+            "terminal_reason": MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
+            "provider_error_type": None,
+            "provider_error_reason": None,
+            "response_error": MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+        }
+    if result_state == "unavailable":
+        return {
+            "terminal_state": "failed",
+            "terminal_reason": MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
+            "provider_error_type": None,
+            "provider_error_reason": None,
+            "response_error": None,
+        }
+    return {
+        "terminal_state": "failed",
+        "terminal_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+        "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+        "provider_error_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+        "response_error": None,
+    }
+
+
+def _scope_from_binding(
+    binding: ModelEmbeddingOperationBindingContext,
+) -> ModelEmbeddingAuthorityScope:
+    return ModelEmbeddingAuthorityScope.from_parts(
+        provider_id=binding.provider_id,
+        provider_plugin_id=binding.provider_plugin_id,
+        provider_class=binding.provider_class,
+        model_id=binding.model_id,
+        vector_space_digest=binding.vector_space_digest,
+        data_egress_class=binding.data_egress_class,
+        connection_type_id=binding.connection_type_id,
+    )
+
+
+def _validate_child(child: _PresealedModelEmbeddingChild) -> None:
+    if type(child) is not _PresealedModelEmbeddingChild:
+        raise ValueError
+    child.__post_init__()
+
+
+def _require_source_roots(plugin_source_roots: tuple[Path, ...]) -> tuple[Path, ...]:
+    if type(plugin_source_roots) is not tuple or any(
+        not isinstance(root, Path) for root in plugin_source_roots
+    ):
+        raise ValueError
+    return tuple(Path(root) for root in plugin_source_roots)
+
+
+def _bound_result_with_trace(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    state: str,
+    response: ModelEmbeddingResponse | None = None,
+    trace_state: str | None = None,
+) -> _BoundModelEmbeddingInvocationResult:
+    _attempt_generic_trace(
+        prepared=prepared,
+        state=state if trace_state is None else trace_state,
+    )
+    return _bound_result(state, response=response)
+
+
+def _attempt_generic_trace(
+    *,
+    prepared: PreparedCapabilityProviderInvocation,
+    state: str,
+) -> None:
+    try:
+        trace_state, trace_reason, provider_error_type, provider_error_reason, response_error = (
+            _generic_trace_metadata(state)
+        )
+        preparation = prepared.preparation
+        result = CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=preparation.capability_name,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state=trace_state,
+            invocation_reason=trace_reason,
+            preparation=preparation,
+            request_envelope=prepared.request_envelope,
+            response_envelope=None,
+            provider_error_type=provider_error_type,
+            provider_error_reason=provider_error_reason,
+            response_error=response_error,
+        )
+        trace_capability_provider_invocation_result(result)
+    except Exception:
+        return
+
+
+def _generic_trace_metadata(
+    state: str,
+) -> tuple[str, str, str | None, str | None, str | None]:
+    if state == "succeeded":
+        return "succeeded", CAPABILITY_INVOCATION_SUCCEEDED_REASON, None, None, None
+    if state == "authority_denied":
+        return "admission_denied", MODEL_EMBEDDING_AUTHORITY_DENIED_REASON, None, None, None
+    if state == "unavailable":
+        return "unavailable", MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON, None, None, None
+    if state == "provider_failed":
+        return (
+            "provider_failed",
+            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
+            CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
+            None,
+        )
+    if state == "response_invalid":
+        return (
+            "response_invalid",
+            MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
+            None,
+            None,
+            MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+        )
+    if state == "outcome_unknown":
+        return (
+            "outcome_unknown",
+            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            None,
+        )
+    if state == "provider_outcome_unknown":
+        return (
+            "provider_failed",
+            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+            MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+            None,
+        )
+    raise ValueError(_BOUND_EMBEDDING_UNAVAILABLE_REASON)
+
+
+def _bound_result(
+    state: str,
+    *,
+    response: ModelEmbeddingResponse | None = None,
+) -> _BoundModelEmbeddingInvocationResult:
+    return _BoundModelEmbeddingInvocationResult(
+        invocation_state=state,
+        invocation_reason=_BOUND_RESULT_REASONS[state],
+        response=response,
+    )

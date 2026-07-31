@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Protocol
 
-from branespace.kernel.domain.connections import ConnectionDefaultRecord, ConnectionRecord
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionDefaultRecord,
+    ConnectionRecord,
+)
 
 
 class ConnectionStore(Protocol):

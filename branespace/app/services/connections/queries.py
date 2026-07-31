@@ -17,13 +17,13 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
-from branespace.kernel.domain.connections import (
+from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
     ConnectionValidationError,
     validate_secret_ref_map,
 )
-from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 from .contract_resolution import (
     ConnectionContractResolutionError,

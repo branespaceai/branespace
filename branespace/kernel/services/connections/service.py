@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.connections import (
+from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DEFAULT_SET_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,
@@ -23,7 +23,10 @@ from branespace.kernel.domain.connections import (
     connection_updated_payload,
     validate_connection_id,
 )
-from branespace.kernel.domain.events import EventValidationError, require_non_empty
+from branespace.kernel.domain.substrate.events import (
+    EventValidationError,
+    require_non_empty,
+)
 from branespace.kernel.ports.connections import ConnectionStore
 from branespace.kernel.ports.events import EventAppender
 from branespace.kernel.ports.transactions import TransactionManager

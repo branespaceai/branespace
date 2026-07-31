@@ -4,11 +4,11 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from branespace.app.services.capability_invocation_traces import (
+from branespace.app.services.capabilities.invocation_traces import (
     TRACE_RECORDED_STATE,
     trace_capability_provider_invocation_result,
 )
-from branespace.app.services.model_inference import (
+from branespace.app.services.models.inference import (
     invoke_prepared_model_inference_provider,
     local_model_inference_request_payload,
     prepare_model_inference_provider_invocation,
@@ -17,11 +17,13 @@ from branespace.app.services.model_inference import (
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.events.store import read_latest_event_sequence
-from branespace.kernel.domain.model_inference import (
+from branespace.kernel.domain.models.model_inference import (
     ModelInferenceContractValidationError,
     ModelInferenceResponse,
 )
-from branespace.kernel.domain.model_invocations import MODEL_INVOCATION_COMPLETED_EVENT_TYPE
+from branespace.kernel.domain.models.model_invocations import (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+)
 from branespace.kernel.ports.secrets import SecretVault
 
 from .commands import (

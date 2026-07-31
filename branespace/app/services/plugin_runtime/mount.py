@@ -7,11 +7,6 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 
-from .commands import (
-    PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
-    runtime_inspection_from_loading_result,
-)
 from .computer_mounts import (
     MountedComputerResourceCatalog,
     mount_computer_resources,
@@ -26,6 +21,11 @@ from .lifecycle import (
     PluginRuntimeObservationRecorder,
     deliver_app_lifecycle_ready,
 )
+from .queries import (
+    PluginRuntimeLoadingResult,
+    runtime_inspection_from_loading_result,
+)
+from .runtime_loading import load_plugin_runtime_providers
 from .scopes import PluginRuntimeOperationScope, PluginRuntimeOperationScopeRegistry
 
 

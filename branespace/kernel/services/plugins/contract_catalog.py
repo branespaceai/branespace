@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from branespace.kernel.domain.plugins import PluginManifest
+from branespace.kernel.domain.extensions.plugins import PluginManifest
 
 
 class PluginContractKind(StrEnum):

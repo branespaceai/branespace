@@ -4,11 +4,13 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from branespace.kernel.domain.capability_contracts import (
+from branespace.kernel.domain.capabilities.contract_declarations import (
+    CapabilityContractReference,
+)
+from branespace.kernel.domain.capabilities.contract_primitives import (
     IDENTIFIER_PATTERN,
     MAX_CAPABILITY_CONTRACT_IDENTIFIER_BYTES,
     CapabilityContractDeclarationValidationError,
-    CapabilityContractReference,
 )
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,

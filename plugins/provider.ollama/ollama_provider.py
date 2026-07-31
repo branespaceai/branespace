@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from time import monotonic
 from typing import Any
 
-from branespace.kernel.domain.model_embedding import (
+from branespace.plugin_api.contracts.models.embed_v1 import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_CONTRACT_DIGEST,
     MODEL_EMBED_CONTRACT_ID,
@@ -23,8 +23,11 @@ from branespace.kernel.domain.model_embedding import (
     ModelEmbeddingVectorSpace,
     validate_model_embed_response_for_vector_space,
 )
-from branespace.kernel.domain.model_inference import (
+from branespace.plugin_api.contracts.models.infer_v1 import (
     MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
     ModelInferenceContractValidationError,
@@ -47,11 +50,6 @@ OLLAMA_OPTIONS_DISCOVERY_TIMEOUT_SECONDS = 30
 OLLAMA_MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 OLLAMA_EMBEDDING_PREPROCESSING_ID = "ollama.embedding.raw_text.v1"
 MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
-MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID = "ai.branespace.core.models"
-MODEL_INFER_CONTRACT_ID = "model.infer.v1"
-MODEL_INFER_CONTRACT_DIGEST = (
-    "sha256:1ca2594b0557448aaaf948b2eda8f6a0c1e38de6715c4a36d4fbb58cf9118391"
-)
 _LOOPBACK_HOSTS = frozenset(("localhost", "127.0.0.1", "::1"))
 _MODEL_PROVIDER_OPTIONS_MAX_OPTIONS = 256
 _OLLAMA_MAX_CATALOG_MODELS = 256

@@ -5,16 +5,23 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.capability_contracts import (
+from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractPackage,
     CapabilityContractReference,
-    CapabilityContractReferenceDirection,
-    CapabilityContractSchemaRole,
+)
+from branespace.kernel.domain.capabilities.contract_manifests import (
     capability_contract_digest,
     capability_contract_schema_digest,
     capability_semantic_profile_digest,
 )
-from branespace.kernel.domain.json_values import freeze_json_like, to_json_compatible
+from branespace.kernel.domain.capabilities.contract_primitives import (
+    CapabilityContractReferenceDirection,
+    CapabilityContractSchemaRole,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    freeze_json_like,
+    to_json_compatible,
+)
 from branespace.kernel.services.plugins.source_catalog import SourcePluginRecord
 
 MAX_CAPABILITY_CONTRACT_CATALOG_RECORDS = 4_096

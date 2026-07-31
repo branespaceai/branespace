@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PermissionDecision,
     PermissionGrant,
     PermissionRequest,

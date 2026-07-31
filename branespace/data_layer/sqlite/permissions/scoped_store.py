@@ -11,12 +11,12 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
-from branespace.kernel.domain.permissions import (
+from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
     validate_risk_class,
 )
-from branespace.kernel.domain.scoped_permissions import (
+from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,

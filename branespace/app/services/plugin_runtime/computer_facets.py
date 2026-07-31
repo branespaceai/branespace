@@ -13,7 +13,7 @@ from branespace.app.runtime.computer_supervisor_recipe import (
 from branespace.app.runtime.plugin_runtime_artifacts import (
     PluginRuntimeArtifactSnapshot,
 )
-from branespace.kernel.domain.computer_resources import (
+from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
     COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
@@ -22,7 +22,9 @@ from branespace.kernel.domain.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
-from branespace.kernel.domain.runtime_artifacts import validate_runtime_artifact_paths
+from branespace.kernel.domain.extensions.runtime_artifacts import (
+    validate_runtime_artifact_paths,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )

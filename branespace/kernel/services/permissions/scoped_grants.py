@@ -4,8 +4,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from branespace.kernel.domain.permissions import RiskClass, require_non_empty
-from branespace.kernel.domain.scoped_permissions import (
+from branespace.kernel.domain.governance.permissions import (
+    RiskClass,
+    require_non_empty,
+)
+from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_EVENT_SOURCE,
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
@@ -14,7 +17,7 @@ from branespace.kernel.domain.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.ports.events import EventAppender
-from branespace.kernel.ports.scoped_permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.permissions import ScopedPermissionGrantStore
 from branespace.kernel.ports.transactions import TransactionManager
 
 

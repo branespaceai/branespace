@@ -1,0 +1,1 @@
+"""Model HTTP feature adapters."""

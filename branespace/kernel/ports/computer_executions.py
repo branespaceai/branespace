@@ -4,9 +4,13 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from branespace.kernel.domain.computer_execution_supervision import (
-    ComputerExecutionOperationInspection,
+from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
+)
+from branespace.kernel.domain.computer.executions.execution_results import (
+    ComputerExecutionOperationInspection,
+)
+from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedAuthority,
     ComputerSupervisedChallenge,
 )

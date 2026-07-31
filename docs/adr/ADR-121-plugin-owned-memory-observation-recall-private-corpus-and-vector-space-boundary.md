@@ -39,6 +39,12 @@ consumes no key and creates no command-idempotency row, consistently with
 ADR-040. The Job metadata request digest is deterministic non-content sealing
 metadata, not a retry key.
 
+Amended by ADR-123 on 2026-07-26 to admit Recall and Observe as one correlated
+optional pair in `agent.run.sequential.trusted_host.v1`.
+`memory_mode=disabled` seals no Memory binding, authority, disclosure, Move,
+or Observe lane; `memory_mode=bound` seals exactly one same-plugin and
+same-scope Recall/Observe pair under all existing ADR-121 rules.
+
 Amends: ADR-013, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116
 
 Builds on ADR-002, ADR-003, ADR-004, ADR-005, ADR-013, ADR-016, ADR-023, ADR-028, ADR-034,

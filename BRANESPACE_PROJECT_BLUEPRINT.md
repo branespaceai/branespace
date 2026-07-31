@@ -538,6 +538,17 @@ outcome durably quarantines every alias of the same physical resource. An
 execution callback remains unregistered until a dedicated single-purpose
 provider supervisor proves exclusive payload-child custody.
 
+ADR-123 adds a separate finite Run-delegated consumer of that same mounted
+resource, supervisor, physical lock, and quarantine spine. The agent engine
+never imports or selects a computer provider. Each approved predicate either
+delegates its matching operations for the finite Run or requires a trusted
+pre-effect CLI/Web Shell approval. Validated results always terminalize their
+admitted Moves and return automatically only while the same callback and
+worker remain live and unfrozen and the delegation remains non-revoked; any
+later inference remains fixed to the Run's exact model/provider/egress
+binding. No per-output approval, Core content classification, generic role
+invoker, or plugin-code containment is implied.
+
 ---
 
 ## 10. Weave Programs
@@ -775,10 +786,20 @@ Memory-aware profile without changing that model-only identity. Profiles may
 compose multi-agent, memory, tool, and computer-resource roles only through
 versioned typed bindings and plugin implementations; concrete strategies do
 not become kernel behavior. ADR-122 accepts the independent computer execution
-provider contracts but does not add a computer role to either fixed agent
-profile; that requires a separately accepted dynamic profile over finite
-host-bound resources. Its direct-supervised companion creates no Job, Run, or
-Move and does not admit Run delegation by implication.
+provider contracts without changing either fixed agent profile. Its
+direct-supervised companion creates no Job, Run, or Move.
+
+ADR-123 separately admits the synchronous
+`agent.run.sequential.trusted_host.v1` architecture over one exact leaf model,
+optional correlated Memory, and one finite trusted-host computer delegation.
+The engine owns dynamic sequencing and semantic verification; Core has no
+Move/token/cost/time strategy. Trusted CLI or host-owned Web Shell presenters
+approve the outer plan, selected predicates may require pre-effect operation
+approval, and known computer results terminalize their admitted Moves before
+conditional automatic delivery to the still-live bound worker/model path. Its
+clean-exec worker is killable but remains trusted same-user code with no
+containment, restart resumption, lease, or checkpoint. Acceptance does not by
+itself publish the ADR-117 capability-contract package.
 
 ### Milestone 4: Context Compiler + Memory
 

@@ -11,16 +11,20 @@ from branespace.app.runtime.computer_execution_terminal import (
     ComputerExecutionControllingTerminalUnavailableError,
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.kernel.domain.capability_contracts import canonical_json_bytes
-from branespace.kernel.domain.computer_execution_supervision import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
-    ComputerSupervisedChallengeInvalidationCode,
-    ComputerSupervisedChallengeState,
     approve_computer_supervised_challenge,
     expire_computer_supervised_challenge,
     invalidate_computer_supervised_challenge,
 )
-from branespace.kernel.domain.json_values import json_object_without_duplicate_keys
+from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    ComputerSupervisedChallengeInvalidationCode,
+    ComputerSupervisedChallengeState,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+)
 
 from .challenge_packets import (
     ParsedComputerExecutionChallengePacket,

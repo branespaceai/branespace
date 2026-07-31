@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+from contextlib import closing
+from json import dumps, loads
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+    initialize_database,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.plugins.store import SQLitePluginLifecycleStore
+from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_EVENT_SOURCE,
+    PluginLifecycleState,
+    PluginManifest,
+)
+from branespace.kernel.services.plugins.activation import manifest_contract_digest
+
+
+def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> Path:
+    plugin_dir.mkdir(parents=True, exist_ok=True)
+    module_path = plugin_dir / f"{module_name}.py"
+    module_path.write_text(source, encoding="utf-8")
+    return module_path
+
+
+def write_runtime_package(
+    plugin_dir: Path,
+    package_name: str,
+    module_name: str,
+    source: str,
+) -> Path:
+    package_dir = plugin_dir / package_name
+    package_dir.mkdir(parents=True, exist_ok=True)
+    (package_dir / "__init__.py").write_text("", encoding="utf-8")
+    module_path = package_dir / f"{module_name}.py"
+    module_path.write_text(source, encoding="utf-8")
+    return module_path
+
+
+def runtime_result_for_single_activated_plugin(
+    *,
+    runtime_source: str,
+    provides: tuple[str, ...],
+    requires: tuple[str, ...] = (),
+    risk_class: str = "low",
+    plugin_id: str = "ai.branespace.fixture.activated",
+):
+    from branespace.app.services.plugin_runtime import load_plugin_runtime_providers
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        app_home = ensure_home(root / ".branespace")
+        plugin_root = root / "plugins"
+        plugin_dir = plugin_root / "activated"
+        write_runtime_module(plugin_dir, "activated_runtime", runtime_source)
+        manifest_path = write_manifest(
+            plugin_dir / "plugin.json",
+            plugin_id=plugin_id,
+            entrypoint="activated_runtime:register",
+            provides=provides,
+            requires=requires,
+            risk_class=risk_class,
+        )
+        initialize_database(app_home)
+        with closing(connect_database(database_path(app_home))) as connection:
+            lifecycle = SQLitePluginLifecycleStore(connection)
+            events = SQLiteEventStore(connection)
+            install_enabled(lifecycle, manifest_path)
+            append_activation_success(events, manifest_path, load_manifest(manifest_path))
+
+        return load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=(plugin_root,),
+        )
+
+
+def write_manifest(
+    path: Path,
+    *,
+    plugin_id: str,
+    entrypoint: str | None,
+    provides: tuple[str, ...] = (),
+    requires: tuple[str, ...] = (),
+    risk_class: str = "low",
+) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    entrypoints = {"web": "fixture.web:mount"} if entrypoint is None else {"python": entrypoint}
+    path.write_text(
+        dumps(
+            {
+                "id": plugin_id,
+                "name": plugin_id,
+                "version": "0.1.0",
+                "type": "feature",
+                "entrypoints": entrypoints,
+                "capabilities": {
+                    "provides": [
+                        {"name": capability_name, "risk_class": risk_class}
+                        for capability_name in provides
+                    ],
+                    "requires": list(requires),
+                },
+                "brane_types": [],
+                "relation_types": [],
+                "event_types": [],
+                "projections": [],
+                "streams": [],
+                "migrations": [],
+                "settings_schema": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def load_manifest(path: Path) -> PluginManifest:
+    return PluginManifest.from_mapping(loads(path.read_text(encoding="utf-8")))
+
+
+def assert_no_plugin_origin_modules(
+    module_names: tuple[str, ...],
+    plugin_dirs: tuple[Path, ...],
+) -> None:
+    plugin_roots = tuple(path.resolve() for path in plugin_dirs)
+    for module_name in module_names:
+        module = sys.modules.get(module_name)
+        if module is None:
+            continue
+        module_file = getattr(module, "__file__", None)
+        if module_file is None:
+            continue
+        module_path = Path(module_file).resolve()
+        for plugin_root in plugin_roots:
+            try:
+                module_path.relative_to(plugin_root)
+            except ValueError:
+                continue
+            raise AssertionError(f"{module_name} remains loaded from {plugin_root}")
+
+
+def install_enabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
+    manifest = load_manifest(manifest_path)
+    lifecycle.install(
+        plugin_id=manifest.id,
+        name=manifest.name,
+        version=manifest.version,
+        source_root=str(manifest_path.parent.parent),
+        manifest_path=str(manifest_path),
+    )
+    lifecycle.update_state(plugin_id=manifest.id, state=PluginLifecycleState.ENABLED)
+
+
+def append_activation_success(
+    events: SQLiteEventStore,
+    manifest_path: Path,
+    manifest: PluginManifest,
+) -> None:
+    events.append(
+        event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+        actor_id=None,
+        source=PLUGIN_EVENT_SOURCE,
+        payload={
+            "plugin_id": manifest.id,
+            "name": manifest.name,
+            "version": manifest.version,
+            "manifest_path": str(manifest_path),
+            "manifest_digest": manifest_contract_digest(manifest),
+        },
+    )

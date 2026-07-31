@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from branespace.kernel.domain.plugins import PluginLifecycleState, PluginManifest
+from branespace.kernel.domain.extensions.plugins import (
+    PluginLifecycleState,
+    PluginManifest,
+)
 
 SOURCE_DISCOVERED_ONLY = frozenset({PluginLifecycleState.SOURCE_DISCOVERED})
 

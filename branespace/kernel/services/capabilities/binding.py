@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from branespace.kernel.domain.capability_binding import (
+from branespace.kernel.domain.capabilities.capability_binding import (
     CapabilityBindingPlan,
     CapabilityBindingPlanState,
     CapabilityRoleBinding,

@@ -17,22 +17,22 @@ from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
-from branespace.kernel.domain.connections import (
-    ConnectionValidationError,
-    validate_connection_type_id,
-)
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.json_values import (
-    JsonValueValidationError,
-    to_json_compatible,
-    validate_json_object,
-)
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleValidationError,
 )
-from branespace.kernel.domain.secrets import (
+from branespace.kernel.domain.substrate.connections import (
+    ConnectionValidationError,
+    validate_connection_type_id,
+)
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.json_values import (
+    JsonValueValidationError,
+    to_json_compatible,
+    validate_json_object,
+)
+from branespace.kernel.domain.substrate.secrets import (
     SecretValueValidationError,
     is_secret_key,
     validate_no_raw_secret_values,

@@ -116,8 +116,21 @@ authenticated HTTP call the same application service, but raw HTTP cannot
 self-approve and only HTTP execute uses idempotency. Execution-handler
 registration is admitted only when the exact provider runs under a dedicated
 single-purpose supervisor with exclusive child-process custody. This
-direct-supervised profile does not grant an agent computer authority; finite
-Run-bound delegation remains a separately gated decision.
+direct-supervised profile remains unchanged by later agent profiles.
+
+ADR-123 now admits the distinct, synchronous
+`agent.run.sequential.trusted_host.v1` architecture: the engine owns its
+dynamic sequential loop and semantic verification; Core imposes no Move or
+inference-cost budget; one exact leaf model and trusted-host computer resource
+are bound; and Memory is an explicit `disabled|bound` choice. The finite
+computer delegation supports trusted CLI and host-owned Web Shell approval,
+plus optional per-operation approval selected per predicate. Every known
+validated computer response terminalizes its admitted Move; while the same
+callback and engine worker remain live and unfrozen and the delegation remains
+non-revoked, it returns automatically and may flow onward only through the
+exact bound model/egress or transient initiating-operator result. This is
+architecture authority, not yet a published ADR-117 package or
+production-ready provider.
 
 ## Development Environment
 
@@ -132,7 +145,7 @@ source .venv/bin/activate
 python -m pip install -e ".[dev]"
 python -m ruff check .
 python -m ruff format --check .
-python -m unittest discover -s tests -v
+python -m unittest discover -s tests -t . -v
 ```
 
 If `python3.14` is not available, install Python 3.14 first, then recreate

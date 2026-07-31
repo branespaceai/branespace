@@ -35,26 +35,32 @@ from branespace.app.services.computer_executions.queries import (
 )
 from branespace.app.services.plugin_runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.capability_contracts import canonical_json_bytes
-from branespace.kernel.domain.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.computer_execution_supervision import (
-    COMPUTER_EXECUTION_PREPARE_REQUEST_SCHEMA_ID,
-    ComputerExecutionDirectResultState,
-    ComputerExecutionPrepareResult,
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.computer.executions.execution_results import (
     revalidate_computer_execution_direct_result,
 )
-from branespace.kernel.domain.computer_resource_bindings import (
-    COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
-    ComputerResourceInspectionRecord,
-    parse_computer_resource_inspection_record,
+from branespace.kernel.domain.computer.executions.supervision_plans import (
+    ComputerExecutionPrepareResult,
 )
-from branespace.kernel.domain.computer_resources import (
+from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    COMPUTER_EXECUTION_PREPARE_REQUEST_SCHEMA_ID,
+    ComputerExecutionDirectResultState,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_REQUEST_SCHEMA_VERSION,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
     validate_computer_execution_request_payload,
 )
-from branespace.kernel.domain.json_values import to_json_compatible
+from branespace.kernel.domain.computer.resources.resource_descriptors import (
+    ComputerResourceInspectionRecord,
+    parse_computer_resource_inspection_record,
+)
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
+)
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 _COMPUTER_EXECUTION_SHUTDOWN_TIMEOUT_SECONDS = 5.0
 _COMPUTER_RESOURCES_COMMAND = "computer-resources"

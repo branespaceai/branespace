@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import ast
+import unittest
+
+from tests.support.architecture.http_policy import (
+    nonliteral_registered_route_method_lines,
+    nonliteral_registered_route_path_lines,
+)
+from tests.support.architecture.http_routes import (
+    MUTATING_HTTP_METHODS,
+    lower_level_router_route_lines,
+    nonstandard_route_receiver_lines,
+    registered_http_route_path_methods,
+    route_call_path,
+    router_call_methods,
+    source_http_router_names,
+)
+from tests.support.architecture.import_references import (
+    imported_module_names,
+    imports_forbidden_prefix,
+)
+from tests.support.architecture.paths import (
+    HTTP_SURFACE_ROOT,
+    PACKAGE_ROOT,
+    http_contract_source_paths,
+    http_route_source_paths,
+    python_source_files,
+)
+
+
+class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_http_contracts_are_framework_and_adapter_neutral(self) -> None:
+        forbidden_prefixes = (
+            "branespace.app",
+            "branespace.bootstrap",
+            "branespace.data_layer",
+            "branespace.plugins",
+            "fastapi",
+            "starlette",
+            "uvicorn",
+            "pydantic",
+            "plugins",
+        )
+        offenders = []
+        for path in http_contract_source_paths():
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_surface_allows_only_explicit_mutating_routes(self) -> None:
+        allowed_routes = {
+            ("features/agent_runs/model_only_routes.py", "/agent-runs", "post"): 1,
+            ("features/agent_runs/memory_aware_routes.py", "/memory-aware", "post"): 1,
+            ("features/capabilities/routes.py", "/capability-invocations", "post"): 1,
+            ("features/connections/routes.py", "/connections", "post"): 1,
+            (
+                "features/connections/routes.py",
+                "/connections/{connection_id}",
+                "delete",
+            ): 1,
+            (
+                "features/connections/routes.py",
+                "/connections/{connection_id}",
+                "put",
+            ): 1,
+            (
+                "features/connections/routes.py",
+                "/connections/{connection_id}/disable",
+                "post",
+            ): 1,
+            (
+                "features/connections/routes.py",
+                "/connection-defaults/global",
+                "put",
+            ): 1,
+            (
+                "features/computer_executions/routes.py",
+                "/api/v1/computer-execution-challenges",
+                "post",
+            ): 1,
+            (
+                "features/computer_executions/routes.py",
+                "/api/v1/computer-executions",
+                "post",
+            ): 1,
+            ("features/memory/routes.py", "", "post"): 1,
+            (
+                "features/memory/routes.py",
+                "/{job_id}/cancel",
+                "post",
+            ): 1,
+            ("features/plugin_management/routes.py", "/{plugin_id}", "put"): 1,
+            ("features/secrets/routes.py", "/connections/onboard", "post"): 1,
+            ("features/secrets/routes.py", "/secrets/delete", "post"): 1,
+            ("features/secrets/routes.py", "/secrets/store", "post"): 1,
+            ("features/secrets/routes.py", "/secrets/update", "post"): 1,
+            (
+                "features/local_access/routes.py",
+                "/shell/authority-handoff",
+                "post",
+            ): 1,
+        }
+        optional_allowed_routes = {
+            (
+                "features/permissions/routes.py",
+                "/permission-recovery/system-gate",
+                "post",
+            ): 1,
+        }
+        observed_allowed_routes = {}
+        observed_optional_allowed_routes = {}
+        offenders = []
+        for path in http_route_source_paths():
+            relative = str(path.relative_to(HTTP_SURFACE_ROOT))
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source)
+            router_names = source_http_router_names(tree)
+            for lineno in nonliteral_registered_route_path_lines(source):
+                offenders.append(f"{relative} registers non-literal route path on line {lineno}")
+            for lineno in nonliteral_registered_route_method_lines(source):
+                offenders.append(f"{relative} registers non-literal route methods on line {lineno}")
+            for lineno in nonstandard_route_receiver_lines(source):
+                offenders.append(
+                    f"{relative} registers route on non-standard receiver on line {lineno}"
+                )
+            for lineno in lower_level_router_route_lines(source):
+                offenders.append(f"{relative} registers lower-level router.route on line {lineno}")
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                route_path = route_call_path(node)
+                methods = router_call_methods(node, router_names=router_names)
+                if route_path is None or not methods:
+                    continue
+                for method in sorted(methods & frozenset(MUTATING_HTTP_METHODS)):
+                    key = (relative, route_path, method)
+                    if key in allowed_routes:
+                        observed_allowed_routes[key] = observed_allowed_routes.get(key, 0) + 1
+                    elif key in optional_allowed_routes:
+                        observed_optional_allowed_routes[key] = (
+                            observed_optional_allowed_routes.get(key, 0) + 1
+                        )
+                    else:
+                        offenders.append(
+                            f"{relative} registers {method.upper()} {route_path} "
+                            f"on line {node.lineno}"
+                        )
+
+        self.assertEqual(offenders, [])
+        self.assertEqual(observed_allowed_routes, allowed_routes)
+        self.assertEqual(
+            sum(
+                len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
+            ),
+            48,
+        )
+        self.assertEqual(
+            tuple(
+                f"{relative} registers {method.upper()} {route_path} {count} time(s)"
+                for (relative, route_path, method), count in sorted(
+                    observed_optional_allowed_routes.items()
+                )
+                if optional_allowed_routes[(relative, route_path, method)] != count
+            ),
+            (),
+        )
+
+    def test_http_routes_do_not_import_command_policy_internals(self) -> None:
+        forbidden_prefixes = (
+            "branespace.kernel.domain.governance.commands",
+            "branespace.kernel.services.commands",
+            "branespace.app.services.plugin_management.lifecycle.commands",
+            "branespace.app.services.permissions.commands",
+        )
+        offenders = []
+        for path in http_route_source_paths():
+            for imported_name in imported_module_names(path):
+                if imports_forbidden_prefix(imported_name, forbidden_prefixes):
+                    offenders.append(f"{path.relative_to(PACKAGE_ROOT)} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_surface_root_contains_only_package_marker_files(self) -> None:
+        http_surface_path = HTTP_SURFACE_ROOT
+        root_files = sorted(
+            path.name
+            for path in http_surface_path.iterdir()
+            if path.is_file() and "__pycache__" not in path.parts
+        )
+
+        self.assertEqual(root_files, ["__init__.py"])
+
+    def test_uvicorn_imports_are_confined_to_app_server(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:2] == ("app", "server"):
+                continue
+            for imported_name in imported_module_names(path):
+                if imported_name == "uvicorn" or imported_name.startswith("uvicorn."):
+                    offenders.append(f"{relative_path} imports {imported_name}")
+
+        self.assertEqual(offenders, [])
+
+    def test_http_framework_imports_are_confined_to_surfaces_or_app_server(self) -> None:
+        offenders = []
+        for path in python_source_files():
+            relative_path = path.relative_to(PACKAGE_ROOT)
+            if relative_path.parts[:2] in {("app", "server"), ("surfaces", "http")}:
+                continue
+            for imported_name in imported_module_names(path):
+                if imported_name in {"fastapi", "starlette", "uvicorn"} or imported_name.startswith(
+                    ("fastapi.", "starlette.", "uvicorn.")
+                ):
+                    offenders.append(f"{relative_path} imports {imported_name}")
+
+        self.assertEqual(offenders, [])

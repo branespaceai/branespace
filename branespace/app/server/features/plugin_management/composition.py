@@ -1,0 +1,494 @@
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+from branespace.app.services.plugin_management.activated_contracts import (
+    ActivatedPluginContractCatalogResult,
+    list_activated_plugin_contracts,
+)
+from branespace.app.services.plugin_management.contract_inspection import (
+    PluginContractCatalogResult,
+    PluginContractProjectionLimitExceeded,
+    list_plugin_contracts,
+)
+from branespace.app.services.plugin_management.lifecycle import (
+    PluginListResult,
+    PluginPreflightResult,
+    list_plugins,
+    preflight_plugins,
+)
+from branespace.app.services.plugin_management.settings import (
+    PluginSettingsCommandValidationError,
+    PluginSettingsNotFoundError,
+    PluginSettingsQueryError,
+    PluginSettingsRevisionConflictError,
+    PluginSettingsSnapshotResult,
+    PluginSettingsUnavailableError,
+    get_plugin_settings,
+    list_plugin_settings,
+    replace_plugin_settings,
+)
+from branespace.app.services.plugin_runtime import PluginRuntimeLoadingResult
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.surfaces.http.features.plugin_management.contracts import (
+    ActivatedCapabilityDeclarationProjection,
+    ActivatedContractSourceConflictProjection,
+    ActivatedContractSourceErrorProjection,
+    ActivatedPluginConnectionTypeProjection,
+    ActivatedPluginContractCatalogProjection,
+    ActivatedPluginContractDeclarationProjection,
+    ActivatedPluginProjection,
+    ActivatedPluginSettingsSchemaProjection,
+    CapabilityContractDiagnosticProjection,
+    CapabilityContractPackageProjection,
+    CapabilityContractReferenceProjection,
+    PluginContractCatalogProjection,
+    PluginContractCatalogProjectionLimitExceeded,
+    PluginContractDeclarationProjection,
+    PluginContractSourceConflictProjection,
+    PluginContractSourceErrorProjection,
+    PluginListEntryProjection,
+    PluginListProjection,
+    PluginPreflightBlockerProjection,
+    PluginPreflightEntryProjection,
+    PluginPreflightProjection,
+    PluginSettingsListProjection,
+    PluginSettingsNotFound,
+    PluginSettingsProjection,
+    PluginSettingsRevisionConflict,
+    PluginSettingsUnavailable,
+    PluginSettingsValidationRejected,
+    PluginSourceConflictProjection,
+    PluginSourceErrorProjection,
+)
+
+
+class AppActivatedPluginContractReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def list_activated_plugin_contracts(self) -> ActivatedPluginContractCatalogProjection:
+        return activated_plugin_contract_catalog_projection_from_result(
+            list_activated_plugin_contracts(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+            )
+        )
+
+
+def activated_plugin_contract_catalog_projection_from_result(
+    result: ActivatedPluginContractCatalogResult,
+) -> ActivatedPluginContractCatalogProjection:
+    return ActivatedPluginContractCatalogProjection(
+        source_roots=tuple(str(root) for root in result.source_roots),
+        source_discovered_count=result.source_discovered_count,
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        source_errors=tuple(
+            ActivatedContractSourceErrorProjection(
+                manifest_path=error.manifest_path,
+                message=error.message,
+            )
+            for error in result.source_errors
+        ),
+        source_conflicts=tuple(
+            ActivatedContractSourceConflictProjection(
+                canonical_id=conflict.canonical_id,
+                manifest_paths=conflict.manifest_paths,
+            )
+            for conflict in result.source_conflicts
+        ),
+        lifecycle_record_count=result.lifecycle_record_count,
+        lifecycle_error=result.lifecycle_error,
+        activation_error=result.activation_error,
+        activated_plugin_count=result.activated_plugin_count,
+        activated_plugins=tuple(
+            ActivatedPluginProjection(
+                plugin_id=plugin.plugin_id,
+                name=plugin.name,
+                version=plugin.version,
+                manifest_path=plugin.manifest_path,
+                manifest_digest=plugin.manifest_digest,
+            )
+            for plugin in result.activated_plugins
+        ),
+        declared_contract_count=result.declared_contract_count,
+        brane_type_count=result.brane_type_count,
+        relation_type_count=result.relation_type_count,
+        event_type_count=result.event_type_count,
+        projection_count=result.projection_count,
+        stream_count=result.stream_count,
+        contracts=tuple(
+            ActivatedPluginContractDeclarationProjection(
+                kind=contract.kind,
+                contract_name=contract.contract_name,
+                plugin_id=contract.plugin_id,
+            )
+            for contract in result.contracts
+        ),
+        capability_declared_count=result.capability_declared_count,
+        capability_provided_count=result.capability_provided_count,
+        capability_required_count=result.capability_required_count,
+        capabilities=tuple(
+            ActivatedCapabilityDeclarationProjection(
+                capability_name=capability.capability_name,
+                plugin_id=capability.plugin_id,
+                direction=capability.direction,
+                risk_class=capability.risk_class,
+            )
+            for capability in result.capabilities
+        ),
+        settings_schema_count=result.settings_schema_count,
+        settings_schemas=tuple(
+            ActivatedPluginSettingsSchemaProjection(
+                plugin_id=schema.plugin_id,
+                schema=schema.schema,
+            )
+            for schema in result.settings_schemas
+        ),
+        connection_type_count=result.connection_type_count,
+        connection_types=tuple(
+            ActivatedPluginConnectionTypeProjection(
+                plugin_id=connection_type.plugin_id,
+                connection_type_id=connection_type.connection_type_id,
+                display_name=connection_type.display_name,
+                aliases=connection_type.aliases,
+                settings_schema=connection_type.settings_schema,
+                secret_requirements=connection_type.secret_requirements,
+                advertised_roles=connection_type.advertised_roles,
+                default_recommended=connection_type.default_recommended,
+                digest=connection_type.digest,
+            )
+            for connection_type in result.connection_types
+        ),
+    )
+
+
+class AppPluginContractCatalogReader:
+    def __init__(
+        self,
+        *,
+        plugin_source_roots: Iterable[str | Path],
+    ) -> None:
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def list_plugin_contracts(self) -> PluginContractCatalogProjection:
+        try:
+            result = list_plugin_contracts(plugin_source_roots=self._plugin_source_roots)
+        except PluginContractProjectionLimitExceeded as exc:
+            raise PluginContractCatalogProjectionLimitExceeded(str(exc)) from exc
+        return plugin_contract_catalog_projection_from_result(result)
+
+
+def plugin_contract_catalog_projection_from_result(
+    result: PluginContractCatalogResult,
+) -> PluginContractCatalogProjection:
+    return PluginContractCatalogProjection(
+        source_roots=tuple(str(root) for root in result.source_roots),
+        source_discovered_count=result.source_discovered_count,
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        source_errors=tuple(
+            PluginContractSourceErrorProjection(
+                manifest_path=error.manifest_path,
+                message=error.message,
+            )
+            for error in result.source_errors
+        ),
+        source_conflicts=tuple(
+            PluginContractSourceConflictProjection(
+                canonical_id=conflict.canonical_id,
+                manifest_paths=conflict.manifest_paths,
+            )
+            for conflict in result.source_conflicts
+        ),
+        declared_count=result.declared_count,
+        brane_type_count=result.brane_type_count,
+        relation_type_count=result.relation_type_count,
+        event_type_count=result.event_type_count,
+        projection_count=result.projection_count,
+        stream_count=result.stream_count,
+        declarations=tuple(
+            PluginContractDeclarationProjection(
+                kind=declaration.kind,
+                contract_name=declaration.contract_name,
+                plugin_id=declaration.plugin_id,
+            )
+            for declaration in result.declarations
+        ),
+        capability_contract_package_count=result.capability_contract_package_count,
+        capability_contract_packages=tuple(
+            CapabilityContractPackageProjection(
+                source_root=package.source_root,
+                manifest_path=package.manifest_path,
+                declared_steward_plugin_id=package.declared_steward_plugin_id,
+                contract_id=package.contract_id,
+                capability_name=package.capability_name,
+                contract_digest=package.contract_digest,
+                profile_id=package.profile_id,
+                media_type=package.media_type,
+                semantic_profile_digest=package.semantic_profile_digest,
+                request_schema_id=package.request_schema_id,
+                request_schema_language=package.request_schema_language,
+                request_schema_digest=package.request_schema_digest,
+                response_schema_id=package.response_schema_id,
+                response_schema_language=package.response_schema_language,
+                response_schema_digest=package.response_schema_digest,
+            )
+            for package in result.capability_contract_packages
+        ),
+        capability_contract_reference_count=result.capability_contract_reference_count,
+        capability_contract_references=tuple(
+            CapabilityContractReferenceProjection(
+                source_root=reference.source_root,
+                manifest_path=reference.manifest_path,
+                declaring_plugin_id=reference.declaring_plugin_id,
+                direction=reference.direction,
+                capability_name=reference.capability_name,
+                declared_steward_plugin_id=reference.declared_steward_plugin_id,
+                contract_id=reference.contract_id,
+                declared_contract_digest=reference.declared_contract_digest,
+                available_contract_digest=reference.available_contract_digest,
+                reference_resolved=reference.reference_resolved,
+                failure_codes=reference.failure_codes,
+            )
+            for reference in result.capability_contract_references
+        ),
+        capability_contract_diagnostic_count=result.capability_contract_diagnostic_count,
+        capability_contract_diagnostics=tuple(
+            CapabilityContractDiagnosticProjection(
+                code=diagnostic.code,
+                declared_steward_plugin_id=diagnostic.declared_steward_plugin_id,
+                component_role=diagnostic.component_role,
+                component_id=diagnostic.component_id,
+                affected_contract_ids=diagnostic.affected_contract_ids,
+                detail=diagnostic.detail,
+            )
+            for diagnostic in result.capability_contract_diagnostics
+        ),
+        capability_contract_catalog_structurally_valid=(
+            result.capability_contract_catalog_structurally_valid
+        ),
+        capability_contract_all_references_resolved=(
+            result.capability_contract_all_references_resolved
+        ),
+    )
+
+
+class AppPluginListReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+        runtime_loaded_plugin_ids: Iterable[str] = (),
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
+
+    def list_plugins(self) -> PluginListProjection:
+        return plugin_list_projection_from_result(
+            list_plugins(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                runtime_loaded_plugin_ids=self._runtime_loaded_plugin_ids,
+            )
+        )
+
+
+def plugin_list_projection_from_result(
+    result: PluginListResult,
+) -> PluginListProjection:
+    return PluginListProjection(
+        app_home=str(result.app_home),
+        source_roots=tuple(str(root) for root in result.source_roots),
+        source_discovered_count=result.source_discovered_count,
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        source_errors=tuple(
+            PluginSourceErrorProjection(
+                manifest_path=error.manifest_path,
+                message=error.message,
+            )
+            for error in result.source_errors
+        ),
+        source_conflicts=tuple(
+            PluginSourceConflictProjection(
+                canonical_id=conflict.canonical_id,
+                manifest_paths=conflict.manifest_paths,
+            )
+            for conflict in result.source_conflicts
+        ),
+        lifecycle_record_count=result.lifecycle_record_count,
+        lifecycle_error=result.lifecycle_error,
+        activation_error=result.activation_error,
+        entries=tuple(
+            PluginListEntryProjection(
+                plugin_id=entry.plugin_id,
+                name=entry.name,
+                version=entry.version,
+                source_discovered=entry.source_discovered,
+                manifest_path=entry.manifest_path,
+                installed=entry.installed,
+                lifecycle_state=entry.lifecycle_state,
+                enabled=entry.enabled,
+                activated=entry.activated,
+                runtime_loaded=entry.runtime_loaded,
+            )
+            for entry in result.entries
+        ),
+    )
+
+
+class AppPluginPreflightReader:
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        plugin_source_roots: Iterable[str | Path],
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+
+    def preflight(self) -> PluginPreflightProjection:
+        return plugin_preflight_projection_from_result(
+            preflight_plugins(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+            )
+        )
+
+
+def plugin_preflight_projection_from_result(
+    result: PluginPreflightResult,
+) -> PluginPreflightProjection:
+    return PluginPreflightProjection(
+        app_home=str(result.app_home),
+        source_roots=tuple(str(root) for root in result.source_roots),
+        source_discovered_count=result.source_discovered_count,
+        source_error_count=result.source_error_count,
+        source_conflict_count=result.source_conflict_count,
+        source_errors=tuple(
+            PluginSourceErrorProjection(
+                manifest_path=error.manifest_path,
+                message=error.message,
+            )
+            for error in result.source_errors
+        ),
+        source_conflicts=tuple(
+            PluginSourceConflictProjection(
+                canonical_id=conflict.canonical_id,
+                manifest_paths=conflict.manifest_paths,
+            )
+            for conflict in result.source_conflicts
+        ),
+        lifecycle_record_count=result.lifecycle_record_count,
+        lifecycle_error=result.lifecycle_error,
+        eligible_count=result.eligible_count,
+        blocked_count=result.blocked_count,
+        skipped_count=result.skipped_count,
+        entries=tuple(
+            PluginPreflightEntryProjection(
+                plugin_id=entry.plugin_id,
+                name=entry.name,
+                lifecycle_state=entry.lifecycle_state,
+                lifecycle_version=entry.lifecycle_version,
+                preflight_state=entry.preflight_state,
+                manifest_version=entry.manifest_version,
+                manifest_path=entry.manifest_path,
+                blockers=tuple(
+                    PluginPreflightBlockerProjection(
+                        code=blocker.code,
+                        detail=blocker.detail,
+                    )
+                    for blocker in entry.blockers
+                ),
+            )
+            for entry in result.entries
+        ),
+    )
+
+
+class AppPluginSettingsService:
+    def __init__(
+        self,
+        *,
+        app_home: Path | None,
+        plugin_source_roots: Iterable[str | Path],
+        runtime_snapshot: PluginRuntimeLoadingResult,
+    ) -> None:
+        self._app_home = app_home
+        self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._runtime_snapshot = runtime_snapshot
+
+    def list_plugin_settings(self, *, limit: int) -> PluginSettingsListProjection:
+        try:
+            result = list_plugin_settings(
+                home=self._app_home,
+                limit=limit,
+            )
+        except PluginSettingsQueryError:
+            raise PluginSettingsUnavailable from None
+        return PluginSettingsListProjection(
+            limit=result.limit,
+            returned_count=result.returned_count,
+            snapshots=tuple(plugin_settings_projection(snapshot) for snapshot in result.snapshots),
+        )
+
+    def get_plugin_settings(self, *, plugin_id: str) -> PluginSettingsProjection:
+        try:
+            result = get_plugin_settings(home=self._app_home, plugin_id=plugin_id)
+        except PluginSettingsNotFoundError:
+            raise PluginSettingsNotFound from None
+        except PluginSettingsQueryError:
+            raise PluginSettingsUnavailable from None
+        return plugin_settings_projection(result.snapshot)
+
+    def replace_plugin_settings(
+        self,
+        *,
+        plugin_id: str,
+        expected_revision: str | None,
+        settings: Mapping[str, Any],
+    ) -> PluginSettingsProjection:
+        try:
+            result = replace_plugin_settings(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                plugin_id=plugin_id,
+                settings=settings,
+                expected_revision=expected_revision,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                actor_id=None,
+                runtime_snapshot=self._runtime_snapshot,
+            )
+        except PluginSettingsRevisionConflictError:
+            raise PluginSettingsRevisionConflict from None
+        except PluginSettingsCommandValidationError:
+            raise PluginSettingsValidationRejected from None
+        except PluginSettingsUnavailableError:
+            raise PluginSettingsUnavailable from None
+        return plugin_settings_projection(result)
+
+
+def plugin_settings_projection(
+    result: PluginSettingsSnapshotResult,
+) -> PluginSettingsProjection:
+    return PluginSettingsProjection(
+        plugin_id=result.plugin_id,
+        plugin_version=result.plugin_version,
+        manifest_digest=result.manifest_digest,
+        revision=result.revision,
+        settings=result.settings,
+        created_at=result.created_at,
+        updated_at=result.updated_at,
+    )

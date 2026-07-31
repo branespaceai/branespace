@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
-from branespace.kernel.domain.branes import (
+from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     BRANE_EVENT_SOURCE,
     RELATION_CREATED_EVENT_TYPE,

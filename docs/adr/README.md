@@ -168,10 +168,10 @@ conversation truth, context, binding, and provenance
 ADR-088 -> ADR-103 -> ADR-095 -> ADR-097 -> ADR-105
 
 composite providers, durable agent runs, and plugin-owned Memory
-ADR-115 -> ADR-116 -> ADR-121
+ADR-115 -> ADR-116 -> ADR-121 -> ADR-123
 
 plugin-owned computer execution
-ADR-004 -> ADR-097 -> ADR-122
+ADR-004 -> ADR-097 -> ADR-122 -> ADR-123
 ```
 
 ADR-097 distinguishes installed multiplicity, durable binding profiles, and
@@ -203,18 +203,34 @@ ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
 themselves grant trust, authority, routing, semantic conformance, or binding.
 
+ADR-004's 2026-07-28 amendment admits only four closed, versioned
+`branespace.plugin_api` leaves as exact-object import aliases for external
+production plugin artifacts. It creates no broad SDK, reverse Core dependency,
+compatibility or conformance proof, routing, policy, permission, or authority.
+
 ADR-122 admits critical trusted-host computer execution as an independently
 provided plugin contract with explicit executable/arguments/cwd semantics,
 exact resource binding, supervised or finite Run-delegated authority,
 intent-before-effect provenance, honest no-containment claims, and no generic
 invocation or isolated fallback. Computer execution remains outside agent
-engines; a later dynamic agent profile may consume only finite host-bound typed
-roles. Its sole normative companion fixes only the first direct-supervised
+engines. Its sole normative companion fixes only the first direct-supervised
 profile: safe runtime resource resolution, private binding, token-keyed plan
 commitment, `local.cli` controlling-terminal approval, exact one-attempt
 ordering, alias-collapsed durable quarantine, CLI/HTTP parity, and the dedicated
 provider-supervisor registration gate. It does not admit Run delegation or an
 agent computer role.
+
+ADR-123 admits the distinct synchronous
+`agent.run.sequential.trusted_host.v1` profile: plugin-owned semantic
+verification and unbounded-by-Core sequential Moves, one exact leaf model,
+optional correlated Memory, one finite trusted-host computer delegation, and a
+clean-exec per-Run engine worker. Trusted CLI or Web Shell presenters approve
+the exact outer plan, and selected predicates may require exact in-Run
+operation approval. Known validated computer results always terminalize their
+admitted Moves and return automatically only to the still-live, unfrozen,
+non-revoked worker; delivered results may reach only the exact bound
+model/egress or initiating local result through host mediation. This remains
+trusted same-user code, not plugin containment or a generic role runtime.
 
 ## Proposed Decisions
 
@@ -234,7 +250,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical specs and plans may retain old references that resolve through the
 map and baseline. Removed and allocated numbers are permanently reserved. The
-next eligible number is `123`.
+next eligible number is `124`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

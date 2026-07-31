@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginManifest,

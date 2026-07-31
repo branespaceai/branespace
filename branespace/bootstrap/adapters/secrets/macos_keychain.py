@@ -3,7 +3,10 @@ from __future__ import annotations
 import ctypes
 import sys
 
-from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.substrate.secrets import (
+    SecretRef,
+    SecretValue,
+)
 from branespace.kernel.ports.secrets import (
     SecretBackendUnavailable,
     SecretNotFound,

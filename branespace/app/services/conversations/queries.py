@@ -24,7 +24,7 @@ from branespace.data_layer.sqlite.relations.store import (
     read_relation_results_for_target,
     read_relations_for_target,
 )
-from branespace.kernel.domain.branes import (
+from branespace.kernel.domain.substrate.branes import (
     Brane,
     BraneValidationError,
     Relation,
@@ -32,12 +32,12 @@ from branespace.kernel.domain.branes import (
     RelationTargetType,
     require_non_empty,
 )
-from branespace.kernel.domain.message_content import (
+from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     MessageContentValidationError,
     message_content_payload_from_bytes,
 )
-from branespace.kernel.domain.objects import (
+from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,

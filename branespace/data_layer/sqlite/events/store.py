@@ -13,7 +13,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
-from branespace.kernel.domain.events import (
+from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
     require_non_empty,

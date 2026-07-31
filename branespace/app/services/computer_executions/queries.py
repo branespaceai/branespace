@@ -18,16 +18,20 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.computer_execution_supervision import (
-    ComputerExecutionOperationInspection,
+from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
-    revalidate_computer_execution_operation_inspection,
     revalidate_computer_execution_operation_record,
 )
-from branespace.kernel.domain.computer_resource_bindings import (
-    COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
+from branespace.kernel.domain.computer.executions.execution_results import (
+    ComputerExecutionOperationInspection,
+    revalidate_computer_execution_operation_inspection,
+)
+from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceInspectionRecord,
     parse_computer_resource_inspection_record,
+)
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
 )
 
 __all__ = (

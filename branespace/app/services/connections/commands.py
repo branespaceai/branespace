@@ -19,14 +19,14 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
 )
-from branespace.kernel.domain.commands import (
+from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.connections import (
+from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DEFAULT_SET_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,
@@ -41,9 +41,9 @@ from branespace.kernel.domain.connections import (
     validate_connection_id,
     validate_secret_ref_map,
 )
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.json_values import to_json_compatible
-from branespace.kernel.domain.secrets import (
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.secrets import (
     SecretLifecycleValidationError,
     SecretOrigin,
 )

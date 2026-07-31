@@ -11,14 +11,17 @@ from branespace.data_layer.sqlite.events.store import (
     EventReadError,
     read_event_result_by_id,
 )
-from branespace.kernel.domain.capability_invocation_traces import (
+from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.events import Event, EventValidationError
-from branespace.kernel.domain.message_content import MESSAGE_CONTENT_SCHEMA_ID
+from branespace.kernel.domain.substrate.events import (
+    Event,
+    EventValidationError,
+)
+from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
 
 from .commands import (
     CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,

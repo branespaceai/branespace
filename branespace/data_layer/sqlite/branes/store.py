@@ -4,7 +4,11 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.kernel.domain.branes import Brane, BraneValidationError, require_non_empty
+from branespace.kernel.domain.substrate.branes import (
+    Brane,
+    BraneValidationError,
+    require_non_empty,
+)
 
 
 class SQLiteBraneStore:

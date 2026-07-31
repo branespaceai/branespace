@@ -7,7 +7,10 @@ from pathlib import Path
 from branespace.bootstrap.adapters.secrets.dotenv import DotenvSecretVault
 from branespace.bootstrap.adapters.secrets.env import EnvironmentSecretVault
 from branespace.bootstrap.adapters.secrets.macos_keychain import MacOSKeychainSecretVault
-from branespace.kernel.domain.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.substrate.secrets import (
+    SecretRef,
+    SecretValue,
+)
 from branespace.kernel.ports.secrets import (
     SecretBackendUnavailable,
     SecretNamespaceReadOnly,

@@ -20,6 +20,7 @@ from branespace.data_layer.sqlite.events.store import (
 )
 from branespace.data_layer.sqlite.relations.store import (
     RelationReadError,
+    RelationReadResult,
     SQLiteRelationStore,
     read_relation_results_for_target_by_types,
 )
@@ -27,27 +28,35 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
     SQLiteUnitOfWork,
     TransactionError,
 )
-from branespace.kernel.domain.branes import (
-    BraneValidationError,
-    Relation,
-    RelationParticipant,
-    RelationTargetType,
-)
-from branespace.kernel.domain.capability_invocation_traces import (
+from branespace.kernel.domain.agents.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload,
 )
-from branespace.kernel.domain.events import Event, EventValidationError
-from branespace.kernel.domain.model_invocations import (
+from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
     ModelInvocationValidationError,
     parse_model_invocation_terminal_payload,
 )
+from branespace.kernel.domain.substrate.branes import (
+    BraneValidationError,
+    Relation,
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.substrate.events import (
+    Event,
+    EventValidationError,
+    require_non_empty,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
+from .capability_result_provenance_queries import (
+    capability_trace_event_not_found,
+    inspect_capability_invocation_trace_event,
+)
 from .commands import (
     CONVERSATION_RECORD_MODEL_CAPABILITY_REQUEST_COMMAND,
     ConversationCommandError,
@@ -56,8 +65,28 @@ from .commands import (
     require_conversation_command_allowed,
 )
 from .contracts import CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE
-from .dtos import ModelCapabilityRequestCausalityRecordResult
+from .dtos import (
+    CapabilityInvocationModelRequestLinksInspectResult,
+    CapabilityInvocationTraceInspectResult,
+    ModelCapabilityRequestCausalityRecordResult,
+    ModelCapabilityRequestCausalityRelationResult,
+    ModelInvocationCapabilityRequestLinksInspectResult,
+    TerminalModelInvocationEventInspectResult,
+)
+from .model_provenance_queries import (
+    inspect_terminal_model_invocation_event,
+    terminal_event_not_found,
+)
 from .queries import MAX_CONVERSATION_LIMIT
+from .relation_shapes import (
+    RelationParticipantShape,
+    participant_for_shape,
+    relation_shape_error,
+)
+
+MODEL_CAPABILITY_REQUEST_CAUSALITY_RELATION_TYPES = (
+    CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+)
 
 CAUSALITY_OPERATION_ERRORS = (
     BraneValidationError,
@@ -360,4 +389,306 @@ def model_capability_request_result(
         trace_capability_name=trace.payload["capability_name"],
         trace_selected_provider_id=trace.payload["selected_provider_id"],
         trace_selected_provider_plugin_id=trace.payload["selected_provider_plugin_id"],
+    )
+
+
+def inspect_model_invocation_capability_request_links(
+    *,
+    home: Path | None,
+    model_invocation_event_id: str,
+) -> ModelInvocationCapabilityRequestLinksInspectResult:
+    app_home = resolve_home(home)
+    normalized_event_id = require_non_empty(
+        "model_invocation_event_id",
+        model_invocation_event_id,
+    )
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        return ModelInvocationCapabilityRequestLinksInspectResult(
+            app_home=app_home,
+            database_error="database missing",
+            model_invocation_event_id=normalized_event_id,
+            model_invocation_event=terminal_event_not_found(normalized_event_id),
+            relation_count=0,
+            relations=(),
+        )
+
+    model_invocation_event = inspect_terminal_model_invocation_event(
+        db_path,
+        event_id=normalized_event_id,
+    )
+    try:
+        relation_results = read_relation_results_for_target_by_types(
+            db_path,
+            target_type=RelationTargetType.EVENT.value,
+            target_id=normalized_event_id,
+            relation_types=MODEL_CAPABILITY_REQUEST_CAUSALITY_RELATION_TYPES,
+            limit=MAX_CONVERSATION_LIMIT,
+        )
+    except RelationReadError as exc:
+        return ModelInvocationCapabilityRequestLinksInspectResult(
+            app_home=app_home,
+            database_error=str(exc),
+            model_invocation_event_id=normalized_event_id,
+            model_invocation_event=model_invocation_event,
+            relation_count=0,
+            relations=(),
+        )
+
+    causality_relations = tuple(
+        model_invocation_anchor_capability_request_relation_result(
+            result,
+            db_path=db_path,
+            model_invocation_event=model_invocation_event,
+            model_invocation_event_id=normalized_event_id,
+        )
+        for result in relation_results
+    )
+    return ModelInvocationCapabilityRequestLinksInspectResult(
+        app_home=app_home,
+        database_error=None,
+        model_invocation_event_id=normalized_event_id,
+        model_invocation_event=model_invocation_event,
+        relation_count=len(causality_relations),
+        relations=causality_relations,
+    )
+
+
+def inspect_capability_invocation_model_request_links(
+    *,
+    home: Path | None,
+    capability_invocation_trace_event_id: str,
+) -> CapabilityInvocationModelRequestLinksInspectResult:
+    app_home = resolve_home(home)
+    normalized_event_id = require_non_empty(
+        "capability_invocation_trace_event_id",
+        capability_invocation_trace_event_id,
+    )
+    db_path = database_path(app_home)
+    if not db_path.is_file():
+        return CapabilityInvocationModelRequestLinksInspectResult(
+            app_home=app_home,
+            database_error="database missing",
+            capability_invocation_trace_event_id=normalized_event_id,
+            trace_event=capability_trace_event_not_found(normalized_event_id),
+            relation_count=0,
+            relations=(),
+        )
+
+    trace_event = inspect_capability_invocation_trace_event(
+        db_path,
+        event_id=normalized_event_id,
+    )
+    try:
+        relation_results = read_relation_results_for_target_by_types(
+            db_path,
+            target_type=RelationTargetType.EVENT.value,
+            target_id=normalized_event_id,
+            relation_types=MODEL_CAPABILITY_REQUEST_CAUSALITY_RELATION_TYPES,
+            limit=MAX_CONVERSATION_LIMIT,
+        )
+    except RelationReadError as exc:
+        return CapabilityInvocationModelRequestLinksInspectResult(
+            app_home=app_home,
+            database_error=str(exc),
+            capability_invocation_trace_event_id=normalized_event_id,
+            trace_event=trace_event,
+            relation_count=0,
+            relations=(),
+        )
+
+    causality_relations = tuple(
+        capability_invocation_anchor_model_request_relation_result(
+            result,
+            db_path=db_path,
+            trace_event=trace_event,
+            trace_event_id=normalized_event_id,
+        )
+        for result in relation_results
+    )
+    return CapabilityInvocationModelRequestLinksInspectResult(
+        app_home=app_home,
+        database_error=None,
+        capability_invocation_trace_event_id=normalized_event_id,
+        trace_event=trace_event,
+        relation_count=len(causality_relations),
+        relations=causality_relations,
+    )
+
+
+def model_invocation_anchor_capability_request_relation_result(
+    result: RelationReadResult,
+    *,
+    db_path: Path,
+    model_invocation_event: TerminalModelInvocationEventInspectResult,
+    model_invocation_event_id: str,
+) -> ModelCapabilityRequestCausalityRelationResult:
+    if result.relation is None:
+        return invalid_model_invocation_anchor_capability_request_relation(
+            result,
+            model_invocation_event=model_invocation_event,
+            model_invocation_event_id=model_invocation_event_id,
+        )
+    return model_invocation_anchor_capability_request_relation(
+        result.relation,
+        db_path=db_path,
+        model_invocation_event=model_invocation_event,
+        model_invocation_event_id=model_invocation_event_id,
+    )
+
+
+def model_invocation_anchor_capability_request_relation(
+    relation: Relation,
+    *,
+    db_path: Path,
+    model_invocation_event: TerminalModelInvocationEventInspectResult,
+    model_invocation_event_id: str,
+) -> ModelCapabilityRequestCausalityRelationResult:
+    model_shape = RelationParticipantShape(
+        role="model_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=model_invocation_event_id,
+        position=1,
+        missing_error="model invocation event participant missing",
+    )
+    trace_shape = RelationParticipantShape(
+        role="capability_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=2,
+        missing_error="capability invocation event participant missing",
+    )
+    relation_error = relation_shape_error(relation, (model_shape, trace_shape))
+    model_participant = participant_for_shape(relation, model_shape)
+    trace_participant = participant_for_shape(relation, trace_shape)
+
+    trace_event_id = None if trace_participant is None else trace_participant.target_id
+    trace_event = (
+        capability_trace_event_not_found("")
+        if trace_event_id is None
+        else inspect_capability_invocation_trace_event(db_path, event_id=trace_event_id)
+    )
+    relation_model_event = (
+        terminal_event_not_found("") if model_participant is None else model_invocation_event
+    )
+    return ModelCapabilityRequestCausalityRelationResult(
+        relation_id=relation.id,
+        relation_type=relation.relation_type,
+        source_event_id=relation.source_event_id,
+        created_at=relation.created_at,
+        model_invocation_event_id=(
+            model_invocation_event_id if model_participant is not None else None
+        ),
+        capability_invocation_trace_event_id=trace_event_id,
+        relation_error=relation_error,
+        model_invocation_event=relation_model_event,
+        trace_event=trace_event,
+    )
+
+
+def capability_invocation_anchor_model_request_relation_result(
+    result: RelationReadResult,
+    *,
+    db_path: Path,
+    trace_event: CapabilityInvocationTraceInspectResult,
+    trace_event_id: str,
+) -> ModelCapabilityRequestCausalityRelationResult:
+    if result.relation is None:
+        return invalid_capability_invocation_anchor_model_request_relation(
+            result,
+            trace_event=trace_event,
+            trace_event_id=trace_event_id,
+        )
+    return capability_invocation_anchor_model_request_relation(
+        result.relation,
+        db_path=db_path,
+        trace_event=trace_event,
+        trace_event_id=trace_event_id,
+    )
+
+
+def capability_invocation_anchor_model_request_relation(
+    relation: Relation,
+    *,
+    db_path: Path,
+    trace_event: CapabilityInvocationTraceInspectResult,
+    trace_event_id: str,
+) -> ModelCapabilityRequestCausalityRelationResult:
+    model_shape = RelationParticipantShape(
+        role="model_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=None,
+        position=1,
+        missing_error="model invocation event participant missing",
+    )
+    trace_shape = RelationParticipantShape(
+        role="capability_invocation_event",
+        target_type=RelationTargetType.EVENT,
+        target_id=trace_event_id,
+        position=2,
+        missing_error="capability invocation event participant missing",
+    )
+    relation_error = relation_shape_error(relation, (model_shape, trace_shape))
+    trace_participant = participant_for_shape(relation, trace_shape)
+    model_participant = participant_for_shape(relation, model_shape)
+
+    model_invocation_event_id = None if model_participant is None else model_participant.target_id
+    model_invocation_event = (
+        terminal_event_not_found("")
+        if model_invocation_event_id is None
+        else inspect_terminal_model_invocation_event(db_path, event_id=model_invocation_event_id)
+    )
+    relation_trace_event = (
+        capability_trace_event_not_found("") if trace_participant is None else trace_event
+    )
+    return ModelCapabilityRequestCausalityRelationResult(
+        relation_id=relation.id,
+        relation_type=relation.relation_type,
+        source_event_id=relation.source_event_id,
+        created_at=relation.created_at,
+        model_invocation_event_id=model_invocation_event_id,
+        capability_invocation_trace_event_id=(
+            trace_event_id if trace_participant is not None else None
+        ),
+        relation_error=relation_error,
+        model_invocation_event=model_invocation_event,
+        trace_event=relation_trace_event,
+    )
+
+
+def invalid_model_invocation_anchor_capability_request_relation(
+    result: RelationReadResult,
+    *,
+    model_invocation_event: TerminalModelInvocationEventInspectResult,
+    model_invocation_event_id: str,
+) -> ModelCapabilityRequestCausalityRelationResult:
+    return ModelCapabilityRequestCausalityRelationResult(
+        relation_id=result.relation_id,
+        relation_type=result.relation_type,
+        source_event_id=result.source_event_id,
+        created_at=result.created_at,
+        model_invocation_event_id=model_invocation_event_id,
+        capability_invocation_trace_event_id=None,
+        relation_error=result.error or "relation invalid",
+        model_invocation_event=model_invocation_event,
+        trace_event=capability_trace_event_not_found(""),
+    )
+
+
+def invalid_capability_invocation_anchor_model_request_relation(
+    result: RelationReadResult,
+    *,
+    trace_event: CapabilityInvocationTraceInspectResult,
+    trace_event_id: str,
+) -> ModelCapabilityRequestCausalityRelationResult:
+    return ModelCapabilityRequestCausalityRelationResult(
+        relation_id=result.relation_id,
+        relation_type=result.relation_type,
+        source_event_id=result.source_event_id,
+        created_at=result.created_at,
+        model_invocation_event_id=None,
+        capability_invocation_trace_event_id=trace_event_id,
+        relation_error=result.error or "relation invalid",
+        model_invocation_event=terminal_event_not_found(""),
+        trace_event=trace_event,
     )

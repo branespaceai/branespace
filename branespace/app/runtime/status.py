@@ -21,15 +21,19 @@ from branespace.data_layer.sqlite.plugins.store import (
     PluginLifecycleReadError,
     read_plugin_lifecycle_records,
 )
-from branespace.kernel.domain.events import EventValidationError
-from branespace.kernel.domain.plugins import (
+from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginLifecycleValidationError,
 )
-from branespace.kernel.domain.status import KernelStatus, StatusCheck, StatusState
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.status import (
+    KernelStatus,
+    StatusCheck,
+    StatusState,
+)
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
     CapabilityDeclarationDirection,

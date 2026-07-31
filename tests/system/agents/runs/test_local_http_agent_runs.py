@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.services.agent_runs.core import inspect_agent_run
+from branespace.app.services.agent_runs.core.lifecycle import AgentRunInitializationResult
+from branespace.app.services.local_access.command_idempotency import CommandIdempotencyCommandError
+from branespace.app.services.local_access.http_agent_runs import (
+    invoke_agent_run_from_local_http,
+)
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import read_jobs
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+)
+from branespace.kernel.domain.models.model_invocations import (
+    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+)
+from tests.support.plugins.lifecycle import (
+    AGENT_PLUGIN_ID,
+    AGENT_PROVIDER_ID,
+    MODEL_ID,
+    MODEL_PLUGIN_ID,
+    MODEL_PROVIDER_ID,
+    grant_model_authority,
+    initialized_home,
+    install_enable_activate_plugin,
+    write_fixture_plugins,
+)
+
+NOW = datetime(2026, 7, 14, 10, 0, 0, tzinfo=UTC)
+PRIVATE_GOAL = "PRIVATE_HTTP_AGENT_GOAL"
+PRIVATE_OUTPUT = "leaf model output"
+
+
+def fixed_clock() -> datetime:
+    return NOW
+
+
+class LocalHttpAgentRunTests(unittest.TestCase):
+    def test_admitted_run_completes_once_and_duplicate_does_not_replay_output(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            first = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            duplicate = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(first.result_state, "completed", first)
+            self.assertEqual(first.invocation_state, "succeeded")
+            self.assertEqual(first.idempotency_state, "reserved")
+            self.assertEqual(first.idempotency_record_state, "completed")
+            self.assertIsNotNone(first.response_payload)
+            assert first.response_payload is not None
+            self.assertEqual(first.response_payload["output"][0]["text"], PRIVATE_OUTPUT)
+            self.assertEqual(duplicate.result_state, "duplicate_completed")
+            self.assertEqual(duplicate.agent_run_invocation_id, first.agent_run_invocation_id)
+            self.assertIsNone(duplicate.response_payload)
+            self.assertIsNone(duplicate.invocation_state)
+            self.assertEqual(len(read_jobs(database_path(app_home), limit=20)), 1)
+            assert first.job_id is not None
+            inspection = inspect_agent_run(home=app_home, job_id=first.job_id)
+            self.assertEqual(inspection.inspection_state, "completed", inspection)
+
+            rows = command_idempotency_rows(app_home)
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["state"], "completed")
+            self.assertEqual(rows[0]["invocation_id"], first.agent_run_invocation_id)
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection).list_events()
+
+        intent = next(
+            event
+            for event in events
+            if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
+        )
+        model_started = next(
+            event for event in events if event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE
+        )
+        outer_trace = next(event for event in events if event.id == first.trace_event_id)
+        self.assertEqual(intent.payload["initiator"]["command_origin"], "local.http")
+        self.assertEqual(model_started.payload["command_origin"], "local.http")
+        self.assertEqual(outer_trace.payload["command_origin"], "local.http")
+        self.assertEqual(outer_trace.payload["schema_version"], 2)
+        durable = repr((rows, tuple(event.payload for event in events)))
+        self.assertNotIn(PRIVATE_GOAL, durable)
+        self.assertNotIn(PRIVATE_OUTPUT, durable)
+
+    def test_missing_exact_model_grant_denies_before_idempotency_or_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+
+            with patch(
+                "branespace.app.services.local_access.http_agent_runs.commands.reserve_command_idempotency"
+            ) as reserve:
+                result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(result.result_state, "admission_denied")
+            self.assertIsNone(result.idempotency_state)
+            self.assertIsNone(result.agent_run_invocation_id)
+            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
+            self.assertEqual(command_idempotency_rows(app_home), ())
+            reserve.assert_not_called()
+
+    def test_same_key_with_changed_goal_conflicts_without_second_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            first = invoke_fixture(app_home, source_root, goal="first goal")
+            conflict = invoke_fixture(app_home, source_root, goal="different goal")
+
+            self.assertEqual(first.result_state, "completed")
+            self.assertEqual(conflict.result_state, "idempotency_conflict")
+            self.assertEqual(conflict.idempotency_state, "conflict")
+            self.assertIsNone(conflict.response_payload)
+            self.assertEqual(len(read_jobs(database_path(app_home), limit=20)), 1)
+
+    def test_failed_run_closes_idempotency_without_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="raise")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(result.result_state, "failed")
+            self.assertEqual(result.invocation_state, "failed")
+            self.assertEqual(result.invocation_reason, "agent_provider_failed")
+            self.assertEqual(result.idempotency_record_state, "failed")
+            self.assertEqual(result.idempotency_failure_category, "agent_run")
+            self.assertEqual(result.idempotency_failure_reason, "failed")
+            self.assertIsNone(result.response_payload)
+
+    def test_unexpected_host_failure_is_sanitized_and_suppresses_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            with patch(
+                "branespace.app.services.local_access.http_agent_runs.commands."
+                "_invoke_agent_run_from_local_http_with_id",
+                side_effect=RuntimeError("PRIVATE_HOST_FAILURE_DETAIL"),
+            ):
+                result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            duplicate = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(result.result_state, "outcome_unknown")
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertNotIn("PRIVATE_HOST_FAILURE_DETAIL", repr(result))
+            self.assertEqual(result.idempotency_record_state, "in_progress")
+            self.assertIsNone(result.idempotency_failure_reason)
+            self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+            self.assertIsNone(duplicate.response_payload)
+            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
+
+    def test_returned_outcome_unknown_remains_in_progress_and_suppresses_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            with patch(
+                "branespace.app.services.agent_runs.core.commands.initialize_agent_run_lifecycle",
+                return_value=AgentRunInitializationResult(
+                    state="outcome_unknown",
+                    reason="bounded unknown",
+                    lifecycle=None,
+                ),
+            ):
+                result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            duplicate = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(result.result_state, "outcome_unknown")
+            self.assertEqual(result.invocation_state, "outcome_unknown")
+            self.assertEqual(result.idempotency_record_state, "in_progress")
+            self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+
+    def test_stale_completion_is_reported_as_outcome_unknown_without_response_replay(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            source_root = root / "plugins"
+            write_fixture_plugins(source_root, behavior="success")
+            app_home = initialized_home(root)
+            activate_direct_plugins(app_home, source_root)
+            grant_model_authority(app_home, source_root)
+
+            with patch(
+                "branespace.app.services.local_access.http_agent_runs.commands."
+                "complete_command_idempotency",
+                side_effect=CommandIdempotencyCommandError("stale reservation"),
+            ):
+                result = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            duplicate = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+
+            self.assertEqual(result.result_state, "outcome_unknown")
+            self.assertEqual(result.invocation_state, "succeeded")
+            self.assertIsNone(result.response_payload)
+            self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+            self.assertIsNone(duplicate.response_payload)
+            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+
+
+def activate_direct_plugins(app_home: Path, source_root: Path) -> None:
+    for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
+        install_enable_activate_plugin(app_home, plugin_id, source_root)
+
+
+def invoke_fixture(
+    app_home: Path,
+    source_root: Path,
+    *,
+    goal: str,
+):
+    return invoke_agent_run_from_local_http(
+        home=app_home,
+        authority_scope=f"app_home:{app_home}",
+        idempotency_key="agent-request-1",
+        request_payload={
+            "schema_version": 1,
+            "goal": [{"type": "text", "text": goal}],
+            "metadata": {},
+        },
+        agent_provider_id=AGENT_PROVIDER_ID,
+        model_provider_id=MODEL_PROVIDER_ID,
+        model_id=MODEL_ID,
+        plugin_source_roots=(source_root,),
+        clock=fixed_clock,
+    )
+
+
+def command_idempotency_rows(app_home: Path) -> tuple[dict[str, object], ...]:
+    with closing(connect_database(database_path(app_home))) as connection:
+        rows = connection.execute(
+            """
+            SELECT state, invocation_id, trace_event_id, failure_category, failure_reason
+            FROM command_idempotency
+            ORDER BY idempotency_key
+            """
+        ).fetchall()
+    return tuple(dict(row) for row in rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

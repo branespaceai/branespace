@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
-from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.substrate.events import Event
 
 EventHandler = Callable[[Event], None]
 

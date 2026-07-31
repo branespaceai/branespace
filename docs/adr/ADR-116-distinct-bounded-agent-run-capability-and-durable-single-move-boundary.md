@@ -20,6 +20,15 @@ Amended by ADR-121 on 2026-07-17 to admit the distinct
 `agent.run.single_move.memory_aware.v1` profile and exact Memory roles without
 reinterpreting the model-only profile.
 
+Amended by ADR-123 on 2026-07-26 to admit
+`agent.run.sequential.trusted_host.v1`, a dynamic sequential non-resumable
+profile with zero or more just-in-time Moves, optional correlated Memory, one
+finite Run-delegated computer role, and one clean-exec per-Run engine worker.
+The engine owns semantic task and subtask verification, continuation, and
+termination; Core retains authority, lifecycle, provenance, and no
+Move/token/cost/time strategy. The existing single-Move profiles remain
+unchanged.
+
 ADR-117 governs source capability-contract packages. ADR-118 governs
 activated runtime artifact identity and provider contract sidecars; it does
 not change `agent.run.binding.v1`.
@@ -60,11 +69,11 @@ strategies or integrations.
 
 Core assigns identities and validates admitted state transitions. It does not
 decide how many logical steps a general agent needs, how a goal is decomposed,
-or when an engine should stop. A future general profile may let the engine make
+or when an engine should stop. Another accepted profile may let the engine make
 those dynamic decisions and apply its resource policy while Core mediates
 authority and role bindings and enforces generic lifecycle rules and
-provenance. It must use a new versioned contract rather than reinterpret this
-v1 proof.
+provenance. ADR-123 later accepts one such exact profile; it uses a distinct
+versioned contract rather than reinterpreting this v1 proof.
 
 ## Bounded Proof Semantics
 
@@ -312,11 +321,13 @@ built-in `agent.run` behavior and not kernel implementations:
   remote machines, cloud compute, and future resource types.
 
 An agentic-engine plugin may orchestrate bound memory and computer-resource
-roles from its own dynamic harness under a future accepted profile. It may not
-import those plugins, discover active registries, accept hidden provider
-defaults, or receive a generic capability invoker. Users may independently
-select an agentic-engine plugin, memory plugin, and one or more computer-
-resource plugins through host-resolved operation bindings.
+roles from its own dynamic harness only under an independently accepted
+profile. ADR-123 later admits one exact profile with optional Memory and one
+trusted-host computer resource. The engine may not import those plugins,
+discover active registries, accept hidden provider defaults, or receive a
+generic capability invoker. Users may independently select an agentic-engine
+plugin, memory plugin, and one or more computer-resource plugins through
+host-resolved operation bindings.
 
 Multi-agent parent/child or peer relationships are durable causal
 relationships between admitted agent operations. They are not direct
@@ -334,10 +345,11 @@ governs the shared trace. The steward has no runtime entrypoint, does not
 declare `provides: agent.run`, and gains no authority or implementation monopoly.
 
 No exact ADR-117 `agent.run` package is inferred from that stewardship. The v1
-provider result and public response are distinct, and a general dynamic profile
-has not been accepted. A future package must describe its real provider
-membrane rather than freezing proof-specific assumptions as general agent
-semantics.
+provider result and public response are distinct. At ADR-116 acceptance, no
+general dynamic profile had been accepted; ADR-123 later accepts one exact
+dynamic profile without publishing its package. Any package must describe its
+real provider membrane rather than freezing proof-specific assumptions as
+general agent semantics.
 
 ## ADR-121 Memory-Aware Profile Amendment
 

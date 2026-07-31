@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from branespace.kernel.domain.settings import Setting
+from branespace.kernel.domain.substrate.settings import Setting
 
 
 class SettingsStore(Protocol):

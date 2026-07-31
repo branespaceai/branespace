@@ -1,0 +1,1 @@
+"""Permission HTTP feature adapters."""

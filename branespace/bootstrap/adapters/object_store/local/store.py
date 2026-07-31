@@ -4,7 +4,7 @@ import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from branespace.kernel.domain.objects import (
+from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,

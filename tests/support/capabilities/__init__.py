@@ -1,0 +1,1 @@
+"""Capability test support."""

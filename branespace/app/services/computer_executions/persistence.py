@@ -2,11 +2,7 @@ from __future__ import annotations
 
 import hmac
 from contextlib import closing
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from enum import StrEnum
 from pathlib import Path
-from typing import Any, Never
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.command_idempotency import (
@@ -21,52 +17,50 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.command_idempotency import (
-    CommandIdempotencyRecord,
-    CommandIdempotencyRecordState,
-    CommandIdempotencyReservationState,
-    CommandIdempotencyScope,
-    validate_digest,
-    validate_idempotency_key,
-)
-from branespace.kernel.domain.computer_execution_facts import (
+from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
     COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
     COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-    ComputerExecutionIntentFact,
     ComputerExecutionTerminalFact,
+)
+from branespace.kernel.domain.computer.executions.execution_intent_facts import (
     build_computer_execution_intent_fact,
+)
+from branespace.kernel.domain.computer.executions.execution_operations import (
+    create_intent_computer_execution_operation,
+    terminalize_computer_execution_operation,
+)
+from branespace.kernel.domain.computer.executions.execution_terminal_facts import (
     build_computer_execution_terminal_fact,
 )
-from branespace.kernel.domain.computer_execution_supervision import (
-    COMPUTER_EXECUTION_COMMAND_NAME,
-    COMPUTER_EXECUTION_DIRECT_PROFILE_ID,
-    ComputerExecutionOperationInspection,
-    ComputerExecutionOperationRecord,
-    ComputerExecutionOperationState,
-    ComputerSupervisedAuthority,
+from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
-    ComputerSupervisedChallengeInvalidationCode,
-    ComputerSupervisedChallengeState,
     approve_computer_supervised_challenge,
-    computer_execution_http_idempotency_request_digest,
     consume_computer_supervised_challenge,
-    create_intent_computer_execution_operation,
     invalidate_computer_supervised_challenge,
     revalidate_computer_supervised_challenge,
     seal_computer_supervised_authority,
-    terminalize_computer_execution_operation,
 )
-from branespace.kernel.domain.computer_resource_bindings import (
+from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    ComputerSupervisedChallengeInvalidationCode,
+    ComputerSupervisedChallengeState,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
+    ComputerExecutionResponse,
+)
+from branespace.kernel.domain.computer.resources.execution_bindings import (
     ComputerExecutionBinding,
+)
+from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     ComputerExecutionDirectPolicy,
     ComputerExecutionLimits,
-    revalidate_computer_execution_binding,
-    revalidate_computer_execution_direct_policy,
-    revalidate_computer_execution_limits,
 )
-from branespace.kernel.domain.computer_resources import ComputerExecutionResponse
-from branespace.kernel.domain.events import Event
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyRecord,
+    CommandIdempotencyRecordState,
+    CommandIdempotencyReservationState,
+)
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.computer_executions import (
     ComputerChallengePreparationResult,
     ComputerChallengePreparationState,
@@ -77,8 +71,45 @@ from branespace.kernel.ports.transactions import (
     TransactionScope,
 )
 
-PERSISTENCE_UNAVAILABLE_REASON = "computer execution persistence is unavailable."
-PERSISTENCE_OUTCOME_UNKNOWN_REASON = "computer execution persistence outcome is unknown."
+from .persistence_dtos import (
+    PERSISTENCE_OUTCOME_UNKNOWN_REASON as PERSISTENCE_OUTCOME_UNKNOWN_REASON,
+)
+from .persistence_dtos import (
+    PERSISTENCE_UNAVAILABLE_REASON as PERSISTENCE_UNAVAILABLE_REASON,
+)
+from .persistence_dtos import (
+    ComputerChallengePreparationPersistenceResult,
+    ComputerChallengePreparationReceipt,
+    ComputerChallengePresenterDecisionReceipt,
+    ComputerChallengePresenterDecisionResult,
+    ComputerChallengePresenterDecisionState,
+    ComputerExecutionDuplicateClassification,
+    ComputerExecutionDuplicateClassificationResult,
+    ComputerExecutionHttpIdempotency,
+    ComputerExecutionPersistenceOutcomeUnknownError,
+    ComputerExecutionPersistenceUnavailableError,
+    ComputerExecutionQuarantineHint,
+    ComputerExecutionT1Confirmation,
+    ComputerExecutionT1PersistenceResult,
+    ComputerExecutionT1PersistenceState,
+    ComputerExecutionT1WriteReceipt,
+    ComputerExecutionT2Confirmation,
+    ComputerExecutionT2WriteReceipt,
+    _canonical_timestamp,
+)
+from .persistence_proofs import (
+    confirm_t1_readback,
+    confirm_t2_readback,
+    hint_from_confirmation,
+    hint_from_receipt,
+    hint_from_t2_receipt,
+    project_t1_duplicate_result,
+    read_completed_idempotency,
+    read_receipt_idempotency,
+    require_duplicate_links,
+    require_http_idempotency,
+    validate_t1_inputs,
+)
 
 _DRIFT_INVALIDATION_CODES = frozenset(
     {
@@ -88,364 +119,6 @@ _DRIFT_INVALIDATION_CODES = frozenset(
         ComputerSupervisedChallengeInvalidationCode.LIMITS_CHANGED,
     }
 )
-
-
-class ComputerExecutionPersistenceUnavailableError(RuntimeError):
-    """A fixed, non-echoing persistence rejection with a proven safe rollback."""
-
-    def __init__(self) -> None:
-        super().__init__(PERSISTENCE_UNAVAILABLE_REASON)
-
-    def __repr__(self) -> str:
-        return "<ComputerExecutionPersistenceUnavailableError>"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionQuarantineHint:
-    operation_id: str
-    physical_resource_lock_id: str
-
-    def __repr__(self) -> str:
-        return "<Computer execution quarantine hint>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-class ComputerExecutionPersistenceOutcomeUnknownError(RuntimeError):
-    """A commit, rollback, or fresh-readback result that cannot be trusted."""
-
-    __slots__ = ("quarantine_hint",)
-
-    def __init__(
-        self,
-        *,
-        quarantine_hint: ComputerExecutionQuarantineHint | None,
-    ) -> None:
-        if (
-            quarantine_hint is not None
-            and type(quarantine_hint) is not ComputerExecutionQuarantineHint
-        ):
-            raise TypeError("quarantine_hint is invalid.")
-        self.quarantine_hint = quarantine_hint
-        super().__init__(PERSISTENCE_OUTCOME_UNKNOWN_REASON)
-
-    def __repr__(self) -> str:
-        return "<ComputerExecutionPersistenceOutcomeUnknownError>"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerChallengePreparationReceipt:
-    challenge: ComputerSupervisedChallenge
-
-    def __post_init__(self) -> None:
-        exact = revalidate_computer_supervised_challenge(self.challenge)
-        if exact.state is not ComputerSupervisedChallengeState.PREPARED:
-            raise TypeError("challenge preparation receipt is invalid.")
-
-    def __repr__(self) -> str:
-        return "<Computer challenge preparation receipt>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer challenge persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerChallengePreparationPersistenceResult:
-    state: ComputerChallengePreparationState
-    receipt: ComputerChallengePreparationReceipt | None
-
-    def __post_init__(self) -> None:
-        if type(self.state) is not ComputerChallengePreparationState:
-            raise TypeError("challenge preparation persistence state is invalid.")
-        if self.state is ComputerChallengePreparationState.PREPARED:
-            if type(self.receipt) is not ComputerChallengePreparationReceipt:
-                raise TypeError("prepared challenge state requires one receipt.")
-        elif self.receipt is not None:
-            raise TypeError("non-prepared challenge state cannot carry a receipt.")
-
-    def __repr__(self) -> str:
-        return f"<Computer challenge preparation persistence state={self.state.value!r}>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer challenge persistence capsules are process-local.")
-
-
-class ComputerChallengePresenterDecisionState(StrEnum):
-    APPROVED = "approved"
-    PRESENTER_DENIED = "presenter_denied"
-    EXPIRED = "expired"
-    MISSING = "missing"
-    NOT_PREPARED = "not_prepared"
-    CAS_LOST = "cas_lost"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerChallengePresenterDecisionReceipt:
-    challenge: ComputerSupervisedChallenge
-
-    def __post_init__(self) -> None:
-        exact = revalidate_computer_supervised_challenge(self.challenge)
-        if exact.state is ComputerSupervisedChallengeState.APPROVED:
-            return
-        if exact.state is ComputerSupervisedChallengeState.EXPIRED:
-            return
-        if (
-            exact.state is ComputerSupervisedChallengeState.INVALIDATED
-            and exact.invalidation_code
-            is ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED
-        ):
-            return
-        raise TypeError("computer challenge presenter-decision receipt is invalid.")
-
-    def __repr__(self) -> str:
-        return "<Computer challenge presenter-decision receipt>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer challenge persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerChallengePresenterDecisionResult:
-    state: ComputerChallengePresenterDecisionState
-    receipt: ComputerChallengePresenterDecisionReceipt | None
-
-    def __post_init__(self) -> None:
-        if type(self.state) is not ComputerChallengePresenterDecisionState:
-            raise TypeError("computer challenge presenter-decision state is invalid.")
-        receipt_states = {
-            ComputerChallengePresenterDecisionState.APPROVED: (
-                ComputerSupervisedChallengeState.APPROVED,
-                None,
-            ),
-            ComputerChallengePresenterDecisionState.PRESENTER_DENIED: (
-                ComputerSupervisedChallengeState.INVALIDATED,
-                ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
-            ),
-            ComputerChallengePresenterDecisionState.EXPIRED: (
-                ComputerSupervisedChallengeState.EXPIRED,
-                ComputerSupervisedChallengeInvalidationCode.EXPIRED,
-            ),
-        }
-        expected = receipt_states.get(self.state)
-        if expected is None:
-            if self.receipt is not None:
-                raise TypeError("unapplied presenter-decision state cannot carry a receipt.")
-            return
-        if type(self.receipt) is not ComputerChallengePresenterDecisionReceipt:
-            raise TypeError("applied presenter-decision state requires one receipt.")
-        if (
-            self.receipt.challenge.state is not expected[0]
-            or self.receipt.challenge.invalidation_code is not expected[1]
-        ):
-            raise TypeError("presenter-decision receipt does not match its persistence state.")
-
-    def __repr__(self) -> str:
-        return f"<Computer challenge presenter-decision state={self.state.value!r}>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer challenge persistence capsules are process-local.")
-
-
-class ComputerExecutionDuplicateClassification(StrEnum):
-    ABSENT = "absent"
-    CONFLICT = "conflict"
-    IN_PROGRESS = "in_progress"
-    COMPLETED = "completed"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionHttpIdempotency:
-    scope: CommandIdempotencyScope
-    idempotency_key: str
-    request_digest: str
-    now: str
-    expires_at: str
-
-    def __post_init__(self) -> None:
-        if type(self.scope) is not CommandIdempotencyScope:
-            raise TypeError("HTTP idempotency scope is invalid.")
-        for field_name in (
-            "command_name",
-            "command_origin",
-            "authority_scope",
-        ):
-            if type(getattr(self.scope, field_name)) is not str:
-                raise TypeError("HTTP idempotency scope is invalid.")
-        for field_name in (
-            "profile_namespace",
-            "caller_plugin_id",
-            "capability_name",
-            "requested_provider_id",
-        ):
-            value = getattr(self.scope, field_name)
-            if value is not None and type(value) is not str:
-                raise TypeError("HTTP idempotency scope is invalid.")
-        for field_name in ("idempotency_key", "request_digest", "now", "expires_at"):
-            if type(getattr(self, field_name)) is not str:
-                raise TypeError("HTTP idempotency input is invalid.")
-        scope = CommandIdempotencyScope(
-            command_name=self.scope.command_name,
-            command_origin=self.scope.command_origin,
-            authority_scope=self.scope.authority_scope,
-            profile_namespace=self.scope.profile_namespace,
-            caller_plugin_id=self.scope.caller_plugin_id,
-            capability_name=self.scope.capability_name,
-            requested_provider_id=self.scope.requested_provider_id,
-        )
-        idempotency_key = validate_idempotency_key(self.idempotency_key)
-        request_digest = validate_digest(self.request_digest)
-        now, now_value = _canonical_timestamp("now", self.now)
-        expires_at, expires_at_value = _canonical_timestamp(
-            "expires_at",
-            self.expires_at,
-        )
-        if expires_at_value <= now_value:
-            raise ValueError("HTTP idempotency expiry must be later than now.")
-        object.__setattr__(self, "scope", scope)
-        object.__setattr__(self, "idempotency_key", idempotency_key)
-        object.__setattr__(self, "request_digest", request_digest)
-        object.__setattr__(self, "now", now)
-        object.__setattr__(self, "expires_at", expires_at)
-
-    def __repr__(self) -> str:
-        return "<Computer execution HTTP idempotency input redacted>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionDuplicateClassificationResult:
-    classification: ComputerExecutionDuplicateClassification
-    record: CommandIdempotencyRecord | None
-    inspection: ComputerExecutionOperationInspection | None
-
-    def __post_init__(self) -> None:
-        if type(self.classification) is not ComputerExecutionDuplicateClassification:
-            raise TypeError("duplicate classification is invalid.")
-        if self.classification is ComputerExecutionDuplicateClassification.ABSENT:
-            if self.record is not None or self.inspection is not None:
-                raise TypeError("an absent classification cannot carry durable evidence.")
-        elif self.classification is ComputerExecutionDuplicateClassification.CONFLICT:
-            if type(self.record) is not CommandIdempotencyRecord or self.inspection is not None:
-                raise TypeError("a conflict requires only its existing idempotency record.")
-        elif (
-            type(self.record) is not CommandIdempotencyRecord
-            or type(self.inspection) is not ComputerExecutionOperationInspection
-        ):
-            raise TypeError("a duplicate requires exact durable operation evidence.")
-
-    def __repr__(self) -> str:
-        return f"<Computer execution duplicate classification state={self.classification.value!r}>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-class ComputerExecutionT1PersistenceState(StrEnum):
-    WRITTEN = "written"
-    EXPIRED = "expired"
-    DUPLICATE_IN_PROGRESS = "duplicate_in_progress"
-    DUPLICATE_COMPLETED = "duplicate_completed"
-    IDEMPOTENCY_CONFLICT = "idempotency_conflict"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionT1WriteReceipt:
-    challenge: ComputerSupervisedChallenge
-    authority: ComputerSupervisedAuthority
-    intent_fact: ComputerExecutionIntentFact
-    intent_event: Event
-    operation: ComputerExecutionOperationRecord
-    idempotency_reservation: CommandIdempotencyRecord | None
-
-    def __repr__(self) -> str:
-        return "<Computer execution T1 write receipt>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionT1PersistenceResult:
-    state: ComputerExecutionT1PersistenceState
-    receipt: ComputerExecutionT1WriteReceipt | None
-    idempotency_record: CommandIdempotencyRecord | None
-
-    def __post_init__(self) -> None:
-        if type(self.state) is not ComputerExecutionT1PersistenceState:
-            raise TypeError("T1 persistence state is invalid.")
-        if self.state is ComputerExecutionT1PersistenceState.WRITTEN:
-            if type(self.receipt) is not ComputerExecutionT1WriteReceipt:
-                raise TypeError("written T1 state requires one write receipt.")
-            if self.idempotency_record is not None:
-                raise TypeError("written T1 state cannot carry duplicate evidence.")
-        elif self.state is ComputerExecutionT1PersistenceState.EXPIRED:
-            if self.receipt is not None or self.idempotency_record is not None:
-                raise TypeError("expired T1 state cannot carry write or duplicate evidence.")
-        elif (
-            self.receipt is not None
-            or type(self.idempotency_record) is not CommandIdempotencyRecord
-        ):
-            raise TypeError("non-written T1 state requires existing idempotency evidence.")
-
-    def __repr__(self) -> str:
-        return f"<Computer execution T1 persistence state={self.state.value!r}>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionT1Confirmation:
-    receipt: ComputerExecutionT1WriteReceipt
-    inspection: ComputerExecutionOperationInspection
-
-    def __repr__(self) -> str:
-        return "<Computer execution T1 confirmation>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionT2WriteReceipt:
-    t1: ComputerExecutionT1Confirmation
-    terminal_fact: ComputerExecutionTerminalFact
-    terminal_event: Event
-    operation: ComputerExecutionOperationRecord
-    completed_idempotency: CommandIdempotencyRecord | None
-
-    def __repr__(self) -> str:
-        return "<Computer execution T2 write receipt>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ComputerExecutionT2Confirmation:
-    receipt: ComputerExecutionT2WriteReceipt
-    inspection: ComputerExecutionOperationInspection
-
-    def __repr__(self) -> str:
-        return "<Computer execution T2 confirmation>"
-
-    def __reduce_ex__(self, protocol: int) -> Never:
-        del protocol
-        raise TypeError("computer execution persistence capsules are process-local.")
 
 
 class _IdempotencyNotReserved(RuntimeError):
@@ -828,7 +501,7 @@ def classify_http_duplicate(
     try:
         home = _app_home(app_home)
         exact_challenge = revalidate_computer_supervised_challenge(challenge)
-        _require_http_idempotency(
+        require_http_idempotency(
             challenge=exact_challenge,
             idempotency=idempotency,
         )
@@ -867,7 +540,7 @@ def classify_http_duplicate(
                     inspection = store.inspect_operation(record.invocation_id)
                     if inspection is None:
                         raise ValueError("matching idempotency lacks its operation.")
-                    _require_duplicate_links(
+                    require_duplicate_links(
                         challenge=exact_challenge,
                         record=record,
                         inspection=inspection,
@@ -1068,7 +741,7 @@ def persist_t1(
                 challenge=challenge,
                 idempotency=exact_http,
             )
-            return _t1_duplicate_result(classification)
+            return project_t1_duplicate_result(classification)
         if expired_during_t1:
             expired = access_durable_challenge(
                 app_home=home,
@@ -1102,7 +775,7 @@ def confirm_t1(
     app_home: Path,
     receipt: ComputerExecutionT1WriteReceipt,
 ) -> ComputerExecutionT1Confirmation:
-    hint = _hint_from_receipt(receipt)
+    hint = hint_from_receipt(receipt)
     try:
         home = _app_home(app_home)
         if type(receipt) is not ComputerExecutionT1WriteReceipt:
@@ -1119,30 +792,18 @@ def confirm_t1(
                 authority = store.get_authority(receipt.authority.authority_id)
                 inspection = store.inspect_operation(receipt.operation.operation_id)
                 intent_event = SQLiteEventStore(connection).get_event(receipt.intent_event.id)
-                idempotency_record = _read_receipt_idempotency(
+                idempotency_record = read_receipt_idempotency(
                     connection=connection,
                     receipt=receipt,
                 )
                 transactions.require_active_for_connection(scope, connection=connection)
-        if (
-            challenge != receipt.challenge
-            or authority != receipt.authority
-            or intent_event != receipt.intent_event
-            or receipt.intent_event.payload != receipt.intent_fact.payload
-            or type(inspection) is not ComputerExecutionOperationInspection
-            or inspection.operation != receipt.operation
-            or inspection.authority != receipt.authority
-            or inspection.binding != receipt.intent_fact.binding
-            or inspection.policy != receipt.intent_fact.policy
-            or inspection.limits != receipt.intent_fact.limits
-            or inspection.terminal_present
-            or inspection.quarantine is None
-            or idempotency_record != receipt.idempotency_reservation
-        ):
-            raise ValueError("T1 fresh readback did not match.")
-        return ComputerExecutionT1Confirmation(
+        return confirm_t1_readback(
             receipt=receipt,
+            challenge=challenge,
+            authority=authority,
             inspection=inspection,
+            intent_event=intent_event,
+            idempotency_record=idempotency_record,
         )
     except Exception:
         raise ComputerExecutionPersistenceOutcomeUnknownError(
@@ -1157,7 +818,7 @@ def persist_t2(
     response: ComputerExecutionResponse,
     recorded_at: str,
 ) -> ComputerExecutionT2WriteReceipt:
-    hint = _hint_from_confirmation(t1)
+    hint = hint_from_confirmation(t1)
     terminal_fact: ComputerExecutionTerminalFact | None = None
     try:
         if type(t1) is not ComputerExecutionT1Confirmation:
@@ -1230,7 +891,7 @@ def confirm_t2(
     app_home: Path,
     receipt: ComputerExecutionT2WriteReceipt,
 ) -> ComputerExecutionT2Confirmation:
-    hint = _hint_from_t2_receipt(receipt)
+    hint = hint_from_t2_receipt(receipt)
     try:
         home = _app_home(app_home)
         if type(receipt) is not ComputerExecutionT2WriteReceipt:
@@ -1245,28 +906,16 @@ def confirm_t2(
                 transactions.require_active_for_connection(scope, connection=connection)
                 inspection = store.inspect_operation(receipt.operation.operation_id)
                 terminal_event = SQLiteEventStore(connection).get_event(receipt.terminal_event.id)
-                completed_idempotency = _read_completed_idempotency(
+                completed_idempotency = read_completed_idempotency(
                     connection=connection,
                     receipt=receipt,
                 )
                 transactions.require_active_for_connection(scope, connection=connection)
-        if (
-            type(inspection) is not ComputerExecutionOperationInspection
-            or inspection.operation != receipt.operation
-            or inspection.authority != receipt.t1.receipt.authority
-            or inspection.binding != receipt.t1.receipt.intent_fact.binding
-            or inspection.policy != receipt.t1.receipt.intent_fact.policy
-            or inspection.limits != receipt.t1.receipt.intent_fact.limits
-            or not inspection.terminal_present
-            or inspection.quarantine is not None
-            or terminal_event != receipt.terminal_event
-            or receipt.terminal_event.payload != receipt.terminal_fact.payload
-            or completed_idempotency != receipt.completed_idempotency
-        ):
-            raise ValueError("T2 fresh readback did not match.")
-        return ComputerExecutionT2Confirmation(
+        return confirm_t2_readback(
             receipt=receipt,
             inspection=inspection,
+            terminal_event=terminal_event,
+            completed_idempotency=completed_idempotency,
         )
     except Exception:
         raise ComputerExecutionPersistenceOutcomeUnknownError(
@@ -1291,136 +940,20 @@ def _t1_values(
     ComputerExecutionHttpIdempotency | None,
 ]:
     home = _app_home(app_home)
-    challenge = revalidate_computer_supervised_challenge(approved_challenge)
-    if challenge.state is not ComputerSupervisedChallengeState.APPROVED:
-        raise ValueError("T1 requires an approved challenge.")
-    exact_binding = revalidate_computer_execution_binding(binding)
-    exact_policy = revalidate_computer_execution_direct_policy(policy)
-    exact_limits = revalidate_computer_execution_limits(
-        limits,
-        platform_family=exact_binding.platform_family,
-    )
-    if challenge.command_origin == "local.http":
-        if type(http_idempotency) is not ComputerExecutionHttpIdempotency:
-            raise ValueError("HTTP T1 requires exact idempotency.")
-        _require_http_idempotency(
-            challenge=challenge,
-            idempotency=http_idempotency,
-        )
-        exact_http = http_idempotency
-    elif challenge.command_origin == "local.cli":
-        if http_idempotency is not None:
-            raise ValueError("CLI T1 cannot use HTTP idempotency.")
-        exact_http = None
-    else:
-        raise ValueError("T1 command origin is unsupported.")
-    return (
-        home,
+    (
         challenge,
         exact_binding,
         exact_policy,
         exact_limits,
         exact_http,
+    ) = validate_t1_inputs(
+        approved_challenge=approved_challenge,
+        binding=binding,
+        policy=policy,
+        limits=limits,
+        http_idempotency=http_idempotency,
     )
-
-
-def _require_http_idempotency(
-    *,
-    challenge: ComputerSupervisedChallenge,
-    idempotency: ComputerExecutionHttpIdempotency,
-) -> None:
-    if type(idempotency) is not ComputerExecutionHttpIdempotency:
-        raise TypeError("HTTP idempotency input is invalid.")
-    scope = idempotency.scope
-    if (
-        challenge.command_origin != "local.http"
-        or scope.command_name != COMPUTER_EXECUTION_COMMAND_NAME
-        or scope.command_origin != "local.http"
-        or scope.authority_scope != challenge.authority_scope
-        or scope.profile_namespace != COMPUTER_EXECUTION_DIRECT_PROFILE_ID
-        or scope.caller_plugin_id is not None
-        or scope.capability_name is not None
-        or scope.requested_provider_id is not None
-    ):
-        raise ValueError("HTTP idempotency scope is not exact.")
-    expected_digest = computer_execution_http_idempotency_request_digest(
-        binding_digest=challenge.binding_digest,
-        challenge_id=challenge.challenge_id,
-        plan_commitment=challenge.plan_commitment,
-        request_schema_id=challenge.request_schema_id,
-        authority_scope=challenge.authority_scope,
-    )
-    if not hmac.compare_digest(idempotency.request_digest, expected_digest):
-        raise ValueError("HTTP idempotency digest is not exact.")
-
-
-def _require_duplicate_links(
-    *,
-    challenge: ComputerSupervisedChallenge,
-    record: CommandIdempotencyRecord,
-    inspection: ComputerExecutionOperationInspection,
-    events: SQLiteEventStore,
-) -> None:
-    operation = inspection.operation
-    if (
-        record.state is CommandIdempotencyRecordState.FAILED
-        or record.invocation_id != operation.operation_id
-        or record.selected_provider_id is not None
-        or operation.challenge_id != challenge.challenge_id
-        or operation.command_name != challenge.command_name
-        or operation.command_origin != challenge.command_origin
-        or operation.authority_scope != challenge.authority_scope
-        or operation.binding_digest != challenge.binding_digest
-        or operation.policy_digest != challenge.policy_digest
-        or operation.limits_digest != challenge.limits_digest
-        or operation.plan_commitment != challenge.plan_commitment
-        or operation.request_schema_id != challenge.request_schema_id
-        or operation.http_idempotency_request_digest != record.request_digest
-    ):
-        raise ValueError("duplicate evidence is inconsistent.")
-    if record.state is CommandIdempotencyRecordState.IN_PROGRESS:
-        if (
-            operation.state is not ComputerExecutionOperationState.INTENT_RECORDED
-            or inspection.terminal_present
-            or record.trace_event_id is not None
-            or record.trace_event_sequence is not None
-        ):
-            raise ValueError("in-progress duplicate evidence is inconsistent.")
-        return
-    if (
-        record.state is not CommandIdempotencyRecordState.COMPLETED
-        or operation.state is not ComputerExecutionOperationState.TERMINAL_RECORDED
-        or not inspection.terminal_present
-        or operation.terminal_event_id != record.trace_event_id
-    ):
-        raise ValueError("completed duplicate evidence is inconsistent.")
-    terminal_event = events.get_event(operation.terminal_event_id)
-    if terminal_event is None or terminal_event.sequence != record.trace_event_sequence:
-        raise ValueError("completed duplicate trace is inconsistent.")
-
-
-def _t1_duplicate_result(
-    classification: ComputerExecutionDuplicateClassificationResult,
-) -> ComputerExecutionT1PersistenceResult:
-    state_by_classification = {
-        ComputerExecutionDuplicateClassification.IN_PROGRESS: (
-            ComputerExecutionT1PersistenceState.DUPLICATE_IN_PROGRESS
-        ),
-        ComputerExecutionDuplicateClassification.COMPLETED: (
-            ComputerExecutionT1PersistenceState.DUPLICATE_COMPLETED
-        ),
-        ComputerExecutionDuplicateClassification.CONFLICT: (
-            ComputerExecutionT1PersistenceState.IDEMPOTENCY_CONFLICT
-        ),
-    }
-    state = state_by_classification.get(classification.classification)
-    if state is None or classification.record is None:
-        raise ComputerExecutionPersistenceUnavailableError from None
-    return ComputerExecutionT1PersistenceResult(
-        state=state,
-        receipt=None,
-        idempotency_record=classification.record,
-    )
+    return home, challenge, exact_binding, exact_policy, exact_limits, exact_http
 
 
 def _complete_idempotency(
@@ -1443,73 +976,6 @@ def _complete_idempotency(
         trace_event_sequence=terminal_event.sequence,
         now=now,
     )
-
-
-def _read_receipt_idempotency(
-    *,
-    connection: Any,
-    receipt: ComputerExecutionT1WriteReceipt,
-) -> CommandIdempotencyRecord | None:
-    expected = receipt.idempotency_reservation
-    if expected is None:
-        return None
-    return SQLiteCommandIdempotencyRegistry(connection).get(
-        scope=expected.scope,
-        idempotency_key=expected.idempotency_key,
-    )
-
-
-def _read_completed_idempotency(
-    *,
-    connection: Any,
-    receipt: ComputerExecutionT2WriteReceipt,
-) -> CommandIdempotencyRecord | None:
-    expected = receipt.completed_idempotency
-    if expected is None:
-        return None
-    return SQLiteCommandIdempotencyRegistry(connection).get(
-        scope=expected.scope,
-        idempotency_key=expected.idempotency_key,
-    )
-
-
-def _hint_from_receipt(
-    receipt: object,
-) -> ComputerExecutionQuarantineHint | None:
-    if type(receipt) is not ComputerExecutionT1WriteReceipt:
-        return None
-    return ComputerExecutionQuarantineHint(
-        operation_id=receipt.operation.operation_id,
-        physical_resource_lock_id=receipt.operation.physical_resource_lock_id,
-    )
-
-
-def _hint_from_confirmation(
-    confirmation: object,
-) -> ComputerExecutionQuarantineHint | None:
-    if type(confirmation) is not ComputerExecutionT1Confirmation:
-        return None
-    return _hint_from_receipt(confirmation.receipt)
-
-
-def _hint_from_t2_receipt(
-    receipt: object,
-) -> ComputerExecutionQuarantineHint | None:
-    if type(receipt) is not ComputerExecutionT2WriteReceipt:
-        return None
-    return _hint_from_confirmation(receipt.t1)
-
-
-def _canonical_timestamp(field_name: str, value: str) -> tuple[str, datetime]:
-    if type(value) is not str:
-        raise TypeError(f"{field_name} must be a canonical UTC timestamp.")
-    try:
-        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise ValueError(f"{field_name} must be a canonical UTC timestamp.") from None
-    if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
-        raise ValueError(f"{field_name} must be a canonical UTC timestamp.")
-    return value, parsed
 
 
 def _app_home(value: object) -> Path:
