@@ -40,6 +40,8 @@ class DatabaseSchemaTests(unittest.TestCase):
                 tables,
                 {
                     MIGRATION_TABLE,
+                    "agent_run_sequential_delegations",
+                    "agent_run_sequential_move_prefixes",
                     "branes",
                     "connection_defaults",
                     "connections",

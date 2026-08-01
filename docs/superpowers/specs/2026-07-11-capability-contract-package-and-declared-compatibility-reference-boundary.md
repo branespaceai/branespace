@@ -12,6 +12,12 @@ Accepted on 2026-07-11 with the same 2,176-test Core gate, lint/format checks,
 independent digest reproduction, and security/architecture closure evidence
 recorded by ADR-117.
 
+Amended in place with ADR-117 on 2026-07-31: the default response-schema id
+prefix remains `capability_name + ".response."`; only the exact
+`agent.run.provider_result.v1` identity is additionally admitted in the
+response-schema role for `agent.run`. No grammar field, schema role, digest
+envelope, or package has been added.
+
 ## 1. Scope
 
 This specification fixes the first source representation of versioned
@@ -128,6 +134,23 @@ response schema id starts with capability_name + ".response."
 
 Request and response schema ids must differ. A package's declared steward is
 the containing manifest id and is not a package field.
+
+There is one closed exception to the response-schema prefix rule:
+
+```text
+capability_name      agent.run
+schema_role          response
+schema_id             agent.run.provider_result.v1
+```
+
+This exception matches by all three exact values. It does not admit another
+capability, another `agent.run.provider_result.*` version, a caller-declared
+role, or a second response schema. The manifest field remains
+`response_schema`; the component digest uses `schema_role: response`; and
+schema-conflict identity remains `(schema_id, schema_role)`. The distinct
+host-synthesized public values, `agent.run.response.v1` for ADR-116 and
+`agent.run.sequential.response.v1` for ADR-123, are outside the provider package
+membrane.
 
 The schema language is exactly:
 
@@ -443,6 +466,10 @@ validated, semantically normalized schema object described in section 8.
 
 `schema_role` is exactly `request` or `response`.
 
+For the exact `agent.run.provider_result.v1` exception in section 3,
+`schema_role` is still exactly `response`. The schema and package digest
+protocols do not gain a provider-result role or a new envelope field.
+
 ### 9.3 Package
 
 ```json
@@ -688,7 +715,10 @@ At minimum:
 18. differential model request/response acceptance against the package schemas;
 19. `core.models` no longer appears as a source provider;
 20. OpenAI and Ollama references equal the fixed package digest; and
-21. architecture guards forbid runtime registry, permission, settings, vault,
+21. the exact `agent.run` / `response` / `agent.run.provider_result.v1`
+    combination is accepted while every other provider-result prefix,
+    capability, version, or role combination is rejected; and
+22. architecture guards forbid runtime registry, permission, settings, vault,
     connection, data-layer, app-runtime-loader, importlib, eval, and exec use in
     the package catalog and schema/digest modules.
 
@@ -713,3 +743,67 @@ revisions and exact provider contract sidecars. It does not establish semantic
 conformance, trust, routing, binding, authority, or successful invocation. The
 remaining selected-scope intersection, trust, operational-semantics, policy,
 and authority work is still required.
+
+The 2026-07-31 exact response-role exception removes only the identifier-grammar
+contradiction for the already-accepted provider membrane. It does not supply
+the future `agent.run` semantic document, schemas, four digests, manifest
+package, references, sidecars, pins, or conformance evidence, so none of these
+production blockers is satisfied by the amendment itself. The finalized
+first-publication `core.agent_runtime` `0.1.3` source supplies only the exact
+inert package and four component/package digests recorded below; every other
+blocker remains separate. Its Memory wording preserves engine-owned callback
+order and adds no pre-strategy Recall constraint.
+
+## 17. `agent.run.sequential.trusted_host.v1` Package
+
+The declared steward is `ai.branespace.core.agent_runtime`. Exact identities
+are:
+
+```text
+contract             agent.run.sequential.trusted_host.v1
+semantic profile     agent.run.semantics.sequential.trusted_host.v1
+request schema       agent.run.request.v1
+response schema      agent.run.provider_result.v1 (schema_role=response)
+```
+
+The request schema is the closed existing v1 object containing exact schema
+version `1`, one or more non-empty text goal blocks, and optional exact empty
+metadata. The response-role schema is the closed existing provider-result v1
+object containing exact schema version `1` and one or more non-empty text
+output blocks. It carries no durable id, public response, binding, authority,
+route, retry, tool, or lifecycle field.
+
+The bounded semantic profile records the accepted ADR-123 trusted-host
+sequential strategy, exact binding and host-mediated callback boundaries,
+optional correlated Memory, finite computer delegation, clean-exec worker,
+strict terminal proof, transient disclosure, non-resumption, and explicit
+non-containment/exclusion rules. Its byte-exact document lives in the source
+manifest and participates in the semantic and package digests.
+
+The independently reproduced literal digests are:
+
+```text
+semantic profile  sha256:fd5db7a7677f9583533356b0f91fb7523ab7894408b7a91b1859aa3bc8664a30
+request schema    sha256:b02da89f694c594b3849398eb1e2f42baa95e9e7f3b629cb3bb7cf419bb7672e
+response schema   sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70
+package           sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6
+```
+
+A standalone standard-library canonical encoder that imports no Branespace
+canonicalizer, schema, digest, or catalog implementation reproduces all four
+values from the raw manifest. Differential tests prove the request and
+provider-result package schemas accept and reject the same closed payload
+matrix as their runtime validators. The steward manifest remains inert: it
+declares no provider, runtime entrypoint, runtime artifact, requirement, or
+sidecar.
+
+The standalone `ai.branespace.core.agentic_engine` `0.2.0` source candidate
+references this exact package for only its
+`agent_run.sequential_trusted_host` provider and declares the matching ADR-118
+sidecar at runtime. A current-Core lifecycle proof resolves both steward
+packages and materializes the sidecar plus the worker-only handler facet
+without importing the dynamic strategy in the parent. Private fixture-only
+execution now invokes that handler through typed clean-exec IPC, but these are
+still compatibility and implementation facts only; real consent, computer
+execution, public eligibility, immutable pins, and complete ADR-123 conformance
+remain separate gates.

@@ -25,6 +25,95 @@ from tests.support.architecture.source_references import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_sequential_agent_worker_bootstrap_is_private_and_profile_specific(self) -> None:
+        runtime_root = PACKAGE_ROOT / "app" / "runtime"
+        recipe_path = runtime_root / "agent_run_worker_recipe.py"
+        protocol_path = runtime_root / "agent_run_worker_protocol.py"
+        process_path = runtime_root / "agent_run_worker_process.py"
+        parent_path = runtime_root / "agent_run_worker.py"
+
+        recipe_imports = imported_module_names(recipe_path)
+        self.assertTrue(recipe_imports)
+        self.assertTrue(
+            all(
+                not imported.startswith("branespace.")
+                or imported.startswith("branespace.kernel.domain.")
+                for imported in recipe_imports
+            )
+        )
+        combined_source = "".join(
+            path.read_text(encoding="utf-8")
+            for path in (recipe_path, protocol_path, process_path, parent_path)
+        )
+        for forbidden in (
+            "branespace.app.services",
+            "branespace.data_layer",
+            "branespace.surfaces",
+            "RuntimeRegistrationContext",
+            "ProviderHandlerReference",
+            "generic_capability",
+        ):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, combined_source)
+
+        parent_source = parent_path.read_text(encoding="utf-8")
+        self.assertNotIn("importlib", parent_source)
+        self.assertNotIn("runtime_import_scope", parent_source)
+        self.assertIn('"-I"', parent_source)
+
+        process_tree = ast.parse(process_path.read_text(encoding="utf-8"))
+        direct_handler_calls = [
+            node
+            for node in ast.walk(process_tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "handler"
+        ]
+        semantic_invokers = [
+            node
+            for node in process_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_invoke_semantic_handler"
+        ]
+        self.assertEqual(len(semantic_invokers), 1)
+        semantic_handler_calls = [
+            node
+            for node in ast.walk(semantic_invokers[0])
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "handler"
+        ]
+        self.assertEqual(direct_handler_calls, semantic_handler_calls)
+        self.assertEqual(len(semantic_handler_calls), 1)
+        self.assertEqual(len(semantic_handler_calls[0].args), 2)
+        self.assertEqual(
+            [
+                argument.id
+                for argument in semantic_handler_calls[0].args
+                if isinstance(argument, ast.Name)
+            ],
+            ["request", "context"],
+        )
+        self.assertEqual(semantic_handler_calls[0].keywords, [])
+
+        from branespace.app.runtime.agent_run_worker_protocol import _LAUNCH_FIELDS
+
+        self.assertEqual(
+            _LAUNCH_FIELDS
+            & {
+                "request",
+                "settings",
+                "plan",
+                "callback_authority",
+                "goal",
+                "model",
+                "memory",
+                "computer",
+            },
+            frozenset(),
+        )
+        runtime_init = (runtime_root / "__init__.py").read_text(encoding="utf-8")
+        self.assertNotIn("agent_run_worker", runtime_init)
+
     def test_activation_paths_do_not_populate_active_capability_registry_or_load_runtime(
         self,
     ) -> None:
@@ -92,6 +181,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/runtime/computer_supervisor_process.py"),
             Path("app/runtime/computer_supervisor_proxy.py"),
             Path("app/runtime/computer_supervisor_worker.py"),
+            # ADR-123 admits only this closed, profile-specific worker bootstrap.
+            Path("app/runtime/agent_run_worker.py"),
+            Path("app/runtime/agent_run_worker_evidence.py"),
+            Path("app/runtime/agent_run_worker_process.py"),
+            Path("app/runtime/agent_run_worker_protocol.py"),
+            Path("app/runtime/agent_run_worker_recipe.py"),
         }
         offenders = []
 
@@ -113,6 +208,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app") / "services" / "agent_runs" / "core" / "bindings.py",
             Path("app/services/agent_runs/memory_aware/outer_evidence.py"),
             Path("app/services/agent_runs/memory_aware/outer_evidence_values.py"),
+            # ADR-123 rejects an ordinary handler through one exact host-custody seam.
+            Path("app/services/agent_runs/sequential/host_custody.py"),
             # ADR-121 derives the exact Memory provider database facet binding here.
             Path("app/services/memory/provider_databases/queries.py"),
             # ADR-121 prepares and revalidates the exact selected Memory handler here.

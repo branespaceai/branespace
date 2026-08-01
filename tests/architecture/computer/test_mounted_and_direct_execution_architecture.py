@@ -31,10 +31,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agent_runs/memory_aware/profile_preparation.py"),
             # The private coordinator cross-checks the selected child against that host.
             Path("app") / "services" / "agent_runs" / "memory_aware" / "coordinator.py",
+            # ADR-123 confines all sequential raw host access to one private custody seam.
+            Path("app/services/agent_runs/sequential/host_custody.py"),
             Path("app/services/memory/provider_databases/queries.py"),
             Path("app/services/memory/operation_databases/database_facets.py"),
             # Finalized profile coordination is sealed to one mounted host.
             Path("app/services/memory/operation_invocations/profile_coordination.py"),
+            # The nominal Recall/Observe pair seal owns one exact mounted host.
+            Path("app/services/memory/operation_invocations/profile_pair_currentness.py"),
             # Transient options are inspected from one exact mounted generation.
             Path("app") / "services" / "models" / "provider_options" / "queries.py",
             # ADR-121 binds cutover checks to the exact reacquired mounted host.

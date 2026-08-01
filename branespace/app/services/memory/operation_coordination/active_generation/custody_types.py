@@ -181,10 +181,9 @@ class _VolatileMemoryProfilePlanCoordinationCapsule(
         "__admission_custody",
         "__admissions",
         "__app_home",
-        "__authority_scope",
-        "__binding",
         "__caller_activation",
         "__caller_seal",
+        "__execution_identity",
         "__final_plan",
         "__lanes",
         "__lane_execution_custodies",
@@ -214,13 +213,12 @@ class _VolatileMemoryProfilePlanCoordinationCapsule(
         if _guard is not _MEMORY_PROFILE_PLAN_COORDINATION_CAPSULE_GUARD:
             raise _pin_unavailable()
         self.__app_home = app_home
-        self.__authority_scope: object | None = None
-        self.__binding: object | None = None
         self.__plugin_source_roots = plugin_source_roots
         self.__mounted_runtime = mounted_runtime
         self.__runtime = runtime
         self.__caller_activation = caller_activation
         self.__caller_seal: object | None = None
+        self.__execution_identity: object | None = None
         self.__final_plan = final_plan
         self.__admissions = admissions
         self.__admission_custody = tuple(

@@ -22,6 +22,11 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
+_AGENT_RUN_PROVIDER_RESULT_RESPONSE_ROLE_IDENTITY = (
+    "agent.run",
+    "agent.run.provider_result.v1",
+)
+
 
 def _require_mapping(field_name: str, value: Any) -> Mapping[str, Any]:
     if not isinstance(value, Mapping):
@@ -197,6 +202,21 @@ def _require_identifier_prefix(field_name: str, value: str, prefix: str) -> None
         raise CapabilityContractDeclarationValidationError(
             f"{field_name} does not match its capability prefix."
         )
+
+
+def _require_contract_schema_id(
+    field_name: str,
+    value: str,
+    *,
+    capability_name: str,
+    schema_role: CapabilityContractSchemaRole,
+) -> None:
+    if (
+        schema_role is CapabilityContractSchemaRole.RESPONSE
+        and (capability_name, value) == _AGENT_RUN_PROVIDER_RESULT_RESPONSE_ROLE_IDENTITY
+    ):
+        return
+    _require_identifier_prefix(field_name, value, f"{capability_name}.{schema_role.value}.")
 
 
 def _validate_digest(field_name: str, value: Any) -> str:

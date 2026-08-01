@@ -81,15 +81,18 @@ from .registration import (
     typed_provider_handlers_from_context as typed_provider_handlers_from_context,
 )
 from .requirement_normalization import (
+    AgentRunSequentialWorkerFacetValidationError,
+    materialize_agent_run_sequential_worker_facets,
+    typed_agent_run_sequential_worker_declarations_from_context,
+    typed_model_inference_downstream_requirements_from_context,
+    validate_agent_run_model_requirements_against_activated_contract,
+    validate_model_inference_downstream_requirements_against_activated_contract,
+)
+from .requirement_normalization import (
     typed_agent_run_memory_aware_requirements_from_context as typed_agent_run_memory_aware_requirements_from_context,
 )
 from .requirement_normalization import (
     typed_agent_run_model_requirements_from_context as typed_agent_run_model_requirements_from_context,
-)
-from .requirement_normalization import (
-    typed_model_inference_downstream_requirements_from_context,
-    validate_agent_run_model_requirements_against_activated_contract,
-    validate_model_inference_downstream_requirements_against_activated_contract,
 )
 
 
@@ -120,48 +123,10 @@ def materialize_runtime_contribution(
 ]:
     provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
     if staged_descriptor_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_descriptor_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_descriptor_error)
     provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
     if staged_handler_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_handler_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_handler_error)
 
     computer_resource_resolvers, staged_computer_resolver_error = (
         typed_computer_resource_resolvers_from_context(
@@ -170,25 +135,9 @@ def materialize_runtime_contribution(
         )
     )
     if staged_computer_resolver_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_computer_resolver_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_computer_resolver_error,
         )
 
     (
@@ -200,25 +149,9 @@ def materialize_runtime_contribution(
         handlers=provider_handlers,
     )
     if staged_memory_pin_resolver_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_memory_pin_resolver_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_memory_pin_resolver_error,
         )
 
     (
@@ -231,26 +164,7 @@ def materialize_runtime_contribution(
         handlers=provider_handlers,
     )
     if staged_model_embedding_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_model_embedding_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_model_embedding_error)
 
     (
         app_lifecycle_hook_descriptors,
@@ -261,26 +175,7 @@ def materialize_runtime_contribution(
         plugin_id=activated.plugin_id,
     )
     if staged_lifecycle_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_lifecycle_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_lifecycle_error)
     handler_origin_error = None
     if activated.runtime_artifact_revision is not None:
         if runtime_import_provenance is None:
@@ -295,26 +190,7 @@ def materialize_runtime_contribution(
                 provenance=runtime_import_provenance,
             )
     if handler_origin_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=handler_origin_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, handler_origin_error)
 
     entrypoint_module_name = entrypoint.partition(":")[0]
     computer_execution_handlers = tuple(
@@ -390,26 +266,7 @@ def materialize_runtime_contribution(
         typed_provider_contract_claims_from_context(context)
     )
     if staged_contract_claim_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_contract_claim_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_contract_claim_error)
 
     agent_run_model_requirements, staged_agent_requirement_error = (
         typed_agent_run_model_requirements_from_context(
@@ -419,26 +276,7 @@ def materialize_runtime_contribution(
         )
     )
     if staged_agent_requirement_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_agent_requirement_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_agent_requirement_error)
 
     (
         agent_run_memory_aware_requirements,
@@ -449,26 +287,34 @@ def materialize_runtime_contribution(
         handlers=provider_handlers,
     )
     if staged_memory_aware_requirement_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_memory_aware_requirement_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_memory_aware_requirement_error,
         )
+
+    (
+        sequential_worker_declarations,
+        staged_sequential_worker_error,
+    ) = typed_agent_run_sequential_worker_declarations_from_context(
+        context,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+    )
+    if staged_sequential_worker_error is not None:
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_sequential_worker_error,
+        )
+    try:
+        agent_run_sequential_worker_facets = materialize_agent_run_sequential_worker_facets(
+            activated,
+            providers=provider_descriptors,
+            declarations=sequential_worker_declarations,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+            runtime_import_provenance=runtime_import_provenance,
+        )
+    except AgentRunSequentialWorkerFacetValidationError as exc:
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
 
     model_inference_authorities, staged_authority_error = (
         typed_model_inference_authorities_from_context(
@@ -477,26 +323,7 @@ def materialize_runtime_contribution(
         )
     )
     if staged_authority_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_authority_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, staged_authority_error)
 
     (
         model_inference_downstream_requirements,
@@ -507,25 +334,9 @@ def materialize_runtime_contribution(
         handlers=provider_handlers,
     )
     if staged_downstream_requirement_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=staged_downstream_requirement_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            staged_downstream_requirement_error,
         )
 
     validation_error = validate_providers_against_activated_contracts(
@@ -539,6 +350,7 @@ def materialize_runtime_contribution(
             handlers=provider_handlers,
             requirements=agent_run_model_requirements,
             memory_aware_requirements=agent_run_memory_aware_requirements,
+            sequential_worker_facets=agent_run_sequential_worker_facets,
         )
     if validation_error is None:
         validation_error = (
@@ -554,26 +366,7 @@ def materialize_runtime_contribution(
             requirements=model_inference_downstream_requirements,
         )
     if validation_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=validation_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, validation_error)
 
     provider_contract_sidecars, sidecar_error = provider_contract_sidecars_for(
         activated,
@@ -582,26 +375,7 @@ def materialize_runtime_contribution(
         source_records=source_records,
     )
     if sidecar_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=sidecar_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, sidecar_error)
 
     model_embedding_contract_error = validate_model_embedding_runtime_contract(
         activated,
@@ -611,25 +385,9 @@ def materialize_runtime_contribution(
         sidecars=provider_contract_sidecars,
     )
     if model_embedding_contract_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=model_embedding_contract_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+        return _failed_runtime_contribution(
+            activated.plugin_id,
+            model_embedding_contract_error,
         )
 
     memory_pin_contract_error = validate_memory_active_generation_pin_runtime_contract(
@@ -639,26 +397,7 @@ def materialize_runtime_contribution(
         sidecars=provider_contract_sidecars,
     )
     if memory_pin_contract_error is not None:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=memory_pin_contract_error,
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, memory_pin_contract_error)
 
     try:
         computer_provider_runtime_facets = materialize_computer_provider_runtime_facets(
@@ -671,26 +410,7 @@ def materialize_runtime_contribution(
             runtime_entrypoint=entrypoint,
         )
     except ComputerProviderRuntimeFacetValidationError as exc:
-        return (
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=str(exc),
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-        )
+        return _failed_runtime_contribution(activated.plugin_id, str(exc))
 
     active_plugin = ActivePluginDescriptor(
         plugin_id=activated.plugin_id,
@@ -711,10 +431,15 @@ def materialize_runtime_contribution(
                             for facet in computer_provider_runtime_facets
                             if facet.handler_registration is not None
                         ),
+                        *(
+                            facet.handler_registration.provider_id
+                            for facet in agent_run_sequential_worker_facets
+                        ),
                     )
                 )
             ),
             provider_contract_sidecars=provider_contract_sidecars,
+            _agent_run_sequential_worker_facets=agent_run_sequential_worker_facets,
         ),
         active_plugin,
         provider_descriptors,
@@ -729,4 +454,45 @@ def materialize_runtime_contribution(
         memory_active_generation_pin_resolvers,
         agent_run_memory_aware_requirements,
         computer_provider_runtime_facets,
+    )
+
+
+def _failed_runtime_contribution(
+    plugin_id: str,
+    detail: str,
+) -> tuple[
+    PluginRuntimeLoadResult,
+    None,
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+]:
+    return (
+        PluginRuntimeLoadResult(
+            plugin_id=plugin_id,
+            state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            detail=detail,
+        ),
+        None,
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
     )

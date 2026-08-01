@@ -184,6 +184,9 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         )
 
     def test_adr_080_adds_no_model_invocation_projection_or_migration(self) -> None:
+        sequential_read_adapter = (
+            Path("data_layer") / "sqlite" / "agent_run_delegations" / "inspection.py"
+        )
         offenders = []
         for path in sorted((PACKAGE_ROOT / "data_layer" / "sqlite").rglob("*")):
             if "__pycache__" in path.parts or not path.is_file():
@@ -191,6 +194,27 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
             relative_path = path.relative_to(PACKAGE_ROOT)
             text = path.read_text(encoding="utf-8", errors="ignore").lower()
             if "model_invocation" in text or "model invocation" in text:
+                if relative_path == sequential_read_adapter:
+                    self.assertIn("connect_readonly_database", text)
+                    mutation_prefixes = (
+                        "alter ",
+                        "create ",
+                        "delete ",
+                        "drop ",
+                        "insert ",
+                        "replace ",
+                        "update ",
+                    )
+                    sql_literals = self._string_literal_values(path)
+                    self.assertEqual(
+                        [
+                            literal
+                            for literal in sql_literals
+                            if literal.lstrip().casefold().startswith(mutation_prefixes)
+                        ],
+                        [],
+                    )
+                    continue
                 offenders.append(str(relative_path))
 
         self.assertEqual(offenders, [])

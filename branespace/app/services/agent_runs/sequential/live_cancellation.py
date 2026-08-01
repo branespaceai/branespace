@@ -1,0 +1,363 @@
+"""Private live-process cancellation control for one ADR-123 sequential Run."""
+
+from __future__ import annotations
+
+import math
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Event, Lock, get_ident
+from typing import Any, NoReturn
+
+from branespace.app.services.agent_runs.sequential.cancellation import (
+    SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
+    SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
+    SequentialAgentRunCancellationCoordinator,
+    SequentialCancellationResult,
+)
+from branespace.app.services.agent_runs.sequential.cancellation_integrity import (
+    SequentialAgentRunCancellationIntegrityFence,
+)
+from branespace.app.services.agent_runs.sequential.currentness import (
+    SequentialAgentExecutionCurrentnessCustody,
+)
+from branespace.app.services.agent_runs.sequential.host_session import (
+    SequentialAgentWorkerHostSession,
+)
+from branespace.app.services.agent_runs.sequential.terminal_integrity import (
+    SequentialAgentRunTerminalIntegrityFence,
+)
+from branespace.app.services.agent_runs.sequential.terminalization import (
+    SequentialAgentRunTerminalizer,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agent_run_delegations.store import (
+    SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.services.runtime.service import RuntimeService
+
+_CONTROL_GUARD = object()
+_SLOT_GUARD = object()
+_CONTROL_WAIT_MAX_SECONDS = 2.0
+_CANCELLATION_REASONS = frozenset(
+    {"operator_cancelled", "outer_authority_revoked", "host_shutdown"}
+)
+_CONTROL_UNAVAILABLE = "sequential agent live cancellation is unavailable."
+
+
+class SequentialAgentLiveCancellationUnavailable(RuntimeError):
+    """The exact process-local cancellation owner is no longer callable."""
+
+
+class _SequentialAgentLiveCancellationControlSlot:
+    """One-use Event-backed publication from the Run owner to a control thread."""
+
+    __slots__ = ("_control", "_event", "_lock", "_owner_thread_id", "_state")
+
+    def __init__(self, *, _guard: object) -> None:
+        if _guard is not _SLOT_GUARD:
+            raise TypeError("live cancellation slot must be locally created.")
+        self._owner_thread_id = get_ident()
+        self._lock = Lock()
+        self._event = Event()
+        self._state = "open"
+        self._control: _SequentialAgentRunLiveCancellationControl | None = None
+
+    def _publish_from_owner(
+        self,
+        control: _SequentialAgentRunLiveCancellationControl,
+    ) -> None:
+        if (
+            get_ident() != self._owner_thread_id
+            or type(control) is not _SequentialAgentRunLiveCancellationControl
+        ):
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        with self._lock:
+            if self._state != "open" or self._control is not None:
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            self._control = control
+            self._state = "published"
+            self._event.set()
+
+    def wait_for_control(
+        self,
+        *,
+        timeout_seconds: float = _CONTROL_WAIT_MAX_SECONDS,
+    ) -> _SequentialAgentRunLiveCancellationControl:
+        timeout = _require_wait_timeout(timeout_seconds)
+        if get_ident() == self._owner_thread_id:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        if not self._event.wait(timeout=timeout):
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        with self._lock:
+            control = self._control
+            if (
+                self._state != "published"
+                or type(control) is not _SequentialAgentRunLiveCancellationControl
+            ):
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            self._control = None
+            self._state = "claimed"
+            return control
+
+    def _close_from_owner(self) -> None:
+        if get_ident() != self._owner_thread_id:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        with self._lock:
+            if self._state == "closed":
+                return
+            self._control = None
+            self._state = "closed"
+            self._event.set()
+
+    def __repr__(self) -> str:
+        return "<sequential agent live cancellation control slot>"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("live cancellation slot is noncopyable.")
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        del memo
+        raise TypeError("live cancellation slot is noncopyable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("live cancellation slot is nonserializable.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("live cancellation slot is nonserializable.")
+
+
+class _SequentialAgentRunLiveCancellationControl:
+    """One-use bridge from external control to one live worker-host owner."""
+
+    __slots__ = (
+        "_app_home",
+        "_currentness",
+        "_delegation",
+        "_host_session",
+        "_lock",
+        "_used",
+    )
+
+    def __init__(
+        self,
+        *,
+        app_home: Path,
+        host_session: SequentialAgentWorkerHostSession,
+        currentness: SequentialAgentExecutionCurrentnessCustody,
+        delegation: SequentialRunDelegation,
+        _guard: object,
+    ) -> None:
+        if _guard is not _CONTROL_GUARD:
+            raise TypeError("live cancellation control must be coordinator-minted.")
+        home = resolve_home(app_home)
+        if (
+            type(host_session) is not SequentialAgentWorkerHostSession
+            or type(currentness) is not SequentialAgentExecutionCurrentnessCustody
+            or type(delegation) is not SequentialRunDelegation
+        ):
+            raise TypeError("live cancellation control affinity is invalid.")
+        try:
+            captured_home = object.__getattribute__(currentness, "_app_home")
+            captured_job = object.__getattribute__(currentness, "_job")
+            captured_run = object.__getattribute__(currentness, "_run")
+            captured_delegation = object.__getattribute__(currentness, "_delegation")
+            captured_worker_generation = object.__getattribute__(
+                currentness,
+                "_worker_generation_id",
+            )
+        except Exception:
+            raise TypeError("live cancellation control affinity is invalid.") from None
+        if (
+            captured_home != home
+            or captured_run is not object.__getattribute__(host_session, "_run")
+            or captured_delegation is not delegation
+            or captured_job.id != delegation.scope.job_id
+            or captured_run.id != delegation.scope.run_id
+            or host_session.run_id != captured_run.id
+            or host_session.host_generation_id != currentness.host_generation_id
+            or host_session.worker_generation_id != captured_worker_generation
+            or host_session.worker_session.worker_generation_id != captured_worker_generation
+        ):
+            raise TypeError("live cancellation control affinity is invalid.")
+        self._app_home = home
+        self._host_session = host_session
+        self._currentness = currentness
+        self._delegation = delegation
+        self._lock = Lock()
+        self._used = False
+
+    def cancel(self, *, reason_code: str) -> SequentialCancellationResult:
+        """Reserve first, then begin cancellation on this caller's SQLite connection."""
+
+        if reason_code not in _CANCELLATION_REASONS:
+            raise ValueError("sequential cancellation reason is invalid.")
+        with self._lock:
+            if self._used:
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            self._used = True
+
+        reservation = self._host_session.reserve_cancellation_attempt()
+        if reservation is None:
+            return _unavailable_result()
+
+        result: SequentialCancellationResult
+        begin_dispatched = False
+        try:
+            with closing(connect_existing_database(database_path(self._app_home))) as connection:
+                cancellation = _compose_sequential_agent_run_cancellation(
+                    connection=connection,
+                    currentness=self._currentness,
+                )
+                timestamp = _now()
+                begin_dispatched = True
+                result = cancellation.begin_cancellation(
+                    job_id=self._delegation.scope.job_id,
+                    run_id=self._delegation.scope.run_id,
+                    delegation_id=self._delegation.delegation_id,
+                    expected_delegation_revision=self._delegation.revision,
+                    owner=self._host_session,
+                    reason_code=reason_code,
+                    revoked_at=timestamp,
+                    closed_at=timestamp,
+                )
+                if type(result) is not SequentialCancellationResult:
+                    result = _outcome_unknown_result()
+        except Exception:
+            result = _outcome_unknown_result() if begin_dispatched else _unavailable_result()
+
+        try:
+            self._host_session.publish_cancellation_result(reservation, result)
+        except Exception:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE) from None
+        return result
+
+    def __repr__(self) -> str:
+        return "<sequential agent live cancellation control>"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("live cancellation control is noncopyable.")
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        del memo
+        raise TypeError("live cancellation control is noncopyable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("live cancellation control is nonserializable.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("live cancellation control is nonserializable.")
+
+
+def _mint_sequential_agent_live_cancellation_control(
+    *,
+    app_home: Path,
+    host_session: SequentialAgentWorkerHostSession,
+    currentness: SequentialAgentExecutionCurrentnessCustody,
+    delegation: SequentialRunDelegation,
+) -> _SequentialAgentRunLiveCancellationControl:
+    return _SequentialAgentRunLiveCancellationControl(
+        app_home=app_home,
+        host_session=host_session,
+        currentness=currentness,
+        delegation=delegation,
+        _guard=_CONTROL_GUARD,
+    )
+
+
+def _create_sequential_agent_live_cancellation_control_slot() -> (
+    _SequentialAgentLiveCancellationControlSlot
+):
+    return _SequentialAgentLiveCancellationControlSlot(_guard=_SLOT_GUARD)
+
+
+def _compose_sequential_agent_run_cancellation(
+    *,
+    connection: Any,
+    currentness: SequentialAgentExecutionCurrentnessCustody,
+) -> SequentialAgentRunCancellationCoordinator:
+    """Compose all cancellation writers on one caller-thread SQLite connection."""
+
+    if type(currentness) is not SequentialAgentExecutionCurrentnessCustody:
+        raise TypeError("sequential cancellation composition is invalid.")
+    runtime_store = SQLiteRuntimeStore(connection)
+    events = SQLiteEventStore(connection)
+    relations = SQLiteRelationStore(connection)
+    transactions = SQLiteUnitOfWork(connection)
+    delegations = SQLiteSequentialRunDelegationStore(
+        connection,
+        transactions=transactions,
+    )
+    runtime = RuntimeService(
+        runtime=runtime_store,
+        events=events,
+        transactions=transactions,
+    )
+    terminalizer = SequentialAgentRunTerminalizer(
+        runtime_store=runtime_store,
+        runtime=runtime,
+        events=events,
+        delegations=delegations,
+        transactions=transactions,
+        fence=SequentialAgentRunTerminalIntegrityFence(
+            transactions=transactions,
+            events=events,
+            relations=relations,
+            currentness=currentness,
+        ),
+    )
+    return SequentialAgentRunCancellationCoordinator(
+        runtime_store=runtime_store,
+        delegations=delegations,
+        transactions=transactions,
+        fence=SequentialAgentRunCancellationIntegrityFence(
+            transactions=transactions,
+            currentness=currentness,
+        ),
+        terminalizer=terminalizer,
+    )
+
+
+def _unavailable_result() -> SequentialCancellationResult:
+    return SequentialCancellationResult(
+        state="unavailable",
+        reason_code=SEQUENTIAL_CANCELLATION_UNAVAILABLE_REASON,
+    )
+
+
+def _outcome_unknown_result() -> SequentialCancellationResult:
+    return SequentialCancellationResult(
+        state="outcome_unknown",
+        reason_code=SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
+    )
+
+
+def _require_wait_timeout(value: object) -> float:
+    if (
+        type(value) not in {int, float}
+        or not math.isfinite(value)
+        or value < 0
+        or value > _CONTROL_WAIT_MAX_SECONDS
+    ):
+        raise ValueError("live cancellation wait must be between zero and two seconds.")
+    return float(value)
+
+
+def _now() -> str:
+    return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+__all__: tuple[str, ...] = ()

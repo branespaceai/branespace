@@ -202,6 +202,15 @@ context, or change to the model-only profile.
 ADR-117 and ADR-118 govern inert source contract packages, verified activated
 runtime artifacts, and provider-contract sidecars. Those identities do not by
 themselves grant trust, authority, routing, semantic conformance, or binding.
+ADR-117's 2026-07-31 in-place amendment retains the ordinary
+`capability_name + ".response."` schema-id rule and admits only the exact
+`agent.run.provider_result.v1` provider return in the `agent.run` package's
+response-schema role. It creates no general provider-result namespace and
+the amendment itself publishes no package or digest. The separate inert
+`core.agent_runtime` `0.1.3` steward-manifest implementation now publishes the
+exact package and four independently reproduced digests without claiming
+provider authority. Its finalized Memory wording preserves engine-owned
+callback order and adds no pre-strategy Recall constraint.
 
 ADR-004's 2026-07-28 amendment admits only four closed, versioned
 `branespace.plugin_api` leaves as exact-object import aliases for external
@@ -231,6 +240,21 @@ admitted Moves and return automatically only to the still-live, unfrozen,
 non-revoked worker; delivered results may reach only the exact bound
 model/egress or initiating local result through host mediation. This remains
 trusted same-user code, not plugin containment or a generic role runtime.
+ADR-117 now permits its exact provider-result identity in the package response
+role, but the semantic document, closed schemas, four independently reproduced
+digests, references, sidecars, pins, and conformance evidence remain required
+before any provider can claim or execute the profile. The source package,
+semantic document, schemas, and four digests now exist. The external Agentic
+Engine `0.2.0` source candidate carries the exact reference, sidecar, and
+worker-only handler identity. Core's private fixture-only executable spine now
+clean-execs that handler, sends semantic input/settings/plan, mediates sealing,
+bound Recall and repeatable bound-model callbacks through real SQLite
+just-in-time Moves, terminalizes known outcomes and cancellation, attempts
+bound post-terminal Observe, and supports metadata-only restart inspection.
+It remains unexposed: real challenge/presenter consent, computer T0/T1/T2 and
+operation approval/provider delivery, route/CLI/HTTP eligibility, immutable
+cross-repository pins, the complete matrix, and external review remain
+outstanding.
 
 ## Proposed Decisions
 

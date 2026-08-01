@@ -89,12 +89,22 @@ observe dependency                agent.memory_dependency.observe.v1
 ADR-123 fixes the intended contract/profile, request/response schema
 identities, and steward `ai.branespace.core.agent_runtime`, but acceptance does
 not publish an ADR-117 source package or allocate its four component/package
-digests. Publishing that exact manifest package is a separate implementation
-and external-eligibility gate. Before any provider may claim it, the bounded
-semantic document and closed schemas must exist in the steward manifest; all
-ADR-117 digests, references, ADR-118 sidecars, pins, and conformance evidence
-must be independently reproduced and match. Acceptance alone is neither
-package availability, provider conformance, nor execution authority.
+digests. The separate 2026-07-31 `core.agent_runtime` `0.1.3` implementation
+now publishes that inert package. Its independently reproduced exact digests
+are:
+
+```text
+semantic profile  sha256:fd5db7a7677f9583533356b0f91fb7523ab7894408b7a91b1859aa3bc8664a30
+request schema    sha256:b02da89f694c594b3849398eb1e2f42baa95e9e7f3b629cb3bb7cf419bb7672e
+provider result   sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70
+package           sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6
+```
+
+This satisfies only the source-package and four-digest gate. Before any
+provider may claim it, its exact reference, ADR-118 sidecar, immutable pins,
+complete conformance matrix, and external evidence must independently match.
+Package availability alone is neither provider conformance nor execution
+authority.
 
 The accepted roles are:
 
@@ -1909,8 +1919,8 @@ response_data_persisted: false
 
 `layout_entries` is a non-empty ordered tuple. Each entry contains exactly a
 positive contiguous `position` starting at one,
-`kind=base|memory|transient`, and the nonnegative zero-based ordinal allocated
-to that handle class. Repeated handles are invalid.
+`kind=base|memory|transient`, and a nonnegative zero-based `handle_ordinal`
+allocated to that handle class. Repeated handles are invalid.
 `memory_recall_move_id` is non-null exactly when a `memory` entry exists and
 must identify this Run's canonical completed recall Move. No text, score,
 provider-native item id, or handle is persisted.
@@ -3519,8 +3529,23 @@ other state are metadata-only.
   CLI/authenticated-HTTP live smokes pass against exact clean pins.
 
 ADR-123 acceptance makes this architecture and companion current authority; it
-does not make the profile production-eligible. Until the exact ADR-117 manifest
-package and four independently reproduced digests, matching references,
-ADR-118 sidecars, pins, complete matrix, and external review exist, no runtime,
-manifest, provider, route, CLI, HTTP surface, migration, or external plugin may
-claim or execute this profile.
+does not make the profile production-eligible. The exact ADR-117 manifest
+package and four independently reproduced digests now exist. The external
+`ai.branespace.core.agentic_engine` `0.2.0` source candidate also declares the
+matching reference, ADR-118 sidecar, and worker-only handler identity. Core's
+private fixture-only executable spine now launches that exact clean-exec
+handler, sends semantic input, plugin settings, and provider-free computer
+plan, and mediates sealing, engine-ordered optional Recall, and repeatable
+bound-model callbacks through real SQLite just-in-time Moves. It strictly
+terminalizes and reads back known success, failure, and cancellation, attempts
+bound post-terminal Observe, and exposes metadata-only restart inspection
+without relaunch or resumption.
+
+The remaining gates are explicit. Initialization has no production one-use
+challenge consumption or trusted CLI/Web Shell presenter consent. Computer
+callbacks reject as `callback_invalid` before Move creation, allowance,
+intent, lock, provider execution, or result delivery; computer T0/T1/T2 and
+per-operation approval do not exist. No route, CLI, HTTP, or eligibility path
+exposes the profile. Until those paths, immutable cross-repository pins, the
+complete matrix, and external review exist, no migration or external release
+may claim or execute this profile.

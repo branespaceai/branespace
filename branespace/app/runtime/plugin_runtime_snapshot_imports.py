@@ -39,6 +39,7 @@ class RuntimeArtifactModuleRecord:
 @dataclass(frozen=True, slots=True)
 class RuntimeArtifactImportProvenance:
     code_objects: tuple[CodeType, ...] = field(repr=False)
+    module_names: tuple[str, ...] = ()
 
     def contains_callable(self, value: Any) -> bool:
         code = runtime_callable_code(value)
@@ -85,6 +86,7 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
         self._root_path = snapshot.root_path
         self._records = runtime_artifact_module_records(snapshot)
         self._code_objects: list[CodeType] = []
+        self._module_names: list[str] = []
 
     def find_spec(
         self,
@@ -96,6 +98,8 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
         record = self._records.get(fullname)
         if record is None:
             return None
+        if fullname not in self._module_names:
+            self._module_names.append(fullname)
         loader = RuntimeArtifactModuleLoader(
             record=record,
             root_path=self._root_path,
@@ -114,7 +118,10 @@ class RuntimeArtifactModuleFinder(importlib.abc.MetaPathFinder):
         return spec
 
     def provenance(self) -> RuntimeArtifactImportProvenance:
-        return RuntimeArtifactImportProvenance(code_objects=tuple(self._code_objects))
+        return RuntimeArtifactImportProvenance(
+            code_objects=tuple(self._code_objects),
+            module_names=tuple(self._module_names),
+        )
 
     def _record_compiled_code(self, code: CodeType) -> None:
         for candidate in nested_code_objects(code):

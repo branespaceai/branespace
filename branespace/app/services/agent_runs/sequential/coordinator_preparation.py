@@ -1,0 +1,337 @@
+"""Private one-use execution preparation for the ADR-123 Sub-goal-1 spine.
+
+This module deliberately exposes no generally eligible execution entrypoint.
+The fixture mint exists only to bridge the already-consumed challenge/session
+preparation work into the internal sequential coordinator while Sub-goal 2's
+presenter-owned challenge consumption is not yet available.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from threading import Lock, get_ident
+from typing import Any, NoReturn
+from uuid import uuid4
+
+from branespace.app.runtime.agent_run_worker import (
+    AgentRunSequentialWorkerBootstrapSession,
+)
+from branespace.app.runtime.agent_run_worker_recipe import (
+    AgentRunSequentialWorkerLaunchRecipe,
+)
+from branespace.app.runtime.agent_run_worker_semantic_protocol import (
+    AgentRunSequentialWorkerSemanticInput,
+)
+from branespace.app.services.agent_runs.sequential.currentness import (
+    SequentialAgentExecutionCurrentnessCustody,
+    capture_sequential_agent_execution_currentness_custody,
+)
+from branespace.app.services.agent_runs.sequential.currentness_computer import (
+    _mint_sequential_fixture_computer_currentness_from_prepared_resource,
+)
+from branespace.app.services.agent_runs.sequential.memory_callback_adr121 import (
+    SequentialADR121MemoryRecallOwner,
+)
+from branespace.app.services.agent_runs.sequential.memory_currentness import (
+    SequentialADR121MemoryPairCurrentness,
+)
+from branespace.app.services.agent_runs.sequential.memory_observation_adapter import (
+    SequentialADR121MemoryObserveOwner,
+)
+from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+    SequentialBoundModelEffectCustody,
+)
+from branespace.app.services.agent_runs.sequential.session_initialization import (
+    InitializedSequentialAgentSessionClaim,
+)
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeOperationScope,
+)
+from branespace.app.services.plugin_runtime.computer_mounts import (
+    PreparedComputerResource,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialComputerPlan,
+    AgentRunSequentialWorkerSettings,
+)
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+_PREPARATION_GUARD = object()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialPreparedExecution:
+    app_home: Path
+    plugin_source_roots: tuple[Path, ...]
+    mounted_runtime: MountedPluginRuntime = field(repr=False)
+    runtime_scope: PluginRuntimeOperationScope = field(repr=False)
+    session: InitializedSequentialAgentSessionClaim = field(repr=False)
+    worker: AgentRunSequentialWorkerBootstrapSession = field(repr=False)
+    semantic_input: AgentRunSequentialWorkerSemanticInput = field(repr=False)
+    original_input: tuple[str, ...] = field(repr=False)
+    model: SequentialBoundModelEffectCustody = field(repr=False)
+    currentness: SequentialAgentExecutionCurrentnessCustody = field(repr=False)
+    memory_currentness: SequentialADR121MemoryPairCurrentness | None = field(
+        default=None,
+        repr=False,
+    )
+    memory_recall_owner: SequentialADR121MemoryRecallOwner | None = field(
+        default=None,
+        repr=False,
+    )
+    memory_recall_revalidate: Callable[[], str | None] | None = field(
+        default=None,
+        repr=False,
+    )
+    memory_observe_owner: SequentialADR121MemoryObserveOwner | None = field(
+        default=None,
+        repr=False,
+    )
+
+
+class _SequentialAgentRunExecutionCustody:
+    """Thread-affine, nonserializable, one-use execution custody."""
+
+    __slots__ = ("_claimed", "_lock", "_owner_thread_id", "_prepared")
+
+    def __init__(
+        self,
+        *,
+        prepared: _SequentialPreparedExecution,
+        _guard: object,
+    ) -> None:
+        if _guard is not _PREPARATION_GUARD:
+            raise TypeError("sequential execution custody must be host-minted.")
+        self._prepared = prepared
+        self._owner_thread_id = get_ident()
+        self._lock = Lock()
+        self._claimed = False
+
+    def _claim_execution(self) -> _SequentialPreparedExecution:
+        with self._lock:
+            if get_ident() != self._owner_thread_id:
+                raise RuntimeError("sequential execution custody belongs to another thread.")
+            if self._claimed:
+                raise RuntimeError("sequential execution custody was already claimed.")
+            self._claimed = True
+            return self._prepared
+
+    def __repr__(self) -> str:
+        return "<sequential agent execution custody>"
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("sequential execution custody is noncopyable.")
+
+    def __deepcopy__(self, memo: object) -> NoReturn:
+        del memo
+        raise TypeError("sequential execution custody is noncopyable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("sequential execution custody is nonserializable.")
+
+    def __reduce_ex__(self, protocol: int) -> NoReturn:
+        del protocol
+        raise TypeError("sequential execution custody is nonserializable.")
+
+
+def _prepare_sequential_agent_run_execution_for_test_fixture(
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    runtime_scope: PluginRuntimeOperationScope,
+    initialized_session: InitializedSequentialAgentSessionClaim,
+    worker: AgentRunSequentialWorkerBootstrapSession,
+    request: AgentRunRequest,
+    original_input: tuple[str, ...],
+    worker_settings: AgentRunSequentialWorkerSettings,
+    computer_plan: AgentRunSequentialComputerPlan,
+    worker_recipe: AgentRunSequentialWorkerLaunchRecipe,
+    prepared_computer_resource: PreparedComputerResource,
+    model: SequentialBoundModelEffectCustody,
+    memory_currentness: SequentialADR121MemoryPairCurrentness | None = None,
+    memory_recall_owner: SequentialADR121MemoryRecallOwner | None = None,
+    memory_recall_revalidate: Callable[[], str | None] | None = None,
+    memory_observe_owner: SequentialADR121MemoryObserveOwner | None = None,
+) -> _SequentialAgentRunExecutionCustody:
+    """Mint the temporary fixture bridge after exact composition validation."""
+
+    try:
+        home = resolve_home(app_home)
+        roots = _canonical_source_roots(plugin_source_roots)
+        if (
+            type(mounted_runtime) is not MountedPluginRuntime
+            or type(runtime_scope) is not PluginRuntimeOperationScope
+            or not runtime_scope.active
+            or type(initialized_session) is not InitializedSequentialAgentSessionClaim
+            or type(worker) is not AgentRunSequentialWorkerBootstrapSession
+            or not worker.is_ready
+            or type(request) is not AgentRunRequest
+            or type(original_input) is not tuple
+            or request.text_goals != original_input
+            or type(worker_settings) is not AgentRunSequentialWorkerSettings
+            or type(computer_plan) is not AgentRunSequentialComputerPlan
+            or type(worker_recipe) is not AgentRunSequentialWorkerLaunchRecipe
+            or type(prepared_computer_resource) is not PreparedComputerResource
+            or type(model) is not SequentialBoundModelEffectCustody
+            or model.app_home.expanduser().resolve() != home
+            or _canonical_source_roots(model.plugin_source_roots) != roots
+        ):
+            raise ValueError
+
+        binding = initialized_session.binding
+        authority = initialized_session.authority_scope
+        delegation = initialized_session.delegation
+        bound = binding.payload
+        scope = delegation.scope.payload
+        settings = worker_settings.payload
+        plan = computer_plan.payload
+        direct_computer = prepared_computer_resource.binding
+        descriptor = prepared_computer_resource.mounted_resource.descriptor
+        model_child = model.child
+
+        if (
+            worker.provider_identity
+            != (bound["agent_provider_id"], bound["agent_provider_plugin_id"])
+            or worker.worker_generation_id == ""
+            or worker_recipe.provider_id != bound["agent_provider_id"]
+            or worker_recipe.provider_plugin_id != bound["agent_provider_plugin_id"]
+            or worker_recipe.activated_manifest_digest != bound["agent_manifest_digest"]
+            or worker_recipe.runtime_artifact_revision != bound["agent_runtime_artifact_revision"]
+            or settings["plugin_id"] != bound["agent_provider_plugin_id"]
+            or settings["manifest_digest"] != bound["agent_manifest_digest"]
+            or settings["revision"] != bound["agent_settings_revision"]
+            or settings["revision"] is not None
+            or settings["settings"] != {}
+            or plan["safe_resource_descriptor"] != descriptor.payload
+            or plan["allowance_total"] != scope["allowance_total"]
+            or plan["delegation_expires_at"] != scope["expires_at"]
+            or len(plan["approved_predicates"]) != scope["predicate_count"]
+            or direct_computer.host_generation_id != bound["host_generation_id"]
+            or model_child.caller_activation.plugin_id != bound["agent_provider_plugin_id"]
+            or model_child.provider.provider_id != bound["model_provider_id"]
+            or model_child.provider.provider_plugin_id != bound["model_provider_plugin_id"]
+            or model_child.provider_activation.manifest_digest != bound["model_manifest_digest"]
+            or model_child.provider_activation.runtime_artifact_revision
+            != bound["model_runtime_artifact_revision"]
+            or model_child.provider_contract.steward_plugin_id
+            != bound["model_runtime_sidecar_steward_plugin_id"]
+            or model_child.provider_contract.contract_id
+            != bound["model_runtime_sidecar_contract_id"]
+            or model_child.provider_contract.contract_digest
+            != bound["model_runtime_sidecar_contract_digest"]
+            or model_child.authority_scope.schema_id != bound["model_authority_scope_schema_id"]
+            or model_child.authority_scope.digest != bound["model_authority_scope_digest"]
+            or model_child.authority_scope.payload["model"]["model_id"] != bound["model_id"]
+            or authority.payload["binding_digest"] != binding.digest
+        ):
+            raise ValueError
+
+        memory_mode = bound["memory_mode"]
+        if memory_mode == "disabled":
+            if any(
+                value is not None
+                for value in (
+                    memory_currentness,
+                    memory_recall_owner,
+                    memory_recall_revalidate,
+                    memory_observe_owner,
+                )
+            ):
+                raise ValueError
+        elif (
+            memory_mode != "bound"
+            or type(memory_currentness) is not SequentialADR121MemoryPairCurrentness
+            or type(memory_recall_owner) is not SequentialADR121MemoryRecallOwner
+            or not callable(memory_recall_revalidate)
+            or memory_recall_owner.revalidate is not memory_recall_revalidate
+            or type(memory_observe_owner) is not SequentialADR121MemoryObserveOwner
+        ):
+            raise ValueError
+        else:
+            assert memory_currentness is not None
+            assert memory_recall_owner is not None
+            assert memory_observe_owner is not None
+            memory_currentness._require_exact_bound_owners(
+                recall_owner=memory_recall_owner,
+                observe_owner=memory_observe_owner,
+            )
+
+        fixture_computer_currentness = (
+            _mint_sequential_fixture_computer_currentness_from_prepared_resource(
+                app_home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                prepared_resource=prepared_computer_resource,
+                binding=binding,
+                authority_scope=authority,
+            )
+        )
+        currentness = capture_sequential_agent_execution_currentness_custody(
+            app_home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted_runtime,
+            runtime_scope=runtime_scope,
+            mounted_host_generation_id=direct_computer.host_generation_id,
+            session=initialized_session,
+            worker_recipe=worker_recipe,
+            worker_generation_id=worker.worker_generation_id,
+            model_child=model_child,
+            memory_currentness=memory_currentness,
+            fixture_computer_currentness=fixture_computer_currentness,
+        )
+        semantic_input = AgentRunSequentialWorkerSemanticInput(
+            request=request.payload,
+            provider_context={
+                "schema_id": "agent.run.sequential.provider_context.v1",
+                "schema_version": 1,
+                "execution_profile": (AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE),
+                "binding_digest": binding.digest,
+                "memory_mode": memory_mode,
+                "plugin_settings": to_json_compatible(worker_settings.payload),
+                "computer_plan": to_json_compatible(computer_plan.payload),
+            },
+            run_id=initialized_session.run.id,
+            session_id=str(uuid4()),
+        )
+        return _SequentialAgentRunExecutionCustody(
+            prepared=_SequentialPreparedExecution(
+                app_home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted_runtime,
+                runtime_scope=runtime_scope,
+                session=initialized_session,
+                worker=worker,
+                semantic_input=semantic_input,
+                original_input=original_input,
+                model=model,
+                currentness=currentness,
+                memory_currentness=memory_currentness,
+                memory_recall_owner=memory_recall_owner,
+                memory_recall_revalidate=memory_recall_revalidate,
+                memory_observe_owner=memory_observe_owner,
+            ),
+            _guard=_PREPARATION_GUARD,
+        )
+    except Exception:
+        raise RuntimeError("sequential execution preparation is unavailable.") from None
+
+
+def _canonical_source_roots(value: Any) -> tuple[Path, ...]:
+    if type(value) is not tuple or any(not isinstance(root, Path) for root in value):
+        raise ValueError
+    roots = tuple(root.expanduser().resolve() for root in value)
+    if len(roots) != len(set(roots)):
+        raise ValueError
+    return roots
+
+
+__all__: tuple[str, ...] = ()

@@ -3,6 +3,9 @@ from __future__ import annotations
 from contextlib import suppress
 from pathlib import Path
 
+from branespace.app.services.memory.operation_authority.caller_execution_identity import (
+    _MemoryProfileCallerExecutionIdentity,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _FinalizedMemoryObserveCallerSeal,
     _FinalizedMemoryRecallCallerSeal,
@@ -56,6 +59,7 @@ from branespace.kernel.domain.agents.memory_aware_bindings import (
 )
 
 from .admission import (
+    _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
     _MemoryProfileLaneAdmission,
     _MemoryProfileLaneAdmissionCustody,
     _MemoryProfilePreparedCoordinationOwner,
@@ -168,6 +172,35 @@ class _MemoryProfileValidationMixin:
             with suppress(BaseException):
                 caller_seal._revoke()
 
+    def _legacy_execution_identity_for_caller(
+        self,
+        *,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> _MemoryProfileCallerExecutionIdentity:
+        """Adapt exact legacy evidence to the identity already retained by its seal."""
+
+        if (
+            type(binding) is not AgentRunMemoryAwareBinding
+            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
+            or type(caller_seal)
+            not in (_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal)
+        ):
+            raise _pin_unavailable()
+        execution_identity = caller_seal._execution_identity_for_coordination(
+            plan=final_plan,
+        )
+        if type(execution_identity) is not _MemoryProfileCallerExecutionIdentity:
+            raise _pin_unavailable()
+        execution_identity._require_exact_legacy(
+            binding=binding,
+            authority_scope=authority_scope,
+        )
+        return execution_identity
+
     def _profile_lane_outer_evidence(
         self,
         *,
@@ -176,8 +209,7 @@ class _MemoryProfileValidationMixin:
         participant_seal: _MemoryRecallParticipantCallerSeal | _MemoryObserveParticipantCallerSeal,
         ordinal: int,
     ) -> tuple[
-        AgentRunMemoryAwareBinding,
-        AgentRunMemoryAwareAuthorityScope,
+        _MemoryProfileCallerExecutionIdentity,
         _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
@@ -189,15 +221,15 @@ class _MemoryProfileValidationMixin:
                 is not prepared_owner
             ):
                 raise _pin_unavailable()
-            binding = self._VolatileMemoryProfilePlanCoordinationCapsule__binding
-            authority_scope = self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope
+            execution_identity = (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+            )
             caller_seal = self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
             participant_seals = (
                 self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
             )
         if (
-            type(binding) is not AgentRunMemoryAwareBinding
-            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
             or type(caller_seal)
             not in (_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal)
             or type(participant_seals) is not tuple
@@ -209,7 +241,7 @@ class _MemoryProfileValidationMixin:
             participant_seal=participant_seal,
             ordinal=ordinal,
         )
-        return binding, authority_scope, caller_seal, participant_seals
+        return execution_identity, caller_seal, participant_seals
 
     def _profile_lane_admission_custody(
         self,
@@ -325,8 +357,7 @@ class _MemoryProfileValidationMixin:
         *,
         expected_state: str,
         prepared_owner: _MemoryProfilePreparedCoordinationOwner | None,
-        binding: AgentRunMemoryAwareBinding,
-        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
@@ -336,9 +367,8 @@ class _MemoryProfileValidationMixin:
                 self._VolatileMemoryProfilePlanCoordinationCapsule__state != expected_state
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
                 is not prepared_owner
-                or self._VolatileMemoryProfilePlanCoordinationCapsule__binding is not binding
-                or self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope
-                is not authority_scope
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not execution_identity
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
                 is not caller_seal
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
@@ -348,16 +378,14 @@ class _MemoryProfileValidationMixin:
             final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
-            binding=binding,
-            authority_scope=authority_scope,
+            execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
         self._validate_runtime_currentness()
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
-            binding=binding,
-            authority_scope=authority_scope,
+            execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
@@ -367,9 +395,8 @@ class _MemoryProfileValidationMixin:
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
                 is not prepared_owner
-                or self._VolatileMemoryProfilePlanCoordinationCapsule__binding is not binding
-                or self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope
-                is not authority_scope
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not execution_identity
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
                 is not caller_seal
                 or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
@@ -377,12 +404,94 @@ class _MemoryProfileValidationMixin:
             ):
                 raise _pin_unavailable()
 
+    def _revalidate_retired_profile_coordination_currentness(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        binding: AgentRunMemoryAwareBinding,
+        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        """Legacy ADR-121 adapter for retired retained-plan currentness."""
+
+        if (
+            _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
+            or prepared_owner is None
+            or type(binding) is not AgentRunMemoryAwareBinding
+            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
+        ):
+            raise _pin_unavailable()
+        with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            execution_identity = (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+            )
+            if (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state != "revoked"
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                is not prepared_owner
+                or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
+            ):
+                raise _pin_unavailable()
+        execution_identity._require_exact_legacy(
+            binding=binding,
+            authority_scope=authority_scope,
+        )
+        self._revalidate_retired_profile_coordination_currentness_execution_identity(
+            _guard=_guard,
+            prepared_owner=prepared_owner,
+            execution_identity=execution_identity,
+            final_plan=final_plan,
+        )
+
+    def _revalidate_retired_profile_coordination_currentness_execution_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+    ) -> None:
+        """Revalidate retained plan currentness after normal owner cleanup."""
+
+        if (
+            _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
+            or prepared_owner is None
+            or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+            or type(final_plan) not in (PreparedMemoryRecallPlan, PreparedMemoryObservePlan)
+        ):
+            raise _pin_unavailable()
+        with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            if (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state != "revoked"
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                is not prepared_owner
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not execution_identity
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
+            ):
+                raise _pin_unavailable()
+        execution_identity._revalidate_plan_structure(final_plan)
+        self._validate_runtime_currentness()
+        execution_identity._revalidate_plan_structure(final_plan)
+        with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+            if (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state != "revoked"
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
+                is not prepared_owner
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not execution_identity
+                or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan is not final_plan
+            ):
+                raise _pin_unavailable()
+
     def _validate_finalized_profile_caller(
         self,
         *,
         final_plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-        binding: AgentRunMemoryAwareBinding,
-        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
@@ -396,17 +505,20 @@ class _MemoryProfileValidationMixin:
         else:
             raise _pin_unavailable()
         if (
-            type(binding) is not AgentRunMemoryAwareBinding
-            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
             or type(caller_seal) is not caller_type
             or type(participant_seals) is not tuple
             or any(type(seal) is not participant_seal_type for seal in participant_seals)
             or len(final_plan.participants) != len(participant_seals)
         ):
             raise _pin_unavailable()
-        caller_seal._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
+        if (
+            caller_seal._execution_identity_for_coordination(plan=final_plan)
+            is not execution_identity
+        ):
+            raise _pin_unavailable()
+        caller_seal._revalidate_execution_identity_and_seal_structure(
+            execution_identity=execution_identity,
             plan=final_plan,
         )
         if caller_seal._ordered_participant_seals() is not participant_seals:
@@ -421,11 +533,15 @@ class _MemoryProfileValidationMixin:
                 caller_seal=caller_seal,
                 participant=participant,
             )
-        caller_seal._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
+        caller_seal._revalidate_execution_identity_and_seal_structure(
+            execution_identity=execution_identity,
             plan=final_plan,
         )
+        if (
+            caller_seal._execution_identity_for_coordination(plan=final_plan)
+            is not execution_identity
+        ):
+            raise _pin_unavailable()
 
     def _validate_runtime_currentness(self) -> None:
         self._validate_static_custody()
@@ -558,6 +674,22 @@ class _MemoryProfileValidationMixin:
             is not ActivatedPluginManifestDigest
             or final_plan.caller_activation
             is not self._VolatileMemoryProfilePlanCoordinationCapsule__caller_activation
+            or (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity is not None
+                and type(self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity)
+                is not _MemoryProfileCallerExecutionIdentity
+            )
+            or (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state
+                in ("unbound", "ready", "transferred")
+                and self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                is not None
+            )
+            or (
+                self._VolatileMemoryProfilePlanCoordinationCapsule__state in ("joined", "prepared")
+                and type(self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity)
+                is not _MemoryProfileCallerExecutionIdentity
+            )
             or type(self._VolatileMemoryProfilePlanCoordinationCapsule__admissions) is not tuple
             or type(self._VolatileMemoryProfilePlanCoordinationCapsule__admission_custody)
             is not tuple

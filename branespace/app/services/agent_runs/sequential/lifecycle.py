@@ -1,0 +1,596 @@
+"""One-Run ADR-123 just-in-time Memory/model Move lifecycle custody."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from threading import RLock, get_ident
+from typing import Any, NoReturn, final
+
+from branespace.app.services.agent_runs.sequential.lifecycle_types import (
+    SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON,
+    SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON,
+    SequentialMemoryRecallExecutor,
+    SequentialMemoryRecallMoveFacts,
+    SequentialModelInferenceExecutor,
+    SequentialModelInferenceMoveFacts,
+    SequentialMoveCallbackResult,
+    SequentialMoveEffect,
+    SequentialMoveIntentEvidence,
+    SequentialMoveLifecycleSnapshot,
+    SequentialMoveLifecycleUnavailable,
+    SequentialMoveOutcomeUnknown,
+    SequentialMoveRecord,
+    SequentialMoveRole,
+    SequentialMoveSessionPredicate,
+    SequentialMoveTerminalEvidence,
+)
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_JOB_TYPE
+from branespace.kernel.domain.agents.sequential_contracts import (
+    validate_agent_run_sequential_move_metadata_payload,
+)
+from branespace.kernel.domain.extensions.runtime import (
+    Job,
+    JobState,
+    Move,
+    MoveState,
+    Run,
+    RunState,
+)
+from branespace.kernel.ports.runtime import RuntimeStore
+from branespace.kernel.ports.transactions import TransactionOutcomeUnknownError, TransactionScope
+from branespace.kernel.services.runtime.service import RuntimeService
+
+_AppendIntent = Callable[..., SequentialMoveIntentEvidence]
+_ReadIntent = Callable[..., None]
+_AppendTerminal = Callable[..., SequentialMoveTerminalEvidence]
+_ReadTerminal = Callable[..., None]
+_ExecuteEffect = Callable[..., SequentialMoveEffect[Any]]
+
+
+class _SequentialMoveStructuralInvalid(RuntimeError):
+    pass
+
+
+@final
+class SequentialAgentMoveLifecycleOwner:
+    """Own sequential Memory/model callback admission for one live Run.
+
+    The owner deliberately receives already-composed persistence participants.
+    A coordinator must bind all of them to the same SQLite connection, and its
+    session predicate must serialize delegation admission on that connection.
+    Provider selection, role effects, role facts, and aggregate terminalization
+    remain outside this class.
+    """
+
+    __slots__ = (
+        "_active",
+        "_actor_id",
+        "_attempt_count",
+        "_callback_return_count",
+        "_cancellation_revoked",
+        "_effect_started",
+        "_frozen_snapshot",
+        "_in_flight",
+        "_job",
+        "_lock",
+        "_memory_recall_attempted",
+        "_outcome_unknown",
+        "_owner_thread_id",
+        "_poisoned",
+        "_records",
+        "_run",
+        "_runtime",
+        "_runtime_store",
+        "_session",
+        "_transactions",
+    )
+
+    def __init__(
+        self,
+        *,
+        job: Job,
+        run: Run,
+        actor_id: str,
+        runtime_store: RuntimeStore,
+        runtime: RuntimeService,
+        transactions: SQLiteUnitOfWork,
+        session: SequentialMoveSessionPredicate,
+    ) -> None:
+        if (
+            type(job) is not Job
+            or type(run) is not Run
+            or job.job_type != AGENT_RUN_JOB_TYPE
+            or job.state is not JobState.RUNNING
+            or run.job_id != job.id
+            or run.state is not RunState.RUNNING
+        ):
+            raise _unavailable()
+        if not isinstance(actor_id, str) or not actor_id or actor_id != actor_id.strip():
+            raise _unavailable()
+        if type(runtime) is not RuntimeService or type(transactions) is not SQLiteUnitOfWork:
+            raise _unavailable()
+        if not all(
+            callable(candidate)
+            for candidate in (
+                getattr(runtime_store, "get_job", None),
+                getattr(runtime_store, "get_run", None),
+                getattr(runtime_store, "get_move", None),
+                getattr(runtime_store, "list_moves_for_run", None),
+                getattr(session, "require_callback_admission_in_current_transaction", None),
+                getattr(session, "callback_delivery_is_current", None),
+            )
+        ):
+            raise _unavailable()
+
+        self._job = job
+        self._run = run
+        self._actor_id = actor_id
+        self._runtime_store = runtime_store
+        self._runtime = runtime
+        self._transactions = transactions
+        self._session = session
+        self._lock = RLock()
+        self._owner_thread_id = get_ident()
+        self._active = True
+        self._in_flight = False
+        self._effect_started = False
+        self._poisoned = False
+        self._outcome_unknown = False
+        self._cancellation_revoked = False
+        self._attempt_count = 0
+        self._callback_return_count = 0
+        self._memory_recall_attempted = False
+        self._records: list[SequentialMoveRecord] = []
+        self._frozen_snapshot: SequentialMoveLifecycleSnapshot | None = None
+        self._require_initial_readback()
+
+    def invoke_memory_recall[ValueT](
+        self,
+        *,
+        move_metadata: Mapping[str, Any],
+        facts: SequentialMemoryRecallMoveFacts,
+        execute_effect: SequentialMemoryRecallExecutor[ValueT],
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        """Admit and terminalize one optional bound-Memory Recall Move."""
+        return self._invoke_role(
+            role=SequentialMoveRole.MEMORY_RECALL,
+            move_metadata=move_metadata,
+            append_intent=getattr(
+                facts,
+                "append_memory_recall_intent_in_current_transaction",
+                None,
+            ),
+            read_intent=getattr(facts, "require_memory_recall_intent_readback", None),
+            append_terminal=getattr(
+                facts,
+                "append_memory_recall_terminal_in_current_transaction",
+                None,
+            ),
+            read_terminal=getattr(facts, "require_memory_recall_terminal_readback", None),
+            execute_effect=execute_effect,
+        )
+
+    def invoke_model_move[ValueT](
+        self,
+        *,
+        move_metadata: Mapping[str, Any],
+        facts: SequentialModelInferenceMoveFacts,
+        execute_effect: SequentialModelInferenceExecutor[ValueT],
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        """Admit and terminalize one exact bound leaf-model Move."""
+        return self._invoke_role(
+            role=SequentialMoveRole.MODEL_INFERENCE,
+            move_metadata=move_metadata,
+            append_intent=getattr(
+                facts,
+                "append_model_inference_intent_in_current_transaction",
+                None,
+            ),
+            read_intent=getattr(facts, "require_model_inference_intent_readback", None),
+            append_terminal=getattr(
+                facts,
+                "append_model_inference_terminal_in_current_transaction",
+                None,
+            ),
+            read_terminal=getattr(facts, "require_model_inference_terminal_readback", None),
+            execute_effect=execute_effect,
+        )
+
+    def freeze(self) -> SequentialMoveLifecycleSnapshot:
+        """Revoke all callbacks and return one idempotent content-free snapshot."""
+        with self._lock:
+            if self._frozen_snapshot is not None:
+                return self._frozen_snapshot
+            if get_ident() != self._owner_thread_id or self._in_flight:
+                self._poison_locked(outcome_unknown=self._effect_started)
+                raise _unavailable()
+            self._active = False
+            self._frozen_snapshot = SequentialMoveLifecycleSnapshot(
+                callback_attempt_count=self._attempt_count,
+                callback_return_count=self._callback_return_count,
+                records=tuple(self._records),
+                poisoned=self._poisoned,
+                outcome_unknown=self._outcome_unknown,
+                cancellation_revoked=self._cancellation_revoked,
+            )
+            return self._frozen_snapshot
+
+    def revoke_for_cancellation(self) -> None:
+        """Thread-safe callback freeze after the coordinator's cancellation CAS.
+
+        Revocation makes no claim that an admitted role effect stopped.  An
+        already-running callback may still commit its one known T2, while this
+        gate suppresses its return and rejects every later callback.
+        """
+        with self._lock:
+            if self._frozen_snapshot is not None or self._cancellation_revoked:
+                return
+            self._cancellation_revoked = True
+            self._active = False
+
+    def _invoke_role[ValueT](
+        self,
+        *,
+        role: SequentialMoveRole,
+        move_metadata: Mapping[str, Any],
+        append_intent: _AppendIntent | None,
+        read_intent: _ReadIntent | None,
+        append_terminal: _AppendTerminal | None,
+        read_terminal: _ReadTerminal | None,
+        execute_effect: _ExecuteEffect | None,
+    ) -> SequentialMoveCallbackResult[ValueT]:
+        callback_ordinal = self._enter_callback(role)
+        try:
+            methods = (
+                append_intent,
+                read_intent,
+                append_terminal,
+                read_terminal,
+                execute_effect,
+            )
+            if not all(callable(method) for method in methods):
+                self._raise_unavailable()
+            try:
+                normalized_metadata = validate_agent_run_sequential_move_metadata_payload(
+                    move_metadata
+                )
+            except Exception:
+                self._raise_unavailable()
+            if normalized_metadata["move_role"] != role.value:
+                self._raise_unavailable()
+
+            assert append_intent is not None
+            assert read_intent is not None
+            assert append_terminal is not None
+            assert read_terminal is not None
+            assert execute_effect is not None
+            move, intent = self._commit_t1(
+                role=role,
+                callback_ordinal=callback_ordinal,
+                move_metadata=normalized_metadata,
+                append_intent=append_intent,
+                read_intent=read_intent,
+            )
+            with self._lock:
+                record = SequentialMoveRecord(
+                    callback_ordinal=callback_ordinal,
+                    role=role,
+                    move=move,
+                    intent=intent,
+                )
+                self._records.append(record)
+                if self._poisoned or (not self._active and not self._cancellation_revoked):
+                    self._poison_locked(outcome_unknown=True)
+                    raise _outcome_unknown()
+                self._effect_started = True
+            try:
+                effect = execute_effect(move=move, intent=intent)
+            except Exception:
+                self._raise_outcome_unknown()
+            finally:
+                with self._lock:
+                    self._effect_started = False
+            with self._lock:
+                if self._poisoned or (not self._active and not self._cancellation_revoked):
+                    self._poison_locked(outcome_unknown=True)
+                    raise _outcome_unknown()
+            if type(effect) is not SequentialMoveEffect:
+                self._raise_outcome_unknown()
+
+            terminal_move, terminal = self._commit_t2(
+                role=role,
+                callback_ordinal=callback_ordinal,
+                running_move=move,
+                intent=intent,
+                effect=effect,
+                append_terminal=append_terminal,
+                read_terminal=read_terminal,
+            )
+            with self._lock:
+                self._records[-1] = SequentialMoveRecord(
+                    callback_ordinal=callback_ordinal,
+                    role=role,
+                    move=terminal_move,
+                    intent=intent,
+                    terminal=terminal,
+                )
+            with self._lock:
+                if self._cancellation_revoked:
+                    raise _unavailable()
+                try:
+                    delivery_current = self._session.callback_delivery_is_current(
+                        role=role,
+                        callback_ordinal=callback_ordinal,
+                        move_id=terminal_move.id,
+                    )
+                except Exception:
+                    self._poison_locked(outcome_unknown=True)
+                    raise _outcome_unknown() from None
+                if type(delivery_current) is not bool:
+                    self._poison_locked(outcome_unknown=True)
+                    raise _outcome_unknown()
+                if not delivery_current:
+                    self._poison_locked(outcome_unknown=False)
+                    raise _unavailable()
+                result = SequentialMoveCallbackResult(
+                    callback_ordinal=callback_ordinal,
+                    role=role,
+                    move=terminal_move,
+                    intent=intent,
+                    terminal=terminal,
+                    value=effect.value,
+                )
+                self._callback_return_count += 1
+                if effect.fatal:
+                    self._poison_locked(outcome_unknown=False)
+            return result
+        finally:
+            with self._lock:
+                self._in_flight = False
+                self._effect_started = False
+
+    def _commit_t1(
+        self,
+        *,
+        role: SequentialMoveRole,
+        callback_ordinal: int,
+        move_metadata: Mapping[str, Any],
+        append_intent: _AppendIntent,
+        read_intent: _ReadIntent,
+    ) -> tuple[Move, SequentialMoveIntentEvidence]:
+        started: Move | None = None
+        intent: SequentialMoveIntentEvidence | None = None
+        scope: TransactionScope | None = None
+        try:
+            with self._transactions.transaction() as scope:
+                self._require_completed_prefix_in_current_transaction()
+                proven_revision = self._session.require_callback_admission_in_current_transaction(
+                    scope=scope,
+                    role=role,
+                    callback_ordinal=callback_ordinal,
+                )
+                if (
+                    type(proven_revision) is not int
+                    or proven_revision < 1
+                    or move_metadata["delegation_revision_at_admission"] != proven_revision
+                ):
+                    raise _SequentialMoveStructuralInvalid
+                pending = self._runtime.create_move_in_current_transaction(
+                    scope=scope,
+                    run_id=self._run.id,
+                    move_type=role.move_type,
+                    payload=move_metadata,
+                    actor_id=self._actor_id,
+                )
+                if pending.sequence != callback_ordinal:
+                    raise _SequentialMoveStructuralInvalid
+                started = self._runtime.transition_move_in_current_transaction(
+                    scope=scope,
+                    move_id=pending.id,
+                    state=MoveState.RUNNING,
+                    actor_id=self._actor_id,
+                )
+                intent = append_intent(
+                    scope=scope,
+                    move=started,
+                    callback_ordinal=callback_ordinal,
+                )
+                if type(intent) is not SequentialMoveIntentEvidence or intent.role is not role:
+                    raise _SequentialMoveStructuralInvalid
+        except TransactionOutcomeUnknownError:
+            self._raise_outcome_unknown()
+        except Exception:
+            self._require_confirmed_rollback_or_unknown(scope)
+            self._raise_unavailable()
+        if started is None or intent is None:
+            self._raise_outcome_unknown()
+        try:
+            self._require_t1_readback(started=started)
+            read_intent(move=started, evidence=intent)
+        except Exception:
+            self._raise_outcome_unknown()
+        return started, intent
+
+    def _commit_t2(
+        self,
+        *,
+        role: SequentialMoveRole,
+        callback_ordinal: int,
+        running_move: Move,
+        intent: SequentialMoveIntentEvidence,
+        effect: SequentialMoveEffect[Any],
+        append_terminal: _AppendTerminal,
+        read_terminal: _ReadTerminal,
+    ) -> tuple[Move, SequentialMoveTerminalEvidence]:
+        terminal_move: Move | None = None
+        terminal: SequentialMoveTerminalEvidence | None = None
+        scope: TransactionScope | None = None
+        try:
+            with self._transactions.transaction() as scope:
+                self._require_t2_prefix_in_current_transaction(running_move)
+                terminal = append_terminal(
+                    scope=scope,
+                    move=running_move,
+                    intent=intent,
+                    effect=effect,
+                )
+                self._validate_terminal_evidence(role=role, effect=effect, terminal=terminal)
+                terminal_move = self._runtime.transition_move_in_current_transaction(
+                    scope=scope,
+                    move_id=running_move.id,
+                    state=effect.terminal_state,
+                    actor_id=self._actor_id,
+                )
+        except TransactionOutcomeUnknownError:
+            self._raise_outcome_unknown()
+        except Exception:
+            self._require_confirmed_rollback_or_unknown(scope)
+            self._raise_outcome_unknown()
+        if terminal_move is None or terminal is None:
+            self._raise_outcome_unknown()
+        try:
+            self._require_t2_readback(expected=terminal_move)
+            read_terminal(
+                move=terminal_move,
+                intent=intent,
+                effect=effect,
+                terminal=terminal,
+            )
+        except Exception:
+            self._raise_outcome_unknown()
+        return terminal_move, terminal
+
+    def _enter_callback(self, role: SequentialMoveRole) -> int:
+        with self._lock:
+            if not self._active:
+                raise _unavailable()
+            if get_ident() != self._owner_thread_id or self._in_flight:
+                self._poison_locked(outcome_unknown=self._effect_started)
+                raise _unavailable()
+            if role is SequentialMoveRole.MEMORY_RECALL:
+                if self._memory_recall_attempted:
+                    self._poison_locked(outcome_unknown=False)
+                    raise _unavailable()
+                self._memory_recall_attempted = True
+            self._attempt_count += 1
+            self._in_flight = True
+            return self._attempt_count
+
+    def _require_initial_readback(self) -> None:
+        try:
+            job = self._runtime_store.get_job(self._job.id)
+            run = self._runtime_store.get_run(self._run.id)
+            moves = self._runtime_store.list_moves_for_run(self._run.id)
+        except Exception:
+            self._poison_initial()
+        if job != self._job or run != self._run or moves:
+            self._poison_initial()
+
+    def _require_completed_prefix_in_current_transaction(self) -> None:
+        job = self._runtime_store.get_job(self._job.id)
+        run = self._runtime_store.get_run(self._run.id)
+        if job != self._job or run != self._run:
+            raise _SequentialMoveStructuralInvalid
+        if any(
+            record.move.state is not MoveState.COMPLETED or record.terminal is None
+            for record in self._records
+        ):
+            raise _SequentialMoveStructuralInvalid
+        if self._records:
+            last = self._runtime_store.get_move(self._records[-1].move.id)
+            if last != self._records[-1].move:
+                raise _SequentialMoveStructuralInvalid
+
+    def _require_t1_readback(self, *, started: Move) -> None:
+        job = self._runtime_store.get_job(self._job.id)
+        run = self._runtime_store.get_run(self._run.id)
+        move = self._runtime_store.get_move(started.id)
+        if job != self._job or run != self._run or move != started:
+            raise _SequentialMoveStructuralInvalid
+        if started.state is not MoveState.RUNNING or started.sequence != len(self._records) + 1:
+            raise _SequentialMoveStructuralInvalid
+        if self._records:
+            prior = self._runtime_store.get_move(self._records[-1].move.id)
+            if prior != self._records[-1].move:
+                raise _SequentialMoveStructuralInvalid
+
+    def _require_t2_prefix_in_current_transaction(self, running_move: Move) -> None:
+        job = self._runtime_store.get_job(self._job.id)
+        run = self._runtime_store.get_run(self._run.id)
+        move = self._runtime_store.get_move(running_move.id)
+        if job != self._job or run != self._run or move != running_move:
+            raise _SequentialMoveStructuralInvalid
+        if (
+            running_move.state is not MoveState.RUNNING
+            or not self._records
+            or self._records[-1].move != running_move
+        ):
+            raise _SequentialMoveStructuralInvalid
+        if len(self._records) > 1:
+            prior = self._runtime_store.get_move(self._records[-2].move.id)
+            if prior != self._records[-2].move:
+                raise _SequentialMoveStructuralInvalid
+
+    def _require_t2_readback(self, *, expected: Move) -> None:
+        job = self._runtime_store.get_job(self._job.id)
+        run = self._runtime_store.get_run(self._run.id)
+        move = self._runtime_store.get_move(expected.id)
+        if job != self._job or run != self._run or move != expected:
+            raise _SequentialMoveStructuralInvalid
+        if expected.sequence != len(self._records):
+            raise _SequentialMoveStructuralInvalid
+        if len(self._records) > 1:
+            prior = self._runtime_store.get_move(self._records[-2].move.id)
+            if prior != self._records[-2].move:
+                raise _SequentialMoveStructuralInvalid
+
+    @staticmethod
+    def _validate_terminal_evidence(
+        *,
+        role: SequentialMoveRole,
+        effect: SequentialMoveEffect[Any],
+        terminal: object,
+    ) -> None:
+        if type(terminal) is not SequentialMoveTerminalEvidence or terminal.role is not role:
+            raise _SequentialMoveStructuralInvalid
+        expected_count = 1 if role is SequentialMoveRole.MEMORY_RECALL else 2
+        if effect.terminal_state is MoveState.COMPLETED:
+            if len(terminal.terminal_event_ids) != expected_count or terminal.relation_id is None:
+                raise _SequentialMoveStructuralInvalid
+        elif terminal.relation_id is not None:
+            raise _SequentialMoveStructuralInvalid
+
+    def _require_confirmed_rollback_or_unknown(self, scope: TransactionScope | None) -> None:
+        try:
+            self._transactions.require_rolled_back(scope)
+        except Exception:
+            self._raise_outcome_unknown()
+
+    def _poison_initial(self) -> NoReturn:
+        with self._lock:
+            self._poison_locked(outcome_unknown=False)
+        raise _unavailable()
+
+    def _raise_unavailable(self) -> NoReturn:
+        with self._lock:
+            self._poison_locked(outcome_unknown=False)
+        raise _unavailable()
+
+    def _raise_outcome_unknown(self) -> NoReturn:
+        with self._lock:
+            self._poison_locked(outcome_unknown=True)
+        raise _outcome_unknown()
+
+    def _poison_locked(self, *, outcome_unknown: bool) -> None:
+        self._active = False
+        self._poisoned = True
+        self._outcome_unknown = self._outcome_unknown or outcome_unknown
+
+
+def _unavailable() -> SequentialMoveLifecycleUnavailable:
+    return SequentialMoveLifecycleUnavailable(SEQUENTIAL_MOVE_LIFECYCLE_UNAVAILABLE_REASON)
+
+
+def _outcome_unknown() -> SequentialMoveOutcomeUnknown:
+    return SequentialMoveOutcomeUnknown(SEQUENTIAL_MOVE_OUTCOME_UNKNOWN_REASON)

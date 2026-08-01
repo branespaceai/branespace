@@ -94,7 +94,20 @@ def _build_fixture(
     root: Path,
     *,
     with_provider_databases: bool = False,
+    recall_items: tuple[str, ...] = (),
+    synchronous_handlers: bool = False,
+    observe_commits: bool = False,
 ) -> _Fixture:
+    if type(recall_items) is not tuple or any(
+        type(item) is not str or not item for item in recall_items
+    ):
+        raise ValueError("fixture Recall items must be non-empty text values")
+    if type(synchronous_handlers) is not bool:
+        raise TypeError("fixture synchronous-handler flag is invalid")
+    if type(observe_commits) is not bool:
+        raise TypeError("fixture Observe-commit flag is invalid")
+    if observe_commits and not with_provider_databases:
+        raise ValueError("fixture Observe commits require provider databases")
     app_home = initialized_home(root)
     source_root = root / "plugins"
     steward_dir = source_root / "core.memory"
@@ -110,11 +123,16 @@ def _build_fixture(
             source_root,
             provider_number=1,
             with_private_database=with_provider_databases,
+            recall_items=recall_items,
+            synchronous_handlers=synchronous_handlers,
+            observe_commits=observe_commits,
         ),
         _write_provider(
             source_root,
             provider_number=2,
             with_private_database=with_provider_databases,
+            synchronous_handlers=synchronous_handlers,
+            observe_commits=observe_commits,
         ),
     )
     for plugin_id in (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID):
@@ -166,6 +184,9 @@ def _write_provider(
     *,
     provider_number: int,
     with_private_database: bool = False,
+    recall_items: tuple[str, ...] = (),
+    synchronous_handlers: bool = False,
+    observe_commits: bool = False,
 ) -> Path:
     plugin_id = _provider_plugin_id(provider_number)
     plugin_dir = source_root / f"memory_plan_provider_{provider_number}"
@@ -196,21 +217,62 @@ def _write_provider(
         migration_path = plugin_dir / "migrations" / "001_memory.sql"
         migration_path.parent.mkdir()
         migration_path.write_text(
-            "CREATE TABLE memory_items (item_key TEXT PRIMARY KEY NOT NULL);\n",
+            "CREATE TABLE memory_items (item_key TEXT PRIMARY KEY NOT NULL);\n"
+            + (
+                "CREATE TABLE memory_observations (observation_id TEXT PRIMARY KEY NOT NULL);\n"
+                if observe_commits
+                else ""
+            ),
             encoding="utf-8",
         )
         manifest["migrations"] = ["migrations/001_memory.sql"]
     _write_json(plugin_dir / "plugin.json", manifest)
-    (plugin_dir / "runtime.py").write_text(
-        _runtime_source(provider_number=provider_number, log_path=log_path),
-        encoding="utf-8",
+    runtime_source = _runtime_source(
+        provider_number=provider_number,
+        log_path=log_path,
+        recall_items=recall_items,
     )
+    if observe_commits:
+        observe_return = '    return {"schema_version": 1, "disposition": "declined"}'
+        observe_body = """    context.provider_database.with_transaction(
+        lambda database: database.execute(
+            "INSERT INTO memory_observations(observation_id) VALUES (?)",
+            (context.observation_id,),
+        )
+    )
+    return {"schema_version": 1, "disposition": "declined"}"""
+        if runtime_source.count(observe_return) != 1:
+            raise AssertionError("Memory Observe fixture body changed")
+        runtime_source = runtime_source.replace(observe_return, observe_body, 1)
+    if synchronous_handlers:
+        for operation in ("observe", "recall"):
+            marker = f"async def handle_{operation}(request, context):"
+            if runtime_source.count(marker) != 1:
+                raise AssertionError("Memory provider fixture handler changed")
+            runtime_source = runtime_source.replace(marker, marker.removeprefix("async "), 1)
+    (plugin_dir / "runtime.py").write_text(runtime_source, encoding="utf-8")
     return log_path
 
 
-def _runtime_source(*, provider_number: int, log_path: Path) -> str:
+def _runtime_source(
+    *,
+    provider_number: int,
+    log_path: Path,
+    recall_items: tuple[str, ...] = (),
+) -> str:
     observe_id = _provider_id(provider_number, "observe")
     recall_id = _provider_id(provider_number, "recall")
+    recall_body = f"    return {repr({'schema_version': 1, 'items': []})}"
+    if recall_items:
+        recall_body = """    rows = context.provider_database.with_transaction(
+        lambda database: database.fetch_all(
+            "SELECT item_key FROM memory_items ORDER BY item_key"
+        )
+    )
+    return {
+        "schema_version": 1,
+        "items": [{"text": str(row[0])} for row in rows],
+    }"""
     return f"""from __future__ import annotations
 
 LOG_PATH = {str(log_path)!r}
@@ -225,7 +287,7 @@ async def handle_observe(request, context):
 async def handle_recall(request, context):
     with open(LOG_PATH, "a", encoding="utf-8") as stream:
         stream.write("recall provider call sentinel\\n")
-    return {{"schema_version": 1, "items": []}}
+{recall_body}
 
 
 def register(context):

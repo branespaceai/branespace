@@ -1,0 +1,774 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+from collections.abc import Iterator
+from contextlib import closing, contextmanager, suppress
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.app.runtime.agent_run_worker import (
+    AgentRunSequentialWorkerBootstrapSession,
+    launch_agent_run_sequential_worker,
+)
+from branespace.app.runtime.agent_run_worker_recipe import (
+    AgentRunSequentialWorkerLaunchRecipe,
+)
+from branespace.app.services.agent_runs.sequential.coordinator_preparation import (
+    _prepare_sequential_agent_run_execution_for_test_fixture,
+    _SequentialAgentRunExecutionCustody,
+)
+from branespace.app.services.agent_runs.sequential.session_contracts import (
+    SequentialRunDelegationScopeSeed,
+)
+from branespace.app.services.agent_runs.sequential.session_initialization import (
+    _initialize_sequential_agent_session_for_test_fixture,
+)
+from branespace.app.services.models.inference.bindings import (
+    model_inference_provider_binding_context_from_plan,
+    plan_model_inference_provider_bindings,
+)
+from branespace.app.services.models.inference.bound_invocations import (
+    _PresealedModelInferenceChild,
+)
+from branespace.app.services.plugin_runtime import (
+    MountedPluginRuntime,
+    PluginRuntimeLoadingResult,
+    handler_ready_active_capabilities,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.data_layer.sqlite.plugins.migrations import (
+    connect_plugin_database,
+    plugin_database_path,
+)
+from branespace.kernel.domain.agents.agent_run_contracts import (
+    AgentRunInitiator,
+    AgentRunRequest,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+    sequential_agent_run_authority_scope,
+)
+from branespace.kernel.domain.agents.sequential_worker_contracts import (
+    AgentRunSequentialComputerPlan,
+    AgentRunSequentialWorkerSettings,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
+    COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
+    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
+    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+)
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.models.model_inference_authority import (
+    ModelInferenceAuthorityScope,
+)
+from tests.support.agents.sequential_memory_runtime import (
+    SequentialBoundMemoryAdmission,
+    SequentialBoundMemoryCoordination,
+    SequentialBoundMemoryRuntimeOwners,
+    build_sequential_bound_memory_runtime_owners,
+    finalize_sequential_bound_memory_coordination,
+    prepare_sequential_bound_memory_admission,
+    sequential_bound_memory_binding_fields,
+)
+from tests.support.memory.operation_plan_dependencies import (
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_PROVIDER_ID,
+    MODEL_PROVIDER_PLUGIN_ID,
+    RETENTION_MODEL_ID,
+    _activation,
+    _build_dependency_fixture,
+)
+from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID
+from tests.support.models.inference_provider import grant_scoped_model_infer
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
+
+AGENT_PLUGIN_ID = "ai.branespace.fixture.sequential_agent"
+AGENT_PROVIDER_ID = f"{AGENT_PLUGIN_ID}.local"
+COMPUTER_PLUGIN_ID = "ai.branespace.fixture.sequential_computer"
+COMPUTER_PROVIDER_ID = f"{COMPUTER_PLUGIN_ID}.local"
+AGENT_VERSION = "0.1.0"
+
+_AGENT_CONTRACT_REFERENCE = {
+    "steward_plugin_id": "ai.branespace.core.agent_runtime",
+    "contract_id": "agent.run.sequential.trusted_host.v1",
+    "contract_digest": AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST,
+}
+_MODEL_CONTRACT_REFERENCE = {
+    "steward_plugin_id": "ai.branespace.core.models",
+    "contract_id": MODEL_INFER_CONTRACT_ID,
+    "contract_digest": MODEL_INFER_CONTRACT_DIGEST,
+}
+_COMPUTER_CONTRACT_REFERENCE = {
+    "steward_plugin_id": COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
+    "contract_id": COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    "contract_digest": COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
+}
+
+
+@dataclass(slots=True)
+class SequentialRuntimeFixture:
+    app_home: Path
+    source_root: Path
+    mounted_runtime: MountedPluginRuntime
+    worker: AgentRunSequentialWorkerBootstrapSession
+    custody: _SequentialAgentRunExecutionCustody
+    model_call_log: Path
+    memory_call_logs: tuple[Path, Path]
+    memory_owners: SequentialBoundMemoryRuntimeOwners | None
+    worker_recipe: AgentRunSequentialWorkerLaunchRecipe
+    consumed_challenge_token: str
+
+
+@contextmanager
+def sequential_runtime_fixture(
+    root: Path,
+    *,
+    handler_source: str,
+    goal_text: str = "goal",
+    memory_mode: str = "disabled",
+    memory_recall_items: tuple[str, ...] = (),
+    model_echo_last_input: bool = False,
+    handler_name: str = "handle",
+    consumed_challenge_token: str = "fixture-consumed-challenge-token",
+) -> Iterator[SequentialRuntimeFixture]:
+    if type(goal_text) is not str or not goal_text:
+        raise ValueError("sequential runtime fixture goal must be non-empty text")
+    if memory_mode not in ("disabled", "bound"):
+        raise ValueError("sequential runtime fixture Memory mode is invalid")
+    if type(memory_recall_items) is not tuple or any(
+        type(item) is not str or not item for item in memory_recall_items
+    ):
+        raise ValueError("sequential runtime fixture Recall items are invalid")
+    if memory_mode == "disabled" and memory_recall_items:
+        raise ValueError("disabled sequential Memory cannot supply Recall items")
+    if type(model_echo_last_input) is not bool:
+        raise TypeError("sequential runtime fixture model echo flag is invalid")
+    if type(handler_name) is not str or not handler_name.isidentifier():
+        raise ValueError("sequential runtime fixture handler name is invalid")
+    if type(consumed_challenge_token) is not str or not consumed_challenge_token:
+        raise ValueError("sequential runtime fixture challenge token is invalid")
+    root = root.expanduser().resolve()
+    base, model_call_log = _build_dependency_fixture(
+        root,
+        memory_recall_items=memory_recall_items,
+        model_behavior="echo_last_input" if model_echo_last_input else "fixed",
+        with_memory_provider_database=memory_mode == "bound",
+        synchronous_memory_handlers=memory_mode == "bound",
+    )
+    _copy_contract_stewards(base.source_root)
+    _write_agent_plugin(
+        base.source_root,
+        handler_source=handler_source,
+        handler_name=handler_name,
+    )
+    _write_computer_plugin(base.source_root)
+    for plugin_id in (
+        "ai.branespace.core.agent_runtime",
+        "ai.branespace.core.computer_resources",
+        AGENT_PLUGIN_ID,
+        COMPUTER_PLUGIN_ID,
+    ):
+        install_enable_activate_plugin(base.app_home, plugin_id, base.source_root)
+
+    runtime = load_plugin_runtime_providers(
+        home=base.app_home,
+        plugin_source_roots=(base.source_root,),
+    )
+    _require_runtime_ready(runtime)
+    fixture = replace(base, runtime=runtime)
+    child = _model_child(fixture)
+    grant_scoped_model_infer(
+        fixture.app_home,
+        caller_plugin_id=AGENT_PLUGIN_ID,
+        provider_id=MODEL_INFER_PROVIDER_ID,
+        provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
+        model_id=RETENTION_MODEL_ID,
+        provider_class="deterministic_test",
+        data_egress_class="none",
+        connection_type_id=None,
+    )
+
+    mounted = mount_plugin_runtime(
+        home=fixture.app_home,
+        loading_result=runtime,
+        source_roots=(fixture.source_root,),
+    )
+    _seed_memory_recall_items(
+        fixture.app_home,
+        memory_recall_items,
+    )
+    runtime_scope = mounted.open_operation_scope()
+    worker: AgentRunSequentialWorkerBootstrapSession | None = None
+    memory_admission: SequentialBoundMemoryAdmission | None = None
+    memory_coordination: SequentialBoundMemoryCoordination | None = None
+    memory_owners: SequentialBoundMemoryRuntimeOwners | None = None
+    try:
+        records = mounted.computer_resources.inspection_records(
+            durable_quarantined_physical_resource_lock_ids=(),
+        )
+        matches = tuple(
+            record
+            for record in records
+            if record.descriptor.display_label == "Sequential fixture computer"
+        )
+        if len(matches) != 1:
+            raise AssertionError("sequential computer fixture did not mount exactly once")
+        prepared_computer = mounted.computer_resources.prepare_resource_for_challenge(
+            resource_reference=matches[0].descriptor.resource_reference,
+            durable_quarantined_physical_resource_lock_ids=(),
+        )
+        facet = next(
+            item
+            for item in runtime.agent_run_sequential_worker_facets
+            if item.provider_id == AGENT_PROVIDER_ID
+        )
+        recipe = facet.worker_launch_recipe
+        if memory_mode == "bound":
+            memory_admission = prepare_sequential_bound_memory_admission(
+                fixture=fixture,
+                mounted_runtime=mounted,
+                worker_facet=facet,
+                caller_plugin_id=AGENT_PLUGIN_ID,
+            )
+        binding = _binding(
+            runtime=runtime,
+            child=child,
+            direct_computer=prepared_computer.binding,
+            requirement_digest=facet.runtime_requirement.digest,
+            recipe=recipe,
+            memory_admission=memory_admission,
+        )
+        times = _delegation_times()
+        commitment = "hmac-sha256:" + ("a" * 64)
+        initiator = AgentRunInitiator.for_local_operator(command_origin="local.cli")
+        authority = sequential_agent_run_authority_scope(
+            initiator=initiator,
+            binding=binding,
+            plan_commitment=commitment,
+        )
+        if memory_admission is not None:
+            memory_coordination = finalize_sequential_bound_memory_coordination(
+                fixture=fixture,
+                mounted_runtime=mounted,
+                admission=memory_admission,
+                binding=binding,
+                authority_scope=authority,
+            )
+        initialized = _initialize_sequential_agent_session_for_test_fixture(
+            app_home=fixture.app_home,
+            initiator=initiator,
+            binding=binding,
+            authority_scope=authority,
+            delegation_scope_seed=SequentialRunDelegationScopeSeed(
+                challenge_id=str(uuid4()),
+                invocation_id=str(uuid4()),
+                command_origin="local.cli",
+                authority_scope=f"app_home:{fixture.app_home}",
+                agent_binding_digest=binding.digest,
+                computer_binding_digest=binding.computer_binding_digest,
+                physical_resource_lock_id=binding.computer_binding["physical_resource_lock_id"],
+                principal_digest=binding.computer_binding["principal_digest"],
+                policy_digest=binding.computer_binding["policy_digest"],
+                limits_digest=binding.computer_binding["limits_digest"],
+                predicate_count=1,
+                plan_commitment=commitment,
+                allowance_total=1,
+                issued_at=times[0],
+                approved_at=times[1],
+                consumed_at=times[2],
+                expires_at=times[3],
+            ),
+        )
+        if initialized.custody is None:
+            raise AssertionError("sequential session fixture did not initialize")
+        claim = initialized.custody.claim_for_worker_launch()
+        request = AgentRunRequest(
+            {"schema_version": 1, "goal": [{"type": "text", "text": goal_text}]}
+        )
+        settings = AgentRunSequentialWorkerSettings(
+            {
+                "schema_id": "agent.run.sequential.worker_settings.v1",
+                "schema_version": 1,
+                "plugin_id": AGENT_PLUGIN_ID,
+                "plugin_version": AGENT_VERSION,
+                "manifest_digest": recipe.activated_manifest_digest,
+                "revision": None,
+                "settings": {},
+            }
+        )
+        computer_plan = AgentRunSequentialComputerPlan(
+            {
+                "schema_id": "agent.run.sequential.computer_plan.v1",
+                "schema_version": 1,
+                "role_alias": "computer",
+                "safe_resource_descriptor": prepared_computer.mounted_resource.descriptor.payload,
+                "approved_cwd": "/tmp",
+                "approved_predicates": [
+                    {
+                        "schema_id": "computer.execute.predicate.run_delegated.v1",
+                        "schema_version": 1,
+                        "predicate_ordinal": 1,
+                        "approval_requirement": "run_delegated",
+                        "predicate_kind": "exact_executable",
+                        "executable": "/bin/printf",
+                    }
+                ],
+                "allowance_total": 1,
+                "delegation_expires_at": times[3],
+                "principal_class": "current_user",
+                "computer_output_flow_id": (
+                    "computer.output_to_agent_bound_model_and_local_operator.v1"
+                ),
+                "mediated_callbacks_only": True,
+                "agent_worker_containment": "none",
+            }
+        )
+        worker = launch_agent_run_sequential_worker(
+            app_home=fixture.app_home,
+            recipe=recipe,
+        )
+        if memory_coordination is not None:
+            memory_owners = build_sequential_bound_memory_runtime_owners(
+                fixture=fixture,
+                mounted_runtime=mounted,
+                coordination=memory_coordination,
+                binding=binding,
+                authority_scope=authority,
+                claim=claim,
+                request=request,
+            )
+        custody = _prepare_sequential_agent_run_execution_for_test_fixture(
+            app_home=fixture.app_home,
+            plugin_source_roots=(fixture.source_root,),
+            mounted_runtime=mounted,
+            runtime_scope=runtime_scope,
+            initialized_session=claim,
+            worker=worker,
+            request=request,
+            original_input=request.text_goals,
+            worker_settings=settings,
+            computer_plan=computer_plan,
+            worker_recipe=recipe,
+            prepared_computer_resource=prepared_computer,
+            model=_bound_model(fixture, child),
+            memory_currentness=None if memory_owners is None else memory_owners.currentness,
+            memory_recall_owner=None if memory_owners is None else memory_owners.recall_owner,
+            memory_recall_revalidate=(
+                None if memory_owners is None else memory_owners.recall_revalidate
+            ),
+            memory_observe_owner=None if memory_owners is None else memory_owners.observe_owner,
+        )
+        yield SequentialRuntimeFixture(
+            app_home=fixture.app_home,
+            source_root=fixture.source_root,
+            mounted_runtime=mounted,
+            worker=worker,
+            custody=custody,
+            model_call_log=model_call_log,
+            memory_call_logs=fixture.call_logs,
+            memory_owners=memory_owners,
+            worker_recipe=recipe,
+            consumed_challenge_token=consumed_challenge_token,
+        )
+    finally:
+        if worker is not None and not worker.is_closed:
+            with suppress(BaseException):
+                worker.terminate()
+        with suppress(BaseException):
+            runtime_scope.revoke()
+        if memory_owners is not None:
+            memory_owners.close()
+        if memory_coordination is not None:
+            memory_coordination.revoke()
+        elif memory_admission is not None:
+            memory_admission.revoke()
+        asyncio.run(mounted.stop())
+
+
+def _seed_memory_recall_items(app_home: Path, items: tuple[str, ...]) -> None:
+    if not items:
+        return
+    path = plugin_database_path(app_home, plugin_id=PROVIDER_ONE_PLUGIN_ID)
+    with closing(connect_plugin_database(path)) as connection:
+        connection.executemany(
+            "INSERT INTO memory_items(item_key) VALUES (?)",
+            ((item,) for item in items),
+        )
+        connection.commit()
+
+
+def _bound_model(fixture, child: _PresealedModelInferenceChild):
+    from branespace.app.services.agent_runs.sequential.model_callback_contracts import (
+        SequentialBoundModelEffectCustody,
+    )
+
+    return SequentialBoundModelEffectCustody(
+        app_home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        child=child,
+    )
+
+
+def _model_child(fixture) -> _PresealedModelInferenceChild:
+    owner = _activation(fixture, AGENT_PLUGIN_ID)
+    provider = next(
+        item
+        for item in fixture.runtime.active_capabilities.descriptors_for(MODEL_INFER_CAPABILITY_NAME)
+        if item.provider_id == MODEL_INFER_PROVIDER_ID
+    )
+    provider_activation = _activation(fixture, MODEL_PROVIDER_PLUGIN_ID)
+    provider_contract = next(
+        item
+        for item in fixture.runtime.provider_contract_sidecars
+        if item.provider_id == MODEL_INFER_PROVIDER_ID
+    )
+    authority = next(
+        item
+        for item in fixture.runtime.model_inference_authorities
+        if item.provider_id == MODEL_INFER_PROVIDER_ID
+    )
+    plan = plan_model_inference_provider_bindings(
+        active_capabilities=handler_ready_active_capabilities(
+            fixture.runtime,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+        ),
+        primary_provider_id=MODEL_INFER_PROVIDER_ID,
+        downstream_provider_id=None,
+        downstream_requirements=fixture.runtime.model_inference_downstream_requirements,
+    )
+    binding_context = model_inference_provider_binding_context_from_plan(plan)
+    if binding_context is None:
+        raise AssertionError("sequential fixture model binding did not resolve")
+    authority_scope = ModelInferenceAuthorityScope.from_parts(
+        provider_id=provider.provider_id,
+        provider_plugin_id=provider.provider_plugin_id,
+        provider_class=authority.provider_class,
+        model_id=RETENTION_MODEL_ID,
+        data_egress_class=authority.data_egress_class,
+        connection_type_id=authority.connection_type_id,
+    )
+    return _PresealedModelInferenceChild(
+        caller_activation=owner,
+        provider=provider,
+        provider_activation=provider_activation,
+        provider_contract=provider_contract,
+        authority_scope=authority_scope,
+        binding_context=binding_context,
+    )
+
+
+def _binding(
+    *,
+    runtime,
+    child,
+    direct_computer,
+    requirement_digest,
+    recipe,
+    memory_admission=None,
+):
+    agent_sidecar = next(
+        item for item in runtime.provider_contract_sidecars if item.provider_id == AGENT_PROVIDER_ID
+    )
+    computer = {
+        "schema_id": "computer.execute.binding.trusted_host.run_delegated.v1",
+        "schema_version": 1,
+        "profile_id": "computer.execute.run_delegated.agent_sequential.v1",
+        **{
+            field_name: getattr(direct_computer, field_name)
+            for field_name in (
+                "capability_name",
+                "host_generation_id",
+                "provider_id",
+                "provider_plugin_id",
+                "activated_manifest_digest",
+                "runtime_artifact_revision",
+                "contract_steward_plugin_id",
+                "contract_id",
+                "contract_digest",
+                "runtime_sidecar_steward_plugin_id",
+                "runtime_sidecar_contract_id",
+                "runtime_sidecar_contract_digest",
+                "resource_reference",
+                "provider_resource_id",
+                "resource_descriptor_revision",
+                "resource_descriptor_digest",
+                "physical_resource_lock_id",
+                "principal_class",
+                "principal_digest",
+                "trust_class",
+                "containment",
+                "policy_digest",
+                "limits_digest",
+            )
+        },
+        "platform_family": "posix",
+    }
+    model = child.provider_activation
+    return SequentialAgentRunBinding(
+        {
+            "schema_id": "agent.run.sequential.binding.v1",
+            "schema_version": 1,
+            "execution_profile": "agent.run.sequential.trusted_host.v1",
+            "capability_name": "agent.run",
+            "host_generation_id": direct_computer.host_generation_id,
+            "agent_provider_id": AGENT_PROVIDER_ID,
+            "agent_provider_plugin_id": AGENT_PLUGIN_ID,
+            "agent_manifest_digest": recipe.activated_manifest_digest,
+            "agent_runtime_artifact_revision": recipe.runtime_artifact_revision,
+            "agent_contract_steward_plugin_id": agent_sidecar.steward_plugin_id,
+            "agent_contract_id": agent_sidecar.contract_id,
+            "agent_contract_digest": agent_sidecar.contract_digest,
+            "agent_runtime_sidecar_steward_plugin_id": agent_sidecar.steward_plugin_id,
+            "agent_runtime_sidecar_contract_id": agent_sidecar.contract_id,
+            "agent_runtime_sidecar_contract_digest": agent_sidecar.contract_digest,
+            "agent_worker_handler_facet_id": "agent.run.worker_handler.sequential.v1",
+            "agent_settings_revision": None,
+            "model_provider_id": child.provider.provider_id,
+            "model_provider_plugin_id": child.provider.provider_plugin_id,
+            "model_id": child.authority_scope.payload["model"]["model_id"],
+            "model_manifest_digest": model.manifest_digest,
+            "model_runtime_artifact_revision": model.runtime_artifact_revision,
+            "model_contract_steward_plugin_id": child.provider_contract.steward_plugin_id,
+            "model_contract_id": child.provider_contract.contract_id,
+            "model_contract_digest": child.provider_contract.contract_digest,
+            "model_runtime_sidecar_steward_plugin_id": (child.provider_contract.steward_plugin_id),
+            "model_runtime_sidecar_contract_id": child.provider_contract.contract_id,
+            "model_runtime_sidecar_contract_digest": (child.provider_contract.contract_digest),
+            "model_authority_scope_schema_id": child.authority_scope.schema_id,
+            "model_authority_scope_digest": child.authority_scope.digest,
+            **sequential_bound_memory_binding_fields(memory_admission),
+            "computer_binding": computer,
+            "computer_output_flow_id": (
+                "computer.output_to_agent_bound_model_and_local_operator.v1"
+            ),
+            "runtime_requirement_digest": requirement_digest,
+        }
+    )
+
+
+def _delegation_times() -> tuple[str, str, str, str]:
+    now = datetime.now(UTC).replace(microsecond=0)
+    return tuple(
+        value.isoformat().replace("+00:00", "Z")
+        for value in (
+            now - timedelta(seconds=3),
+            now - timedelta(seconds=2),
+            now - timedelta(seconds=1),
+            now + timedelta(minutes=5),
+        )
+    )  # type: ignore[return-value]
+
+
+def _copy_contract_stewards(source_root: Path) -> None:
+    repository = Path(__file__).resolve().parents[3]
+    for source_name, destination_name in (
+        ("core.agent_runtime", "core_agent_runtime"),
+        ("core.computer_resources", "core_computer_resources"),
+    ):
+        shutil.copytree(
+            repository / "plugins" / source_name,
+            source_root / destination_name,
+        )
+
+
+def _write_agent_plugin(
+    source_root: Path,
+    *,
+    handler_source: str,
+    handler_name: str,
+) -> None:
+    plugin = source_root / "sequential_agent"
+    plugin.mkdir()
+    manifest = {
+        "id": AGENT_PLUGIN_ID,
+        "name": "Sequential agent fixture",
+        "version": AGENT_VERSION,
+        "type": "feature",
+        "entrypoints": {"python": "runtime:register"},
+        "runtime_artifacts": ["runtime.py", "sequential.py"],
+        "capabilities": {
+            "provides": [
+                {
+                    "name": "agent.run",
+                    "risk_class": "high",
+                    "contract_references": [_AGENT_CONTRACT_REFERENCE],
+                }
+            ],
+            "requires": ["model.infer"],
+            "contract_requirements": [
+                {"name": "model.infer", "accepts": [_MODEL_CONTRACT_REFERENCE]}
+            ],
+        },
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+    (plugin / "plugin.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (plugin / "runtime.py").write_text(
+        f"""def register(context):
+    context.provide_capability(
+        provider_id={AGENT_PROVIDER_ID!r},
+        capability_name="agent.run",
+        risk_class="high",
+    )
+    context.declare_agent_run_worker_handler(
+        provider_id={AGENT_PROVIDER_ID!r},
+        execution_profile="agent.run.sequential.trusted_host.v1",
+        staged_module_name="sequential",
+        handler_name={handler_name!r},
+    )
+    context.declare_provider_contract(
+        provider_id={AGENT_PROVIDER_ID!r},
+        steward_plugin_id="ai.branespace.core.agent_runtime",
+        contract_id="agent.run.sequential.trusted_host.v1",
+        contract_digest={AGENT_RUN_SEQUENTIAL_CONTRACT_DIGEST!r},
+    )
+""",
+        encoding="utf-8",
+    )
+    (plugin / "sequential.py").write_text(handler_source, encoding="utf-8")
+
+
+def _write_computer_plugin(source_root: Path) -> None:
+    plugin = source_root / "sequential_computer"
+    plugin.mkdir()
+    manifest = {
+        "id": COMPUTER_PLUGIN_ID,
+        "name": "Sequential computer fixture",
+        "version": "0.1.0",
+        "type": "provider",
+        "entrypoints": {"python": "runtime:register"},
+        "runtime_artifacts": ["runtime.py"],
+        "capabilities": {
+            "provides": [
+                {
+                    "name": "computer.execute",
+                    "risk_class": "critical",
+                    "contract_references": [_COMPUTER_CONTRACT_REFERENCE],
+                }
+            ],
+            "requires": [],
+        },
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+    }
+    (plugin / "plugin.json").write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    (plugin / "runtime.py").write_text(
+        f"""from branespace.app.runtime.computer_host import resolve_local_macos_computer_host_facts
+from branespace.kernel.domain.computer.resources.execution_limits_policies import ComputerExecutionLimits
+from branespace.kernel.domain.computer.resources.resource_declarations import (
+    ComputerResourceAffordances,
+    ComputerResourceDescriptorDeclaration,
+    ComputerResourceShellProfile,
+)
+from branespace.kernel.domain.computer.resources.resource_primitives import (
+    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
+    COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
+)
+from branespace.kernel.domain.governance.permissions import RiskClass
+
+
+def resource():
+    facts = resolve_local_macos_computer_host_facts()
+    return ComputerResourceDescriptorDeclaration(
+        schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
+        provider_resource_id="sequential.local",
+        provider_principal_revision="sequential-fixture-principal-v1",
+        display_label="Sequential fixture computer",
+        target_kind="local_current_host",
+        platform_family=facts.platform_family,
+        platform_release=facts.platform_release,
+        platform_build=facts.platform_build,
+        architecture=facts.architecture,
+        shell_profiles=(ComputerResourceShellProfile(
+            shell_profile_id="shell.posix.sh.v1",
+            executable="/bin/sh",
+            executable_revision="sequential-fixture-shell-v1",
+            dialect_id="shell.posix.v1",
+        ),),
+        principal_class="current_user",
+        trust_class="trusted_host",
+        containment="none",
+        affordances=ComputerResourceAffordances(
+            filesystem="ambient", network="ambient", persistence="ambient",
+            stdin="eof", pty="unsupported", streaming="buffered",
+            background="unsupported", descendant_lifetime="unmanaged",
+        ),
+        limits=ComputerExecutionLimits(
+            schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
+            deadline_milliseconds=120000, stdout_bytes=786432,
+            stderr_bytes=786432, argument_count=128, argument_bytes=8192,
+            aggregate_argument_bytes=65536, command_line_limit=None,
+            command_line_unit="none", concurrency=1,
+        ),
+    )
+
+
+def execute(request, context):
+    return {{"schema_version": 1, "outcome": "launch_failed"}}
+
+
+def register(context):
+    context.provide_capability(
+        provider_id={COMPUTER_PROVIDER_ID!r},
+        capability_name="computer.execute",
+        risk_class=RiskClass.CRITICAL,
+        handler=execute,
+    )
+    context.declare_computer_resource_resolver(
+        provider_id={COMPUTER_PROVIDER_ID!r}, resolver=resource,
+    )
+    context.declare_provider_contract(
+        provider_id={COMPUTER_PROVIDER_ID!r},
+        steward_plugin_id={COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID!r},
+        contract_id={COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID!r},
+        contract_digest={COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST!r},
+    )
+""",
+        encoding="utf-8",
+    )
+
+
+def _require_runtime_ready(runtime: PluginRuntimeLoadingResult) -> None:
+    failures = tuple(
+        result for result in runtime.plugin_results if result.state.value.startswith("failed")
+    )
+    if failures:
+        raise AssertionError(
+            "sequential runtime fixture failed to load: "
+            + "; ".join(f"{item.plugin_id}: {item.detail}" for item in failures)
+        )
+
+
+__all__ = [
+    "AGENT_PLUGIN_ID",
+    "AGENT_PROVIDER_ID",
+    "SequentialRuntimeFixture",
+    "sequential_runtime_fixture",
+]

@@ -5,7 +5,9 @@ from contextlib import suppress
 from pathlib import Path
 
 from branespace.app.services.memory.operation_authority.invocation_events import (
+    _ProvenMemoryOperationIntent,
     _record_memory_operation_intent,
+    _require_caller_owned_memory_operation_intent,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _CertifiedUnpinnedMemoryRecallParticipant,
@@ -169,6 +171,7 @@ def _invoke_memory_recall_profile_participant(
     command_origin: str,
     vault: SecretVault | None,
     revalidate_outer_flow: Callable[[], str | None],
+    proven_intent: _ProvenMemoryOperationIntent | None = None,
 ) -> _MemoryRecallParticipantInvocationResult:
     """Consume one exact profile lane through its capsule-owned custody."""
 
@@ -236,6 +239,7 @@ def _invoke_memory_recall_profile_participant(
             vault=vault,
             revalidate_outer_flow=revalidate_outer_flow,
             profile_revalidation=profile_revalidation,
+            proven_intent=proven_intent,
         )
     except Exception:
         result = _result("unavailable")
@@ -277,6 +281,7 @@ def _run_memory_recall_profile_participant(
     vault: SecretVault | None,
     revalidate_outer_flow: Callable[[], str | None],
     profile_revalidation: Callable[[], str | None],
+    proven_intent: _ProvenMemoryOperationIntent | None = None,
 ) -> _MemoryRecallParticipantInvocationResult:
     """Run one already-claimed profile Recall effect without generic rederivation."""
 
@@ -306,6 +311,14 @@ def _run_memory_recall_profile_participant(
         ):
             raise ValueError
         _resolve_memory_recall_execution_profile(participant=participant)
+        if proven_intent is not None:
+            _require_caller_owned_memory_operation_intent(
+                intent=proven_intent,
+                app_home=resolved_home,
+                operation_id=operation_id,
+                parent_operation_id=parent_operation_id,
+                participant=participant,
+            )
     except Exception:
         return _result("unavailable")
 
@@ -349,7 +362,8 @@ def _run_memory_recall_profile_participant(
                     "items": [],
                 }
             )
-            intent = _record_memory_operation_intent(
+            intent = _profile_effect_intent(
+                proven_intent=proven_intent,
                 app_home=resolved_home,
                 operation_id=operation_id,
                 parent_operation_id=parent_operation_id,
@@ -381,7 +395,8 @@ def _run_memory_recall_profile_participant(
         return _result("unavailable")
 
     try:
-        intent = _record_memory_operation_intent(
+        intent = _profile_effect_intent(
+            proven_intent=proven_intent,
             app_home=resolved_home,
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
@@ -481,6 +496,30 @@ def _run_memory_recall_profile_participant(
     except BaseException:
         _interrupt_no_raise(controller, operation)
         raise
+
+
+def _profile_effect_intent(
+    *,
+    proven_intent: _ProvenMemoryOperationIntent | None,
+    app_home: Path,
+    operation_id: str,
+    parent_operation_id: str,
+    participant: PreparedMemoryRecallParticipant,
+) -> _ProvenMemoryOperationIntent:
+    if proven_intent is not None:
+        return _require_caller_owned_memory_operation_intent(
+            intent=proven_intent,
+            app_home=app_home,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            participant=participant,
+        )
+    return _record_memory_operation_intent(
+        app_home=app_home,
+        operation_id=operation_id,
+        parent_operation_id=parent_operation_id,
+        participant=participant,
+    )
 
 
 def _run_memory_recall_participant(

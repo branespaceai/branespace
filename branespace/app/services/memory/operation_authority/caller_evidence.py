@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, NoReturn
 
+from branespace.app.services.memory.operation_authority.caller_execution_identity import (
+    _MemoryProfileCallerExecutionIdentity,
+)
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObserveParticipant,
     PreparedMemoryObservePlan,
@@ -12,7 +15,9 @@ from branespace.kernel.domain.agents.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
 )
-from branespace.kernel.domain.agents.memory_aware_bindings import AgentRunMemoryAwareBinding
+from branespace.kernel.domain.agents.memory_aware_bindings import (
+    AgentRunMemoryAwareBinding,
+)
 from branespace.kernel.domain.agents.memory_aware_primitives import (
     AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
     AGENT_RUN_MEMORY_OBSERVE_MINIMUM_PARTICIPANTS,
@@ -27,6 +32,10 @@ from branespace.kernel.domain.memory.memory_operations import (
 if TYPE_CHECKING:
     from branespace.app.services.agent_runs.memory_aware.bindings import (
         _AgentRunMemoryAwareOuterPrebinding,
+    )
+    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+        _AgentRunSequentialMemoryOuterPrebinding,
+        _SequentialMemoryProfileCallerConstructionPairCustody,
     )
     from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
         _MemoryObservePrebindingSelection,
@@ -46,7 +55,9 @@ class _MemoryProfileScopedCallerUnavailable(RuntimeError):
 class _ProfileScopedCallerEvidence:
     __slots__ = (
         "capability_name",
+        "construction_pair_custody",
         "outer_prebinding",
+        "profile",
         "role",
         "selection_snapshots",
         "selections",
@@ -55,19 +66,25 @@ class _ProfileScopedCallerEvidence:
     def __init__(
         self,
         *,
-        outer_prebinding: _AgentRunMemoryAwareOuterPrebinding,
+        outer_prebinding: _AgentRunMemoryAwareOuterPrebinding
+        | _AgentRunSequentialMemoryOuterPrebinding,
         selections: tuple[_MemoryRecallPrebindingSelection, ...]
         | tuple[_MemoryObservePrebindingSelection, ...],
         selection_snapshots: tuple[_MemoryRecallPrebindingSelection, ...]
         | tuple[_MemoryObservePrebindingSelection, ...],
         role: str,
         capability_name: str,
+        profile: str,
+        construction_pair_custody: _SequentialMemoryProfileCallerConstructionPairCustody
+        | None = None,
     ) -> None:
         self.outer_prebinding = outer_prebinding
         self.selections = selections
         self.selection_snapshots = selection_snapshots
         self.role = role
         self.capability_name = capability_name
+        self.profile = profile
+        self.construction_pair_custody = construction_pair_custody
 
     def __repr__(self) -> str:
         return "<Memory profile-scoped caller evidence>"
@@ -82,7 +99,13 @@ def _build_caller_evidence(
     capability_name: str,
 ) -> _ProfileScopedCallerEvidence:
     try:
-        _revalidate_outer_prebinding(outer_prebinding)
+        from branespace.app.services.agent_runs.memory_aware.bindings import (
+            _AgentRunMemoryAwareOuterPrebinding,
+        )
+
+        if type(outer_prebinding) is not _AgentRunMemoryAwareOuterPrebinding:
+            raise ValueError
+        outer_prebinding._revalidate_currentness()
         snapshots = _selection_snapshots(
             selections=selections,
             capability_name=capability_name,
@@ -93,7 +116,48 @@ def _build_caller_evidence(
             selection_snapshots=snapshots,
             role=role,
             capability_name=capability_name,
+            profile="memory_aware",
+            construction_pair_custody=None,
         )
+        _revalidate_stored_caller_evidence(evidence)
+        return evidence
+    except _MemoryProfileScopedCallerUnavailable:
+        raise
+    except Exception:
+        raise _unavailable() from None
+
+
+def _build_sequential_caller_evidence(
+    *,
+    outer_prebinding: _AgentRunSequentialMemoryOuterPrebinding,
+    selections: tuple[_MemoryRecallPrebindingSelection, ...]
+    | tuple[_MemoryObservePrebindingSelection, ...],
+    role: str,
+    capability_name: str,
+    construction_pair_custody: _SequentialMemoryProfileCallerConstructionPairCustody,
+) -> _ProfileScopedCallerEvidence:
+    try:
+        from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+            _AgentRunSequentialMemoryOuterPrebinding,
+        )
+
+        if type(outer_prebinding) is not _AgentRunSequentialMemoryOuterPrebinding:
+            raise ValueError
+        outer_prebinding._revalidate_currentness()
+        snapshots = _selection_snapshots(
+            selections=selections,
+            capability_name=capability_name,
+        )
+        evidence = _ProfileScopedCallerEvidence(
+            outer_prebinding=outer_prebinding,
+            selections=selections,
+            selection_snapshots=snapshots,
+            role=role,
+            capability_name=capability_name,
+            profile="sequential",
+            construction_pair_custody=construction_pair_custody,
+        )
+        construction_pair_custody._register_caller_evidence(evidence)
         _revalidate_stored_caller_evidence(evidence)
         return evidence
     except _MemoryProfileScopedCallerUnavailable:
@@ -105,7 +169,8 @@ def _build_caller_evidence(
 def _revalidate_caller_evidence(
     *,
     evidence: _ProfileScopedCallerEvidence,
-    outer_prebinding: _AgentRunMemoryAwareOuterPrebinding,
+    outer_prebinding: _AgentRunMemoryAwareOuterPrebinding
+    | _AgentRunSequentialMemoryOuterPrebinding,
     selections: tuple[_MemoryRecallPrebindingSelection, ...]
     | tuple[_MemoryObservePrebindingSelection, ...],
 ) -> None:
@@ -114,6 +179,7 @@ def _revalidate_caller_evidence(
             type(evidence) is not _ProfileScopedCallerEvidence
             or outer_prebinding is not evidence.outer_prebinding
             or selections is not evidence.selections
+            or not _outer_type_matches_profile(evidence)
         ):
             raise ValueError
         _revalidate_stored_caller_evidence(evidence)
@@ -127,7 +193,8 @@ def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence) -
     try:
         if type(evidence) is not _ProfileScopedCallerEvidence:
             raise ValueError
-        _revalidate_outer_prebinding(evidence.outer_prebinding)
+        _revalidate_evidence_outer(evidence)
+        _revalidate_construction_pair_for_evidence(evidence)
         current_snapshots = _selection_snapshots(
             selections=evidence.selections,
             capability_name=evidence.capability_name,
@@ -140,19 +207,178 @@ def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence) -
         raise _unavailable() from None
 
 
-def _revalidate_outer_prebinding(
-    outer_prebinding: _AgentRunMemoryAwareOuterPrebinding,
+def _revalidate_stored_caller_evidence_structure(
+    evidence: _ProfileScopedCallerEvidence,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
 ) -> None:
-    from branespace.app.services.agent_runs.memory_aware.bindings import (
-        _AgentRunMemoryAwareOuterPrebinding,
-    )
+    """Recheck transferred sequential evidence without refreshing its outer roles."""
 
-    if type(outer_prebinding) is not _AgentRunMemoryAwareOuterPrebinding:
-        raise _unavailable()
     try:
-        outer_prebinding._revalidate_currentness()
+        if (
+            type(evidence) is not _ProfileScopedCallerEvidence
+            or evidence.profile != "sequential"
+            or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+        ):
+            raise ValueError
+        from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+            _AgentRunSequentialMemoryOuterPrebinding,
+            _SequentialMemoryProfileCallerConstructionPairCustody,
+        )
+
+        if (
+            type(evidence.outer_prebinding) is not _AgentRunSequentialMemoryOuterPrebinding
+            or type(evidence.construction_pair_custody)
+            is not _SequentialMemoryProfileCallerConstructionPairCustody
+        ):
+            raise ValueError
+        execution_identity._revalidate_caller_evidence_structure(
+            outer_prebinding=evidence.outer_prebinding,
+            profile=evidence.profile,
+        )
+        if (
+            _selection_snapshots(
+                selections=evidence.selections,
+                capability_name=evidence.capability_name,
+            )
+            != evidence.selection_snapshots
+        ):
+            raise ValueError
+    except _MemoryProfileScopedCallerUnavailable:
+        raise
     except Exception:
         raise _unavailable() from None
+
+
+def _revalidate_evidence_outer(evidence: _ProfileScopedCallerEvidence) -> None:
+    if type(evidence) is not _ProfileScopedCallerEvidence:
+        raise _unavailable()
+    try:
+        if evidence.profile == "memory_aware":
+            from branespace.app.services.agent_runs.memory_aware.bindings import (
+                _AgentRunMemoryAwareOuterPrebinding,
+            )
+
+            if type(evidence.outer_prebinding) is not _AgentRunMemoryAwareOuterPrebinding:
+                raise ValueError
+        elif evidence.profile == "sequential":
+            from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+                _AgentRunSequentialMemoryOuterPrebinding,
+            )
+
+            if type(evidence.outer_prebinding) is not _AgentRunSequentialMemoryOuterPrebinding:
+                raise ValueError
+        else:
+            raise ValueError
+        if evidence.profile == "memory_aware":
+            evidence.outer_prebinding._revalidate_currentness()
+        else:
+            evidence.outer_prebinding._revalidate_currentness()
+    except Exception:
+        raise _unavailable() from None
+
+
+def _outer_type_matches_profile(evidence: _ProfileScopedCallerEvidence) -> bool:
+    try:
+        _revalidate_evidence_outer(evidence)
+    except Exception:
+        return False
+    return True
+
+
+def _revalidate_construction_pair_for_evidence(
+    evidence: _ProfileScopedCallerEvidence,
+) -> None:
+    if evidence.profile == "memory_aware":
+        if evidence.construction_pair_custody is not None:
+            raise _unavailable()
+        return
+    if evidence.profile != "sequential":
+        raise _unavailable()
+    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+        _SequentialMemoryProfileCallerConstructionPairCustody,
+    )
+
+    custody = evidence.construction_pair_custody
+    if type(custody) is not _SequentialMemoryProfileCallerConstructionPairCustody:
+        raise _unavailable()
+    custody._revalidate_caller_evidence(evidence)
+
+
+def _revoke_construction_pair_for_evidence(evidence: _ProfileScopedCallerEvidence) -> None:
+    if type(evidence) is not _ProfileScopedCallerEvidence:
+        return
+    if evidence.profile != "sequential":
+        return
+    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+        _SequentialMemoryProfileCallerConstructionPairCustody,
+    )
+
+    custody = evidence.construction_pair_custody
+    if type(custody) is _SequentialMemoryProfileCallerConstructionPairCustody:
+        custody._revoke_before_transfer()
+
+
+def _transfer_construction_pair_for_finalization(
+    *,
+    recall_evidence: _ProfileScopedCallerEvidence,
+    observe_evidence: _ProfileScopedCallerEvidence,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
+) -> None:
+    if (
+        type(recall_evidence) is not _ProfileScopedCallerEvidence
+        or type(observe_evidence) is not _ProfileScopedCallerEvidence
+    ):
+        raise _unavailable()
+    if recall_evidence.profile == observe_evidence.profile == "memory_aware":
+        if (
+            recall_evidence.construction_pair_custody is not None
+            or observe_evidence.construction_pair_custody is not None
+        ):
+            raise _unavailable()
+        return
+    if recall_evidence.profile != "sequential" or observe_evidence.profile != "sequential":
+        raise _unavailable()
+    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+        _SequentialMemoryProfileCallerConstructionPairCustody,
+    )
+
+    custody = recall_evidence.construction_pair_custody
+    if (
+        type(custody) is not _SequentialMemoryProfileCallerConstructionPairCustody
+        or observe_evidence.construction_pair_custody is not custody
+    ):
+        raise _unavailable()
+    custody._transfer_to_execution_identity(
+        recall_evidence=recall_evidence,
+        observe_evidence=observe_evidence,
+        execution_identity=execution_identity,
+    )
+
+
+def _revalidate_plan_caller_activation(
+    *,
+    evidence: _ProfileScopedCallerEvidence,
+    caller_activation: object,
+) -> None:
+    _revalidate_evidence_outer(evidence)
+    if evidence.profile == "memory_aware":
+        from branespace.app.services.agent_runs.memory_aware.bindings import (
+            _AgentRunMemoryAwareOuterPrebinding,
+        )
+
+        outer = evidence.outer_prebinding
+        if type(outer) is not _AgentRunMemoryAwareOuterPrebinding:
+            raise _unavailable()
+        outer._revalidate_memory_plan_caller_activation(caller_activation)
+        return
+    from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+        _AgentRunSequentialMemoryOuterPrebinding,
+    )
+
+    outer = evidence.outer_prebinding
+    if type(outer) is not _AgentRunSequentialMemoryOuterPrebinding:
+        raise _unavailable()
+    outer._revalidate_memory_plan_caller_activation(caller_activation)
 
 
 def _selection_snapshots(
@@ -218,7 +444,10 @@ def _validate_admission_plan(
         if type(plan) is not plan_type or plan.caller_activation is not caller_activation:
             raise ValueError
         plan.__post_init__()
-        evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+        _revalidate_plan_caller_activation(
+            evidence=evidence,
+            caller_activation=caller_activation,
+        )
         current_snapshots = _selection_snapshots(
             selections=evidence.selections,
             capability_name=evidence.capability_name,
@@ -250,11 +479,10 @@ def _validate_admission_plan(
         raise _unavailable() from None
 
 
-def _validate_final_plan(
+def _validate_execution_identity_final_plan(
     *,
     evidence: _ProfileScopedCallerEvidence,
-    binding: AgentRunMemoryAwareBinding,
-    authority_scope: AgentRunMemoryAwareAuthorityScope,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
     plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
 ) -> None:
     from branespace.app.services.memory.operation_coordination.plans.models import (
@@ -267,11 +495,85 @@ def _validate_final_plan(
     try:
         if (
             type(evidence) is not _ProfileScopedCallerEvidence
+            or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+        ):
+            raise ValueError
+        sequential = evidence.profile == "sequential"
+        if sequential:
+            _revalidate_stored_caller_evidence_structure(evidence, execution_identity)
+        else:
+            _revalidate_evidence_outer(evidence)
+            execution_identity._revalidate_caller_evidence(
+                outer_prebinding=evidence.outer_prebinding,
+                profile=evidence.profile,
+            )
+        if evidence.capability_name == MEMORY_RECALL_CAPABILITY_NAME:
+            plan_type = PreparedMemoryRecallPlan
+            participant_type = PreparedMemoryRecallParticipant
+        elif evidence.capability_name == MEMORY_OBSERVE_CAPABILITY_NAME:
+            plan_type = PreparedMemoryObservePlan
+            participant_type = PreparedMemoryObserveParticipant
+        else:
+            raise ValueError
+        if type(plan) is not plan_type:
+            raise ValueError
+        plan.__post_init__()
+        if sequential:
+            execution_identity._revalidate_plan_structure(plan)
+        else:
+            _revalidate_plan_caller_activation(
+                evidence=evidence,
+                caller_activation=plan.caller_activation,
+            )
+            execution_identity._revalidate_plan(plan)
+        if len(plan.participants) != len(evidence.selection_snapshots):
+            raise ValueError
+        for participant, snapshot in zip(
+            plan.participants,
+            evidence.selection_snapshots,
+            strict=True,
+        ):
+            if type(participant) is not participant_type:
+                raise ValueError
+            participant.__post_init__()
+            if (
+                participant.caller_activation is not plan.caller_activation
+                or not _prepared_selection_matches_prebinding(
+                    participant=participant,
+                    snapshot=snapshot,
+                    capability_name=evidence.capability_name,
+                )
+            ):
+                raise ValueError
+    except _MemoryProfileScopedCallerUnavailable:
+        raise
+    except Exception:
+        raise _unavailable() from None
+
+
+def _validate_final_plan(
+    *,
+    evidence: _ProfileScopedCallerEvidence,
+    binding: AgentRunMemoryAwareBinding,
+    authority_scope: AgentRunMemoryAwareAuthorityScope,
+    plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
+) -> None:
+    """Preserve the exact standalone ADR-121 lane-finalization contract."""
+
+    try:
+        from branespace.app.services.agent_runs.memory_aware.bindings import (
+            _AgentRunMemoryAwareOuterPrebinding,
+        )
+
+        if (
+            type(evidence) is not _ProfileScopedCallerEvidence
+            or evidence.profile != "memory_aware"
+            or type(evidence.outer_prebinding) is not _AgentRunMemoryAwareOuterPrebinding
             or type(binding) is not AgentRunMemoryAwareBinding
             or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
         ):
             raise ValueError
-        _revalidate_outer_prebinding(evidence.outer_prebinding)
+        _revalidate_evidence_outer(evidence)
         validate_agent_run_memory_aware_authority_scope_matches_binding(
             authority_scope,
             binding,
@@ -291,7 +593,10 @@ def _validate_final_plan(
         if type(plan) is not plan_type:
             raise ValueError
         plan.__post_init__()
-        evidence.outer_prebinding._revalidate_memory_plan_caller_activation(plan.caller_activation)
+        _revalidate_plan_caller_activation(
+            evidence=evidence,
+            caller_activation=plan.caller_activation,
+        )
         evidence.outer_prebinding._revalidate_outer_binding_roles(binding)
         if len(plan.participants) != len(evidence.selection_snapshots):
             raise ValueError

@@ -9,29 +9,50 @@ from branespace.app.services.memory.operation_authority.caller_evidence import (
     _ProfileScopedCallerEvidence,
     _raise_admission_failure,
     _revalidate_caller_evidence,
+    _revalidate_plan_caller_activation,
     _revalidate_stored_caller_evidence,
+    _revoke_construction_pair_for_evidence,
     _selection_snapshots,
     _unavailable,
     _validate_admission_plan,
-    _validate_final_plan,
+)
+from branespace.app.services.memory.operation_authority.caller_runtime_bridge import (
+    _caller_activation_for_exact_mounted_runtime,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _FINAL_SEAL_GUARD as _FINAL_SEAL_GUARD,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _PARTICIPANT_SEAL_GUARD as _PARTICIPANT_SEAL_GUARD,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _FinalizedMemoryObserveCallerSeal as _FinalizedMemoryObserveCallerSeal,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _FinalizedMemoryRecallCallerSeal as _FinalizedMemoryRecallCallerSeal,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _FinalizedProfileCallerSeal as _FinalizedProfileCallerSeal,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _MemoryObserveParticipantCallerSeal as _MemoryObserveParticipantCallerSeal,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _MemoryRecallParticipantCallerSeal as _MemoryRecallParticipantCallerSeal,
+)
+from branespace.app.services.memory.operation_authority.caller_seals import (
+    _ProfileScopedParticipantSeal as _ProfileScopedParticipantSeal,
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
-    PreparedMemoryObserveParticipant,
     PreparedMemoryObservePlan,
-    PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
 )
-from branespace.kernel.domain.agents.memory_aware_authority import AgentRunMemoryAwareAuthorityScope
-from branespace.kernel.domain.agents.memory_aware_bindings import AgentRunMemoryAwareBinding
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
 
 if TYPE_CHECKING:
-    from branespace.app.services.agent_runs.memory_aware.bindings import (
-        _AgentRunMemoryAwareOuterPrebinding,
-    )
     from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
         _MemoryObservePrebindingSelection,
         _MemoryRecallPrebindingSelection,
@@ -45,8 +66,6 @@ __all__: tuple[str, ...] = ()
 
 _CONSTRUCTION_GUARD = object()
 _PLAN_ADMISSION_LEASE_GUARD = object()
-_FINAL_SEAL_GUARD = object()
-_PARTICIPANT_SEAL_GUARD = object()
 
 
 class _ProfileCallerConstructionClaim:
@@ -77,7 +96,7 @@ class _ProfileCallerConstructionClaim:
     def _revalidate_construction_evidence(
         self,
         *,
-        outer_prebinding: _AgentRunMemoryAwareOuterPrebinding,
+        outer_prebinding: object,
         selections: tuple[_MemoryRecallPrebindingSelection, ...]
         | tuple[_MemoryObservePrebindingSelection, ...],
     ) -> None:
@@ -231,7 +250,7 @@ class _ProfileCallerConstructionClaim:
         self,
         *,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-    ) -> _AgentRunMemoryAwareOuterPrebinding:
+    ) -> object:
         try:
             with self.__lock:
                 if self.__state != "admitted" or self.__admitted_plan is not plan:
@@ -278,12 +297,14 @@ class _ProfileCallerConstructionClaim:
     def _revoke(self) -> None:
         with self.__lock:
             self.__state = "revoked"
+            evidence = self.__evidence
             admission_lease = self.__admission_lease
             seal = self.__final_seal
         if isinstance(admission_lease, _ProfilePlanAdmissionLease):
             admission_lease._revoke_from_owner()
         if isinstance(seal, _FinalizedProfileCallerSeal):
             seal._revoke()
+        _revoke_construction_pair_for_evidence(evidence)
 
     def __copy__(self) -> NoReturn:
         raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
@@ -375,7 +396,10 @@ class _ProfilePlanAdmissionLease:
                 owner = self.__owner
                 evidence = self.__evidence
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
-            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            _revalidate_plan_caller_activation(
+                evidence=evidence,
+                caller_activation=caller_activation,
+            )
             with self.__lock:
                 if (
                     self.__state != "live"
@@ -404,12 +428,11 @@ class _ProfilePlanAdmissionLease:
                 owner = self.__owner
                 evidence = self.__evidence
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
-            caller_activation = (
-                evidence.outer_prebinding._caller_activation_for_exact_mounted_runtime(
-                    mounted_runtime=mounted_runtime,
-                    app_home=app_home,
-                    source_roots=source_roots,
-                )
+            caller_activation = _caller_activation_for_exact_mounted_runtime(
+                evidence=evidence,
+                mounted_runtime=mounted_runtime,
+                app_home=app_home,
+                source_roots=source_roots,
             )
             with self.__lock:
                 if (
@@ -438,7 +461,10 @@ class _ProfilePlanAdmissionLease:
                 owner = self.__owner
                 evidence = self.__evidence
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
-            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            _revalidate_plan_caller_activation(
+                evidence=evidence,
+                caller_activation=caller_activation,
+            )
             with self.__lock:
                 if (
                     self.__state != "live"
@@ -467,12 +493,11 @@ class _ProfilePlanAdmissionLease:
                 evidence = self.__evidence
                 caller_activation = self.__caller_activation
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
-            current_activation = (
-                evidence.outer_prebinding._caller_activation_for_exact_mounted_runtime(
-                    mounted_runtime=mounted_runtime,
-                    app_home=app_home,
-                    source_roots=source_roots,
-                )
+            current_activation = _caller_activation_for_exact_mounted_runtime(
+                evidence=evidence,
+                mounted_runtime=mounted_runtime,
+                app_home=app_home,
+                source_roots=source_roots,
             )
             if current_activation is not caller_activation:
                 raise _unavailable()
@@ -509,7 +534,10 @@ class _ProfilePlanAdmissionLease:
                 outer_prebinding=evidence.outer_prebinding,
                 selections=selections,
             )
-            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            _revalidate_plan_caller_activation(
+                evidence=evidence,
+                caller_activation=caller_activation,
+            )
             with self.__lock:
                 if (
                     self.__state != "live"
@@ -537,7 +565,10 @@ class _ProfilePlanAdmissionLease:
                 caller_activation = self.__caller_activation
                 ordinal = self.__next_ordinal
             owner._revalidate_admission_lease(lease=self, evidence=evidence)
-            evidence.outer_prebinding._revalidate_memory_plan_caller_activation(caller_activation)
+            _revalidate_plan_caller_activation(
+                evidence=evidence,
+                caller_activation=caller_activation,
+            )
             current_snapshots = _selection_snapshots(
                 selections=evidence.selections,
                 capability_name=evidence.capability_name,
@@ -743,255 +774,3 @@ class _MemoryObserveProfilePlanAdmissionLease(_ProfilePlanAdmissionLease):
 
     def _complete(self, *, plan: PreparedMemoryObservePlan) -> None:
         super()._complete(plan=plan)
-
-
-class _FinalizedProfileCallerSeal:
-    __slots__ = (
-        "__authority_scope",
-        "__binding",
-        "__evidence",
-        "__lock",
-        "__participant_seals",
-        "__plan",
-        "__state",
-    )
-
-    def __init__(
-        self,
-        *,
-        _guard: object,
-        evidence: _ProfileScopedCallerEvidence,
-        binding: AgentRunMemoryAwareBinding,
-        authority_scope: AgentRunMemoryAwareAuthorityScope,
-        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-    ) -> None:
-        if _guard is not _FINAL_SEAL_GUARD or type(evidence) is not _ProfileScopedCallerEvidence:
-            raise _unavailable()
-        self.__evidence = evidence
-        self.__binding = binding
-        self.__authority_scope = authority_scope
-        self.__plan = plan
-        self.__lock = RLock()
-        self.__state = "live"
-        participant_seal_type = (
-            _MemoryRecallParticipantCallerSeal
-            if evidence.capability_name == MEMORY_RECALL_CAPABILITY_NAME
-            else _MemoryObserveParticipantCallerSeal
-        )
-        self.__participant_seals = tuple(
-            participant_seal_type(
-                _guard=_PARTICIPANT_SEAL_GUARD,
-                owner=self,
-                participant=participant,
-                ordinal=ordinal,
-            )
-            for ordinal, participant in enumerate(plan.participants)
-        )
-
-    def _revalidate_caller_and_seal_structure(
-        self,
-        *,
-        binding: AgentRunMemoryAwareBinding,
-        authority_scope: AgentRunMemoryAwareAuthorityScope,
-        plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
-    ) -> None:
-        """Recheck the agent caller and seal shape, not Memory-provider currentness."""
-        with self.__lock:
-            if (
-                self.__state != "live"
-                or binding is not self.__binding
-                or authority_scope is not self.__authority_scope
-                or plan is not self.__plan
-            ):
-                raise _unavailable()
-            evidence = self.__evidence
-        _revalidate_stored_caller_evidence(evidence)
-        _validate_final_plan(
-            evidence=evidence,
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=plan,
-        )
-        with self.__lock:
-            if (
-                self.__state != "live"
-                or self.__evidence is not evidence
-                or self.__binding is not binding
-                or self.__authority_scope is not authority_scope
-                or self.__plan is not plan
-            ):
-                raise _unavailable()
-
-    def _ordered_participant_seals(
-        self,
-    ) -> (
-        tuple[_MemoryRecallParticipantCallerSeal, ...]
-        | tuple[_MemoryObserveParticipantCallerSeal, ...]
-    ):
-        with self.__lock:
-            binding = self.__binding
-            authority_scope = self.__authority_scope
-            plan = self.__plan
-        self._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=plan,
-        )
-        with self.__lock:
-            if self.__state != "live":
-                raise _unavailable()
-            return self.__participant_seals
-
-    def _revalidate_participant(
-        self,
-        *,
-        participant_seal: _ProfileScopedParticipantSeal,
-        participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
-    ) -> None:
-        with self.__lock:
-            binding = self.__binding
-            authority_scope = self.__authority_scope
-            plan = self.__plan
-            participant_seals = self.__participant_seals
-        self._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=plan,
-        )
-        try:
-            ordinal = next(
-                index
-                for index, candidate in enumerate(participant_seals)
-                if candidate is participant_seal
-            )
-        except StopIteration:
-            raise _unavailable() from None
-        if plan.participants[ordinal] is not participant or not participant_seal._is_live_for_owner(
-            owner=self,
-            participant=participant,
-            ordinal=ordinal,
-        ):
-            raise _unavailable()
-        with self.__lock:
-            if self.__state != "live":
-                raise _unavailable()
-
-    def _revoke(self) -> None:
-        with self.__lock:
-            self.__state = "revoked"
-            participant_seals = self.__participant_seals
-        for participant_seal in participant_seals:
-            participant_seal._revoke()
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __repr__(self) -> str:
-        return "<finalized Memory profile-scoped caller seal>"
-
-
-class _FinalizedMemoryRecallCallerSeal(_FinalizedProfileCallerSeal):
-    __slots__ = ()
-
-
-class _FinalizedMemoryObserveCallerSeal(_FinalizedProfileCallerSeal):
-    __slots__ = ()
-
-
-class _ProfileScopedParticipantSeal:
-    __slots__ = ("__lock", "__ordinal", "__owner", "__participant", "__state")
-
-    def __init__(
-        self,
-        *,
-        _guard: object,
-        owner: _FinalizedProfileCallerSeal,
-        participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
-        ordinal: int,
-    ) -> None:
-        if (
-            _guard is not _PARTICIPANT_SEAL_GUARD
-            or not isinstance(owner, _FinalizedProfileCallerSeal)
-            or type(ordinal) is not int
-            or ordinal < 0
-        ):
-            raise _unavailable()
-        self.__owner = owner
-        self.__participant = participant
-        self.__ordinal = ordinal
-        self.__state = "live"
-        self.__lock = RLock()
-
-    def _revalidate_owner_and_participant_structure(
-        self,
-        *,
-        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
-        participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
-    ) -> None:
-        """Recheck exact ownership and structure, not Memory-provider currentness."""
-        with self.__lock:
-            if (
-                self.__state != "live"
-                or caller_seal is not self.__owner
-                or participant is not self.__participant
-            ):
-                raise _unavailable()
-            owner = self.__owner
-        owner._revalidate_participant(
-            participant_seal=self,
-            participant=participant,
-        )
-        with self.__lock:
-            if self.__state != "live" or self.__owner is not owner:
-                raise _unavailable()
-
-    def _is_live_for_owner(
-        self,
-        *,
-        owner: _FinalizedProfileCallerSeal,
-        participant: PreparedMemoryRecallParticipant | PreparedMemoryObserveParticipant,
-        ordinal: int,
-    ) -> bool:
-        with self.__lock:
-            return (
-                self.__state == "live"
-                and self.__owner is owner
-                and self.__participant is participant
-                and self.__ordinal == ordinal
-            )
-
-    def _revoke(self) -> None:
-        with self.__lock:
-            self.__state = "revoked"
-
-    def __copy__(self) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __reduce__(self) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(_PROFILE_SCOPED_CALLER_UNAVAILABLE_REASON)
-
-    def __repr__(self) -> str:
-        return "<Memory profile-scoped participant caller seal>"
-
-
-class _MemoryRecallParticipantCallerSeal(_ProfileScopedParticipantSeal):
-    __slots__ = ()
-
-
-class _MemoryObserveParticipantCallerSeal(_ProfileScopedParticipantSeal):
-    __slots__ = ()

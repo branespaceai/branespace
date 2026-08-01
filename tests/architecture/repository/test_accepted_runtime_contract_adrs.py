@@ -530,6 +530,53 @@ recorded_at
             normalized_adr_117,
         )
         self.assertIn(
+            "Amended in place on 2026-07-31 for the exact `agent.run` provider membrane.",
+            normalized_adr_117,
+        )
+        self.assertIn(
+            "The sole accepted exception is:",
+            normalized_adr_117,
+        )
+        self.assertIn(
+            "This is one exact identity, not a general `.provider_result.*` namespace",
+            normalized_adr_117,
+        )
+        adr_117_companion = (
+            PROJECT_ROOT / "docs/superpowers/specs/"
+            "2026-07-11-capability-contract-package-and-declared-compatibility-reference-boundary.md"
+        ).read_text(encoding="utf-8")
+        normalized_adr_117_companion = " ".join(adr_117_companion.split())
+        self.assertIn(
+            "This exception matches by all three exact values.",
+            normalized_adr_117_companion,
+        )
+        self.assertIn(
+            "The schema and package digest protocols do not gain a provider-result "
+            "role or a new envelope field.",
+            normalized_adr_117_companion,
+        )
+        self.assertIn(
+            "ADR-117 was amended in place on 2026-07-31 to admit the exact "
+            "`agent.run.provider_result.v1` provider return",
+            " ".join(adr.split()),
+        )
+        decision_register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "It creates no general provider-result namespace and the amendment itself "
+            "publishes no package or digest.",
+            " ".join(decision_register.split()),
+        )
+        for digest in (
+            "sha256:fd5db7a7677f9583533356b0f91fb7523ab7894408b7a91b1859aa3bc8664a30",
+            "sha256:b02da89f694c594b3849398eb1e2f42baa95e9e7f3b629cb3bb7cf419bb7672e",
+            "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
+            "sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6",
+        ):
+            with self.subTest(agent_run_package_digest=digest):
+                self.assertIn(digest, adr_117)
+                self.assertIn(digest, adr_117_companion)
+                self.assertIn(digest, companion)
+        self.assertIn(
             "Acceptance does not by itself publish the ADR-117 capability-contract package.",
             " ".join(
                 (PROJECT_ROOT / "BRANESPACE_PROJECT_BLUEPRINT.md")

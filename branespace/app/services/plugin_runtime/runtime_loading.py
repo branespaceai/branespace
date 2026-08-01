@@ -188,6 +188,9 @@ def load_plugin_runtime_providers(
                     memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
                     agent_run_memory_aware_requirements=(agent_run_memory_aware_requirements),
                     computer_provider_runtime_facets=computer_provider_runtime_facets,
+                    agent_run_sequential_worker_facets=(
+                        plugin_result.agent_run_sequential_worker_facets
+                    ),
                 )
             )
 
@@ -244,6 +247,11 @@ def load_plugin_runtime_providers(
         memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
         agent_run_memory_aware_requirements=agent_run_memory_aware_requirements,
         computer_provider_runtime_facets=computer_provider_runtime_facets,
+        agent_run_sequential_worker_facets=tuple(
+            facet
+            for result in plugin_results
+            for facet in result.agent_run_sequential_worker_facets
+        ),
     )
 
 
@@ -270,25 +278,12 @@ def load_runtime_contribution(
 ]:
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
                 detail="activated plugin has no python runtime entrypoint",
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
 
     runtime_manifest_path = activated.manifest_path
@@ -310,25 +305,12 @@ def load_runtime_contribution(
                     "runtime artifact stage does not match the activated artifact set."
                 )
         except (PluginRuntimeArtifactError, ValueError) as exc:
-            return (
+            return _empty_runtime_contribution(
                 PluginRuntimeLoadResult(
                     plugin_id=activated.plugin_id,
                     state=PluginRuntimeLoadState.FAILED_IMPORT,
                     detail=str(exc),
-                ),
-                None,
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
+                )
             )
         runtime_manifest_path = str(staged.root_path / "plugin.json")
 
@@ -349,88 +331,36 @@ def load_runtime_contribution(
                 runtime_artifact_snapshot=runtime_artifact_snapshot,
             )
     except RuntimeEntrypointImportError as exc:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_IMPORT,
                 detail=str(exc),
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
     except RuntimeRegistrationValidationError:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
                 detail="python runtime registration failed validation.",
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
     except RuntimeEntrypointExecutionError:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
                 detail="python runtime entrypoint failed.",
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
     except RuntimeProviderValidationError as exc:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
                 detail=str(exc),
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
     except (
         AgentRunContractValidationError,
@@ -439,46 +369,20 @@ def load_runtime_contribution(
         ModelInferenceCompositeValidationError,
         ProviderContractSidecarValidationError,
     ) as exc:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
                 detail=str(exc),
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
     except Exception:
-        return (
+        return _empty_runtime_contribution(
             PluginRuntimeLoadResult(
                 plugin_id=activated.plugin_id,
                 state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
                 detail="python runtime entrypoint failed.",
-            ),
-            None,
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
-            (),
+            )
         )
 
     if activated.runtime_artifact_revision is not None:
@@ -499,25 +403,12 @@ def load_runtime_contribution(
                     "runtime artifact stage does not match the activated artifact set."
                 )
         except PluginRuntimeArtifactError as exc:
-            return (
+            return _empty_runtime_contribution(
                 PluginRuntimeLoadResult(
                     plugin_id=activated.plugin_id,
                     state=PluginRuntimeLoadState.FAILED_IMPORT,
                     detail=str(exc),
-                ),
-                None,
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
-                (),
+                )
             )
 
     return materialize_runtime_contribution(
@@ -528,4 +419,40 @@ def load_runtime_contribution(
         runtime_artifact_snapshot=runtime_artifact_snapshot,
         runtime_import_provenance=runtime_import_provenance,
         source_records=source_records,
+    )
+
+
+def _empty_runtime_contribution(
+    result: PluginRuntimeLoadResult,
+) -> tuple[
+    PluginRuntimeLoadResult,
+    None,
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+    tuple[()],
+]:
+    return (
+        result,
+        None,
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
+        (),
     )

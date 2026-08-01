@@ -10,13 +10,20 @@ import branespace.app.services.memory.operation_authority.invocation_events as i
 from branespace.app.services.memory.operation_authority.invocation_events import (
     _MEMORY_OPERATION_INVOCATION_FACT_OUTCOME_UNKNOWN_REASON,
     _MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON,
+    _memory_operation_intent_draft_values,
     _MemoryOperationInvocationFactUnavailable,
+    _prepare_memory_operation_intent_draft,
+    _prove_memory_operation_intent_draft,
     _ProvenMemoryOperationIntent,
     _record_memory_observe_persistence_denied_outcome,
     _record_memory_operation_intent,
     _record_memory_operation_outcome,
+    _take_memory_operation_outcome_draft,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.database.manager import (
+    connect_existing_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.events.store import (
     SQLiteEventStore,
     read_events_by_type,
@@ -55,6 +62,61 @@ _DIAGNOSTIC_SENTINEL = "Traceback: private provider exploded 830f2"
 
 
 class MemoryOperationAttemptEventTests(unittest.TestCase):
+    def test_caller_owned_transactions_can_split_exact_intent_effect_and_outcome(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture, _observe, recall = _fixture(Path(tmpdir))
+            draft = _prepare_memory_operation_intent_draft(
+                app_home=fixture.app_home,
+                operation_id=_OPERATION_IDS[0],
+                parent_operation_id=_PARENT_OPERATION_ID,
+                participant=recall,
+            )
+            actor_id, intent_payload = _memory_operation_intent_draft_values(draft)
+            connection = connect_existing_database(database_path(fixture.app_home))
+            try:
+                events = SQLiteEventStore(connection)
+                transactions = SQLiteUnitOfWork(connection)
+                with transactions.transaction() as scope:
+                    transactions.require_active(scope)
+                    intent_event = events.append(
+                        event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+                        actor_id=actor_id,
+                        source=MEMORY_OPERATION_EVENT_SOURCE,
+                        payload=intent_payload,
+                    )
+                self.assertEqual(events.get_event(intent_event.id), intent_event)
+                intent = _prove_memory_operation_intent_draft(
+                    draft=draft,
+                    intent_event=intent_event,
+                )
+
+                written = _record_memory_operation_outcome(
+                    intent=intent,
+                    outcome_state="success",
+                    outcome_reason=MEMORY_RECALL_SUCCEEDED_REASON,
+                    recall_item_count=0,
+                    observe_disposition=None,
+                )
+                outcome_payload = _take_memory_operation_outcome_draft(intent)
+
+                self.assertIsNone(written)
+                self.assertEqual(len(_memory_events(fixture.app_home)), 1)
+                self.assertIsNotNone(outcome_payload)
+                assert outcome_payload is not None
+                with transactions.transaction() as scope:
+                    transactions.require_active(scope)
+                    outcome_event = events.append(
+                        event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
+                        actor_id=actor_id,
+                        source=MEMORY_OPERATION_EVENT_SOURCE,
+                        payload=outcome_payload,
+                    )
+                self.assertEqual(events.get_event(outcome_event.id), outcome_event)
+                self.assertEqual(len(_memory_events(fixture.app_home)), 2)
+                _assert_metadata_only(self, _memory_events(fixture.app_home))
+            finally:
+                connection.close()
+
     def test_private_surface_has_only_the_three_narrow_writer_signatures(self) -> None:
         self.assertEqual(invocation_events.__all__, ())
         self.assertEqual(

@@ -1,0 +1,101 @@
+"""Strict fresh SQLite readback for initialized sequential agent sessions."""
+
+from __future__ import annotations
+
+from contextlib import closing
+from pathlib import Path
+
+from branespace.data_layer.sqlite.agent_run_delegations.store import (
+    SQLiteSequentialRunDelegationStore,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.sequential_run_delegations import (
+    SequentialRunDelegation,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentRunAuthorityScope,
+    SequentialAgentRunBinding,
+)
+from branespace.kernel.domain.extensions.runtime import (
+    JOB_CREATED_EVENT_TYPE,
+    JOB_STATE_CHANGED_EVENT_TYPE,
+    RUN_CREATED_EVENT_TYPE,
+    RUN_STATE_CHANGED_EVENT_TYPE,
+    Job,
+    JobState,
+    Run,
+    RunState,
+)
+
+
+def _strict_session_initialization_readback(
+    *,
+    app_home: Path,
+    expected_job: Job,
+    expected_run: Run,
+    expected_delegation: SequentialRunDelegation,
+    initiator: AgentRunInitiator,
+    agent_provider_plugin_id: str,
+    binding: SequentialAgentRunBinding,
+    authority_scope: SequentialAgentRunAuthorityScope,
+) -> tuple[Job, Run, SequentialRunDelegation]:
+    with closing(connect_readonly_database(database_path(app_home))) as connection:
+        runtime = SQLiteRuntimeStore(connection)
+        delegation_store = SQLiteSequentialRunDelegationStore(connection)
+        job = runtime.get_job(expected_job.id)
+        run = runtime.get_run(expected_run.id)
+        delegation = delegation_store.get(expected_delegation.delegation_id)
+        move_prefix = delegation_store.get_move_prefix(expected_run.id)
+        events = SQLiteEventStore(connection).list_events()
+    if (
+        job != expected_job
+        or run != expected_run
+        or delegation != expected_delegation
+        or job is None
+        or run is None
+        or delegation is None
+        or job.state is not JobState.RUNNING
+        or run.state is not RunState.RUNNING
+        or run.job_id != job.id
+        or move_prefix is None
+        or move_prefix.delegation_id != expected_delegation.delegation_id
+        or move_prefix.run_id != expected_run.id
+        or move_prefix.move_count != 0
+        or move_prefix.last_move_id is not None
+        or move_prefix.last_move_state is not None
+        or delegation.scope.job_id != job.id
+        or delegation.scope.run_id != run.id
+        or job.payload["delegation_id"] != delegation.delegation_id
+        or job.payload["delegation_scope_digest"] != delegation.delegation_scope_digest
+        or job.payload["binding"] != binding.payload
+        or job.payload["binding_digest"] != binding.digest
+        or job.payload["authority_scope_schema_id"] != authority_scope.payload["schema_id"]
+        or job.payload["authority_scope_digest"] != authority_scope.digest
+        or authority_scope.payload["binding_digest"] != binding.digest
+        or authority_scope.payload["plan_commitment"] != delegation.scope.payload["plan_commitment"]
+    ):
+        raise RuntimeError("sequential session initialization readback is incoherent.")
+    matching_events = tuple(
+        event
+        for event in events
+        if event.payload.get("job_id") == job.id or event.payload.get("run_id") == run.id
+    )
+    if tuple(event.event_type for event in matching_events) != (
+        JOB_CREATED_EVENT_TYPE,
+        JOB_STATE_CHANGED_EVENT_TYPE,
+        RUN_CREATED_EVENT_TYPE,
+        RUN_STATE_CHANGED_EVENT_TYPE,
+    ) or tuple(event.actor_id for event in matching_events) != (
+        initiator.actor_id,
+        initiator.actor_id,
+        agent_provider_plugin_id,
+        agent_provider_plugin_id,
+    ):
+        raise RuntimeError("sequential session initialization events are incoherent.")
+    return job, run, delegation

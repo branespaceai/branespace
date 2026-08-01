@@ -35,6 +35,7 @@ from branespace.kernel.domain.capabilities.contract_schema import (
 )
 from branespace.kernel.domain.capabilities.contract_validation import (
     _reject_duplicate_values,
+    _require_contract_schema_id,
     _require_exact_fields,
     _require_exact_string,
     _require_identifier_prefix,
@@ -139,15 +140,17 @@ class CapabilityContractPackage:
             self.semantic_profile.profile_id,
             capability_name + ".semantics.",
         )
-        _require_identifier_prefix(
+        _require_contract_schema_id(
             "request schema id",
             self.request_schema.schema_id,
-            capability_name + ".request.",
+            capability_name=capability_name,
+            schema_role=CapabilityContractSchemaRole.REQUEST,
         )
-        _require_identifier_prefix(
+        _require_contract_schema_id(
             "response schema id",
             self.response_schema.schema_id,
-            capability_name + ".response.",
+            capability_name=capability_name,
+            schema_role=CapabilityContractSchemaRole.RESPONSE,
         )
         if self.request_schema.schema_id == self.response_schema.schema_id:
             raise CapabilityContractDeclarationValidationError(
@@ -438,10 +441,11 @@ def _parse_contract_schema(
     mapping = _require_mapping(field_name, value)
     _require_exact_fields(field_name, mapping, CONTRACT_SCHEMA_FIELDS)
     schema_id = _validate_versioned_identifier(f"{field_name}.schema_id", mapping["schema_id"])
-    _require_identifier_prefix(
+    _require_contract_schema_id(
         f"{field_name}.schema_id",
         schema_id,
-        f"{capability_name}.{role.value}.",
+        capability_name=capability_name,
+        schema_role=role,
     )
     schema_language = _require_exact_string(
         f"{field_name}.schema_language",

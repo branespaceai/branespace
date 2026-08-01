@@ -46,6 +46,10 @@ from .dtos import (
     validate_sha256_digest,
 )
 from .lifecycle import AppLifecycleHookHandlerReference
+from .requirement_normalization import (
+    AgentRunSequentialWorkerHandlerRegistration,
+    AgentRunSequentialWorkerRuntimeFacet,
+)
 
 RUNTIME_INSPECTION_IDENTITY_RECORD_LIMIT = 4_096
 RUNTIME_INSPECTION_IDENTITY_BYTE_LIMIT = 1_048_576
@@ -78,6 +82,7 @@ class PluginRuntimeLoadingResult:
         AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
     ] = ()
     computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
+    agent_run_sequential_worker_facets: tuple[AgentRunSequentialWorkerRuntimeFacet, ...] = ()
 
     @classmethod
     def empty(cls) -> PluginRuntimeLoadingResult:
@@ -90,9 +95,13 @@ class PluginRuntimeLoadingResult:
 
     @property
     def provider_handler_count(self) -> int:
-        return len(self.provider_handlers) + sum(
-            facet.handler_registration is not None
-            for facet in self.computer_provider_runtime_facets
+        return (
+            len(self.provider_handlers)
+            + sum(
+                facet.handler_registration is not None
+                for facet in self.computer_provider_runtime_facets
+            )
+            + len(self.agent_run_sequential_worker_facets)
         )
 
     @property
@@ -164,13 +173,21 @@ def runtime_inspection_from_loading_result(
     )
     provider_handlers_by_id: dict[
         str,
-        ProviderHandlerReference | ComputerExecutionHandlerRegistration,
+        ProviderHandlerReference
+        | ComputerExecutionHandlerRegistration
+        | AgentRunSequentialWorkerHandlerRegistration,
     ] = {handler.provider_id: handler for handler in result.provider_handlers}
     provider_handlers_by_id.update(
         {
             registration.provider_id: registration
             for facet in result.computer_provider_runtime_facets
             if (registration := facet.handler_registration) is not None
+        }
+    )
+    provider_handlers_by_id.update(
+        {
+            facet.handler_registration.provider_id: facet.handler_registration
+            for facet in result.agent_run_sequential_worker_facets
         }
     )
     return PluginRuntimeInspectionResult(
@@ -183,6 +200,7 @@ def runtime_inspection_from_loading_result(
             replace(
                 plugin_result,
                 provider_contract_sidecars=(),
+                _agent_run_sequential_worker_facets=(),
             )
             for plugin_result in result.plugin_results
         ),
@@ -268,7 +286,10 @@ def count_plugin_results(
 def active_provider_inspection_result(
     descriptor: ActiveCapabilityProviderDescriptor,
     *,
-    handler: ProviderHandlerReference | ComputerExecutionHandlerRegistration | None = None,
+    handler: ProviderHandlerReference
+    | ComputerExecutionHandlerRegistration
+    | AgentRunSequentialWorkerHandlerRegistration
+    | None = None,
 ) -> ActiveProviderInspectionResult:
     return ActiveProviderInspectionResult(
         provider_id=descriptor.provider_id,

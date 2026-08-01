@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
+from branespace.kernel.domain.agents.agent_run_primitives import AGENT_RUN_CAPABILITY_NAME
 from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
 )
@@ -77,6 +78,7 @@ from .lifecycle import AppLifecycleHookHandlerReference
 from .registration import (
     _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES as _MEMORY_ACTIVE_GENERATION_PIN_CAPABILITIES,
 )
+from .requirement_normalization import AgentRunSequentialWorkerRuntimeFacet
 
 _MEMORY_ACTIVE_GENERATION_PIN_CONTRACTS = {
     MEMORY_OBSERVE_CAPABILITY_NAME: (
@@ -120,6 +122,7 @@ class RuntimeContribution:
         AgentRunMemoryAwareRuntimeRequirementDescriptor, ...
     ] = ()
     computer_provider_runtime_facets: tuple[ComputerProviderRuntimeFacet, ...] = ()
+    agent_run_sequential_worker_facets: tuple[AgentRunSequentialWorkerRuntimeFacet, ...] = ()
 
 
 def publish_runtime_contributions(
@@ -150,6 +153,8 @@ def publish_runtime_contributions(
     for plugin_id, detail in provider_handler_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
     for plugin_id, detail in computer_runtime_facet_validation_failures_for(contributions).items():
+        provider_validation_failures.setdefault(plugin_id, detail)
+    for plugin_id, detail in sequential_worker_facet_validation_failures_for(contributions).items():
         provider_validation_failures.setdefault(plugin_id, detail)
 
     computer_facet_contributions = tuple(
@@ -275,7 +280,6 @@ def publish_runtime_contributions(
         for contribution in eligible_contributions
         for facet in contribution.computer_provider_runtime_facets
     )
-
     if not provider_validation_failures:
         return (
             plugin_results,
@@ -445,6 +449,58 @@ def computer_runtime_facet_validation_failures_for(
                     plugin_id,
                     "computer provider runtime facet must match one unique provider: "
                     f"{provider_id}.",
+                )
+    return failures
+
+
+def sequential_worker_facet_validation_failures_for(
+    contributions: Iterable[RuntimeContribution],
+) -> dict[str, str]:
+    failures: dict[str, str] = {}
+    for contribution in contributions:
+        plugin_id = contribution.plugin_result.plugin_id
+        agent_providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+        for provider in contribution.provider_descriptors:
+            if (
+                provider.provider_plugin_id == plugin_id
+                and provider.capability_name == AGENT_RUN_CAPABILITY_NAME
+            ):
+                agent_providers_by_id.setdefault(provider.provider_id, []).append(provider)
+        generic_handler_ids = {
+            handler.provider_id
+            for handler in contribution.provider_handlers
+            if handler.provider_plugin_id == plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        }
+
+        facets_by_provider_id: dict[str, list[AgentRunSequentialWorkerRuntimeFacet]] = {}
+        for facet in contribution.agent_run_sequential_worker_facets:
+            if type(facet) is not AgentRunSequentialWorkerRuntimeFacet:
+                failures.setdefault(plugin_id, "sequential agent worker facet is malformed")
+                continue
+            facets_by_provider_id.setdefault(facet.provider_id, []).append(facet)
+            matching = agent_providers_by_id.get(facet.provider_id, ())
+            if len(matching) != 1 or facet.provider != matching[0]:
+                failures.setdefault(
+                    plugin_id,
+                    "sequential agent worker facet has no exact provider descriptor",
+                )
+                continue
+            if facet.provider_plugin_id != plugin_id:
+                failures.setdefault(
+                    plugin_id,
+                    "sequential agent worker facet plugin id does not match loaded plugin",
+                )
+            if facet.provider_id in generic_handler_ids:
+                failures.setdefault(
+                    plugin_id,
+                    "sequential agent worker provider cannot publish an in-process handler",
+                )
+        for provider_id, facets in facets_by_provider_id.items():
+            if provider_id not in agent_providers_by_id or len(facets) != 1:
+                failures.setdefault(
+                    plugin_id,
+                    f"sequential agent worker facet must match one unique provider: {provider_id}.",
                 )
     return failures
 

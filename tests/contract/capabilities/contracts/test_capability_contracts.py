@@ -122,6 +122,39 @@ class CapabilityContractDeclarationTests(unittest.TestCase):
             ):
                 parse_capability_contract_packages([package])
 
+    def test_package_parser_admits_only_exact_agent_run_provider_result_response_role(
+        self,
+    ) -> None:
+        exact = valid_package_value()
+        exact["contract_id"] = "agent.run.sequential.trusted_host.v1"
+        exact["capability_name"] = "agent.run"
+        exact["semantic_profile"]["profile_id"] = "agent.run.semantics.sequential.trusted_host.v1"
+        exact["request_schema"]["schema_id"] = "agent.run.request.v1"
+        exact["response_schema"]["schema_id"] = "agent.run.provider_result.v1"
+
+        package = parse_capability_contract_packages([exact])[0]
+
+        self.assertEqual(package.capability_name, "agent.run")
+        self.assertEqual(package.response_schema.schema_id, "agent.run.provider_result.v1")
+
+        invalid_identities = (
+            ("fixture.run", "fixture.run.provider_result.v1"),
+            ("agent.run", "agent.run.provider_result.v2"),
+            ("agent.run", "agent.run.provider_result.other.v1"),
+        )
+        for capability_name, schema_id in invalid_identities:
+            invalid = valid_package_value()
+            invalid["contract_id"] = capability_name + ".v1"
+            invalid["capability_name"] = capability_name
+            invalid["semantic_profile"]["profile_id"] = capability_name + ".semantics.v1"
+            invalid["request_schema"]["schema_id"] = capability_name + ".request.v1"
+            invalid["response_schema"]["schema_id"] = schema_id
+            with (
+                self.subTest(capability_name=capability_name, schema_id=schema_id),
+                self.assertRaises(CapabilityContractDeclarationValidationError),
+            ):
+                parse_capability_contract_packages([invalid])
+
     def test_package_parser_rejects_duplicate_contract_ids_and_count_limit(self) -> None:
         with self.assertRaises(CapabilityContractDeclarationValidationError):
             parse_capability_contract_packages([valid_package_value(), valid_package_value()])

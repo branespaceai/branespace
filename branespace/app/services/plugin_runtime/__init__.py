@@ -51,6 +51,9 @@ from branespace.app.services.plugin_runtime.queries import (
     runtime_inspection_from_loading_result,
 )
 from branespace.app.services.plugin_runtime.registration import RuntimeRegistrationContext
+from branespace.app.services.plugin_runtime.requirement_normalization import (
+    AgentRunSequentialWorkerRuntimeFacet,
+)
 from branespace.app.services.plugin_runtime.runtime_loading import (
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
@@ -104,6 +107,7 @@ __all__ = [
     "ActiveProviderInspectionResult",
     "AgentRunModelRequirementDescriptor",
     "AgentRunMemoryAwareRuntimeRequirementDescriptor",
+    "AgentRunSequentialWorkerRuntimeFacet",
     "MemoryActiveGenerationPinResolverReference",
     "ModelEmbeddingProviderAuthorityDescriptor",
     "ModelInferenceDownstreamProviderRequirementDescriptor",

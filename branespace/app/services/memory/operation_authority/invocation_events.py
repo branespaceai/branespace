@@ -40,6 +40,8 @@ _MEMORY_OPERATION_INVOCATION_FACT_OUTCOME_UNKNOWN_REASON = (
     "Memory operation invocation fact outcome is unknown."
 )
 _PROVEN_INTENT_TOKEN_SENTINEL = object()
+_PREPARED_INTENT_DRAFT_SENTINEL = object()
+_INTENT_PAYLOAD_SENTINEL = object()
 _MEMORY_OPERATION_FACT_EVENT_TYPES = (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
@@ -64,8 +66,11 @@ class _ProvenMemoryOperationIntent:
         "_intent_event",
         "_lock",
         "_operation_id",
+        "_outcome_payload",
+        "_outcome_taken",
         "_parent_operation_id",
         "_participant",
+        "_caller_owned_outcome",
         "_seal",
     )
 
@@ -78,6 +83,7 @@ class _ProvenMemoryOperationIntent:
         parent_operation_id: str,
         participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
         intent_event: Event,
+        caller_owned_outcome: bool = False,
     ) -> None:
         if _guard is not _PROVEN_INTENT_TOKEN_SENTINEL:
             raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
@@ -87,6 +93,9 @@ class _ProvenMemoryOperationIntent:
         self._parent_operation_id = parent_operation_id
         self._participant = participant
         self._intent_event = intent_event
+        self._caller_owned_outcome = caller_owned_outcome
+        self._outcome_payload: Mapping[str, Any] | None = None
+        self._outcome_taken = False
         self._lock = Lock()
         self._consumed = False
         self._seal = _intent_token_seal(self)
@@ -104,6 +113,198 @@ class _ProvenMemoryOperationIntent:
         raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
 
 
+class _MemoryOperationIntentPayload:
+    """Nominal exact wrapper for validated, content-free intent metadata."""
+
+    __slots__ = ("__payload",)
+
+    def __init__(self, *, _guard: object, _payload: Mapping[str, Any]) -> None:
+        if _guard is not _INTENT_PAYLOAD_SENTINEL:
+            raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
+        self.__payload = parse_memory_operation_intent_payload(_payload)
+
+    def _snapshot(self) -> Mapping[str, Any]:
+        return parse_memory_operation_intent_payload(self.__payload)
+
+
+class _PreparedMemoryOperationIntentDraft:
+    """One-shot exact intent metadata awaiting a caller-owned durable append."""
+
+    __slots__ = (
+        "_app_home",
+        "_claimed",
+        "_guard",
+        "_lock",
+        "_operation_id",
+        "_parent_operation_id",
+        "_participant",
+        "_payload",
+        "_seal",
+    )
+
+    def __init__(
+        self,
+        *,
+        _guard: object,
+        app_home: Path,
+        operation_id: str,
+        parent_operation_id: str,
+        participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+        intent_payload: _MemoryOperationIntentPayload,
+    ) -> None:
+        if (
+            _guard is not _PREPARED_INTENT_DRAFT_SENTINEL
+            or type(intent_payload) is not _MemoryOperationIntentPayload
+        ):
+            raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
+        self._guard = _guard
+        self._app_home = app_home
+        self._operation_id = operation_id
+        self._parent_operation_id = parent_operation_id
+        self._participant = participant
+        self._payload = intent_payload._snapshot()
+        self._lock = Lock()
+        self._claimed = False
+        self._seal = _intent_draft_seal(self)
+
+    def __repr__(self) -> str:
+        return "<prepared Memory operation intent draft>"
+
+    def __copy__(self) -> Any:
+        raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
+
+    def __deepcopy__(self, _memo: Any) -> Any:
+        raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
+
+    def __reduce__(self) -> Any:
+        raise TypeError(_MEMORY_OPERATION_INVOCATION_FACT_UNAVAILABLE_REASON)
+
+
+def _prepare_memory_operation_intent_draft(
+    *,
+    app_home: Path,
+    operation_id: str,
+    parent_operation_id: str,
+    participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+) -> _PreparedMemoryOperationIntentDraft:
+    """Build exact content-free intent metadata without opening a transaction."""
+
+    try:
+        resolved_app_home = resolve_home(app_home)
+        exact_participant = _require_exact_participant(participant)
+        intent_payload = _MemoryOperationIntentPayload(
+            _guard=_INTENT_PAYLOAD_SENTINEL,
+            _payload=memory_operation_intent_payload(
+                operation_id=operation_id,
+                parent_operation_id=parent_operation_id,
+                binding=exact_participant.binding,
+                authority_scope=exact_participant.authority_scope,
+                payload_persisted=False,
+                response_data_persisted=False,
+            ),
+        )
+    except Exception:
+        raise _unavailable() from None
+    return _PreparedMemoryOperationIntentDraft(
+        _guard=_PREPARED_INTENT_DRAFT_SENTINEL,
+        app_home=resolved_app_home,
+        operation_id=operation_id,
+        parent_operation_id=parent_operation_id,
+        participant=exact_participant,
+        intent_payload=intent_payload,
+    )
+
+
+def _memory_operation_intent_draft_values(
+    draft: object,
+) -> tuple[str, Mapping[str, Any]]:
+    inspected = _inspect_intent_draft(draft)
+    return inspected._participant.binding.caller_plugin_id, inspected._payload
+
+
+def _prove_memory_operation_intent_draft(
+    *,
+    draft: object,
+    intent_event: Event,
+) -> _ProvenMemoryOperationIntent:
+    """Bind one caller-written, strictly read event to its exact ADR-121 custody."""
+
+    inspected = _claim_intent_draft(draft)
+    participant = inspected._participant
+    try:
+        _require_exact_event(
+            intent_event,
+            expected=None,
+            event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
+            actor_id=participant.binding.caller_plugin_id,
+            payload=inspected._payload,
+        )
+    except Exception:
+        raise _unavailable() from None
+    return _ProvenMemoryOperationIntent(
+        _guard=_PROVEN_INTENT_TOKEN_SENTINEL,
+        app_home=inspected._app_home,
+        operation_id=inspected._operation_id,
+        parent_operation_id=inspected._parent_operation_id,
+        participant=participant,
+        intent_event=intent_event,
+        caller_owned_outcome=True,
+    )
+
+
+def _take_memory_operation_outcome_draft(
+    intent: object,
+) -> Mapping[str, Any] | None:
+    """Take the exact terminal metadata produced by one externally-factored effect."""
+
+    if type(intent) is not _ProvenMemoryOperationIntent:
+        raise _unavailable()
+    try:
+        with intent._lock:
+            if (
+                intent._guard is not _PROVEN_INTENT_TOKEN_SENTINEL
+                or intent._seal != _intent_token_seal(intent)
+                or intent._caller_owned_outcome is not True
+                or intent._outcome_taken is not False
+            ):
+                raise _MemoryOperationFactInvariantError
+            intent._outcome_taken = True
+            if intent._consumed is False:
+                return None
+            payload = intent._outcome_payload
+            if payload is None:
+                raise _MemoryOperationFactInvariantError
+            return parse_memory_operation_outcome_payload(payload)
+    except Exception:
+        raise _unavailable() from None
+
+
+def _require_caller_owned_memory_operation_intent(
+    *,
+    intent: object,
+    app_home: Path,
+    operation_id: str,
+    parent_operation_id: str,
+    participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
+) -> _ProvenMemoryOperationIntent:
+    """Revalidate one externally factored intent before its semantic effect."""
+
+    inspected = _inspect_intent(intent)
+    try:
+        exact_participant = _require_exact_participant(participant)
+        if (
+            inspected._caller_owned_outcome is not True
+            or inspected._app_home != resolve_home(app_home)
+            or inspected._operation_id != operation_id
+            or inspected._parent_operation_id != parent_operation_id
+            or inspected._participant is not exact_participant
+        ):
+            raise _MemoryOperationFactInvariantError
+        return inspected
+    except Exception:
+        raise _unavailable() from None
+
+
 def _record_memory_operation_intent(
     *,
     app_home: Path,
@@ -111,23 +312,16 @@ def _record_memory_operation_intent(
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
 ) -> _ProvenMemoryOperationIntent:
-    try:
-        resolved_app_home = resolve_home(app_home)
-        exact_participant = _require_exact_participant(participant)
-        payload = memory_operation_intent_payload(
-            operation_id=operation_id,
-            parent_operation_id=parent_operation_id,
-            binding=exact_participant.binding,
-            authority_scope=exact_participant.authority_scope,
-            payload_persisted=False,
-            response_data_persisted=False,
-        )
-        actor_id = exact_participant.binding.caller_plugin_id
-    except Exception:
-        raise _unavailable() from None
+    draft = _prepare_memory_operation_intent_draft(
+        app_home=app_home,
+        operation_id=operation_id,
+        parent_operation_id=parent_operation_id,
+        participant=participant,
+    )
+    actor_id, payload = _memory_operation_intent_draft_values(draft)
 
     written = _append_and_confirm(
-        app_home=resolved_app_home,
+        app_home=draft._app_home,
         event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
         actor_id=actor_id,
         payload=payload,
@@ -136,14 +330,10 @@ def _record_memory_operation_intent(
             operation_id=operation_id,
         ),
     )
-    return _ProvenMemoryOperationIntent(
-        _guard=_PROVEN_INTENT_TOKEN_SENTINEL,
-        app_home=resolved_app_home,
-        operation_id=operation_id,
-        parent_operation_id=parent_operation_id,
-        participant=exact_participant,
-        intent_event=written,
-    )
+    proven = _prove_memory_operation_intent_draft(draft=draft, intent_event=written)
+    proven._caller_owned_outcome = False
+    proven._seal = _intent_token_seal(proven)
+    return proven
 
 
 def _record_memory_operation_outcome(
@@ -153,7 +343,7 @@ def _record_memory_operation_outcome(
     outcome_reason: str,
     recall_item_count: int | None,
     observe_disposition: str | None,
-) -> Event:
+) -> Event | None:
     inspected = _inspect_intent(intent)
     participant = inspected._participant
     try:
@@ -177,6 +367,13 @@ def _record_memory_operation_outcome(
         raise _unavailable() from None
 
     claimed = _claim_intent(inspected)
+
+    if claimed._caller_owned_outcome:
+        with claimed._lock:
+            if claimed._outcome_payload is not None:
+                raise _unavailable()
+            claimed._outcome_payload = parse_memory_operation_outcome_payload(payload)
+        return None
 
     def require_intent(events: SQLiteEventStore) -> Event:
         try:
@@ -324,6 +521,8 @@ def _inspect_intent(intent: object) -> _ProvenMemoryOperationIntent:
             if (
                 intent._guard is not _PROVEN_INTENT_TOKEN_SENTINEL
                 or intent._consumed is not False
+                or intent._outcome_taken is not False
+                or intent._outcome_payload is not None
                 or intent._seal != _intent_token_seal(intent)
                 or resolve_home(intent._app_home) != intent._app_home
             ):
@@ -378,7 +577,59 @@ def _intent_token_seal(intent: _ProvenMemoryOperationIntent) -> tuple[Any, ...]:
         intent._parent_operation_id,
         id(intent._participant),
         intent._intent_event,
+        intent._caller_owned_outcome,
     )
+
+
+def _intent_draft_seal(draft: _PreparedMemoryOperationIntentDraft) -> tuple[Any, ...]:
+    return (
+        draft._guard,
+        draft._app_home,
+        draft._operation_id,
+        draft._parent_operation_id,
+        id(draft._participant),
+        draft._payload,
+    )
+
+
+def _inspect_intent_draft(draft: object) -> _PreparedMemoryOperationIntentDraft:
+    if type(draft) is not _PreparedMemoryOperationIntentDraft:
+        raise _unavailable()
+    try:
+        with draft._lock:
+            if (
+                draft._guard is not _PREPARED_INTENT_DRAFT_SENTINEL
+                or draft._claimed is not False
+                or draft._seal != _intent_draft_seal(draft)
+                or resolve_home(draft._app_home) != draft._app_home
+            ):
+                raise _MemoryOperationFactInvariantError
+            participant = _require_exact_participant(draft._participant)
+            expected = memory_operation_intent_payload(
+                operation_id=draft._operation_id,
+                parent_operation_id=draft._parent_operation_id,
+                binding=participant.binding,
+                authority_scope=participant.authority_scope,
+                payload_persisted=False,
+                response_data_persisted=False,
+            )
+            if draft._payload != expected:
+                raise _MemoryOperationFactInvariantError
+        return draft
+    except Exception:
+        raise _unavailable() from None
+
+
+def _claim_intent_draft(draft: object) -> _PreparedMemoryOperationIntentDraft:
+    inspected = _inspect_intent_draft(draft)
+    try:
+        with inspected._lock:
+            if inspected._claimed is not False:
+                raise _MemoryOperationFactInvariantError
+            inspected._claimed = True
+        return inspected
+    except Exception:
+        raise _unavailable() from None
 
 
 def _require_operation_id_unused(

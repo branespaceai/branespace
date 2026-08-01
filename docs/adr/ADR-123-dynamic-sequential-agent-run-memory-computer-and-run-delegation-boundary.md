@@ -21,6 +21,54 @@ requirements inside this decision's scope. Acceptance does not by itself
 publish an ADR-117 package, prove provider conformance, or make this profile
 production-eligible.
 
+ADR-117 was amended in place on 2026-07-31 to admit the exact
+`agent.run.provider_result.v1` provider return as the `agent.run` package's
+response-schema role while keeping ADR-116's host-synthesized
+`agent.run.response.v1` and this profile's host-synthesized
+`agent.run.sequential.response.v1` outside that provider membrane. This removes
+the identifier-grammar contradiction only; it does not publish this profile's
+package or digests, prove conformance, or grant eligibility.
+
+Package implementation evidence finalized on 2026-08-01: the inert
+`ai.branespace.core.agent_runtime` `0.1.3` manifest now publishes the exact
+profile package with package digest
+`sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6`.
+Its byte-exact semantic document preserves engine-owned callback ordering and
+permits at most one Recall over the original input; it adds no pre-strategy
+ordering constraint.
+This satisfies only the source-package and independently reproduced digest
+gate. The external `ai.branespace.core.agentic_engine` `0.2.0` source candidate
+now declares one exact provided-capability reference and matching provider
+sidecar for
+`ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host`; its
+worker-only handler implements optional one-shot Recall followed by one or more
+bound-model callbacks under the plugin's private `max_moves` policy, without
+importing Core or another plugin. This remains mutable source-candidate
+evidence, not an immutable cross-repository release pin or complete conformance
+proof.
+
+Executable-spine implementation evidence recorded on 2026-08-01: Core's
+private fixture-only coordinator initializes and starts the durable Job and Run
+after fixture-supplied binding and currentness evidence, launches the exact
+clean-exec child, completes the identity handshake, and sends the semantic
+request, plugin settings, and provider-free computer plan. The child invokes
+the exact worker handler through bounded typed IPC. Core mediates content
+sealing, at most one bound Recall over the original input at the engine's
+chosen callback position, repeatable bound-model callbacks, and real SQLite
+just-in-time Moves; it closes each admitted Move before returning a callback
+result. Known success, failure, cancellation, and post-terminal bound Observe
+are terminalized and strictly read back, and restart inspection remains
+metadata-only without relaunch or resumption.
+
+This is still not a public or production-eligible path. Initialization remains
+an explicitly private test-fixture seam rather than real one-use challenge
+consumption or trusted CLI/Web Shell presenter consent. Computer callbacks
+reject as `callback_invalid` before Move creation, allowance reservation,
+intent, lock, provider execution, or result delivery; computer T0/T1/T2 and
+per-operation approval are unimplemented. No route, CLI, HTTP, or eligibility
+path exposes the profile. Immutable cross-repository pins, the complete
+conformance matrix, and external review also remain outstanding.
+
 Architecture review deliberately accepts this ADR above 400 lines because one
 security boundary must reconcile the agent, optional Memory, computer,
 approval, worker, and restart decisions without splitting their authority

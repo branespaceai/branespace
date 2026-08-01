@@ -35,11 +35,19 @@ def _build_profile_fixture(
     recall_behaviors: dict[int, str] | None = None,
     observe_behaviors: dict[int, str] | None = None,
     agent_runtime_source: str | None = None,
+    sequential_contract: bool = False,
 ):
     recall_modes = {} if recall_behaviors is None else dict(recall_behaviors)
     observe_modes = {} if observe_behaviors is None else dict(observe_behaviors)
 
-    def runtime_source(*, provider_number: int, log_path: Path) -> str:
+    def runtime_source(
+        *,
+        provider_number: int,
+        log_path: Path,
+        recall_items: tuple[str, ...] = (),
+    ) -> str:
+        if recall_items:
+            raise ValueError("profile fan-out fixture does not accept static Recall items")
         return _profile_runtime_source(
             provider_number=provider_number,
             log_path=log_path,
@@ -69,6 +77,7 @@ def _build_profile_fixture(
             observe_count=observe_count,
             no_persistence_observe=no_persistence_observe,
             with_memory_provider_databases=True,
+            sequential_contract=sequential_contract,
         )
 
 
@@ -137,11 +146,8 @@ def _profile_runtime_source(
         recall_body = '    raise RuntimeError("recall failure")'
     else:
         raise AssertionError("unsupported Recall fixture behavior")
-    updated = source.replace(
-        '    return {"schema_version": 1, "items": []}',
-        recall_body,
-        1,
-    )
+    empty_recall_response = repr({"schema_version": 1, "items": []})
+    updated = source.replace(f"    return {empty_recall_response}", recall_body, 1)
     if updated == source:
         raise AssertionError("Recall body fixture replacement failed")
     return updated

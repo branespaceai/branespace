@@ -3,8 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, NoReturn, final
 
+from branespace.app.runtime.agent_run_worker_recipe import (
+    AgentRunSequentialWorkerLaunchRecipe,
+    rematerialize_agent_run_sequential_worker_launch_recipe,
+)
+from branespace.app.runtime.plugin_runtime_artifacts import PluginRuntimeArtifactSnapshot
+from branespace.app.runtime.plugin_runtime_snapshot_imports import (
+    RuntimeArtifactImportProvenance,
+    runtime_artifact_module_records,
+)
 from branespace.kernel.domain.agents.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
@@ -13,6 +23,14 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
 )
 from branespace.kernel.domain.agents.memory_aware_requirements import (
     AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+    AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID,
+    AgentRunSequentialRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.extensions.runtime_artifacts import (
+    validate_runtime_artifact_paths,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
@@ -24,11 +42,351 @@ from branespace.kernel.services.capabilities.registry import (
 )
 from branespace.kernel.services.plugins.activated_contracts import ActivatedPluginManifest
 
-from .dtos import ProviderHandlerReference
+from .dtos import (
+    AgentRunSequentialWorkerHandlerDeclaration,
+    ProviderHandlerReference,
+    require_non_empty,
+)
 from .registration import (
     RuntimeRegistrationContext,
     rematerialize_provider_handler_reference,
 )
+
+
+class AgentRunSequentialWorkerFacetValidationError(ValueError):
+    """Raised when one sequential worker declaration cannot be materialized."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentRunSequentialWorkerHandlerRegistration:
+    """Inspection identity only; the parent retains no dynamic callable."""
+
+    provider_id: str
+    provider_plugin_id: str
+    capability_name: str = AGENT_RUN_CAPABILITY_NAME
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        if self.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            raise ValueError("sequential worker handler must provide agent.run.")
+
+    @property
+    def accepts_context(self) -> bool:
+        return True
+
+    def __repr__(self) -> str:
+        return "<sequential agent worker handler registration>"
+
+
+@final
+class AgentRunSequentialWorkerRuntimeFacet:
+    __slots__ = ("_handler_registration", "_provider", "_recipe", "_requirement")
+
+    def __init__(
+        self,
+        *,
+        provider: ActiveCapabilityProviderDescriptor,
+        requirement: AgentRunSequentialRuntimeRequirementDescriptor,
+        recipe: AgentRunSequentialWorkerLaunchRecipe,
+    ) -> None:
+        exact_provider = rematerialize_provider(provider)
+        if exact_provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            raise ValueError("sequential worker provider must provide agent.run.")
+        if exact_provider.risk_class is not RiskClass.HIGH:
+            raise ValueError("agent.run provider risk class must be high.")
+        exact_requirement = rematerialize_requirement(requirement)
+        exact_recipe = rematerialize_recipe(recipe)
+        identity = (exact_provider.provider_id, exact_provider.provider_plugin_id)
+        if (
+            exact_requirement.provider_id,
+            exact_requirement.provider_plugin_id,
+        ) != identity:
+            raise ValueError("sequential runtime requirement does not match provider.")
+        if (exact_recipe.provider_id, exact_recipe.provider_plugin_id) != identity:
+            raise ValueError("sequential worker recipe does not match provider.")
+        object.__setattr__(self, "_provider", exact_provider)
+        object.__setattr__(self, "_requirement", exact_requirement)
+        object.__setattr__(self, "_recipe", exact_recipe)
+        object.__setattr__(
+            self,
+            "_handler_registration",
+            AgentRunSequentialWorkerHandlerRegistration(
+                provider_id=exact_provider.provider_id,
+                provider_plugin_id=exact_provider.provider_plugin_id,
+            ),
+        )
+
+    @property
+    def provider(self) -> ActiveCapabilityProviderDescriptor:
+        return self._provider
+
+    @property
+    def provider_id(self) -> str:
+        return self.provider.provider_id
+
+    @property
+    def provider_plugin_id(self) -> str:
+        return self.provider.provider_plugin_id
+
+    @property
+    def runtime_requirement(self) -> AgentRunSequentialRuntimeRequirementDescriptor:
+        return self._requirement
+
+    @property
+    def worker_launch_recipe(self) -> AgentRunSequentialWorkerLaunchRecipe:
+        return self._recipe
+
+    @property
+    def handler_registration(self) -> AgentRunSequentialWorkerHandlerRegistration:
+        return self._handler_registration
+
+    def __repr__(self) -> str:
+        return "<sequential agent worker runtime facet>"
+
+    def __setattr__(self, name: str, value: Any) -> NoReturn:
+        del name, value
+        raise AttributeError("sequential agent worker runtime facets are immutable.")
+
+    def __reduce__(self) -> NoReturn:
+        raise TypeError("sequential agent worker runtime facets are process-local.")
+
+    def __copy__(self) -> NoReturn:
+        raise TypeError("sequential agent worker runtime facets are process-local.")
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> NoReturn:
+        del memo
+        raise TypeError("sequential agent worker runtime facets are process-local.")
+
+
+def materialize_agent_run_sequential_worker_facets(
+    activated: ActivatedPluginManifest,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    declarations: Iterable[AgentRunSequentialWorkerHandlerDeclaration],
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+    runtime_import_provenance: RuntimeArtifactImportProvenance | None,
+) -> tuple[AgentRunSequentialWorkerRuntimeFacet, ...]:
+    declaration_items = tuple(declarations)
+    if not declaration_items:
+        return ()
+    if not activated.manifest.runtime_artifacts or activated.runtime_artifact_revision is None:
+        raise AgentRunSequentialWorkerFacetValidationError(
+            "sequential agent worker requires declared activated runtime artifacts."
+        )
+    artifact_paths, module_names = _verified_runtime_modules(
+        activated,
+        runtime_artifact_snapshot=runtime_artifact_snapshot,
+    )
+    if type(runtime_import_provenance) is not RuntimeArtifactImportProvenance:
+        raise AgentRunSequentialWorkerFacetValidationError(
+            "sequential agent worker requires exact parent import provenance."
+        )
+    imported_module_names = tuple(runtime_import_provenance.module_names)
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        providers_by_id.setdefault(provider.provider_id, []).append(provider)
+
+    facets: list[AgentRunSequentialWorkerRuntimeFacet] = []
+    for declaration in declaration_items:
+        exact = rematerialize_declaration(declaration)
+        matching = tuple(
+            provider
+            for provider in providers_by_id.get(exact.provider_id, ())
+            if provider.provider_plugin_id == activated.plugin_id
+        )
+        if len(matching) != 1:
+            raise AgentRunSequentialWorkerFacetValidationError(
+                "sequential agent worker declaration has no unique provider descriptor."
+            )
+        if exact.staged_module_name not in module_names:
+            raise AgentRunSequentialWorkerFacetValidationError(
+                "sequential agent worker module is absent from the activated artifact."
+            )
+        if exact.staged_module_name in imported_module_names:
+            raise AgentRunSequentialWorkerFacetValidationError(
+                "sequential agent worker module was imported in the parent process."
+            )
+        requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+            provider_id=exact.provider_id,
+            provider_plugin_id=exact.provider_plugin_id,
+        )
+        recipe = AgentRunSequentialWorkerLaunchRecipe(
+            provider_id=exact.provider_id,
+            provider_plugin_id=exact.provider_plugin_id,
+            activated_manifest_digest=activated.manifest_digest,
+            runtime_artifact_revision=activated.runtime_artifact_revision,
+            runtime_artifact_paths=artifact_paths,
+            staged_module_name=exact.staged_module_name,
+            handler_name=exact.handler_name,
+        )
+        facets.append(
+            AgentRunSequentialWorkerRuntimeFacet(
+                provider=matching[0],
+                requirement=requirement,
+                recipe=recipe,
+            )
+        )
+    return tuple(facets)
+
+
+def rematerialize_declaration(
+    declaration: AgentRunSequentialWorkerHandlerDeclaration,
+) -> AgentRunSequentialWorkerHandlerDeclaration:
+    if type(declaration) is not AgentRunSequentialWorkerHandlerDeclaration:
+        raise TypeError("sequential worker declaration is malformed.")
+    exact = AgentRunSequentialWorkerHandlerDeclaration(
+        provider_id=object.__getattribute__(declaration, "provider_id"),
+        provider_plugin_id=object.__getattribute__(declaration, "provider_plugin_id"),
+        execution_profile=object.__getattribute__(declaration, "execution_profile"),
+        staged_module_name=object.__getattribute__(declaration, "staged_module_name"),
+        handler_name=object.__getattribute__(declaration, "handler_name"),
+        schema_id=object.__getattribute__(declaration, "schema_id"),
+        schema_version=object.__getattribute__(declaration, "schema_version"),
+    )
+    if exact.execution_profile != AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
+        raise ValueError("sequential agent execution profile is not supported.")
+    if exact.schema_id != AGENT_RUN_SEQUENTIAL_WORKER_HANDLER_FACET_ID:
+        raise ValueError("sequential agent worker handler facet id is invalid.")
+    if exact.schema_version != 1:
+        raise ValueError("sequential agent worker handler schema version is invalid.")
+    if declaration != exact or declaration.payload != exact.payload:
+        raise ValueError("sequential worker declaration is invalid.")
+    return exact
+
+
+def rematerialize_provider(
+    provider: ActiveCapabilityProviderDescriptor,
+) -> ActiveCapabilityProviderDescriptor:
+    if type(provider) is not ActiveCapabilityProviderDescriptor:
+        raise TypeError("sequential worker provider declaration is malformed.")
+    exact = ActiveCapabilityProviderDescriptor(
+        provider_id=object.__getattribute__(provider, "provider_id"),
+        provider_plugin_id=object.__getattribute__(provider, "provider_plugin_id"),
+        capability_name=object.__getattribute__(provider, "capability_name"),
+        risk_class=object.__getattribute__(provider, "risk_class"),
+    )
+    if exact != provider:
+        raise ValueError("sequential worker provider declaration is invalid.")
+    return exact
+
+
+def rematerialize_requirement(
+    requirement: AgentRunSequentialRuntimeRequirementDescriptor,
+) -> AgentRunSequentialRuntimeRequirementDescriptor:
+    if type(requirement) is not AgentRunSequentialRuntimeRequirementDescriptor:
+        raise TypeError("sequential runtime requirement is malformed.")
+    exact = AgentRunSequentialRuntimeRequirementDescriptor(
+        provider_id=requirement.provider_id,
+        provider_plugin_id=requirement.provider_plugin_id,
+    )
+    if exact != requirement:
+        raise ValueError("sequential runtime requirement is invalid.")
+    return exact
+
+
+def rematerialize_recipe(
+    recipe: AgentRunSequentialWorkerLaunchRecipe,
+) -> AgentRunSequentialWorkerLaunchRecipe:
+    return rematerialize_agent_run_sequential_worker_launch_recipe(recipe)
+
+
+def _verified_runtime_modules(
+    activated: ActivatedPluginManifest,
+    *,
+    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
+) -> tuple[tuple[str, ...], frozenset[str]]:
+    if type(runtime_artifact_snapshot) is not PluginRuntimeArtifactSnapshot:
+        raise AgentRunSequentialWorkerFacetValidationError(
+            "sequential agent worker requires an exact runtime artifact snapshot."
+        )
+    try:
+        artifact_paths = validate_runtime_artifact_paths(
+            tuple(artifact.path for artifact in runtime_artifact_snapshot.artifacts)
+        )
+        content_paths = validate_runtime_artifact_paths(
+            tuple(path for path, _content in runtime_artifact_snapshot.contents)
+        )
+        modules = frozenset(runtime_artifact_module_records(runtime_artifact_snapshot))
+    except Exception as exc:
+        raise AgentRunSequentialWorkerFacetValidationError(
+            "sequential agent worker runtime artifact snapshot is malformed."
+        ) from exc
+    if (
+        runtime_artifact_snapshot.plugin_id != activated.plugin_id
+        or runtime_artifact_snapshot.runtime_artifact_revision
+        != activated.runtime_artifact_revision
+        or artifact_paths != activated.manifest.runtime_artifacts
+        or content_paths != artifact_paths
+    ):
+        raise AgentRunSequentialWorkerFacetValidationError(
+            "sequential agent worker runtime artifact snapshot does not match activation."
+        )
+    return artifact_paths, modules
+
+
+def typed_agent_run_sequential_worker_declarations_from_context(
+    context: RuntimeRegistrationContext,
+    *,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+) -> tuple[tuple[AgentRunSequentialWorkerHandlerDeclaration, ...], str | None]:
+    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
+    for provider in providers:
+        providers_by_id.setdefault(provider.provider_id, []).append(provider)
+    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
+    for handler in handlers:
+        handlers_by_id.setdefault(handler.provider_id, []).append(handler)
+
+    declarations: list[AgentRunSequentialWorkerHandlerDeclaration] = []
+    seen_provider_ids: set[str] = set()
+    for index, staged in enumerate(context.agent_run_sequential_worker_declarations):
+        try:
+            declaration = rematerialize_declaration(staged)
+        except (AttributeError, TypeError, ValueError) as exc:
+            return (), f"invalid sequential agent worker declaration at index {index}: {exc}"
+        if declaration.provider_plugin_id != context.plugin_id:
+            return (), "sequential agent worker plugin id does not match loaded plugin"
+        matching_providers = tuple(
+            provider
+            for provider in providers_by_id.get(declaration.provider_id, ())
+            if provider.provider_plugin_id == context.plugin_id
+        )
+        if len(matching_providers) != 1:
+            return (), (
+                "sequential agent worker declaration has no unique same-plugin provider: "
+                f"{declaration.provider_id}."
+            )
+        provider = matching_providers[0]
+        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
+            return (), (
+                "sequential agent worker provider must provide agent.run: "
+                f"{declaration.provider_id}."
+            )
+        if provider.risk_class is not RiskClass.HIGH:
+            return (), f"agent.run provider risk class must be high: {declaration.provider_id}."
+        matching_handlers = tuple(
+            handler
+            for handler in handlers_by_id.get(declaration.provider_id, ())
+            if handler.provider_plugin_id == context.plugin_id
+            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
+        )
+        if matching_handlers:
+            return (), (
+                "sequential agent worker provider cannot have an in-process handler: "
+                f"{declaration.provider_id}."
+            )
+        if declaration.provider_id in seen_provider_ids:
+            return (), (
+                f"sequential agent worker handler is already declared: {declaration.provider_id}."
+            )
+        seen_provider_ids.add(declaration.provider_id)
+        declarations.append(declaration)
+    return tuple(declarations), None
 
 
 def typed_agent_run_model_requirements_from_context(
@@ -339,6 +697,7 @@ def validate_agent_run_model_requirements_against_activated_contract(
     handlers: Iterable[ProviderHandlerReference],
     requirements: Iterable[AgentRunModelRequirementDescriptor],
     memory_aware_requirements: Iterable[AgentRunMemoryAwareRuntimeRequirementDescriptor] = (),
+    sequential_worker_facets: Iterable[AgentRunSequentialWorkerRuntimeFacet] = (),
 ) -> str | None:
     agent_providers = tuple(
         provider
@@ -350,6 +709,8 @@ def validate_agent_run_model_requirements_against_activated_contract(
         return None
 
     handlers = tuple(handlers)
+    sequential_worker_facets = tuple(sequential_worker_facets)
+    sequential_provider_ids = {facet.provider_id for facet in sequential_worker_facets}
     for provider in agent_providers:
         if provider.risk_class is not RiskClass.HIGH:
             return f"agent.run provider risk class must be high: {provider.provider_id}."
@@ -360,6 +721,13 @@ def validate_agent_run_model_requirements_against_activated_contract(
             and handler.provider_plugin_id == activated.plugin_id
             and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
         )
+        if provider.provider_id in sequential_provider_ids:
+            if matching_handlers:
+                return (
+                    "sequential agent worker provider cannot have an in-process handler: "
+                    f"{provider.provider_id}."
+                )
+            continue
         if len(matching_handlers) != 1:
             return (
                 "agent.run provider must have exactly one matching handler: "
@@ -383,23 +751,40 @@ def validate_agent_run_model_requirements_against_activated_contract(
     memory_aware_requirement_provider_ids = {
         requirement.provider_id for requirement in memory_aware_requirements
     }
-    if memory_aware_requirement_provider_ids and (
+    if (memory_aware_requirement_provider_ids or sequential_provider_ids) and (
         not activated.manifest.runtime_artifacts or activated.runtime_artifact_revision is None
     ):
         return (
-            "Memory-aware agent.run provider requires declared activated runtime artifacts "
+            "advanced agent.run provider requires declared activated runtime artifacts "
             "and a runtime artifact revision"
         )
-    overlapping_provider_ids = sorted(
+    legacy_overlapping_provider_ids = sorted(
         model_requirement_provider_ids & memory_aware_requirement_provider_ids
+    )
+    if legacy_overlapping_provider_ids:
+        return (
+            "agent.run provider declares both model-only and Memory-aware requirements: "
+            f"{legacy_overlapping_provider_ids[0]}."
+        )
+    profile_provider_sets = (
+        model_requirement_provider_ids,
+        memory_aware_requirement_provider_ids,
+        sequential_provider_ids,
+    )
+    overlapping_provider_ids = sorted(
+        provider_id
+        for provider_id in set().union(*profile_provider_sets)
+        if sum(provider_id in provider_ids for provider_ids in profile_provider_sets) > 1
     )
     if overlapping_provider_ids:
         return (
-            "agent.run provider declares both model-only and Memory-aware requirements: "
+            "agent.run provider declares multiple runtime requirements: "
             f"{overlapping_provider_ids[0]}."
         )
     requirement_provider_ids = (
-        model_requirement_provider_ids | memory_aware_requirement_provider_ids
+        model_requirement_provider_ids
+        | memory_aware_requirement_provider_ids
+        | sequential_provider_ids
     )
     missing_provider_ids = sorted(
         provider.provider_id
@@ -407,7 +792,7 @@ def validate_agent_run_model_requirements_against_activated_contract(
         if provider.provider_id not in requirement_provider_ids
     )
     if missing_provider_ids:
-        if not memory_aware_requirement_provider_ids:
+        if not memory_aware_requirement_provider_ids and not sequential_provider_ids:
             return (
                 "agent.run provider lacks required model requirement declaration: "
                 f"{missing_provider_ids[0]}."

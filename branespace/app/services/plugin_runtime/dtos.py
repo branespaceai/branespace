@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import keyword
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -101,6 +102,54 @@ class ProviderHandlerReference:
             "accepts_context",
             provider_handler_accepts_context(self.handler),
         )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AgentRunSequentialWorkerHandlerDeclaration:
+    provider_id: str
+    provider_plugin_id: str
+    execution_profile: str
+    staged_module_name: str
+    handler_name: str
+    schema_id: str
+    schema_version: int
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "provider_id", require_non_empty("provider_id", self.provider_id))
+        object.__setattr__(
+            self,
+            "provider_plugin_id",
+            require_non_empty("provider_plugin_id", self.provider_plugin_id),
+        )
+        object.__setattr__(
+            self,
+            "execution_profile",
+            require_non_empty("execution_profile", self.execution_profile),
+        )
+        object.__setattr__(self, "schema_id", require_non_empty("schema_id", self.schema_id))
+        if type(self.schema_version) is not int or self.schema_version <= 0:
+            raise ValueError("schema_version must be a positive integer.")
+        object.__setattr__(
+            self,
+            "staged_module_name",
+            validate_staged_module_name(self.staged_module_name),
+        )
+        object.__setattr__(self, "handler_name", validate_handler_name(self.handler_name))
+
+    @property
+    def payload(self) -> dict[str, Any]:
+        return {
+            "schema_id": self.schema_id,
+            "schema_version": self.schema_version,
+            "provider_id": self.provider_id,
+            "provider_plugin_id": self.provider_plugin_id,
+            "execution_profile": self.execution_profile,
+            "staged_module_name": self.staged_module_name,
+            "handler_name": self.handler_name,
+        }
+
+    def __repr__(self) -> str:
+        return "<sequential agent worker handler declaration>"
 
 
 @dataclass(frozen=True)
@@ -310,6 +359,16 @@ class PluginRuntimeLoadResult:
     provider_ids: tuple[str, ...] = ()
     provider_handler_ids: tuple[str, ...] = ()
     provider_contract_sidecars: tuple[ProviderContractSidecarResult, ...] = ()
+    _agent_run_sequential_worker_facets: tuple[Any, ...] = field(
+        default=(),
+        repr=False,
+        compare=False,
+    )
+
+    @property
+    def agent_run_sequential_worker_facets(self) -> tuple[Any, ...]:
+        """Private process-local facets; inspection projections always clear them."""
+        return self._agent_run_sequential_worker_facets
 
 
 @dataclass(frozen=True)
@@ -358,6 +417,21 @@ def require_non_empty(field_name: str, value: str) -> str:
     if type(value) is not str or value != value.strip() or not value:
         raise ValueError(f"{field_name} must not be empty or padded.")
     return value
+
+
+def validate_staged_module_name(value: str) -> str:
+    module_name = require_non_empty("staged_module_name", value)
+    parts = module_name.split(".")
+    if any(not part.isidentifier() or keyword.iskeyword(part) for part in parts):
+        raise ValueError("staged_module_name must be an exact dotted Python module name.")
+    return module_name
+
+
+def validate_handler_name(value: str) -> str:
+    handler_name = require_non_empty("handler_name", value)
+    if not handler_name.isidentifier() or keyword.iskeyword(handler_name):
+        raise ValueError("handler_name must be an exact Python function name.")
+    return handler_name
 
 
 def validate_sha256_digest(field_name: str, value: str) -> str:

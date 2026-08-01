@@ -20,6 +20,28 @@ provider still cannot claim or execute that profile until the exact package,
 independently reproduced digests, sidecars, pins, and conformance evidence
 exist. This clarification does not change ADR-117's package boundary.
 
+Amended in place on 2026-07-31 for the exact `agent.run` provider membrane.
+The old rule required every response-schema id to start with
+`capability_name + ".response."`. The new rule retains that default and admits
+only `agent.run.provider_result.v1` as the response-schema id for an
+`agent.run` package. ADR-116 and ADR-123 already separate that provider-returned
+value from their respective host-synthesized public values:
+`agent.run.response.v1` for ADR-116 and
+`agent.run.sequential.response.v1` for ADR-123. Forcing either public-response
+identity onto the provider membrane would misidentify the bytes the provider
+actually returns. This amendment changes no manifest field, schema role,
+digest envelope, or public-response identity, and it neither publishes an
+`agent.run` package nor makes a provider eligible.
+
+Implementation evidence finalized on 2026-08-01: the inert
+`ai.branespace.core.agent_runtime` manifest at version `0.1.3` separately
+publishes the exact `agent.run.sequential.trusted_host.v1` package and four
+independently reproduced digests listed under Accepted Package Stewardship.
+Its Memory clause preserves engine-owned callback ordering while permitting at
+most one Recall over the original input; it does not impose a pre-strategy
+Recall. This is the single first `0.1.3` publication, implements the amended
+grammar, is not a second architecture amendment, and remains non-authorizing.
+
 ## Context
 
 An unversioned capability family such as `model.infer` or `agent.run` is enough
@@ -136,7 +158,8 @@ An exact package identity is:
 The host derives the steward id from the declaring manifest. A package cannot
 self-author another steward. Contract, profile, request-schema, and response-
 schema ids are bounded lowercase dotted identifiers with explicit positive
-`vN` suffixes and the required capability or role prefix.
+`vN` suffixes and the required capability or role prefix, subject only to the
+exact provider-result response-role exception below.
 
 The package digest commits to normalized package content and the steward id.
 It does not authenticate the steward, prove publisher ownership, establish
@@ -182,6 +205,28 @@ Request and response schemas use
 references, composition, regex, defaults, coercion, floating schema values,
 network access, or plugin callbacks. Instance validation is explicitly
 budgeted.
+
+### Exact `agent.run` provider-result response role
+
+The package `response_schema` always commits to the value returned across the
+provider membrane. Its schema id normally starts with
+`capability_name + ".response."`. The sole accepted exception is:
+
+```text
+capability name      agent.run
+schema role          response
+response schema id   agent.run.provider_result.v1
+```
+
+This is one exact identity, not a general `.provider_result.*` namespace and
+not a second response-schema slot. The digest envelope still uses
+`schema_role: response`, structural conflict identity remains
+`(schema_id, schema_role)`, and the package still contains exactly one
+`response_schema`. ADR-116's separate `agent.run.response.v1` public value and
+ADR-123's separate `agent.run.sequential.response.v1` public value are
+synthesized by Core only after durable success; neither is the provider return
+schema. Any other capability, provider-result identity, version, or role needs
+a later explicit amendment rather than prefix inference.
 
 `branespace.canonical_json.v1` defines implementation-independent bytes,
 including Unicode-scalar validation, no Unicode normalization, deterministic
@@ -250,7 +295,34 @@ The inert `ai.branespace.core.agent_runtime` manifest likewise does not claim
 public-response membranes. At this decision's acceptance, general dynamic
 profile semantics remained unaccepted. ADR-123 later accepts one exact dynamic
 profile but neither invents nor publishes its `agent.run` package from source
-stewardship alone.
+stewardship alone. The 2026-07-31 amendment makes the already-accepted
+`agent.run.provider_result.v1` identity structurally admissible in the package
+response role. The finalized first-publication `0.1.3` steward manifest now
+publishes this exact package. Its Memory wording mirrors ADR-123's engine-owned
+callback order rather than adding a pre-strategy ordering constraint:
+
+```text
+contract id: agent.run.sequential.trusted_host.v1
+semantic profile: agent.run.semantics.sequential.trusted_host.v1
+request schema: agent.run.request.v1
+response schema role: agent.run.provider_result.v1
+semantic profile digest: sha256:fd5db7a7677f9583533356b0f91fb7523ab7894408b7a91b1859aa3bc8664a30
+request schema digest: sha256:b02da89f694c594b3849398eb1e2f42baa95e9e7f3b629cb3bb7cf419bb7672e
+response schema digest: sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70
+package digest: sha256:883ffc246d1113340401a1b9c247f646a09d92690706aeab518eb538b6d02bf6
+```
+
+The steward remains source-only and claims no `agent.run` provision.
+
+External provider-source evidence staged on 2026-07-31: the standalone
+`ai.branespace.core.agentic_engine` `0.2.0` candidate declares the exact
+package reference and a matching ADR-118 sidecar for only its worker-only
+`agent.run.sequential.trusted_host.v1` provider. Current-Core private
+fixture-only testing resolves the steward, materializes that sidecar, preserves
+the handler lane outside the parent process, and invokes it through bounded
+typed clean-exec IPC. This does not grant public routing, real presenter
+consent, computer execution, or production eligibility; immutable pins and the
+complete ADR-123 matrix remain required.
 
 ## Runtime Relationship
 
@@ -271,7 +343,10 @@ This ADR does not add contract negotiation, ranges, aliases, provider
 precedence, runtime selection, permission changes, semantic-conformance proof,
 signatures, marketplace trust, memory or computer-resource implementations,
 agent role plans, durable tables, events, branes, relations, migrations, or
-deprecation state.
+deprecation state. The exact response-role exception does not publish the
+`agent.run` package by itself. The separately recorded inert package does not
+publish a provider compatibility reference, runtime sidecar, Core or external
+pin, conformance evidence, or execution authority.
 
 ## Consequences
 

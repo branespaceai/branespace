@@ -1,0 +1,677 @@
+from __future__ import annotations
+
+import asyncio
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.services.agent_runs.sequential import (
+    memory_outer_prebinding as outer_module,
+)
+from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
+    _AgentRunSequentialMemoryOuterPrebindingUnavailable,
+    _begin_sequential_memory_profile_caller_construction_pair,
+    _mint_sequential_memory_profile_caller_execution_identity,
+    _prepare_agent_run_sequential_memory_outer_prebinding,
+)
+from branespace.app.services.memory.operation_authority.caller_evidence import (
+    _MemoryProfileScopedCallerUnavailable,
+)
+from branespace.app.services.memory.operation_authority.caller_execution_identity import (
+    _MemoryProfileCallerExecutionIdentityUnavailable,
+)
+from branespace.app.services.memory.operation_authority.caller_operations import (
+    _finalize_sequential_memory_profile_scoped_callers,
+)
+from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
+    _MemoryObservePrebindingPlan,
+    _MemoryObservePrebindingSelection,
+    _MemoryRecallPrebindingPlan,
+    _MemoryRecallPrebindingSelection,
+)
+from branespace.app.services.memory.operation_contracts.dtos import (
+    MemoryDownstreamFlowProfile,
+    MemoryLimitsProfile,
+    MemoryPolicyProfile,
+    MemoryRecipientProfile,
+    MemoryScopeProfile,
+)
+from branespace.app.services.memory.operation_coordination.active_generation import (
+    plan_admission as plan_admission_module,
+)
+from branespace.app.services.memory.operation_coordination.active_generation.plan_admission import (
+    _admit_memory_observe_profile_plan,
+    _admit_memory_recall_profile_plan,
+)
+from branespace.app.services.plugin_runtime import (
+    ActivatedPluginManifestDigest,
+    ProviderHandlerReference,
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.app.services.plugin_runtime.requirement_normalization import (
+    AgentRunSequentialWorkerRuntimeFacet,
+)
+from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.memory_aware_requirements import (
+    AgentRunMemoryAwareRuntimeRequirementDescriptor,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    SequentialAgentRunBinding,
+    sequential_agent_run_authority_scope,
+)
+from branespace.kernel.domain.models.model_inference_authority import (
+    ModelInferenceAuthorityScope,
+)
+from tests.support.agents import sequential_runtime as runtime_support
+from tests.support.agents.sequential_memory_runtime import (
+    SequentialBoundMemoryAdmission,
+)
+from tests.support.agents.sequential_runtime import (
+    AGENT_PLUGIN_ID,
+    AGENT_PROVIDER_ID,
+    _binding,
+    _copy_contract_stewards,
+    _model_child,
+    _require_runtime_ready,
+    _write_agent_plugin,
+    _write_computer_plugin,
+    sequential_runtime_fixture,
+)
+from tests.support.memory.operation_plan_dependencies import (
+    MODEL_INFER_PROVIDER_ID,
+    RETENTION_MODEL_ID,
+    _build_dependency_fixture,
+)
+from tests.support.memory.operation_plans import PROVIDER_ONE_PLUGIN_ID, _provider_id
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
+
+_PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
+_CHANGED_DIGEST = "sha256:" + ("f" * 64)
+_HANDLER_SOURCE = (
+    "def handle(request, context):\n"
+    "    return {'schema_version': 1, 'output': list(request['goal'])}\n"
+)
+
+
+class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._temporary = tempfile.TemporaryDirectory()
+        root = Path(cls._temporary.name)
+        base, _ = _build_dependency_fixture(root)
+        _copy_contract_stewards(base.source_root)
+        _write_agent_plugin(
+            base.source_root,
+            handler_source=_HANDLER_SOURCE,
+            handler_name="handle",
+        )
+        _write_computer_plugin(base.source_root)
+        for plugin_id in (
+            "ai.branespace.core.agent_runtime",
+            "ai.branespace.core.computer_resources",
+            AGENT_PLUGIN_ID,
+            runtime_support.COMPUTER_PLUGIN_ID,
+        ):
+            install_enable_activate_plugin(base.app_home, plugin_id, base.source_root)
+        runtime = load_plugin_runtime_providers(
+            home=base.app_home,
+            plugin_source_roots=(base.source_root,),
+        )
+        _require_runtime_ready(runtime)
+        cls.fixture = replace(base, runtime=runtime)
+        cls.child = _model_child(cls.fixture)
+        cls.mounted = mount_plugin_runtime(
+            home=cls.fixture.app_home,
+            loading_result=runtime,
+            source_roots=(cls.fixture.source_root,),
+        )
+        records = cls.mounted.computer_resources.inspection_records(
+            durable_quarantined_physical_resource_lock_ids=(),
+        )
+        record = next(
+            item
+            for item in records
+            if item.descriptor.display_label == "Sequential fixture computer"
+        )
+        cls.prepared_computer = cls.mounted.computer_resources.prepare_resource_for_challenge(
+            resource_reference=record.descriptor.resource_reference,
+            durable_quarantined_physical_resource_lock_ids=(),
+        )
+        cls.facet = next(
+            item
+            for item in runtime.agent_run_sequential_worker_facets
+            if item.provider_id == AGENT_PROVIDER_ID
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        asyncio.run(cls.mounted.stop())
+        cls._temporary.cleanup()
+
+    def test_exact_pair_constructs_once_and_requires_the_same_memory_activation(self) -> None:
+        outer = self._outer()
+        recall, observe = self._selections()
+
+        claims = _begin_sequential_memory_profile_caller_construction_pair(
+            outer_prebinding=outer,
+            recall_selections=(recall,),
+            observe_selections=(observe,),
+        )
+
+        self.assertEqual(len(claims), 2)
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            _begin_sequential_memory_profile_caller_construction_pair(
+                outer_prebinding=outer,
+                recall_selections=(recall,),
+                observe_selections=(observe,),
+            )
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            claims[0]._begin_plan_admission(selections=(recall,))
+
+        cross_plugin_outer = self._outer()
+        cross_plugin_observe = replace(
+            observe,
+            provider_id=_provider_id(2, "observe"),
+        )
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            _begin_sequential_memory_profile_caller_construction_pair(
+                outer_prebinding=cross_plugin_outer,
+                recall_selections=(recall,),
+                observe_selections=(cross_plugin_observe,),
+            )
+
+    def test_pair_rejects_equal_but_distinct_memory_activation_artifacts(self) -> None:
+        outer = self._outer()
+        recall, observe = self._selections()
+        original = outer_module._exact_activation
+        memory_activation_calls = 0
+
+        def substituted_activation(runtime, *, plugin_id: str, require_artifact: bool):
+            nonlocal memory_activation_calls
+            activation = original(
+                runtime,
+                plugin_id=plugin_id,
+                require_artifact=require_artifact,
+            )
+            if plugin_id != PROVIDER_ONE_PLUGIN_ID:
+                return activation
+            memory_activation_calls += 1
+            if memory_activation_calls == 1:
+                return activation
+            return ActivatedPluginManifestDigest(
+                plugin_id=activation.plugin_id,
+                manifest_digest=activation.manifest_digest,
+                runtime_artifact_revision=activation.runtime_artifact_revision,
+            )
+
+        with (
+            patch.object(outer_module, "_exact_activation", substituted_activation),
+            patch.object(
+                outer_module,
+                "_build_sequential_caller_evidence",
+            ) as evidence_builder,
+            self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable),
+        ):
+            _begin_sequential_memory_profile_caller_construction_pair(
+                outer_prebinding=outer,
+                recall_selections=(recall,),
+                observe_selections=(observe,),
+            )
+
+        self.assertEqual(memory_activation_calls, 2)
+        evidence_builder.assert_not_called()
+
+    def test_invalid_pair_matrix_has_zero_caller_or_plan_preflight(self) -> None:
+        recall, observe = self._selections()
+        wrong_recipient = MemoryRecipientProfile("fixture.other.recipient.v1")
+        wrong_flow = MemoryDownstreamFlowProfile("fixture.other.flow.v1")
+        wrong_policy = MemoryPolicyProfile("fixture.other.policy.v1")
+        wrong_limits = MemoryLimitsProfile("fixture.other.limits.v1")
+        cases = {
+            "missing_recall": ((), (observe,)),
+            "missing_observe": ((recall,), ()),
+            "multiple_recall": ((recall, replace(recall, participant_ordinal=1)), (observe,)),
+            "optional_recall": ((replace(recall, participant_required=False),), (observe,)),
+            "nonzero_observe": ((recall,), (replace(observe, participant_ordinal=1),)),
+            "scope_mismatch": (
+                (recall,),
+                (replace(observe, memory_scope=MemoryScopeProfile("fixture.other.scope.v1")),),
+            ),
+            "recipient_mismatch": (
+                (recall,),
+                (replace(observe, recipient=wrong_recipient),),
+            ),
+            "flow_mismatch": (
+                (recall,),
+                (
+                    replace(
+                        observe,
+                        downstream_flow=wrong_flow,
+                    ),
+                ),
+            ),
+            "policy_mismatch": (
+                (recall,),
+                (replace(observe, policy=wrong_policy),),
+            ),
+            "limits_mismatch": (
+                (recall,),
+                (replace(observe, limits=wrong_limits),),
+            ),
+            "dependency_mismatch": (
+                (replace(recall, dependency_id="fixture.other.dependency.v1"),),
+                (observe,),
+            ),
+            "fixed_recipient": (
+                (replace(recall, recipient=wrong_recipient),),
+                (replace(observe, recipient=wrong_recipient),),
+            ),
+            "fixed_flow": (
+                (replace(recall, downstream_flow=wrong_flow),),
+                (replace(observe, downstream_flow=wrong_flow),),
+            ),
+            "fixed_policy": (
+                (replace(recall, policy=wrong_policy),),
+                (replace(observe, policy=wrong_policy),),
+            ),
+            "fixed_limits": (
+                (replace(recall, limits=wrong_limits),),
+                (replace(observe, limits=wrong_limits),),
+            ),
+            "cross_plugin": (
+                (recall,),
+                (replace(observe, provider_id=_provider_id(2, "observe")),),
+            ),
+        }
+        for label, (recall_selections, observe_selections) in cases.items():
+            with self.subTest(case=label):
+                outer = self._outer()
+                with (
+                    patch.object(
+                        outer_module,
+                        "_build_sequential_caller_evidence",
+                    ) as evidence_builder,
+                    patch.object(
+                        plan_admission_module,
+                        "_open_memory_profile_admission_fence",
+                    ) as plan_preflight,
+                    patch.object(
+                        plan_admission_module,
+                        "_admit_memory_recall_profile_participant",
+                    ) as recall_preflight,
+                    patch.object(
+                        plan_admission_module,
+                        "_admit_memory_observe_profile_participant",
+                    ) as observe_preflight,
+                    self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable),
+                ):
+                    _begin_sequential_memory_profile_caller_construction_pair(
+                        outer_prebinding=outer,
+                        recall_selections=recall_selections,
+                        observe_selections=observe_selections,
+                    )
+                evidence_builder.assert_not_called()
+                plan_preflight.assert_not_called()
+                recall_preflight.assert_not_called()
+                observe_preflight.assert_not_called()
+                with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                    outer._revalidate_currentness()
+
+    def test_outer_requires_the_exact_published_facet_and_nested_load_result_facet(self) -> None:
+        clone = AgentRunSequentialWorkerRuntimeFacet(
+            provider=self.facet.provider,
+            requirement=self.facet.runtime_requirement,
+            recipe=self.facet.worker_launch_recipe,
+        )
+        self.assertIsNot(clone, self.facet)
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            self._outer(worker_facet=clone)
+
+        replaced_runtime = replace(
+            self.fixture.runtime,
+            agent_run_sequential_worker_facets=(clone,),
+        )
+        mounted = self._mount(replaced_runtime)
+        try:
+            with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                self._outer(mounted_runtime=mounted, worker_facet=clone)
+        finally:
+            asyncio.run(mounted.stop())
+
+    def test_outer_rejects_dual_declaration_and_ordinary_agent_handler(self) -> None:
+        memory_aware = AgentRunMemoryAwareRuntimeRequirementDescriptor(
+            provider_id=AGENT_PROVIDER_ID,
+            provider_plugin_id=AGENT_PLUGIN_ID,
+        )
+        ordinary_handler = ProviderHandlerReference(
+            provider_id=AGENT_PROVIDER_ID,
+            provider_plugin_id=AGENT_PLUGIN_ID,
+            capability_name="agent.run",
+            handler=lambda _request: None,
+        )
+        for label, runtime in (
+            (
+                "dual_declaration",
+                replace(
+                    self.fixture.runtime,
+                    agent_run_memory_aware_requirements=(memory_aware,),
+                ),
+            ),
+            (
+                "ordinary_handler",
+                replace(
+                    self.fixture.runtime,
+                    provider_handlers=self.fixture.runtime.provider_handlers + (ordinary_handler,),
+                ),
+            ),
+        ):
+            with self.subTest(case=label):
+                mounted = self._mount(runtime)
+                try:
+                    with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+                        self._outer(mounted_runtime=mounted)
+                finally:
+                    asyncio.run(mounted.stop())
+
+    def test_final_join_requires_the_exact_outer_object_held_by_both_callers(self) -> None:
+        admission = self._admission()
+        substituted_admission = self._admission()
+        binding, authority = self._bound_identity(substituted_admission)
+        identity = _mint_sequential_memory_profile_caller_execution_identity(
+            outer_prebinding=substituted_admission.outer_prebinding,
+            binding=binding,
+            authority_scope=authority,
+            recall_plan=substituted_admission.recall_admitted.plan,
+            observe_plan=substituted_admission.observe_admitted.plan,
+        )
+
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            _finalize_sequential_memory_profile_scoped_callers(
+                recall_claim=admission.recall_claim,
+                observe_claim=admission.observe_claim,
+                execution_identity=identity,
+                recall_plan=admission.recall_admitted.plan,
+                observe_plan=admission.observe_admitted.plan,
+            )
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            admission.outer_prebinding._revalidate_currentness()
+        substituted_admission.outer_prebinding._revalidate_currentness()
+        substituted_admission.revoke()
+        admission.revoke()
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            substituted_admission.outer_prebinding._revalidate_currentness()
+
+    def test_final_join_rejects_model_agent_recipe_and_authority_substitutions(self) -> None:
+        mutators = {
+            "agent_provider": lambda payload: payload.update(
+                agent_provider_id="ai.branespace.fixture.sequential_agent.other",
+            ),
+            "agent_manifest": lambda payload: payload.update(
+                agent_manifest_digest=_CHANGED_DIGEST,
+            ),
+            "agent_recipe_revision": lambda payload: payload.update(
+                agent_runtime_artifact_revision=_CHANGED_DIGEST,
+            ),
+            "model_manifest": lambda payload: payload.update(
+                model_manifest_digest=_CHANGED_DIGEST,
+            ),
+            "model_recipe_revision": lambda payload: payload.update(
+                model_runtime_artifact_revision=_CHANGED_DIGEST,
+            ),
+            "model_authority": self._mutate_model_authority,
+        }
+        for label, mutate in mutators.items():
+            with self.subTest(case=label):
+                admission = self._admission()
+                binding, _ = self._bound_identity(admission)
+                payload = dict(binding.payload)
+                mutate(payload)
+                if label == "agent_provider":
+                    from branespace.kernel.domain.agents.sequential_requirements import (
+                        AgentRunSequentialRuntimeRequirementDescriptor,
+                    )
+
+                    payload["runtime_requirement_digest"] = (
+                        AgentRunSequentialRuntimeRequirementDescriptor(
+                            provider_id=payload["agent_provider_id"],
+                            provider_plugin_id=payload["agent_provider_plugin_id"],
+                        ).digest
+                    )
+                substituted = SequentialAgentRunBinding(payload)
+                authority = self._authority(substituted)
+                with self.assertRaises(_MemoryProfileCallerExecutionIdentityUnavailable):
+                    _mint_sequential_memory_profile_caller_execution_identity(
+                        outer_prebinding=admission.outer_prebinding,
+                        binding=substituted,
+                        authority_scope=authority,
+                        recall_plan=admission.recall_admitted.plan,
+                        observe_plan=admission.observe_admitted.plan,
+                    )
+                admission.revoke()
+
+    def test_binding_schema_closes_steward_sidecar_facet_and_requirement_fields(self) -> None:
+        admission = self._admission()
+        binding, _ = self._bound_identity(admission)
+        for field_name, value in (
+            ("agent_contract_digest", _CHANGED_DIGEST),
+            ("agent_runtime_sidecar_contract_digest", _CHANGED_DIGEST),
+            ("model_contract_digest", _CHANGED_DIGEST),
+            ("model_runtime_sidecar_contract_digest", _CHANGED_DIGEST),
+            ("agent_worker_handler_facet_id", "agent.run.worker_handler.other.v1"),
+            ("runtime_requirement_digest", _CHANGED_DIGEST),
+        ):
+            with self.subTest(field=field_name):
+                payload = dict(binding.payload)
+                payload[field_name] = value
+                with self.assertRaises(ValueError):
+                    SequentialAgentRunBinding(payload)
+        admission.revoke()
+
+    def test_successful_transfer_keeps_observe_live_after_recall_retirement(self) -> None:
+        admission = self._admission()
+        binding, authority = self._bound_identity(admission)
+        identity = _mint_sequential_memory_profile_caller_execution_identity(
+            outer_prebinding=admission.outer_prebinding,
+            binding=binding,
+            authority_scope=authority,
+            recall_plan=admission.recall_admitted.plan,
+            observe_plan=admission.observe_admitted.plan,
+        )
+        recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
+            recall_claim=admission.recall_claim,
+            observe_claim=admission.observe_claim,
+            execution_identity=identity,
+            recall_plan=admission.recall_admitted.plan,
+            observe_plan=admission.observe_admitted.plan,
+        )
+
+        recall_seal._revoke()
+
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            recall_seal._ordered_participant_seals()
+        self.assertEqual(len(observe_seal._ordered_participant_seals()), 1)
+        identity._revalidate_pair(
+            recall_plan=admission.recall_admitted.plan,
+            observe_plan=admission.observe_admitted.plan,
+        )
+        admission.outer_prebinding._revalidate_currentness()
+        observe_seal._revoke()
+        admission.revoke()
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            admission.outer_prebinding._revalidate_currentness()
+
+    def test_abandoning_either_lane_revokes_the_joint_outer_before_transfer(self) -> None:
+        outer = self._outer()
+        recall, observe = self._selections()
+        recall_claim, observe_claim = _begin_sequential_memory_profile_caller_construction_pair(
+            outer_prebinding=outer,
+            recall_selections=(recall,),
+            observe_selections=(observe,),
+        )
+
+        recall_claim._revoke()
+
+        with self.assertRaises(_AgentRunSequentialMemoryOuterPrebindingUnavailable):
+            outer._revalidate_currentness()
+        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
+            observe_claim._begin_plan_admission(selections=(observe,))
+
+    def test_disabled_mode_does_not_enter_any_memory_resolution_path(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(
+                runtime_support,
+                "prepare_sequential_bound_memory_admission",
+            ) as prepare_memory,
+            patch.object(
+                runtime_support,
+                "finalize_sequential_bound_memory_coordination",
+            ) as finalize_memory,
+            patch.object(
+                runtime_support,
+                "build_sequential_bound_memory_runtime_owners",
+            ) as build_memory,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+                memory_mode="disabled",
+            ),
+        ):
+            pass
+        prepare_memory.assert_not_called()
+        finalize_memory.assert_not_called()
+        build_memory.assert_not_called()
+
+    def _outer(
+        self,
+        *,
+        mounted_runtime=None,
+        worker_facet=None,
+    ):
+        return _prepare_agent_run_sequential_memory_outer_prebinding(
+            home=self.fixture.app_home,
+            plugin_source_roots=(self.fixture.source_root,),
+            mounted_runtime=self.mounted if mounted_runtime is None else mounted_runtime,
+            worker_facet=self.facet if worker_facet is None else worker_facet,
+            model_provider_id=MODEL_INFER_PROVIDER_ID,
+            model_id=RETENTION_MODEL_ID,
+        )
+
+    def _mount(self, runtime):
+        return mount_plugin_runtime(
+            home=self.fixture.app_home,
+            loading_result=runtime,
+            source_roots=(self.fixture.source_root,),
+        )
+
+    def _admission(self) -> SequentialBoundMemoryAdmission:
+        outer = self._outer()
+        recall, observe = self._selections()
+        recall_selections = (recall,)
+        observe_selections = (observe,)
+        recall_claim, observe_claim = _begin_sequential_memory_profile_caller_construction_pair(
+            outer_prebinding=outer,
+            recall_selections=recall_selections,
+            observe_selections=observe_selections,
+        )
+        try:
+            recall_admitted = _admit_memory_recall_profile_plan(
+                home=self.fixture.app_home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=self.mounted,
+                prebinding_plan=_MemoryRecallPrebindingPlan(
+                    caller_plugin_id=AGENT_PLUGIN_ID,
+                    selections=recall_selections,
+                ),
+                admission_lease=recall_claim._begin_plan_admission(selections=recall_selections),
+            )
+            observe_admitted = _admit_memory_observe_profile_plan(
+                home=self.fixture.app_home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=self.mounted,
+                prebinding_plan=_MemoryObservePrebindingPlan(
+                    caller_plugin_id=AGENT_PLUGIN_ID,
+                    selections=observe_selections,
+                ),
+                admission_lease=observe_claim._begin_plan_admission(selections=observe_selections),
+            )
+        except BaseException:
+            recall_claim._revoke()
+            observe_claim._revoke()
+            outer._revoke()
+            raise
+        return SequentialBoundMemoryAdmission(
+            outer_prebinding=outer,
+            recall_claim=recall_claim,
+            observe_claim=observe_claim,
+            recall_admitted=recall_admitted,
+            observe_admitted=observe_admitted,
+        )
+
+    def _bound_identity(self, admission):
+        binding = _binding(
+            runtime=self.fixture.runtime,
+            child=self.child,
+            direct_computer=self.prepared_computer.binding,
+            requirement_digest=self.facet.runtime_requirement.digest,
+            recipe=self.facet.worker_launch_recipe,
+            memory_admission=admission,
+        )
+        return binding, self._authority(binding)
+
+    @staticmethod
+    def _authority(binding):
+        return sequential_agent_run_authority_scope(
+            initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
+            binding=binding,
+            plan_commitment=_PLAN_COMMITMENT,
+        )
+
+    @staticmethod
+    def _mutate_model_authority(payload: dict[str, object]) -> None:
+        scope = ModelInferenceAuthorityScope.from_parts(
+            provider_id=str(payload["model_provider_id"]),
+            provider_plugin_id=str(payload["model_provider_plugin_id"]),
+            provider_class="deterministic_test",
+            model_id="fixture.memory.retention.other.v1",
+            data_egress_class="none",
+            connection_type_id=None,
+        )
+        payload["model_id"] = "fixture.memory.retention.other.v1"
+        payload["model_authority_scope_digest"] = scope.digest
+
+    @staticmethod
+    def _selections():
+        profiles = {
+            "memory_scope": MemoryScopeProfile("fixture.memory.scope.sequential.v1"),
+            "recipient": MemoryRecipientProfile("agent.memory_recipient.sequential_agent.v1"),
+            "downstream_flow": MemoryDownstreamFlowProfile(
+                "agent.memory_downstream_flow.sequential_bound_model.v1"
+            ),
+            "policy": MemoryPolicyProfile("agent.memory_policy.persistence_admitted.v1"),
+            "limits": MemoryLimitsProfile("agent.memory_limits.bounded.v1"),
+        }
+        return (
+            _MemoryRecallPrebindingSelection(
+                provider_id=_provider_id(1, "recall"),
+                participant_ordinal=0,
+                participant_required=True,
+                dependency_id="agent.memory_dependency.recall.v1",
+                **profiles,
+            ),
+            _MemoryObservePrebindingSelection(
+                provider_id=_provider_id(1, "observe"),
+                participant_ordinal=0,
+                participant_required=True,
+                dependency_id="agent.memory_dependency.observe.v1",
+                retention_inference=None,
+                **profiles,
+            ),
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

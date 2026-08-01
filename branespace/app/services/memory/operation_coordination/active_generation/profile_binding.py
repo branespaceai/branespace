@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.memory.operation_authority.caller_execution_identity import (
+    _MemoryProfileCallerExecutionIdentity,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _FinalizedMemoryObserveCallerSeal,
     _FinalizedMemoryRecallCallerSeal,
@@ -202,12 +205,45 @@ class _MemoryProfileBindingMixin:
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
     ) -> None:
+        """Legacy ADR-121 adapter; the capsule retains only the closed identity."""
+
+        try:
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+            execution_identity = self._legacy_execution_identity_for_caller(
+                binding=binding,
+                authority_scope=authority_scope,
+                caller_seal=caller_seal,
+                final_plan=final_plan,
+            )
+            self._join_finalized_profile_caller_execution_identity(
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_join_candidate_no_raise(caller_seal)
+            raise
+        except Exception:
+            self._revoke_join_candidate_no_raise(caller_seal)
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_join_candidate_no_raise(caller_seal)
+            raise
+
+    def _join_finalized_profile_caller_execution_identity(
+        self,
+        *,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> None:
         try:
             with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
                 if (
                     self._VolatileMemoryProfilePlanCoordinationCapsule__state != "transferred"
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__binding is not None
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
                     is not None
                     or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
                     is not None
@@ -219,16 +255,14 @@ class _MemoryProfileBindingMixin:
                 final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
             self._validate_finalized_profile_caller(
                 final_plan=final_plan,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
             self._validate_runtime_currentness()
             self._validate_finalized_profile_caller(
                 final_plan=final_plan,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
@@ -237,8 +271,7 @@ class _MemoryProfileBindingMixin:
                     self._VolatileMemoryProfilePlanCoordinationCapsule__state != "transferred"
                     or self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
                     is not final_plan
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__binding is not None
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
                     is not None
                     or self._VolatileMemoryProfilePlanCoordinationCapsule__prepared_owner
                     is not None
@@ -247,9 +280,8 @@ class _MemoryProfileBindingMixin:
                     is not None
                 ):
                     raise _pin_unavailable()
-                self._VolatileMemoryProfilePlanCoordinationCapsule__binding = binding
-                self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope = (
-                    authority_scope
+                self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity = (
+                    execution_identity
                 )
                 self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal = caller_seal
                 self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals = (
@@ -275,12 +307,45 @@ class _MemoryProfileBindingMixin:
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
     ) -> None:
+        """Legacy ADR-121 adapter for an already joined capsule."""
+
+        try:
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+            execution_identity = self._legacy_execution_identity_for_caller(
+                binding=binding,
+                authority_scope=authority_scope,
+                caller_seal=caller_seal,
+                final_plan=final_plan,
+            )
+            self._revalidate_joined_profile_coordination_execution_identity(
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_no_raise()
+            raise
+        except Exception:
+            self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
+    def _revalidate_joined_profile_coordination_execution_identity(
+        self,
+        *,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> None:
         try:
             self._revalidate_profile_coordination_snapshot(
                 expected_state="joined",
                 prepared_owner=None,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
@@ -305,6 +370,44 @@ class _MemoryProfileBindingMixin:
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
     ) -> None:
+        """Legacy ADR-121 adapter for prepared-owner custody."""
+
+        try:
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+            execution_identity = self._legacy_execution_identity_for_caller(
+                binding=binding,
+                authority_scope=authority_scope,
+                caller_seal=caller_seal,
+                final_plan=final_plan,
+            )
+            self._bind_prepared_profile_coordination_execution_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_no_raise()
+            raise
+        except Exception:
+            self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
+    def _bind_prepared_profile_coordination_execution_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> None:
         try:
             if (
                 _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD
@@ -314,8 +417,7 @@ class _MemoryProfileBindingMixin:
             self._revalidate_profile_coordination_snapshot(
                 expected_state="joined",
                 prepared_owner=None,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
@@ -326,9 +428,8 @@ class _MemoryProfileBindingMixin:
                     is not None
                     or self._VolatileMemoryProfilePlanCoordinationCapsule__lane_execution_custodies
                     is not None
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__binding is not binding
-                    or self._VolatileMemoryProfilePlanCoordinationCapsule__authority_scope
-                    is not authority_scope
+                    or self._VolatileMemoryProfilePlanCoordinationCapsule__execution_identity
+                    is not execution_identity
                     or self._VolatileMemoryProfilePlanCoordinationCapsule__caller_seal
                     is not caller_seal
                     or self._VolatileMemoryProfilePlanCoordinationCapsule__participant_seals
@@ -365,8 +466,7 @@ class _MemoryProfileBindingMixin:
             self._revalidate_profile_coordination_snapshot(
                 expected_state="prepared",
                 prepared_owner=prepared_owner,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
@@ -391,14 +491,51 @@ class _MemoryProfileBindingMixin:
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
     ) -> tuple[object, ...] | tuple[object, ...]:
+        """Legacy ADR-121 adapter for ordered lane custody."""
+
+        try:
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+            execution_identity = self._legacy_execution_identity_for_caller(
+                binding=binding,
+                authority_scope=authority_scope,
+                caller_seal=caller_seal,
+                final_plan=final_plan,
+            )
+            return self._ordered_profile_lane_execution_custodies_execution_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_no_raise()
+            raise
+        except Exception:
+            self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
+    def _ordered_profile_lane_execution_custodies_execution_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> tuple[object, ...] | tuple[object, ...]:
         try:
             if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
                 raise _pin_unavailable()
             self._revalidate_profile_coordination_snapshot(
                 expected_state="prepared",
                 prepared_owner=prepared_owner,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )
@@ -430,19 +567,16 @@ class _MemoryProfileBindingMixin:
     ) -> None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
-        binding, authority_scope, caller_seal, participant_seals = (
-            self._profile_lane_outer_evidence(
-                prepared_owner=prepared_owner,
-                lane_custody=lane_custody,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
+        execution_identity, caller_seal, participant_seals = self._profile_lane_outer_evidence(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
         )
         self._revalidate_profile_coordination_snapshot(
             expected_state="prepared",
             prepared_owner=prepared_owner,
-            binding=binding,
-            authority_scope=authority_scope,
+            execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
@@ -508,13 +642,11 @@ class _MemoryProfileBindingMixin:
     ) -> None:
         if _guard is not _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD:
             raise _pin_unavailable()
-        binding, authority_scope, caller_seal, participant_seals = (
-            self._profile_lane_outer_evidence(
-                prepared_owner=prepared_owner,
-                lane_custody=lane_custody,
-                participant_seal=participant_seal,
-                ordinal=ordinal,
-            )
+        execution_identity, caller_seal, participant_seals = self._profile_lane_outer_evidence(
+            prepared_owner=prepared_owner,
+            lane_custody=lane_custody,
+            participant_seal=participant_seal,
+            ordinal=ordinal,
         )
         custody = self._profile_lane_admission_custody(
             prepared_owner=prepared_owner,
@@ -554,8 +686,7 @@ class _MemoryProfileBindingMixin:
                 raise _pin_unavailable()
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
-            binding=binding,
-            authority_scope=authority_scope,
+            execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
@@ -565,8 +696,7 @@ class _MemoryProfileBindingMixin:
         )
         self._validate_finalized_profile_caller(
             final_plan=final_plan,
-            binding=binding,
-            authority_scope=authority_scope,
+            execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
         )
@@ -699,14 +829,51 @@ class _MemoryProfileBindingMixin:
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
     ) -> None:
+        """Legacy ADR-121 adapter for prepared coordination currentness."""
+
+        try:
+            with self._VolatileMemoryProfilePlanCoordinationCapsule__lock:
+                final_plan = self._VolatileMemoryProfilePlanCoordinationCapsule__final_plan
+            execution_identity = self._legacy_execution_identity_for_caller(
+                binding=binding,
+                authority_scope=authority_scope,
+                caller_seal=caller_seal,
+                final_plan=final_plan,
+            )
+            self._revalidate_prepared_profile_coordination_execution_identity(
+                _guard=_guard,
+                prepared_owner=prepared_owner,
+                execution_identity=execution_identity,
+                caller_seal=caller_seal,
+                participant_seals=participant_seals,
+            )
+        except _MemoryActiveGenerationPinUnavailable:
+            self._revoke_no_raise()
+            raise
+        except Exception:
+            self._revoke_no_raise()
+            raise _pin_unavailable() from None
+        except BaseException:
+            self._revoke_no_raise()
+            raise
+
+    def _revalidate_prepared_profile_coordination_execution_identity(
+        self,
+        *,
+        _guard: object,
+        prepared_owner: _MemoryProfilePreparedCoordinationOwner,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+        caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
+        participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
+        | tuple[_MemoryObserveParticipantCallerSeal, ...],
+    ) -> None:
         try:
             if _guard is not _MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD:
                 raise _pin_unavailable()
             self._revalidate_profile_coordination_snapshot(
                 expected_state="prepared",
                 prepared_owner=prepared_owner,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
             )

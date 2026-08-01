@@ -1,10 +1,107 @@
 {
   "id": "ai.branespace.core.agent_runtime",
   "name": "Core Agent Runtime",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
+    "contracts": [
+      {
+        "contract_id": "agent.run.sequential.trusted_host.v1",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.trusted_host.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.trusted_host.v1\n\n- Effect: one trusted local agent strategy executes one synchronous, sequential, non-resumable Run and returns one validated provider result; Core owns durable Job, Run, and Move truth.\n- Provider membrane: input is exact `agent.run.request.v1`; provider success is exact `agent.run.provider_result.v1`; neither value contains provider selection, binding, authority, lifecycle, durable ids, routing, retry, tool, or cost controls.\n- Binding: before execution the host seals one agent provider, one different-plugin leaf `model.infer.v1` provider/model, disabled or one exact correlated Memory recall/observe pair, and one exact trusted-host computer resource; request data, settings, registry order, and provider code cannot select or replace them.\n- Strategy: the plugin owns task decomposition, transient transcript, semantic verification, and callback order; callbacks are synchronous, operation-affine, non-reentrant, at most one active at a time, and create zero or more sequential Moves with no Core semantic Move-count ceiling.\n- Memory: disabled mode binds and invokes no Memory; in engine-owned callback order, bound mode permits at most one Recall over the original input and host-owned post-terminal Observe under the same Memory plugin, scope, policy, limits, packages, sidecars, pins, and grants; Memory content is never a computer-output destination.\n- Computer: execution occurs only through the bound ADR-122 trusted-host contract and one finite, expiring, revocable, principal/resource-bound Run delegation with exact approved predicates, allowance reservation, serialized revocation, and shared physical-resource quarantine; no generic invocation or provider-selected routing exists.\n- Authority: every model, Memory, and computer effect is host-mediated under the exact binding, active generation, contract package, runtime sidecar, grant, policy, and currentness checks; a callback exposes no registry, provider implementation, secret, raw database, or generic host service.\n- Worker: the dynamic handler runs in one clean-exec, host-custodied per-Run child from the exact activated artifact; it is trusted same-user code with `plugin_code_containment=none`, not a sandbox, and it may not import Core or another plugin runtime module.\n- Success: provider return freezes callbacks; Core accepts success only after strict provider-result validation, no active Move, exact protocol close, normal worker exit, proven reaping, durable terminalization, and strict readback, then synthesizes the separate public `agent.run.sequential.response.v1`.\n- Failure and cancellation: denial, invalid protocol or output, binding or authority loss, provider failure, cancellation, or unproven custody produces no successful response; restart never recreates the worker, redispatches a role, resumes the Run, or recovers transient output.\n- Disclosure: delivered Memory, model, and computer content remains transient and may flow only through the accepted bound-model/initiating-local-result paths; Core does not persist request, transcript, callback content, computer output, or provider result and does not claim content classification or redaction.\n- Exclusions: no plugin caller, child agent, parallel Move, provider fallback, provider-selected recursion, checkpoint, rebinding, background session, PTY, artifact return, secret injection, hostile-plugin containment, or direct Memory/model/computer implementation import is admitted."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    ],
     "provides": [],
     "requires": []
   },

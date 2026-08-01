@@ -10,6 +10,9 @@ from branespace.app.services.memory.operation_authority.authority_checks import 
     _inspect_memory_recall_plan_authority,
     _MemoryOperationAuthorityInspectionState,
 )
+from branespace.app.services.memory.operation_authority.caller_execution_identity import (
+    _MemoryProfileCallerExecutionIdentity,
+)
 from branespace.app.services.memory.operation_authority.caller_owners import (
     _FinalizedMemoryObserveCallerSeal,
     _FinalizedMemoryRecallCallerSeal,
@@ -31,11 +34,24 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryObservePlan,
     PreparedMemoryRecallPlan,
 )
+from branespace.app.services.memory.operation_invocations.profile_coordination_failures import (
+    _UNAVAILABLE_REASON,
+    _MemoryProfileCoordinationUnavailable,
+    _revoke_failed_profile_coordination_no_raise,
+    _unavailable,
+)
+from branespace.app.services.memory.operation_invocations.profile_coordination_routes import (
+    _bind_prepared_coordination_route,
+    _ordered_lane_custodies_route,
+    _prepare_profile_coordination_route,
+    _revalidate_finalized_caller_route,
+    _revalidate_prepared_coordination_route,
+    _revalidate_retired_coordination_route,
+)
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
 )
-from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
@@ -45,13 +61,8 @@ from branespace.kernel.domain.agents.memory_aware_bindings import (
 
 __all__: tuple[str, ...] = ()
 
-_MEMORY_PROFILE_COORDINATION_UNAVAILABLE_REASON = "Memory profile coordination unavailable."
 _PREPARED_COORDINATION_GUARD = object()
 _PAIR_IDENTITY_GUARD = object()
-
-
-class _MemoryProfileCoordinationUnavailable(RuntimeError):
-    """Fixed host-only failure for invalid Memory profile coordination."""
 
 
 class _MemoryProfileCoordinationPairIdentity:
@@ -67,10 +78,10 @@ class _MemoryProfileCoordinationPairIdentity:
 class _PreparedMemoryProfileCoordination:
     __slots__ = (
         "__app_home",
-        "__authority_scope",
-        "__binding",
         "__caller_seal",
         "__capsule",
+        "__execution_identity",
+        "__legacy_backed",
         "__lock",
         "__mounted_runtime",
         "__pair_identity",
@@ -92,8 +103,9 @@ class _PreparedMemoryProfileCoordination:
         caller_seal: _FinalizedMemoryRecallCallerSeal | _FinalizedMemoryObserveCallerSeal,
         participant_seals: tuple[_MemoryRecallParticipantCallerSeal, ...]
         | tuple[_MemoryObserveParticipantCallerSeal, ...],
-        binding: AgentRunMemoryAwareBinding,
-        authority_scope: AgentRunMemoryAwareAuthorityScope,
+        execution_identity: _MemoryProfileCallerExecutionIdentity | None = None,
+        binding: AgentRunMemoryAwareBinding | None = None,
+        authority_scope: AgentRunMemoryAwareAuthorityScope | None = None,
         plan: PreparedMemoryRecallPlan | PreparedMemoryObservePlan,
     ) -> None:
         if _guard is not _PREPARED_COORDINATION_GUARD:
@@ -119,10 +131,25 @@ class _PreparedMemoryProfileCoordination:
             or type(caller_seal) is not caller_type
             or type(participant_seals) is not tuple
             or any(type(seal) is not participant_seal_type for seal in participant_seals)
-            or type(binding) is not AgentRunMemoryAwareBinding
-            or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
             or type(plan) is not plan_type
             or len(plan.participants) != len(participant_seals)
+        ):
+            raise _unavailable()
+        if execution_identity is None:
+            if (
+                type(binding) is not AgentRunMemoryAwareBinding
+                or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            ):
+                raise _unavailable()
+            execution_identity = caller_seal._execution_identity_for_coordination(plan=plan)
+            execution_identity._require_exact_legacy(
+                binding=binding,
+                authority_scope=authority_scope,
+            )
+        elif (
+            type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+            or binding is not None
+            or authority_scope is not None
         ):
             raise _unavailable()
         self.__app_home = app_home
@@ -132,19 +159,21 @@ class _PreparedMemoryProfileCoordination:
         self.__capsule = capsule
         self.__caller_seal = caller_seal
         self.__participant_seals = participant_seals
-        self.__binding = binding
-        self.__authority_scope = authority_scope
+        self.__execution_identity = execution_identity
+        self.__legacy_backed = binding is not None
         self.__plan = plan
         self.__state = "ready"
         self.__lock = RLock()
         try:
-            capsule._bind_prepared_profile_coordination(
-                _guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
+            _bind_prepared_coordination_route(
+                capsule=capsule,
+                guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
                 prepared_owner=self,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
+                plan=plan,
+                legacy_backed=self.__legacy_backed,
             )
             self.__revalidate_snapshot(expected_state="ready")
         except _MemoryProfileCoordinationUnavailable:
@@ -156,6 +185,28 @@ class _PreparedMemoryProfileCoordination:
         except BaseException:
             self._revoke()
             raise
+
+    @property
+    def __binding(self) -> AgentRunMemoryAwareBinding:
+        """Legacy inspection adapter; the prepared owner stores no raw binding."""
+
+        binding, _authority_scope, recall_plan, observe_plan = (
+            self.__execution_identity._legacy_evidence()
+        )
+        if self.__plan is not recall_plan and self.__plan is not observe_plan:
+            raise _unavailable()
+        return binding
+
+    @property
+    def __authority_scope(self) -> AgentRunMemoryAwareAuthorityScope:
+        """Legacy inspection adapter; the prepared owner stores no raw scope."""
+
+        _binding, authority_scope, recall_plan, observe_plan = (
+            self.__execution_identity._legacy_evidence()
+        )
+        if self.__plan is not recall_plan and self.__plan is not observe_plan:
+            raise _unavailable()
+        return authority_scope
 
     def _revalidate_ready(self) -> None:
         try:
@@ -179,7 +230,44 @@ class _PreparedMemoryProfileCoordination:
         binding: AgentRunMemoryAwareBinding,
         authority_scope: AgentRunMemoryAwareAuthorityScope,
     ) -> None:
-        """Prove this coordination belongs to one exact outer execution owner."""
+        """Legacy ADR-121 adapter for one exact outer execution owner."""
+        try:
+            if (
+                type(binding) is not AgentRunMemoryAwareBinding
+                or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+            ):
+                raise _unavailable()
+            with self.__lock:
+                execution_identity = self.__execution_identity
+            execution_identity._require_exact_legacy(
+                binding=binding,
+                authority_scope=authority_scope,
+            )
+            self._revalidate_agent_execution_identity_join(
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                execution_identity=execution_identity,
+            )
+        except _MemoryProfileCoordinationUnavailable:
+            self._revoke()
+            raise
+        except Exception:
+            self._revoke()
+            raise _unavailable() from None
+        except BaseException:
+            self._revoke()
+            raise
+
+    def _revalidate_agent_execution_identity_join(
+        self,
+        *,
+        app_home: Path,
+        source_roots: tuple[Path, ...],
+        mounted_runtime: MountedPluginRuntime,
+        execution_identity: _MemoryProfileCallerExecutionIdentity,
+    ) -> None:
+        """Prove this coordination belongs to one exact closed execution identity."""
         try:
             if (
                 not isinstance(app_home, Path)
@@ -187,8 +275,7 @@ class _PreparedMemoryProfileCoordination:
                 or not source_roots
                 or any(not isinstance(root, Path) for root in source_roots)
                 or type(mounted_runtime) is not MountedPluginRuntime
-                or type(binding) is not AgentRunMemoryAwareBinding
-                or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
+                or type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
             ):
                 raise _unavailable()
             self.__revalidate_snapshot(expected_state="ready")
@@ -198,8 +285,7 @@ class _PreparedMemoryProfileCoordination:
                     or app_home != self.__app_home
                     or source_roots != self.__source_roots
                     or mounted_runtime is not self.__mounted_runtime
-                    or binding is not self.__binding
-                    or authority_scope is not self.__authority_scope
+                    or execution_identity is not self.__execution_identity
                 ):
                     raise _unavailable()
             loading_result = mounted_runtime.loading_result_for_host(
@@ -215,8 +301,7 @@ class _PreparedMemoryProfileCoordination:
                     or app_home != self.__app_home
                     or source_roots != self.__source_roots
                     or mounted_runtime is not self.__mounted_runtime
-                    or binding is not self.__binding
-                    or authority_scope is not self.__authority_scope
+                    or execution_identity is not self.__execution_identity
                 ):
                     raise _unavailable()
         except _MemoryProfileCoordinationUnavailable:
@@ -283,6 +368,94 @@ class _PreparedMemoryProfileCoordination:
             }:
                 counterpart._revoke()
             raise
+
+    def _capture_profile_pair_currentness_seal(
+        self,
+        *,
+        counterpart: _PreparedMemoryProfileCoordination,
+    ) -> tuple[object, ...]:
+        if (
+            type(self) is not _PreparedMemoryRecallProfileCoordination
+            or type(counterpart) is not _PreparedMemoryObserveProfileCoordination
+        ):
+            raise _unavailable()
+        self._revalidate_agent_execution_pair(counterpart)
+        with self.__lock:
+            common = (
+                self.__app_home,
+                self.__source_roots,
+                self.__mounted_runtime,
+                self.__pair_identity,
+                self.__execution_identity,
+            )
+            recall_plan = self.__plan
+        with counterpart.__lock:
+            observe_plan = counterpart.__plan
+        counterpart.__require_profile_pair_currentness_snapshot(
+            snapshot=(*common, observe_plan),
+            expected_state="ready",
+        )
+        self._revalidate_agent_execution_pair(counterpart)
+        return (*common, recall_plan, observe_plan)
+
+    def _revalidate_profile_pair_currentness_seal(
+        self,
+        *,
+        snapshot: tuple[object, ...],
+        phase: str,
+    ) -> None:
+        if phase not in {"ready", "claimed", "retired_terminal"}:
+            raise _unavailable()
+        live_phase = phase in {"ready", "claimed"}
+        expected_state = phase if live_phase else "revoked"
+        if live_phase:
+            self.__revalidate_snapshot(expected_state=expected_state)
+        capsule = self.__require_profile_pair_currentness_snapshot(
+            snapshot=snapshot,
+            expected_state=expected_state,
+        )
+        if live_phase:
+            self.__revalidate_snapshot(expected_state=expected_state)
+        else:
+            _revalidate_retired_coordination_route(
+                capsule=capsule,
+                guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
+                prepared_owner=self,
+                execution_identity=snapshot[4],  # type: ignore[arg-type]
+                plan=snapshot[5],  # type: ignore[arg-type]
+                legacy_backed=self.__legacy_backed,
+            )
+        if (
+            self.__require_profile_pair_currentness_snapshot(
+                snapshot=snapshot,
+                expected_state=expected_state,
+            )
+            is not capsule
+        ):
+            raise _unavailable()
+
+    def __require_profile_pair_currentness_snapshot(
+        self,
+        *,
+        snapshot: tuple[object, ...],
+        expected_state: str,
+    ) -> _VolatileMemoryProfilePlanCoordinationCapsule:
+        if type(snapshot) is not tuple or len(snapshot) != 6:
+            raise _unavailable()
+        with self.__lock:
+            current = (
+                self.__app_home,
+                self.__source_roots,
+                self.__mounted_runtime,
+                self.__pair_identity,
+                self.__execution_identity,
+                self.__plan,
+            )
+            if self.__state != expected_state or any(
+                value is not sealed for value, sealed in zip(current, snapshot, strict=True)
+            ):
+                raise _unavailable()
+            return self.__capsule
 
     def _claim_for_fanout(self) -> None:
         try:
@@ -392,15 +565,17 @@ class _PreparedMemoryProfileCoordination:
                 capsule = self.__capsule
                 caller_seal = self.__caller_seal
                 participant_seals = self.__participant_seals
-                binding = self.__binding
-                authority_scope = self.__authority_scope
-            lane_custodies = capsule._ordered_profile_lane_execution_custodies(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+                execution_identity = self.__execution_identity
+                plan = self.__plan
+            lane_custodies = _ordered_lane_custodies_route(
+                capsule=capsule,
+                guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                 prepared_owner=self,
-                binding=binding,
-                authority_scope=authority_scope,
+                execution_identity=execution_identity,
                 caller_seal=caller_seal,
                 participant_seals=participant_seals,
+                plan=plan,
+                legacy_backed=self.__legacy_backed,
             )
             if type(self) is _PreparedMemoryRecallProfileCoordination:
                 lane_type = _MemoryRecallProfileLaneExecutionCustody
@@ -471,10 +646,14 @@ class _PreparedMemoryProfileCoordination:
             self.__state = "revoked"
             capsule = self.__capsule
             caller_seal = self.__caller_seal
+            execution_identity = self.__execution_identity
+            plan = self.__plan
         with suppress(BaseException):
             capsule._revoke()
         with suppress(BaseException):
             caller_seal._revoke()
+        with suppress(BaseException):
+            execution_identity._retire_plan_from_coordination(plan)
 
     def __revalidate_snapshot(self, *, expected_state: str) -> None:
         with self.__lock:
@@ -486,8 +665,7 @@ class _PreparedMemoryProfileCoordination:
             capsule = self.__capsule
             caller_seal = self.__caller_seal
             participant_seals = self.__participant_seals
-            binding = self.__binding
-            authority_scope = self.__authority_scope
+            execution_identity = self.__execution_identity
             plan = self.__plan
         loading_result = mounted_runtime.loading_result_for_host(
             app_home=app_home,
@@ -498,23 +676,27 @@ class _PreparedMemoryProfileCoordination:
             or loading_result is not mounted_runtime.loading_result
         ):
             raise _unavailable()
-        caller_seal._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
+        _revalidate_finalized_caller_route(
+            caller_seal=caller_seal,
+            execution_identity=execution_identity,
             plan=plan,
+            legacy_backed=self.__legacy_backed,
         )
-        capsule._revalidate_prepared_profile_coordination(
-            _guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
+        _revalidate_prepared_coordination_route(
+            capsule=capsule,
+            guard=_MEMORY_PROFILE_PREPARED_COORDINATION_OWNER_GUARD,
             prepared_owner=self,
-            binding=binding,
-            authority_scope=authority_scope,
+            execution_identity=execution_identity,
             caller_seal=caller_seal,
             participant_seals=participant_seals,
-        )
-        caller_seal._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
             plan=plan,
+            legacy_backed=self.__legacy_backed,
+        )
+        _revalidate_finalized_caller_route(
+            caller_seal=caller_seal,
+            execution_identity=execution_identity,
+            plan=plan,
+            legacy_backed=self.__legacy_backed,
         )
         with self.__lock:
             if (
@@ -525,23 +707,22 @@ class _PreparedMemoryProfileCoordination:
                 or self.__capsule is not capsule
                 or self.__caller_seal is not caller_seal
                 or self.__participant_seals is not participant_seals
-                or self.__binding is not binding
-                or self.__authority_scope is not authority_scope
+                or self.__execution_identity is not execution_identity
                 or self.__plan is not plan
             ):
                 raise _unavailable()
 
     def __copy__(self) -> NoReturn:
-        raise TypeError(_MEMORY_PROFILE_COORDINATION_UNAVAILABLE_REASON)
+        raise TypeError(_UNAVAILABLE_REASON)
 
     def __deepcopy__(self, _memo: object) -> NoReturn:
-        raise TypeError(_MEMORY_PROFILE_COORDINATION_UNAVAILABLE_REASON)
+        raise TypeError(_UNAVAILABLE_REASON)
 
     def __reduce__(self) -> NoReturn:
-        raise TypeError(_MEMORY_PROFILE_COORDINATION_UNAVAILABLE_REASON)
+        raise TypeError(_UNAVAILABLE_REASON)
 
     def __reduce_ex__(self, _protocol: int) -> NoReturn:
-        raise TypeError(_MEMORY_PROFILE_COORDINATION_UNAVAILABLE_REASON)
+        raise TypeError(_UNAVAILABLE_REASON)
 
     def __repr__(self) -> str:
         return "<prepared Memory profile coordination>"
@@ -570,20 +751,11 @@ def _prepare_memory_profile_plan_coordinations(
     _PreparedMemoryRecallProfileCoordination,
     _PreparedMemoryObserveProfileCoordination,
 ]:
-    """Atomically join exact profile admissions to their finalized caller seals."""
+    """Legacy ADR-121 adapter for one atomically prepared profile pair."""
 
-    recall_capsule: _VolatileMemoryProfilePlanCoordinationCapsule | None = None
-    observe_capsule: _VolatileMemoryProfilePlanCoordinationCapsule | None = None
-    recall_coordination: _PreparedMemoryRecallProfileCoordination | None = None
-    observe_coordination: _PreparedMemoryObserveProfileCoordination | None = None
-    pair_identity = _MemoryProfileCoordinationPairIdentity(_guard=_PAIR_IDENTITY_GUARD)
     try:
         if (
-            type(plugin_source_roots) is not tuple
-            or not plugin_source_roots
-            or any(not isinstance(root, Path) for root in plugin_source_roots)
-            or type(mounted_runtime) is not MountedPluginRuntime
-            or type(binding) is not AgentRunMemoryAwareBinding
+            type(binding) is not AgentRunMemoryAwareBinding
             or type(authority_scope) is not AgentRunMemoryAwareAuthorityScope
             or type(recall_admitted) is not _AdmittedMemoryRecallProfilePlan
             or type(observe_admitted) is not _AdmittedMemoryObserveProfilePlan
@@ -591,149 +763,162 @@ def _prepare_memory_profile_plan_coordinations(
             or type(observe_caller_seal) is not _FinalizedMemoryObserveCallerSeal
         ):
             raise _unavailable()
-        canonical_roots = tuple(root.resolve() for root in plugin_source_roots)
-        if len(canonical_roots) != len(set(canonical_roots)) or any(
-            not root.is_dir() for root in canonical_roots
+        recall_plan = recall_admitted.plan
+        observe_plan = observe_admitted.plan
+        execution_identity = recall_caller_seal._execution_identity_for_coordination(
+            plan=recall_plan
+        )
+        if (
+            observe_caller_seal._execution_identity_for_coordination(plan=observe_plan)
+            is not execution_identity
         ):
             raise _unavailable()
-        app_home = resolve_home(home)
-        runtime = mounted_runtime.loading_result
-        if type(runtime) is not PluginRuntimeLoadingResult:
+        execution_identity._require_exact_legacy(
+            binding=binding,
+            authority_scope=authority_scope,
+        )
+        execution_identity._revalidate_pair_structure(
+            recall_plan=recall_plan,
+            observe_plan=observe_plan,
+        )
+    except BaseException as error:
+        _revoke_failed_profile_coordination_no_raise(
+            recall_admitted,
+            observe_admitted,
+            recall_caller_seal,
+            observe_caller_seal,
+        )
+        if isinstance(error, _MemoryProfileCoordinationUnavailable):
+            raise
+        if isinstance(error, Exception):
+            raise _unavailable() from None
+        raise
+    return _prepare_memory_profile_plan_coordinations_for_execution_identity(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        execution_identity=execution_identity,
+        binding=binding,
+        authority_scope=authority_scope,
+        recall_admitted=recall_admitted,
+        observe_admitted=observe_admitted,
+        recall_caller_seal=recall_caller_seal,
+        observe_caller_seal=observe_caller_seal,
+    )
+
+
+def _prepare_sequential_memory_profile_plan_coordinations(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
+    recall_admitted: _AdmittedMemoryRecallProfilePlan,
+    observe_admitted: _AdmittedMemoryObserveProfilePlan,
+    recall_caller_seal: _FinalizedMemoryRecallCallerSeal,
+    observe_caller_seal: _FinalizedMemoryObserveCallerSeal,
+) -> tuple[
+    _PreparedMemoryRecallProfileCoordination,
+    _PreparedMemoryObserveProfileCoordination,
+]:
+    """ADR-123 adapter for an exact sequential bound-Memory execution."""
+
+    try:
+        if (
+            type(execution_identity) is not _MemoryProfileCallerExecutionIdentity
+            or type(recall_admitted) is not _AdmittedMemoryRecallProfilePlan
+            or type(observe_admitted) is not _AdmittedMemoryObserveProfilePlan
+            or type(recall_caller_seal) is not _FinalizedMemoryRecallCallerSeal
+            or type(observe_caller_seal) is not _FinalizedMemoryObserveCallerSeal
+        ):
             raise _unavailable()
         recall_plan = recall_admitted.plan
         observe_plan = observe_admitted.plan
-        recall_caller_seal._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=recall_plan,
+        execution_identity._revalidate_currentness()
+        _binding, _authority_scope, sealed_recall_plan, sealed_observe_plan = (
+            execution_identity._sequential_evidence_structure()
         )
-        observe_caller_seal._revalidate_caller_and_seal_structure(
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=observe_plan,
+        if sealed_recall_plan is not recall_plan or sealed_observe_plan is not observe_plan:
+            raise _unavailable()
+        if (
+            recall_caller_seal._execution_identity_for_coordination(plan=recall_plan)
+            is not execution_identity
+            or observe_caller_seal._execution_identity_for_coordination(plan=observe_plan)
+            is not execution_identity
+        ):
+            raise _unavailable()
+        execution_identity._revalidate_pair_structure(
+            recall_plan=recall_plan,
+            observe_plan=observe_plan,
         )
-        recall_participant_seals = recall_caller_seal._ordered_participant_seals()
-        observe_participant_seals = observe_caller_seal._ordered_participant_seals()
-        recall_capsule = recall_admitted._take_for_profile_coordination(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            mounted_runtime=mounted_runtime,
-            runtime=runtime,
-            caller_activation=recall_plan.caller_activation,
-            final_plan=recall_plan,
-        )
-        observe_capsule = observe_admitted._take_for_profile_coordination(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            mounted_runtime=mounted_runtime,
-            runtime=runtime,
-            caller_activation=observe_plan.caller_activation,
-            final_plan=observe_plan,
-        )
-        recall_capsule._join_finalized_profile_caller(
-            binding=binding,
-            authority_scope=authority_scope,
-            caller_seal=recall_caller_seal,
-            participant_seals=recall_participant_seals,
-        )
-        observe_capsule._join_finalized_profile_caller(
-            binding=binding,
-            authority_scope=authority_scope,
-            caller_seal=observe_caller_seal,
-            participant_seals=observe_participant_seals,
-        )
-        recall_coordination = _PreparedMemoryRecallProfileCoordination(
-            _guard=_PREPARED_COORDINATION_GUARD,
-            app_home=app_home,
-            source_roots=canonical_roots,
-            mounted_runtime=mounted_runtime,
-            pair_identity=pair_identity,
-            capsule=recall_capsule,
-            caller_seal=recall_caller_seal,
-            participant_seals=recall_participant_seals,
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=recall_plan,
-        )
-        observe_coordination = _PreparedMemoryObserveProfileCoordination(
-            _guard=_PREPARED_COORDINATION_GUARD,
-            app_home=app_home,
-            source_roots=canonical_roots,
-            mounted_runtime=mounted_runtime,
-            pair_identity=pair_identity,
-            capsule=observe_capsule,
-            caller_seal=observe_caller_seal,
-            participant_seals=observe_participant_seals,
-            binding=binding,
-            authority_scope=authority_scope,
-            plan=observe_plan,
-        )
-        recall_coordination._revalidate_ready()
-        observe_coordination._revalidate_ready()
-        return recall_coordination, observe_coordination
-    except _MemoryProfileCoordinationUnavailable:
+    except BaseException as error:
         _revoke_failed_profile_coordination_no_raise(
-            recall_coordination=recall_coordination,
-            observe_coordination=observe_coordination,
-            recall_capsule=recall_capsule,
-            observe_capsule=observe_capsule,
-            recall_admitted=recall_admitted,
-            observe_admitted=observe_admitted,
-            recall_caller_seal=recall_caller_seal,
-            observe_caller_seal=observe_caller_seal,
+            recall_admitted,
+            observe_admitted,
+            recall_caller_seal,
+            observe_caller_seal,
         )
-        raise
-    except Exception:
-        _revoke_failed_profile_coordination_no_raise(
-            recall_coordination=recall_coordination,
-            observe_coordination=observe_coordination,
-            recall_capsule=recall_capsule,
-            observe_capsule=observe_capsule,
-            recall_admitted=recall_admitted,
-            observe_admitted=observe_admitted,
-            recall_caller_seal=recall_caller_seal,
-            observe_caller_seal=observe_caller_seal,
-        )
-        raise _unavailable() from None
-    except BaseException:
-        _revoke_failed_profile_coordination_no_raise(
-            recall_coordination=recall_coordination,
-            observe_coordination=observe_coordination,
-            recall_capsule=recall_capsule,
-            observe_capsule=observe_capsule,
-            recall_admitted=recall_admitted,
-            observe_admitted=observe_admitted,
-            recall_caller_seal=recall_caller_seal,
-            observe_caller_seal=observe_caller_seal,
-        )
-        raise
-
-
-def _revoke_failed_profile_coordination_no_raise(
-    *,
-    recall_coordination: _PreparedMemoryRecallProfileCoordination | None,
-    observe_coordination: _PreparedMemoryObserveProfileCoordination | None,
-    recall_capsule: _VolatileMemoryProfilePlanCoordinationCapsule | None,
-    observe_capsule: _VolatileMemoryProfilePlanCoordinationCapsule | None,
-    recall_admitted: object,
-    observe_admitted: object,
-    recall_caller_seal: object,
-    observe_caller_seal: object,
-) -> None:
-    for owner in (
-        recall_coordination,
-        observe_coordination,
-        recall_capsule,
-        observe_capsule,
-        recall_admitted,
-        observe_admitted,
-        recall_caller_seal,
-        observe_caller_seal,
-    ):
         with suppress(BaseException):
-            revoke = object.__getattribute__(owner, "_revoke")
-            revoke()
+            execution_identity._revoke()
+        if isinstance(error, _MemoryProfileCoordinationUnavailable):
+            raise
+        if isinstance(error, Exception):
+            raise _unavailable() from None
+        raise
+    try:
+        return _prepare_memory_profile_plan_coordinations_for_execution_identity(
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            execution_identity=execution_identity,
+            recall_admitted=recall_admitted,
+            observe_admitted=observe_admitted,
+            recall_caller_seal=recall_caller_seal,
+            observe_caller_seal=observe_caller_seal,
+        )
+    except BaseException:
+        with suppress(BaseException):
+            execution_identity._revoke()
+        raise
 
 
-def _unavailable() -> _MemoryProfileCoordinationUnavailable:
-    return _MemoryProfileCoordinationUnavailable(_MEMORY_PROFILE_COORDINATION_UNAVAILABLE_REASON)
+def _prepare_memory_profile_plan_coordinations_for_execution_identity(
+    *,
+    home: Path | None,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
+    execution_identity: _MemoryProfileCallerExecutionIdentity,
+    recall_admitted: _AdmittedMemoryRecallProfilePlan,
+    observe_admitted: _AdmittedMemoryObserveProfilePlan,
+    recall_caller_seal: _FinalizedMemoryRecallCallerSeal,
+    observe_caller_seal: _FinalizedMemoryObserveCallerSeal,
+    binding: AgentRunMemoryAwareBinding | None = None,
+    authority_scope: AgentRunMemoryAwareAuthorityScope | None = None,
+) -> tuple[
+    _PreparedMemoryRecallProfileCoordination,
+    _PreparedMemoryObserveProfileCoordination,
+]:
+    """Join one exact closed execution identity to both admitted Memory lanes."""
+    recall, observe = _prepare_profile_coordination_route(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        execution_identity=execution_identity,
+        recall_admitted=recall_admitted,
+        observe_admitted=observe_admitted,
+        recall_caller_seal=recall_caller_seal,
+        observe_caller_seal=observe_caller_seal,
+        pair_identity=_MemoryProfileCoordinationPairIdentity(_guard=_PAIR_IDENTITY_GUARD),
+        prepared_guard=_PREPARED_COORDINATION_GUARD,
+        recall_coordination_factory=_PreparedMemoryRecallProfileCoordination,
+        observe_coordination_factory=_PreparedMemoryObserveProfileCoordination,
+        binding=binding,
+        authority_scope=authority_scope,
+    )
+    if (
+        type(recall) is not _PreparedMemoryRecallProfileCoordination
+        or type(observe) is not _PreparedMemoryObserveProfileCoordination
+    ):
+        _revoke_failed_profile_coordination_no_raise(recall, observe)
+        raise _unavailable()
+    return recall, observe

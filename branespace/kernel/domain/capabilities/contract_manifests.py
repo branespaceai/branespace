@@ -25,6 +25,7 @@ from branespace.kernel.domain.capabilities.contract_schema import (
     normalize_capability_contract_schema,
 )
 from branespace.kernel.domain.capabilities.contract_validation import (
+    _require_contract_schema_id,
     _require_identifier_prefix,
     _validate_identifier,
     _validate_schema_role,
@@ -76,10 +77,11 @@ def capability_contract_schema_digest(
         raise CapabilityContractDeclarationValidationError(
             "schema must be a CapabilityContractSchema."
         )
-    _require_identifier_prefix(
+    _require_contract_schema_id(
         "schema id",
         schema.schema_id,
-        f"{capability_name}.{role.value}.",
+        capability_name=capability_name,
+        schema_role=role,
     )
     return _sha256_digest(
         {

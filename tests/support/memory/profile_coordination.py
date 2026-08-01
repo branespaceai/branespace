@@ -18,8 +18,10 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     _MemoryRecallPrebindingPlan,
 )
 from branespace.app.services.memory.operation_contracts.dtos import (
+    MemoryDownstreamFlowProfile,
     MemoryLimitsProfile,
     MemoryPolicyProfile,
+    MemoryRecipientProfile,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.custody_types import (
     _AdmittedMemoryObserveProfilePlan,
@@ -66,14 +68,22 @@ def _build_join_fixture(
     observe_count: int,
     no_persistence_observe: bool = False,
     with_memory_provider_databases: bool = False,
+    sequential_contract: bool = False,
 ) -> _JoinFixture:
     fixture = profile_fixtures._build_fixture(
         root,
         with_memory_provider_databases=with_memory_provider_databases,
     )
+    if sequential_contract and (recall_count != 1 or observe_count != 1):
+        raise ValueError("the sequential Memory fixture requires one Recall and one Observe.")
     recall_selections = _profile_recall_selections(fixture, count=recall_count)
     observe_policy_id = (
         _NO_PERSISTENCE_POLICY_ID if no_persistence_observe else _PERSISTENCE_ADMITTED_POLICY_ID
+    )
+    observe_source = (
+        (replace(fixture.observe_prebinding[1], participant_ordinal=0),)
+        if sequential_contract
+        else fixture.observe_prebinding[:observe_count]
     )
     observe_selections = tuple(
         replace(
@@ -81,8 +91,31 @@ def _build_join_fixture(
             policy=MemoryPolicyProfile(observe_policy_id),
             limits=MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
         )
-        for selection in fixture.observe_prebinding[:observe_count]
+        for selection in observe_source
     )
+    if sequential_contract:
+        fixed_profiles = {
+            "recipient": MemoryRecipientProfile("agent.memory_recipient.sequential_agent.v1"),
+            "downstream_flow": MemoryDownstreamFlowProfile(
+                "agent.memory_downstream_flow.sequential_bound_model.v1"
+            ),
+            "policy": MemoryPolicyProfile(_PERSISTENCE_ADMITTED_POLICY_ID),
+            "limits": MemoryLimitsProfile(_BOUNDED_LIMITS_ID),
+        }
+        recall_selections = (
+            replace(
+                recall_selections[0],
+                dependency_id="agent.memory_dependency.recall.v1",
+                **fixed_profiles,
+            ),
+        )
+        observe_selections = (
+            replace(
+                observe_selections[0],
+                dependency_id="agent.memory_dependency.observe.v1",
+                **fixed_profiles,
+            ),
+        )
     recall_claim = _begin_memory_recall_profile_caller_construction(
         outer_prebinding=fixture.outer_prebinding,
         selections=recall_selections,

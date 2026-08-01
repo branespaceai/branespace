@@ -67,8 +67,28 @@ MODEL_INFER_CONTRACT_DIGEST = (
 )
 
 
-def _build_dependency_fixture(root: Path) -> tuple[_Fixture, Path]:
-    fixture = _build_fixture(root)
+def _build_dependency_fixture(
+    root: Path,
+    *,
+    memory_recall_items: tuple[str, ...] = (),
+    model_behavior: str = "fixed",
+    with_memory_provider_database: bool = False,
+    synchronous_memory_handlers: bool = False,
+) -> tuple[_Fixture, Path]:
+    if model_behavior not in {"fixed", "echo_last_input"}:
+        raise ValueError("fixture model behavior is invalid")
+    if type(with_memory_provider_database) is not bool:
+        raise TypeError("fixture Memory-provider database flag is invalid")
+    if type(synchronous_memory_handlers) is not bool:
+        raise TypeError("fixture synchronous Memory-handler flag is invalid")
+    provider_database_enabled = with_memory_provider_database or bool(memory_recall_items)
+    fixture = _build_fixture(
+        root,
+        with_provider_databases=provider_database_enabled,
+        recall_items=memory_recall_items,
+        synchronous_handlers=synchronous_memory_handlers,
+        observe_commits=provider_database_enabled,
+    )
     _copy_contract_steward(fixture.source_root)
     _add_model_requirements_to_memory_provider(fixture.source_root)
     model_call_log = root / "memory-dependency-model-calls.log"
@@ -77,7 +97,11 @@ def _build_dependency_fixture(root: Path) -> tuple[_Fixture, Path]:
         provider_call_log_path=model_call_log,
         behavior="valid",
     )
-    _write_model_provider(fixture.source_root, model_call_log=model_call_log)
+    _write_model_provider(
+        fixture.source_root,
+        model_call_log=model_call_log,
+        behavior=model_behavior,
+    )
 
     install_enable_activate_plugin(
         fixture.app_home,
@@ -210,7 +234,12 @@ def _add_model_requirements_to_memory_provider(source_root: Path) -> None:
     )
 
 
-def _write_model_provider(source_root: Path, *, model_call_log: Path) -> None:
+def _write_model_provider(
+    source_root: Path,
+    *,
+    model_call_log: Path,
+    behavior: str = "fixed",
+) -> None:
     plugin_dir = source_root / "memory_dependency_models"
     plugin_dir.mkdir(parents=True)
     manifest = {
@@ -243,21 +272,25 @@ def _write_model_provider(source_root: Path, *, model_call_log: Path) -> None:
         encoding="utf-8",
     )
     (plugin_dir / "runtime.py").write_text(
-        _model_runtime_source(model_call_log),
+        _model_runtime_source(model_call_log, behavior=behavior),
         encoding="utf-8",
     )
 
 
-def _model_runtime_source(model_call_log: Path) -> str:
+def _model_runtime_source(model_call_log: Path, *, behavior: str = "fixed") -> str:
     return f"""from __future__ import annotations
 
 CALL_LOG = {str(model_call_log)!r}
+BEHAVIOR = {behavior!r}
 
 
 def handle_model_infer(request):
     with open(CALL_LOG, "a", encoding="utf-8") as stream:
         stream.write("model.infer called\\n")
-    return {{"schema_version": 1, "output": [{{"type": "text", "text": "retain"}}]}}
+    output_text = "retain"
+    if BEHAVIOR == "echo_last_input":
+        output_text = request.payload["input"][-1]["text"]
+    return {{"schema_version": 1, "output": [{{"type": "text", "text": output_text}}]}}
 
 
 def register(context):
