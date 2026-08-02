@@ -1,9 +1,11 @@
 """Production composition and preparation for the local CLI sequential profile.
 
-The service fixes ``command_origin=local.cli`` and ``memory_mode=disabled``.
-It resolves explicit provider and resource selections from one already-mounted
-runtime, then feeds only exact live objects into the existing ADR-123 custody
-chain.  It does not mount, start, stop, present, launch, or execute providers.
+The service fixes ``command_origin=local.cli`` and accepts only the two ADR-123
+Memory selector shapes: disabled, or one explicit correlated Recall/Observe
+pair and scope.  It resolves explicit provider and resource selections from
+one already-mounted runtime, then feeds only exact live objects into the
+existing ADR-123 custody chain.  It does not mount, start, stop, launch, or
+execute providers.
 """
 
 from __future__ import annotations
@@ -31,6 +33,14 @@ from branespace.app.services.agent_runs.sequential.initial_challenge import (
 from branespace.app.services.agent_runs.sequential.initial_currentness import (
     SequentialRunInitialCurrentnessCustody,
     _capture_sequential_run_initial_currentness_custody,
+)
+from branespace.app.services.agent_runs.sequential.initial_memory_owner import (
+    SequentialBoundMemoryInitialOwner,
+)
+from branespace.app.services.agent_runs.sequential.memory_bound_preparation import (
+    _bound_memory_selections,
+    _prepare_sequential_bound_memory,
+    _SequentialBoundMemoryPreparation,
 )
 from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
     _resolve_sequential_outer_evidence,
@@ -123,7 +133,9 @@ from branespace.kernel.domain.models.model_inference_authority import (
 )
 
 __all__ = (
+    "prepare_memory_bound_local_cli_sequential_run",
     "prepare_memory_disabled_local_cli_sequential_run",
+    "present_and_initialize_memory_bound_local_cli_sequential_run",
     "present_and_initialize_memory_disabled_local_cli_sequential_run",
 )
 
@@ -168,12 +180,100 @@ def prepare_memory_disabled_local_cli_sequential_run(
     request content, and challenge-token material never enter the result.
     """
 
+    return _prepare_local_cli_sequential_run(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        runtime_scope=runtime_scope,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        memory_selectors=None,
+        resource_reference=resource_reference,
+        computer_cwd=computer_cwd,
+        computer_predicates=computer_predicates,
+        computer_allowance=computer_allowance,
+        delegation_lifetime_seconds=delegation_lifetime_seconds,
+        request_payload=request_payload,
+    )
+
+
+def prepare_memory_bound_local_cli_sequential_run(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    runtime_scope: PluginRuntimeOperationScope,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    memory_recall_provider_id: str,
+    memory_observe_provider_id: str,
+    memory_scope_id: str,
+    resource_reference: str,
+    computer_cwd: str,
+    computer_predicates: Sequence[Mapping[str, Any]],
+    computer_allowance: int,
+    delegation_lifetime_seconds: int,
+    request_payload: Any,
+) -> LocalCliSequentialRunPreparationResult:
+    """Prepare one exact correlated-Memory local CLI challenge.
+
+    Recall provider, Observe provider, and scope are one mandatory selector
+    group.  An invalid or cross-plugin pair is refused before the computer
+    catalog can publish a challenge preparation.
+    """
+
+    return _prepare_local_cli_sequential_run(
+        home=home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        runtime_scope=runtime_scope,
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        memory_selectors=(
+            memory_recall_provider_id,
+            memory_observe_provider_id,
+            memory_scope_id,
+        ),
+        resource_reference=resource_reference,
+        computer_cwd=computer_cwd,
+        computer_predicates=computer_predicates,
+        computer_allowance=computer_allowance,
+        delegation_lifetime_seconds=delegation_lifetime_seconds,
+        request_payload=request_payload,
+    )
+
+
+def _prepare_local_cli_sequential_run(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    mounted_runtime: MountedPluginRuntime,
+    runtime_scope: PluginRuntimeOperationScope,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    memory_selectors: tuple[object, object, object] | None,
+    resource_reference: str,
+    computer_cwd: str,
+    computer_predicates: Sequence[Mapping[str, Any]],
+    computer_allowance: int,
+    delegation_lifetime_seconds: int,
+    request_payload: Any,
+) -> LocalCliSequentialRunPreparationResult:
+    """Compose one exact disabled or bound local CLI preparation."""
+
     computer: SequentialRunComputerResourcePreparation | None = None
     computer_catalog: MountedComputerResourceCatalog | None = None
     currentness: SequentialRunInitialCurrentnessCustody | None = None
+    memory: _SequentialBoundMemoryPreparation | None = None
+    memory_owner: SequentialBoundMemoryInitialOwner | None = None
     raw_computer: PreparedComputerResource | None = None
     transferred = False
     try:
+        selectors = _bound_memory_selections(memory_selectors)
         app_home = resolve_home(home)
         source_roots = _canonical_source_roots(plugin_source_roots)
         request = AgentRunRequest.from_payload(request_payload)
@@ -203,6 +303,17 @@ def prepare_memory_disabled_local_cli_sequential_run(
         )
         model_child = _model_child(evidence)
         worker_settings = _worker_settings(app_home=app_home, evidence=evidence)
+        if selectors is not None:
+            memory = _prepare_sequential_bound_memory(
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                worker_facet=worker_facet,
+                model_provider_id=model_provider_id,
+                model_id=model_id,
+                recall_selection=selectors[0],
+                observe_selection=selectors[1],
+            )
 
         issued = _current_utc_second()
         challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
@@ -232,6 +343,9 @@ def prepare_memory_disabled_local_cli_sequential_run(
             model_child=model_child,
             computer=computer,
             worker_settings=worker_settings,
+            memory_fields=(
+                _memory_disabled_binding_fields() if memory is None else memory.binding_fields()
+            ),
         )
         prepare_result, computer_plan = _prepare_result_and_computer_plan(
             binding=binding,
@@ -254,6 +368,16 @@ def prepare_memory_disabled_local_cli_sequential_run(
             binding=binding,
             plan_commitment=prepare_result.plan_commitment,
         )
+        if memory is not None:
+            memory_owner = memory.finalize_initial_owner(
+                app_home=app_home,
+                source_roots=source_roots,
+                mounted_runtime=mounted_runtime,
+                binding=binding,
+                authority_scope=authority_scope,
+                prepare_result=prepare_result,
+                request=request,
+            )
         model = SequentialBoundModelEffectCustody(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -274,7 +398,7 @@ def prepare_memory_disabled_local_cli_sequential_run(
             worker_recipe=worker_facet.worker_launch_recipe,
             computer=computer,
             model=model,
-            memory_owner=None,
+            memory_owner=memory_owner,
         )
         authority_scope_name = f"app_home:{app_home}"
         prepared_challenge = _prepare_local_cli_sequential_run_initial_challenge(
@@ -312,6 +436,11 @@ def prepare_memory_disabled_local_cli_sequential_run(
                 computer_catalog=computer_catalog,
                 raw_computer=raw_computer,
             )
+            if currentness is None and memory_owner is not None:
+                with suppress(BaseException):
+                    memory_owner.revoke()
+            if memory is not None:
+                memory.revoke()
 
 
 def present_and_initialize_memory_disabled_local_cli_sequential_run(
@@ -320,7 +449,35 @@ def present_and_initialize_memory_disabled_local_cli_sequential_run(
 ) -> SequentialRunInitialChallengeResult:
     """Consume one exact prepared owner through the existing CLI ceremony."""
 
-    if type(prepared) is not PreparedLocalCliSequentialRun:
+    return _present_and_initialize_prepared_local_cli_sequential_run(
+        prepared,
+        expected_memory_mode="disabled",
+    )
+
+
+def present_and_initialize_memory_bound_local_cli_sequential_run(
+    *,
+    prepared: PreparedLocalCliSequentialRun,
+) -> SequentialRunInitialChallengeResult:
+    """Consume one exact correlated-Memory owner through the CLI ceremony."""
+
+    return _present_and_initialize_prepared_local_cli_sequential_run(
+        prepared,
+        expected_memory_mode="bound",
+    )
+
+
+def _present_and_initialize_prepared_local_cli_sequential_run(
+    prepared: PreparedLocalCliSequentialRun,
+    *,
+    expected_memory_mode: str,
+) -> SequentialRunInitialChallengeResult:
+    """Consume one exact mode-sealed local CLI preparation."""
+
+    if (
+        type(prepared) is not PreparedLocalCliSequentialRun
+        or prepared.prepare_result.plan.payload["memory_mode"] != expected_memory_mode
+    ):
         raise TypeError("prepared local CLI sequential Run is unavailable.")
     app_home, challenge, binding, policy, limits = prepared._claim_for_presentation()
     return _present_and_initialize_local_cli_sequential_run(
@@ -413,13 +570,23 @@ def _worker_settings(
     )
 
 
+def _memory_disabled_binding_fields() -> Mapping[str, Any]:
+    return {
+        "memory_mode": "disabled",
+        **{field_name: None for field_name in _MEMORY_DISABLED_FIELDS},
+    }
+
+
 def _binding(
     *,
     evidence: _SequentialOuterEvidence,
     model_child: _PresealedModelInferenceChild,
     computer: SequentialRunComputerResourcePreparation,
     worker_settings: AgentRunSequentialWorkerSettings,
+    memory_fields: Mapping[str, Any],
 ) -> SequentialAgentRunBinding:
+    if set(memory_fields) != {"memory_mode", *_MEMORY_DISABLED_FIELDS}:
+        raise ValueError
     agent = evidence.agent
     model = evidence.model
     agent_sidecar = agent.contract_sidecar_snapshot
@@ -459,8 +626,7 @@ def _binding(
             "model_runtime_sidecar_contract_digest": model_sidecar.contract_digest,
             "model_authority_scope_schema_id": model_child.authority_scope.schema_id,
             "model_authority_scope_digest": model_child.authority_scope.digest,
-            "memory_mode": "disabled",
-            **{field_name: None for field_name in _MEMORY_DISABLED_FIELDS},
+            **memory_fields,
             "computer_binding": dict(computer.binding),
             "computer_output_flow_id": SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
             "runtime_requirement_digest": agent.runtime_requirement_snapshot.digest,
@@ -484,6 +650,7 @@ def _prepare_result_and_computer_plan(
     provisional_delegation_expires: datetime,
     app_home: Path,
 ) -> tuple[SequentialRunPrepareResult, AgentRunSequentialComputerPlan]:
+    memory_mode = binding.payload["memory_mode"]
     descriptor = computer._prepared_resource_for_currentness().mounted_resource.descriptor
     prepare_request = SequentialRunPrepareRequest(
         {
@@ -493,10 +660,10 @@ def _prepare_result_and_computer_plan(
             "model_provider_id": binding.payload["model_provider_id"],
             "model_id": binding.payload["model_id"],
             "presenter_session_id": None,
-            "memory_mode": "disabled",
-            "memory_recall_provider_id": None,
-            "memory_observe_provider_id": None,
-            "memory_scope_id": None,
+            "memory_mode": memory_mode,
+            "memory_recall_provider_id": binding.payload["memory_recall_provider_id"],
+            "memory_observe_provider_id": binding.payload["memory_observe_provider_id"],
+            "memory_scope_id": binding.payload["memory_scope_id"],
             "resource_reference": binding.computer_binding["resource_reference"],
             "computer_cwd": computer_cwd,
             "computer_predicates": list(computer_predicates),
@@ -538,11 +705,11 @@ def _prepare_result_and_computer_plan(
             "model_id": binding.payload["model_id"],
             "model_provider_class": evidence.model.authority_snapshot.provider_class,
             "model_data_egress_class": evidence.model.authority_snapshot.data_egress_class,
-            "memory_mode": "disabled",
-            "memory_plugin_id": None,
-            "memory_recall_provider_id": None,
-            "memory_observe_provider_id": None,
-            "memory_scope_id": None,
+            "memory_mode": memory_mode,
+            "memory_plugin_id": binding.payload["memory_plugin_id"],
+            "memory_recall_provider_id": binding.payload["memory_recall_provider_id"],
+            "memory_observe_provider_id": binding.payload["memory_observe_provider_id"],
+            "memory_scope_id": binding.payload["memory_scope_id"],
             "resource_reference": binding.computer_binding["resource_reference"],
             "resource_descriptor_digest": binding.computer_binding["resource_descriptor_digest"],
             "principal_class": binding.computer_binding["principal_class"],
