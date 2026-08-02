@@ -315,6 +315,39 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_lifespan_closes_presenter_generation_before_other_shutdown(
+        self,
+    ) -> None:
+        events: list[str] = []
+        runtime = _LifecycleRuntime(events)
+        wake_worker = _LifecycleWakeWorker(events)
+        computer = _LifecycleComputerExecution(events)
+        presenter_registry = _LifecyclePresenterRegistry(events)
+        lifespan = AppServerLifespan(
+            mounted_runtime=runtime,
+            memory_wake_worker=wake_worker,
+            computer_executions=computer,
+            web_shell_presenter_registry=presenter_registry,
+        )
+
+        await lifespan.start()
+        await lifespan.stop()
+        await lifespan.stop()
+
+        self.assertEqual(
+            events,
+            [
+                "runtime.start",
+                "wake.start",
+                "presenter.close",
+                "wake.stop",
+                "computer.begin_shutdown",
+                "computer.finish_shutdown",
+                "runtime.stop",
+            ],
+        )
+        self.assertEqual(presenter_registry.close_count, 1)
+
     async def test_cancelled_stop_settles_bounded_computer_shutdown_before_runtime(
         self,
     ) -> None:
@@ -563,6 +596,16 @@ class _LifecycleComputerExecution:
         self.finish_timeouts.append(timeout_seconds)
         self.finish_thread_id = threading.get_ident()
         return object()
+
+
+class _LifecyclePresenterRegistry:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+        self.close_count = 0
+
+    def close(self) -> None:
+        self.events.append("presenter.close")
+        self.close_count += 1
 
 
 class _BlockingLifecycleComputerExecution(_LifecycleComputerExecution):

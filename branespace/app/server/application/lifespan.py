@@ -36,6 +36,10 @@ class _ComputerExecutionShutdown(Protocol):
     ) -> ComputerExecutionProcessGateShutdownResult: ...
 
 
+class _WebShellPresenterRegistryShutdown(Protocol):
+    def close(self) -> None: ...
+
+
 class AppServerLifespan:
     """Order one mounted generation's optional lanes and shutdown custody."""
 
@@ -45,6 +49,7 @@ class AppServerLifespan:
         mounted_runtime: _MountedRuntimeLifecycle,
         computer_executions: _ComputerExecutionShutdown,
         memory_wake_worker: _MemoryWakeLifecycle | None,
+        web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -58,6 +63,7 @@ class AppServerLifespan:
         self._mounted_runtime = mounted_runtime
         self._computer_executions = computer_executions
         self._memory_wake_worker = memory_wake_worker
+        self._web_shell_presenter_registry = web_shell_presenter_registry
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
         self._shutdown_completed = False
 
@@ -78,6 +84,12 @@ class AppServerLifespan:
             return
         cancellation: asyncio.CancelledError | None = None
         first_error: BaseException | None = None
+
+        if self._web_shell_presenter_registry is not None:
+            try:
+                self._web_shell_presenter_registry.close()
+            except BaseException as error:
+                first_error = _first_error(first_error, error)
 
         if self._memory_wake_worker is not None:
             try:
@@ -123,6 +135,11 @@ class AppServerLifespan:
     async def _rollback_start(self) -> None:
         cancellation: asyncio.CancelledError | None = None
         first_error: BaseException | None = None
+        if self._web_shell_presenter_registry is not None:
+            try:
+                self._web_shell_presenter_registry.close()
+            except BaseException as error:
+                first_error = _first_error(first_error, error)
         try:
             self._computer_executions.begin_shutdown()
         except BaseException as error:

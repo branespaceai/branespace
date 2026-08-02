@@ -30,6 +30,9 @@ from branespace.surfaces.http.features.computer_executions.routes import (
 from branespace.surfaces.http.features.connections.routes import (
     router as connections_router,
 )
+from branespace.surfaces.http.features.local_access.presenter_routes import (
+    router as web_shell_presenter_router,
+)
 from branespace.surfaces.http.features.local_access.routes import (
     router as shell_authority_handoff_router,
 )
@@ -120,6 +123,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(settings_router)
     app.include_router(shell_authority_handoff_router)
     app.include_router(status_router)
+    app.include_router(web_shell_presenter_router)
     return app
 
 
@@ -130,6 +134,7 @@ def _requires_no_store(path: str) -> bool:
         "/api/v1/computer-executions",
         "/api/v1/computer-resources",
         "/api/v1/model-provider-options",
+        "/api/v1/shell/presenter-sessions",
     )
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
 
@@ -148,6 +153,8 @@ def _sensitive_surface_unavailable_detail(path: str) -> str:
         "/api/v1/agent-runs/memory-aware/"
     ):
         return "Memory-aware agent run endpoint is unavailable."
+    if path == "/api/v1/shell/presenter-sessions":
+        return "Web Shell presenter bootstrap is unavailable."
     return "Model provider options endpoint is unavailable."
 
 

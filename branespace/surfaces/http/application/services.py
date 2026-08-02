@@ -20,6 +20,7 @@ from branespace.surfaces.http.features.connections.contracts import ConnectionCo
 from branespace.surfaces.http.features.local_access.contracts import (
     LocalHttpCommandAuthorityVerifier,
     ShellAuthorityHandoffCommand,
+    WebShellPresenterBootstrapCommand,
 )
 from branespace.surfaces.http.features.memory.contracts import MemoryRevectorizationEndpoint
 from branespace.surfaces.http.features.models.contracts import ModelProviderOptionsReader
@@ -99,3 +100,4 @@ class HttpServices:
     secret_command: SecretCommand | None = None
     setting_registry_reader: SettingRegistryReader | None = None
     shell_authority_handoff_command: ShellAuthorityHandoffCommand | None = None
+    web_shell_presenter_bootstrap_command: WebShellPresenterBootstrapCommand | None = None

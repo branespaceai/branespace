@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 from collections.abc import Iterable
 from importlib.util import find_spec
 from pathlib import Path
@@ -23,7 +24,10 @@ from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
 from branespace.app.server.features.connections.composition import AppConnectionCommand
-from branespace.app.server.features.local_access.composition import AppShellAuthorityHandoffCommand
+from branespace.app.server.features.local_access.composition import (
+    AppShellAuthorityHandoffCommand,
+    AppWebShellPresenterBootstrapCommand,
+)
 from branespace.app.server.features.memory.composition import (
     AppMemoryRevectorizationEndpoint,
 )
@@ -69,6 +73,12 @@ from branespace.app.services.local_access.shell_authority_handoff import (
     generate_shell_authority_handoff_code,
     require_url_safe_handoff_code,
 )
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+    WebShellPresenterValidationError,
+    generate_web_shell_presenter_handoff_code,
+)
 from branespace.app.services.memory.revectorizations.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
@@ -87,6 +97,10 @@ SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR = (
 )
 SHELL_AUTHORITY_HANDOFF_CODE_ERROR = "handoff_code must be a non-empty URL-safe unpadded string."
 SHELL_AUTHORITY_HANDOFF_LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
+WEB_SHELL_PRESENTER_ACTOR_ID = "local.node.operator"
+WEB_SHELL_PRESENTER_HANDOFF_CODE_ERROR = (
+    "presenter_handoff_code must be canonical 32-byte base64url."
+)
 
 
 class ServerDependencyError(RuntimeError):
@@ -143,23 +157,20 @@ def create_server_app(
         # migration-incompatible node without pretending that the optional
         # operation-specific wake lane is running.
         memory_wake_worker = None
-    lifespan_service = AppServerLifespan(
-        mounted_runtime=mounted_runtime,
-        computer_executions=computer_execution_endpoint,
-        memory_wake_worker=memory_wake_worker,
-    )
-
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.application.services import HttpServices
 
     runtime_reader = AppRuntimeReader(app_home=app_home)
     authority_token = _generate_http_command_authority_secret()
+    authority_scope = f"app_home:{app_home}"
     local_http_command_authority_verifier = LocalHttpCommandAuthorityVerifier(
         expected_token=authority_token,
-        authority_scope=f"app_home:{app_home}",
+        authority_scope=authority_scope,
     )
     shell_authority_handoff_command = None
     shell_authority_handoff_url = None
+    web_shell_presenter_bootstrap_command = None
+    web_shell_presenter_registry = None
     if should_create_shell_authority_handoff:
         handoff_code = _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
         shell_authority_handoff_command = AppShellAuthorityHandoffCommand(
@@ -170,10 +181,35 @@ def create_server_app(
             )
         )
         if local_shell_authority_handoff_shell_url is not None:
+            presenter_handoff_code = _generate_web_shell_presenter_handoff_secret()
+            if hmac.compare_digest(handoff_code, presenter_handoff_code):
+                raise RuntimeError("Trusted Web Shell bootstrap material is unavailable.")
+            shell_origin = shell_origin_from_launch_url(local_shell_authority_handoff_shell_url)
+            host_generation_id = mounted_runtime.computer_resources.host_generation_id
+            web_shell_presenter_registry = InMemoryWebShellPresenterRegistry(
+                host_generation_id=host_generation_id,
+                shell_origin=shell_origin,
+                actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
+                authority_scope=authority_scope,
+                handoff_code=presenter_handoff_code,
+            )
+            web_shell_presenter_bootstrap_command = AppWebShellPresenterBootstrapCommand(
+                registry=web_shell_presenter_registry,
+                shell_origin=shell_origin,
+                actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
+                host_generation_id=host_generation_id,
+            )
             shell_authority_handoff_url = shell_authority_handoff_launch_url(
                 shell_url=local_shell_authority_handoff_shell_url,
                 handoff_code=handoff_code,
+                presenter_handoff_code=presenter_handoff_code,
             )
+    lifespan_service = AppServerLifespan(
+        mounted_runtime=mounted_runtime,
+        computer_executions=computer_execution_endpoint,
+        memory_wake_worker=memory_wake_worker,
+        web_shell_presenter_registry=web_shell_presenter_registry,
+    )
     services = HttpServices(
         status_service=local_status_service(
             app_home,
@@ -183,6 +219,7 @@ def create_server_app(
         lifespan_startup_service=lifespan_service,
         local_http_command_authority_verifier=local_http_command_authority_verifier,
         shell_authority_handoff_command=shell_authority_handoff_command,
+        web_shell_presenter_bootstrap_command=web_shell_presenter_bootstrap_command,
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -319,6 +356,7 @@ def run_server(
     if launch_url is not None:
         print(f"Trusted Web Shell launch URL: {launch_url}")
         delattr(app.state, "shell_authority_handoff_launch_url")
+        del launch_url
     uvicorn.run(app, host=host, port=port)
     return 0
 
@@ -331,11 +369,39 @@ def _generate_shell_handoff_secret() -> str:
     return generate_shell_authority_handoff_code()
 
 
-def shell_authority_handoff_launch_url(*, shell_url: str, handoff_code: str) -> str:
+def _generate_web_shell_presenter_handoff_secret() -> str:
+    return generate_web_shell_presenter_handoff_code()
+
+
+def shell_authority_handoff_launch_url(
+    *,
+    shell_url: str,
+    handoff_code: str,
+    presenter_handoff_code: str | None = None,
+) -> str:
     _require_valid_shell_authority_handoff_shell_url(shell_url)
     validated_handoff_code = _require_valid_shell_authority_handoff_code(handoff_code)
     base_without_fragment = shell_url.partition("#")[0]
-    return f"{base_without_fragment}#branespace_handoff={validated_handoff_code}"
+    fragment = f"branespace_handoff={validated_handoff_code}"
+    if presenter_handoff_code is not None:
+        exact_presenter_code = _require_valid_web_shell_presenter_handoff_code(
+            presenter_handoff_code
+        )
+        if hmac.compare_digest(validated_handoff_code, exact_presenter_code):
+            raise ShellAuthorityHandoffCodeError(WEB_SHELL_PRESENTER_HANDOFF_CODE_ERROR)
+        fragment = f"{fragment}&branespace_presenter_handoff={exact_presenter_code}"
+    return f"{base_without_fragment}#{fragment}"
+
+
+def shell_origin_from_launch_url(shell_url: str) -> str:
+    _require_valid_shell_authority_handoff_shell_url(shell_url)
+    parts = urlsplit(shell_url)
+    hostname = parts.hostname
+    port = parts.port
+    assert hostname is not None
+    assert port is not None
+    serialized_host = f"[{hostname}]" if hostname == "::1" else hostname
+    return f"{parts.scheme.lower()}://{serialized_host}:{port}"
 
 
 def _require_valid_shell_authority_handoff_code(handoff_code: str) -> str:
@@ -353,6 +419,13 @@ def _require_valid_shell_authority_handoff_code(handoff_code: str) -> str:
     except ShellAuthorityHandoffValidationError:
         raise ShellAuthorityHandoffCodeError(SHELL_AUTHORITY_HANDOFF_CODE_ERROR) from None
     return validated_handoff_code
+
+
+def _require_valid_web_shell_presenter_handoff_code(handoff_code: str) -> str:
+    try:
+        return WebShellPresenterBootstrap(handoff_code=handoff_code).handoff_code
+    except WebShellPresenterValidationError:
+        raise ShellAuthorityHandoffCodeError(WEB_SHELL_PRESENTER_HANDOFF_CODE_ERROR) from None
 
 
 def _require_valid_shell_authority_handoff_shell_url(shell_url: str) -> None:
