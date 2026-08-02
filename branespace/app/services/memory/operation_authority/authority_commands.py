@@ -34,6 +34,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
@@ -76,6 +77,23 @@ MEMORY_OPERATION_AUTHORITY_COMMAND_POLICY = CommandPolicy(
         CommandDescriptor(
             name=MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
             allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
+        ),
+    )
+)
+
+# Prepared participants are not caller-selected authority commands. They are
+# already-derived, challenge-affine values held behind a profile coordinator,
+# so ADR-123 may preserve the verified initiating surface while the generic
+# Memory grant/revoke commands remain CLI-only.
+_PREPARED_MEMORY_OPERATION_AUTHORITY_COMMAND_POLICY = CommandPolicy(
+    descriptors=(
+        CommandDescriptor(
+            name=MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
+        ),
+        CommandDescriptor(
+            name=MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
+            allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
         ),
     )
 )
@@ -204,7 +222,7 @@ def _grant_prepared_memory_operation_authority(
 ) -> MemoryOperationAuthorityCommandResult:
     """Grant one already profile-derived exact Memory participant."""
 
-    _require_command_allowed(
+    _require_prepared_command_allowed(
         MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
         command_origin,
         actor_id,
@@ -228,7 +246,7 @@ def _revoke_prepared_memory_operation_authority(
 ) -> MemoryOperationAuthorityCommandResult:
     """Revoke one already profile-derived exact Memory participant."""
 
-    _require_command_allowed(
+    _require_prepared_command_allowed(
         MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
         command_origin,
         actor_id,
@@ -250,6 +268,23 @@ def _require_command_allowed(
 ) -> None:
     try:
         MEMORY_OPERATION_AUTHORITY_COMMAND_POLICY.require_allowed(
+            CommandRequest(
+                command_name=command_name,
+                origin=command_origin,
+                actor_id=actor_id,
+            )
+        )
+    except (CommandValidationError, CommandPolicyDenied) as exc:
+        raise MemoryOperationAuthorityCommandError(str(exc)) from exc
+
+
+def _require_prepared_command_allowed(
+    command_name: str,
+    command_origin: str | None,
+    actor_id: str | None,
+) -> None:
+    try:
+        _PREPARED_MEMORY_OPERATION_AUTHORITY_COMMAND_POLICY.require_allowed(
             CommandRequest(
                 command_name=command_name,
                 origin=command_origin,

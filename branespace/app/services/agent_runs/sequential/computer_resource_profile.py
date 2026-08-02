@@ -13,12 +13,17 @@ import binascii
 import hmac
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any, NoReturn
 
 from branespace.app.services.computer_executions.queries import (
     durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterSessionBinding,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (
     ComputerResourceOperationHandoff,
@@ -27,6 +32,8 @@ from branespace.app.services.plugin_runtime.computer_mounts import (
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
     seal_sequential_run_computer_policy,
@@ -86,6 +93,27 @@ _PROFILE_PREPARATION_GUARD = object()
 _CHALLENGE_TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$", re.ASCII)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class _SequentialRunWebPresenterContext:
+    """Exact host-owned Web presenter custody retained for later approvals."""
+
+    registry: InMemoryWebShellPresenterRegistry = field(repr=False)
+    session: WebShellPresenterSessionBinding
+    shell_origin: str
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.registry) is not InMemoryWebShellPresenterRegistry
+            or type(self.session) is not WebShellPresenterSessionBinding
+            or type(self.shell_origin) is not str
+            or self.session.shell_origin != self.shell_origin
+        ):
+            raise TypeError("sequential Web presenter context is invalid.")
+
+    def __repr__(self) -> str:
+        return "<sequential Web presenter context material=redacted>"
+
+
 class SequentialRunComputerResourcePreparation:
     """Process-local custody of one mounted resource under ADR-123 values."""
 
@@ -101,6 +129,7 @@ class SequentialRunComputerResourcePreparation:
         "_owner_thread_id",
         "_policy",
         "_prepared_resource",
+        "_web_presenter",
         "_used",
     )
 
@@ -118,6 +147,7 @@ class SequentialRunComputerResourcePreparation:
         delegation_id: str | None,
         operation_id: str | None,
         lock: RLock,
+        web_presenter: _SequentialRunWebPresenterContext | None,
     ) -> None:
         if _guard is not _PROFILE_PREPARATION_GUARD:
             raise TypeError("sequential computer resource preparations must be host-minted.")
@@ -134,6 +164,7 @@ class SequentialRunComputerResourcePreparation:
         self._delegation_id = delegation_id
         self._operation_id = operation_id
         self._lock = lock
+        self._web_presenter = web_presenter
         self._used = False
 
     @property
@@ -190,6 +221,14 @@ class SequentialRunComputerResourcePreparation:
         self._require_thread()
         return self._challenge_token
 
+    def _web_presenter_context_for_operation_approval(
+        self,
+    ) -> _SequentialRunWebPresenterContext | None:
+        """Return retained host custody only to the private operation presenter seam."""
+
+        self._require_thread()
+        return self._web_presenter
+
     def _revoke_initial_challenge_preparation(self) -> None:
         """Revoke this exact pre-consumption mounted owner idempotently."""
 
@@ -225,6 +264,7 @@ class SequentialRunComputerResourcePreparation:
             delegation_id=delegation_id,
             operation_id=operation_id,
             lock=lock,
+            web_presenter=self._web_presenter,
         )
         if not sequential_run_computer_resource_matches_profile(
             fresh,
@@ -412,6 +452,7 @@ def prepare_sequential_run_computer_resource(
     delegation_id: str | None = None,
     operation_id: str | None = None,
     lock: RLock | None = None,
+    web_presenter: _SequentialRunWebPresenterContext | None = None,
 ) -> SequentialRunComputerResourcePreparation:
     """Derive exact ADR-123 values from one freshly mounted ADR-122 resource."""
 
@@ -453,6 +494,18 @@ def prepare_sequential_run_computer_resource(
             "limits_digest": limits.digest,
         }
     )
+    presenter_pair = (presenter_id, approval_method)
+    web_pair = (
+        SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
+        SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    )
+    if (web_presenter is not None) != (presenter_pair == web_pair):
+        raise ValueError("sequential presenter custody does not match its policy.")
+    if web_presenter is not None and (
+        type(web_presenter) is not _SequentialRunWebPresenterContext
+        or web_presenter.session.host_generation_id != binding["host_generation_id"]
+    ):
+        raise ValueError("sequential Web presenter generation is unavailable.")
     return SequentialRunComputerResourcePreparation(
         _guard=_PROFILE_PREPARATION_GUARD,
         app_home=home,
@@ -465,6 +518,7 @@ def prepare_sequential_run_computer_resource(
         delegation_id=delegation_id,
         operation_id=operation_id,
         lock=RLock() if lock is None else lock,
+        web_presenter=web_presenter,
     )
 
 

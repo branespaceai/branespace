@@ -68,7 +68,10 @@ from branespace.kernel.domain.agents.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
+)
 
 __all__: tuple[str, ...] = ()
 
@@ -176,10 +179,14 @@ class _SequentialBoundMemoryPreparation:
         authority_scope: SequentialAgentRunAuthorityScope,
         prepare_result: SequentialRunPrepareResult,
         request: AgentRunRequest,
+        command_origin: str,
     ) -> SequentialBoundMemoryInitialOwner:
         """Finalize and transfer the exact pair into challenge-affine custody."""
 
-        if self._state != "ready":
+        if self._state != "ready" or command_origin not in {
+            LOCAL_CLI_COMMAND_ORIGIN,
+            LOCAL_HTTP_COMMAND_ORIGIN,
+        }:
             raise RuntimeError
         try:
             recall_plan = self._recall_admitted.plan
@@ -207,7 +214,7 @@ class _SequentialBoundMemoryPreparation:
                 execution_identity=execution_identity,
                 recall_plan=recall_plan,
                 observe_plan=observe_plan,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                command_origin=command_origin,
                 actor_id=None,
             )
             recall_prepared, observe_prepared = (

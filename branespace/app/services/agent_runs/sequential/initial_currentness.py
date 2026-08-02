@@ -674,7 +674,7 @@ def _capture_sequential_run_initial_currentness_custody(
             or type(runtime_scope) is not PluginRuntimeOperationScope
             or not runtime_scope.active
             or type(initiator) is not AgentRunInitiator
-            or initiator.command_origin != "local.cli"
+            or initiator.command_origin not in {"local.cli", "local.http"}
             or type(binding) is not SequentialAgentRunBinding
             or type(authority_scope) is not SequentialAgentRunAuthorityScope
             or type(prepare_result) is not SequentialRunPrepareResult

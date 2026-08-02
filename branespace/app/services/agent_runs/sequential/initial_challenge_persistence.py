@@ -27,6 +27,7 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     decide_sequential_run_challenge_cli,
+    decide_sequential_run_challenge_verified_web,
     invalidate_sequential_run_challenge,
     revalidate_sequential_run_supervised_challenge,
     validate_sequential_run_challenge_prepare_result,
@@ -63,6 +64,27 @@ class SequentialRunCliChallengeDecisionReceipt:
     def __repr__(self) -> str:
         return (
             "<SequentialRunCliChallengeDecisionReceipt "
+            f"state={self.challenge.state.value} applied={self.applied}>"
+        )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class SequentialRunWebChallengeDecisionReceipt:
+    """Strictly read-backed proof of whether this exact verified-Web CAS won."""
+
+    challenge: SequentialRunSupervisedChallenge
+    applied: bool
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.challenge) is not SequentialRunSupervisedChallenge
+            or type(self.applied) is not bool
+        ):
+            raise TypeError("Web challenge decision receipt is invalid.")
+
+    def __repr__(self) -> str:
+        return (
+            "<SequentialRunWebChallengeDecisionReceipt "
             f"state={self.challenge.state.value} applied={self.applied}>"
         )
 
@@ -299,6 +321,89 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
 
 
+def apply_verified_web_sequential_run_challenge_decision_with_receipt(
+    *,
+    app_home: Path,
+    expected: SequentialRunSupervisedChallenge,
+    prepare_result: SequentialRunPrepareResult,
+    decision: SequentialRunApprovalDecisionValue,
+    transitioned_at: str,
+) -> SequentialRunWebChallengeDecisionReceipt:
+    """Apply only the nonce-consuming CAS after exact Web proof verification."""
+
+    committed = False
+    try:
+        home = _app_home(app_home)
+        _require_canonical_timestamp(transitioned_at)
+        exact = revalidate_sequential_run_supervised_challenge(expected)
+        if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
+            raise ValueError("Web decision requires prepared state.")
+        validate_sequential_run_challenge_prepare_result(
+            exact,
+            prepare_result=prepare_result,
+        )
+        if type(decision) is not SequentialRunApprovalDecisionValue:
+            raise ValueError("Web decision is inexact.")
+        with closing(connect_existing_database(database_path(home))) as connection:
+            transactions = SQLiteUnitOfWork(connection)
+            store = SQLiteSequentialRunChallengeStore(
+                connection,
+                transactions=transactions,
+            )
+            with transactions.transaction() as scope:
+                transaction_now = _transaction_utc_timestamp(connection)
+                accessed = store.access(
+                    scope=scope,
+                    challenge_id=exact.challenge_id,
+                    now=transaction_now,
+                )
+                if accessed is None:
+                    raise ValueError("initial Run challenge disappeared.")
+                if accessed == exact:
+                    replacement = decide_sequential_run_challenge_verified_web(
+                        exact,
+                        prepare_result=prepare_result,
+                        decision=decision,
+                        transitioned_at=transaction_now,
+                    )
+                    written = store.compare_and_set(
+                        scope=scope,
+                        expected=exact,
+                        replacement=replacement,
+                    )
+                    if written != replacement:
+                        raise ValueError("Web challenge decision write is inexact.")
+                    applied = True
+                else:
+                    written = accessed
+                    applied = False
+                transactions.require_active_for_connection(
+                    scope,
+                    connection=connection,
+                )
+            committed = True
+    except TransactionOutcomeUnknownError:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+    except Exception:
+        if committed:
+            raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+        raise SequentialRunInitialChallengePersistenceUnavailableError from None
+
+    try:
+        readback = read_durable_sequential_run_challenge(
+            app_home=home,
+            challenge_id=exact.challenge_id,
+        )
+        if readback != written:
+            raise ValueError("Web challenge decision readback is inexact.")
+        return SequentialRunWebChallengeDecisionReceipt(
+            challenge=written,
+            applied=applied,
+        )
+    except Exception:
+        raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
 def invalidate_durable_sequential_run_challenge(
     *,
     app_home: Path,
@@ -387,9 +492,11 @@ __all__ = (
     "SequentialRunCliChallengeDecisionReceipt",
     "SequentialRunInitialChallengePersistenceOutcomeUnknownError",
     "SequentialRunInitialChallengePersistenceUnavailableError",
+    "SequentialRunWebChallengeDecisionReceipt",
     "access_durable_sequential_run_challenge",
     "apply_cli_sequential_run_challenge_decision",
     "apply_cli_sequential_run_challenge_decision_with_receipt",
+    "apply_verified_web_sequential_run_challenge_decision_with_receipt",
     "invalidate_durable_sequential_run_challenge",
     "prepare_durable_sequential_run_challenge",
     "read_durable_sequential_run_challenge",

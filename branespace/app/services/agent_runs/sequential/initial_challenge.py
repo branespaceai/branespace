@@ -23,6 +23,9 @@ from branespace.app.services.agent_runs.sequential.initial_challenge_persistence
 from branespace.app.services.agent_runs.sequential.initial_challenge_presenter import (
     LocalSequentialRunInitialChallengePresenter,
 )
+from branespace.app.services.agent_runs.sequential.initial_composition import (
+    _require_initial_composition,
+)
 from branespace.app.services.agent_runs.sequential.initial_currentness import (
     SequentialRunConsumedLiveCustody,
     SequentialRunInitialCurrentnessCustody,
@@ -50,10 +53,6 @@ from branespace.app.services.computer_executions.live_challenge_owners import (
 )
 from branespace.kernel.domain.agents.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
 )
@@ -65,7 +64,6 @@ from branespace.kernel.domain.agents.sequential_run_challenges import (
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     new_prepared_sequential_run_challenge,
-    parse_sequential_run_prepare_result,
     sequential_run_cli_approval_phrase,
 )
 from branespace.kernel.domain.agents.sequential_session_metadata import (
@@ -202,7 +200,7 @@ def _prepare_local_cli_sequential_run_initial_challenge(
 ) -> PreparedSequentialRunInitialChallenge:
     """Persist one CLI challenge carrying exact process-local live custody."""
 
-    result = _prepare_local_cli_sequential_run_initial_challenge_common(
+    result = _prepare_sequential_run_initial_challenge_common(
         app_home=app_home,
         authority_scope=authority_scope,
         prepare_result=prepare_result,
@@ -211,6 +209,7 @@ def _prepare_local_cli_sequential_run_initial_challenge(
         computer_limits=computer_limits,
         now=now,
         live_currentness=live_currentness,
+        expected_command_origin="local.cli",
     )
     if type(result) is not PreparedSequentialRunInitialChallenge:
         raise RuntimeError("production initial Run challenge preparation lost live custody.")
@@ -229,7 +228,7 @@ def _prepare_local_cli_sequential_run_initial_challenge_for_test_fixture(
 ) -> _FixturePreparedSequentialRunInitialChallenge:
     """Persist synthetic contract fixtures without making them launch eligible."""
 
-    result = _prepare_local_cli_sequential_run_initial_challenge_common(
+    result = _prepare_sequential_run_initial_challenge_common(
         app_home=app_home,
         authority_scope=authority_scope,
         prepare_result=prepare_result,
@@ -238,13 +237,14 @@ def _prepare_local_cli_sequential_run_initial_challenge_for_test_fixture(
         computer_limits=computer_limits,
         now=now,
         live_currentness=None,
+        expected_command_origin="local.cli",
     )
     if type(result) is not _FixturePreparedSequentialRunInitialChallenge:
         raise RuntimeError("fixture initial Run challenge preparation is inexact.")
     return result
 
 
-def _prepare_local_cli_sequential_run_initial_challenge_common(
+def _prepare_sequential_run_initial_challenge_common(
     *,
     app_home: Path,
     authority_scope: str,
@@ -254,16 +254,18 @@ def _prepare_local_cli_sequential_run_initial_challenge_common(
     computer_limits: SequentialRunComputerLimits,
     now: str,
     live_currentness: SequentialRunInitialCurrentnessCustody | None,
+    expected_command_origin: str,
 ) -> PreparedSequentialRunInitialChallenge | _FixturePreparedSequentialRunInitialChallenge:
     """Shared persistence mechanics; only the live branch is production eligible."""
 
     try:
-        exact = _require_cli_composition(
+        exact = _require_initial_composition(
             authority_scope=authority_scope,
             prepare_result=prepare_result,
             binding=binding,
             computer_policy=computer_policy,
             computer_limits=computer_limits,
+            expected_command_origin=expected_command_origin,
         )
         if live_currentness is not None:
             if type(live_currentness) is not SequentialRunInitialCurrentnessCustody:
@@ -387,6 +389,8 @@ def _present_and_initialize_local_cli_sequential_run(
         computer_policy=computer_policy,
         computer_limits=computer_limits,
         fixture_guard=None,
+        expected_command_origin="local.cli",
+        present_with_cli=True,
     )
     if (
         result.state is SequentialRunInitialChallengeState.INITIALIZED
@@ -413,6 +417,8 @@ def _present_and_initialize_local_cli_sequential_run_for_test_fixture(
         computer_policy=computer_policy,
         computer_limits=computer_limits,
         fixture_guard=_FIXTURE_PRESENT_GUARD,
+        expected_command_origin="local.cli",
+        present_with_cli=True,
     )
 
 
@@ -424,6 +430,8 @@ def _present_and_initialize_local_cli_sequential_run_common(
     computer_policy: SequentialRunComputerPolicy,
     computer_limits: SequentialRunComputerLimits,
     fixture_guard: object | None,
+    expected_command_origin: str,
+    present_with_cli: bool,
 ) -> SequentialRunInitialChallengeResult | _FixtureSequentialRunInitialChallengeResult:
     """Shared ceremony mechanics behind disjoint production and fixture gates."""
 
@@ -437,6 +445,10 @@ def _present_and_initialize_local_cli_sequential_run_common(
         or prepared.state is not SequentialRunInitialChallengePreparationState.PREPARED
         or prepared.challenge is None
         or prepared.token_custody is None
+        or expected_command_origin not in {"local.cli", "local.http"}
+        or type(present_with_cli) is not bool
+        or (fixture and (not present_with_cli or expected_command_origin != "local.cli"))
+        or (present_with_cli != (expected_command_origin == "local.cli"))
     ):
         return _result(
             SequentialRunInitialChallengeState.UNAVAILABLE,
@@ -467,12 +479,13 @@ def _present_and_initialize_local_cli_sequential_run_common(
                 live_transition.release()
 
     try:
-        prepare_result = _require_cli_composition(
+        prepare_result = _require_initial_composition(
             authority_scope=prepared.challenge.payload["authority_scope"],
             prepare_result=custody.prepare_result,
             binding=binding,
             computer_policy=computer_policy,
             computer_limits=computer_limits,
+            expected_command_origin=expected_command_origin,
         )
         if live_currentness is not None:
             live_currentness._require_exact_initial_inputs(
@@ -485,7 +498,9 @@ def _present_and_initialize_local_cli_sequential_run_common(
             app_home=app_home,
             challenge_id=custody.challenge_id,
         )
-        if immutable != prepared.challenge:
+        if immutable is None:
+            return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
+        if present_with_cli and immutable != prepared.challenge:
             return abandon(
                 SequentialRunInitialChallengeState.ALREADY_DECIDED,
                 challenge=immutable,
@@ -503,13 +518,22 @@ def _present_and_initialize_local_cli_sequential_run_common(
                 SequentialRunInitialChallengeState.EXPIRED,
                 challenge=accessed,
             )
-        if accessed.state is not SequentialRunSupervisedChallengeState.PREPARED:
+        expected_state = (
+            SequentialRunSupervisedChallengeState.PREPARED
+            if present_with_cli
+            else SequentialRunSupervisedChallengeState.APPROVED
+        )
+        if accessed.state is not expected_state:
             return abandon(
                 SequentialRunInitialChallengeState.ALREADY_DECIDED,
                 challenge=accessed,
             )
         custody.validate_snapshot(accessed)
-        presenter_approved = LocalSequentialRunInitialChallengePresenter().present(prepare_result)
+        presenter_approved = (
+            LocalSequentialRunInitialChallengePresenter().present(prepare_result)
+            if present_with_cli
+            else None
+        )
     except SequentialRunInitialChallengePersistenceOutcomeUnknownError:
         return abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
     except (
@@ -524,23 +548,26 @@ def _present_and_initialize_local_cli_sequential_run_common(
         abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
         raise
 
-    try:
-        decision_time = _current_utc_timestamp()
-        decision = apply_cli_sequential_run_challenge_decision(
-            app_home=app_home,
-            expected=accessed,
-            prepare_result=prepare_result,
-            approval_phrase=(
-                sequential_run_cli_approval_phrase(prepare_result.plan_commitment)
-                if presenter_approved
-                else None
-            ),
-            transitioned_at=decision_time,
-        )
-    except SequentialRunInitialChallengePersistenceOutcomeUnknownError:
-        return abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
-    except Exception:
-        return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
+    if present_with_cli:
+        try:
+            decision_time = _current_utc_timestamp()
+            decision = apply_cli_sequential_run_challenge_decision(
+                app_home=app_home,
+                expected=accessed,
+                prepare_result=prepare_result,
+                approval_phrase=(
+                    sequential_run_cli_approval_phrase(prepare_result.plan_commitment)
+                    if presenter_approved
+                    else None
+                ),
+                transitioned_at=decision_time,
+            )
+        except SequentialRunInitialChallengePersistenceOutcomeUnknownError:
+            return abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
+        except Exception:
+            return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
+    else:
+        decision = accessed
 
     if decision.state is SequentialRunSupervisedChallengeState.EXPIRED:
         return abandon(
@@ -794,111 +821,6 @@ def _present_and_initialize_local_cli_sequential_run_common(
             abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
         finally:
             raise
-
-
-def _require_cli_composition(
-    *,
-    authority_scope: str,
-    prepare_result: SequentialRunPrepareResult,
-    binding: SequentialAgentRunBinding,
-    computer_policy: SequentialRunComputerPolicy,
-    computer_limits: SequentialRunComputerLimits,
-) -> SequentialRunPrepareResult:
-    if (
-        type(prepare_result) is not SequentialRunPrepareResult
-        or type(binding) is not SequentialAgentRunBinding
-        or type(computer_policy) is not SequentialRunComputerPolicy
-        or type(computer_limits) is not SequentialRunComputerLimits
-        or type(authority_scope) is not str
-    ):
-        raise TypeError("initial Run composition values are not exact.")
-    parsed = parse_sequential_run_prepare_result(prepare_result.to_transport_payload())
-    if parsed.to_transport_payload() != prepare_result.to_transport_payload():
-        raise ValueError("initial Run prepare result failed strict round-trip.")
-    plan = prepare_result.plan.payload
-    computer = binding.computer_binding
-    policy = computer_policy.payload
-    descriptor = prepare_result.challenge_packet.safe_computer_resource_descriptor.payload
-    pairs = (
-        (plan["command_origin"], "local.cli"),
-        (plan["authority_scope"], authority_scope),
-        (plan["presenter_id"], SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID),
-        (plan["approval_method"], SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD),
-        (plan["warning_id"], SEQUENTIAL_RUN_COMPUTER_WARNING_ID),
-        (plan["presenter_session_id"], None),
-        (plan["host_generation_id"], binding.payload["host_generation_id"]),
-        (plan["agent_provider_id"], binding.payload["agent_provider_id"]),
-        (
-            plan["agent_provider_plugin_id"],
-            binding.payload["agent_provider_plugin_id"],
-        ),
-        (
-            plan["agent_runtime_artifact_revision"],
-            binding.payload["agent_runtime_artifact_revision"],
-        ),
-        (plan["model_provider_id"], binding.payload["model_provider_id"]),
-        (
-            plan["model_provider_plugin_id"],
-            binding.payload["model_provider_plugin_id"],
-        ),
-        (plan["model_id"], binding.payload["model_id"]),
-        (plan["memory_mode"], binding.payload["memory_mode"]),
-        (plan["memory_plugin_id"], binding.payload["memory_plugin_id"]),
-        (
-            plan["memory_recall_provider_id"],
-            binding.payload["memory_recall_provider_id"],
-        ),
-        (
-            plan["memory_observe_provider_id"],
-            binding.payload["memory_observe_provider_id"],
-        ),
-        (plan["memory_scope_id"], binding.payload["memory_scope_id"]),
-        (plan["agent_binding_digest"], binding.digest),
-        (plan["computer_binding_digest"], binding.computer_binding_digest),
-        (plan["resource_reference"], computer["resource_reference"]),
-        (
-            plan["resource_descriptor_digest"],
-            computer["resource_descriptor_digest"],
-        ),
-        (plan["principal_class"], computer["principal_class"]),
-        (plan["policy_digest"], computer_policy.digest),
-        (plan["limits_digest"], computer_limits.digest),
-        (plan["computer_output_flow_id"], SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID),
-        (plan["concurrency"], 1),
-        (policy["presenter_id"], plan["presenter_id"]),
-        (policy["approval_method"], plan["approval_method"]),
-        (policy["warning_id"], plan["warning_id"]),
-        (policy["limits_digest"], computer_limits.digest),
-        (policy["predicate_count"], len(plan["computer_predicates"])),
-        (policy["computer_allowance"], plan["computer_allowance"]),
-        (
-            policy["delegation_lifetime_seconds"],
-            plan["delegation_lifetime_seconds"],
-        ),
-        (policy["computer_output_flow_id"], plan["computer_output_flow_id"]),
-        (computer["policy_digest"], computer_policy.digest),
-        (computer["limits_digest"], computer_limits.digest),
-        (descriptor["resource_reference"], computer["resource_reference"]),
-        (descriptor["descriptor_digest"], computer["resource_descriptor_digest"]),
-        (
-            descriptor["descriptor_revision"],
-            computer["resource_descriptor_revision"],
-        ),
-        (descriptor["principal_class"], computer["principal_class"]),
-        (descriptor["trust_class"], computer["trust_class"]),
-        (descriptor["containment"], computer["containment"]),
-        (descriptor["contract_id"], computer["contract_id"]),
-        (descriptor["contract_digest"], computer["contract_digest"]),
-        (
-            descriptor["contract_steward_plugin_id"],
-            computer["contract_steward_plugin_id"],
-        ),
-    )
-    if any(left != right for left, right in pairs) or "local.cli" not in tuple(
-        policy["allowed_origins"]
-    ):
-        raise ValueError("initial Run CLI composition is inconsistent.")
-    return prepare_result
 
 
 def _preparation_result(

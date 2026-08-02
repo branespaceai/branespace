@@ -14,6 +14,8 @@ from branespace.kernel.domain.agents.sequential_computer_execution_authority imp
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
+    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
+    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
     exact_object,
@@ -79,6 +81,7 @@ __all__ = (
     "approve_sequential_run_challenge",
     "consume_sequential_run_challenge",
     "decide_sequential_run_challenge_cli",
+    "decide_sequential_run_challenge_verified_web",
     "deny_sequential_run_challenge",
     "expire_sequential_run_challenge",
     "invalidate_sequential_run_challenge",
@@ -490,6 +493,59 @@ def decide_sequential_run_challenge_cli(
         state=SequentialRunSupervisedChallengeState.APPROVED.value,
         state_changed_at=_format_time(transitioned),
         approved_at=_format_time(transitioned),
+    )
+
+
+def decide_sequential_run_challenge_verified_web(
+    challenge: SequentialRunSupervisedChallenge,
+    *,
+    prepare_result: SequentialRunPrepareResult,
+    decision: SequentialRunApprovalDecisionValue,
+    transitioned_at: str,
+) -> SequentialRunSupervisedChallenge:
+    """Apply a Web decision only after its presenter proof was verified externally.
+
+    This transition deliberately has no presenter-proof, session-key, bearer, or
+    request-Origin input. The application layer owns presenter-session and proof
+    verification before selecting this domain operation.
+    """
+
+    current = _require_state(challenge, SequentialRunSupervisedChallengeState.PREPARED)
+    validate_sequential_run_challenge_prepare_result(
+        current,
+        prepare_result=prepare_result,
+    )
+    _require_exact_type("decision", decision, SequentialRunApprovalDecisionValue)
+    if decision not in {
+        SequentialRunApprovalDecisionValue.APPROVE,
+        SequentialRunApprovalDecisionValue.DENY,
+    }:
+        raise SequentialRunChallengeValidationError("decision is unsupported.")
+    plan = prepare_result.plan.payload
+    presenter_session_id = plan["presenter_session_id"]
+    if (
+        plan["command_origin"] != "local.http"
+        or plan["presenter_id"] != SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID
+        or plan["approval_method"] != SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD
+        or presenter_session_id is None
+        or current.payload["presenter_session_id"] != presenter_session_id
+    ):
+        raise SequentialRunChallengeValidationError(
+            "this domain slice admits only a correlated verified Web presenter decision."
+        )
+    transitioned = _active_transition_time(current, transitioned_at)
+    if decision is SequentialRunApprovalDecisionValue.APPROVE:
+        return _replace_challenge(
+            current,
+            state=SequentialRunSupervisedChallengeState.APPROVED.value,
+            state_changed_at=_format_time(transitioned),
+            approved_at=_format_time(transitioned),
+        )
+    return _replace_challenge(
+        current,
+        state=SequentialRunSupervisedChallengeState.INVALIDATED.value,
+        state_changed_at=_format_time(transitioned),
+        invalidation_code=(SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED.value),
     )
 
 

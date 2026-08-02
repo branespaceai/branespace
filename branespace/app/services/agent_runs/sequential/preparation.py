@@ -1,10 +1,10 @@
-"""Production composition and preparation for the local CLI sequential profile.
+"""Production composition and preparation for local sequential Run surfaces.
 
-The service fixes ``command_origin=local.cli`` and accepts only the two ADR-123
-Memory selector shapes: disabled, or one explicit correlated Recall/Observe
-pair and scope.  It resolves explicit provider and resource selections from
-one already-mounted runtime, then feeds only exact live objects into the
-existing ADR-123 custody chain.  It does not mount, start, stop, launch, or
+The service admits only authority-bound ``local.cli`` or ``local.http`` and the
+two ADR-123 Memory selector shapes: disabled, or one explicit correlated
+Recall/Observe pair and scope. It resolves explicit provider and resource
+selections from one already-mounted runtime, then feeds only exact live objects
+into the ADR-123 custody chain. It does not mount, start, stop, launch, or
 execute providers.
 """
 
@@ -23,6 +23,9 @@ from branespace.app.services.agent_runs.sequential.computer_resource_profile imp
 )
 from branespace.app.services.agent_runs.sequential.currentness import (
     _runtime_scope_belongs_to_mounted_runtime,
+)
+from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
+    _prepare_local_http_sequential_run_initial_challenge,
 )
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengePreparationState,
@@ -51,12 +54,25 @@ from branespace.app.services.agent_runs.sequential.model_callback_contracts impo
 )
 from branespace.app.services.agent_runs.sequential.preparation_results import (
     LocalCliSequentialRunPreparationResult,
+    LocalHttpSequentialRunPreparationResult,
     PreparedLocalCliSequentialRun,
+    PreparedLocalHttpSequentialRun,
     _mint_prepared_local_cli_sequential_run,
-    _preparation_reason,
+    _mint_prepared_local_http_sequential_run,
+)
+from branespace.app.services.agent_runs.sequential.preparation_surface import (
+    _LOCAL_CLI_SURFACE,
+    _resolve_presenter_session,
+    _SequentialPreparationSurface,
+    _surface_authority_scope,
+    _surface_result,
+    _web_presenter_context,
 )
 from branespace.app.services.computer_executions.queries import (
     durable_quarantined_computer_resource_lock_ids,
+)
+from branespace.app.services.local_access.web_shell_presenter import (
+    WebShellPresenterSessionBinding,
 )
 from branespace.app.services.models.inference.bindings import (
     model_inference_provider_binding_context_from_plan,
@@ -89,8 +105,6 @@ from branespace.kernel.domain.agents.agent_run_primitives import (
     AGENT_RUN_REQUEST_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
 )
 from branespace.kernel.domain.agents.sequential_contract_primitives import (
@@ -126,7 +140,9 @@ from branespace.kernel.domain.agents.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
     AgentRunSequentialWorkerSettings,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.commands import (
+    LOCAL_CLI_COMMAND_ORIGIN,
+)
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
@@ -182,7 +198,8 @@ def prepare_memory_disabled_local_cli_sequential_run(
     request content, and challenge-token material never enter the result.
     """
 
-    return _prepare_local_cli_sequential_run(
+    return _prepare_sequential_run(
+        surface=_LOCAL_CLI_SURFACE,
         home=home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
@@ -228,7 +245,8 @@ def prepare_memory_bound_local_cli_sequential_run(
     catalog can publish a challenge preparation.
     """
 
-    return _prepare_local_cli_sequential_run(
+    return _prepare_sequential_run(
+        surface=_LOCAL_CLI_SURFACE,
         home=home,
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
@@ -251,8 +269,9 @@ def prepare_memory_bound_local_cli_sequential_run(
     )
 
 
-def _prepare_local_cli_sequential_run(
+def _prepare_sequential_run(
     *,
+    surface: _SequentialPreparationSurface,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
@@ -268,8 +287,8 @@ def _prepare_local_cli_sequential_run(
     computer_allowance: int,
     delegation_lifetime_seconds: int,
     request_payload: Any,
-) -> LocalCliSequentialRunPreparationResult:
-    """Compose one exact disabled or bound local CLI preparation."""
+) -> LocalCliSequentialRunPreparationResult | LocalHttpSequentialRunPreparationResult:
+    """Compose one exact disabled or bound local-surface preparation."""
 
     computer: SequentialRunComputerResourcePreparation | None = None
     computer_catalog: MountedComputerResourceCatalog | None = None
@@ -277,11 +296,15 @@ def _prepare_local_cli_sequential_run(
     memory: _SequentialBoundMemoryPreparation | None = None
     memory_owner: SequentialBoundMemoryInitialOwner | None = None
     raw_computer: PreparedComputerResource | None = None
+    presenter_session: WebShellPresenterSessionBinding | None = None
     transferred = False
     try:
+        if type(surface) is not _SequentialPreparationSurface:
+            raise TypeError
         exact_vault = _require_secret_vault(vault)
         selectors = _bound_memory_selections(memory_selectors)
         app_home = resolve_home(home)
+        authority_scope_name = _surface_authority_scope(surface, app_home=app_home)
         source_roots = _canonical_source_roots(plugin_source_roots)
         request = AgentRunRequest.from_payload(request_payload)
         if (
@@ -296,6 +319,15 @@ def _prepare_local_cli_sequential_run(
         runtime = mounted_runtime.loading_result
         if type(runtime) is not PluginRuntimeLoadingResult:
             raise ValueError
+        issued = _current_utc_second()
+        challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
+        provisional_delegation_expires = issued + timedelta(seconds=delegation_lifetime_seconds)
+        presenter_session = _resolve_presenter_session(
+            surface,
+            mounted_runtime=mounted_runtime,
+            challenge_expires=challenge_expires,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+        )
         worker_facet = _exact_worker_facet(
             runtime=runtime,
             agent_provider_id=agent_provider_id,
@@ -322,10 +354,11 @@ def _prepare_local_cli_sequential_run(
                 observe_selection=selectors[1],
             )
 
-        issued = _current_utc_second()
-        challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
-        provisional_delegation_expires = issued + timedelta(seconds=delegation_lifetime_seconds)
         challenge_token = SequentialRunChallengeToken.generate()
+        web_presenter = _web_presenter_context(
+            surface,
+            presenter_session=presenter_session,
+        )
         computer_catalog = mounted_runtime.computer_resources
         raw_computer = computer_catalog.prepare_resource_for_challenge(
             resource_reference=resource_reference,
@@ -337,12 +370,13 @@ def _prepare_local_cli_sequential_run(
             app_home=app_home,
             catalog=computer_catalog,
             prepared_resource=raw_computer,
-            presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-            approval_method=SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
+            presenter_id=surface.presenter_id,
+            approval_method=surface.approval_method,
             predicate_count=len(computer_predicates),
             computer_allowance=computer_allowance,
             delegation_lifetime_seconds=delegation_lifetime_seconds,
             challenge_token=challenge_token.to_transport_value(),
+            web_presenter=web_presenter,
         )
         raw_computer = None
         binding = _binding(
@@ -367,9 +401,11 @@ def _prepare_local_cli_sequential_run(
             issued=issued,
             challenge_expires=challenge_expires,
             provisional_delegation_expires=provisional_delegation_expires,
-            app_home=app_home,
+            command_origin=surface.command_origin,
+            authority_scope=authority_scope_name,
+            presenter_session_id=surface.presenter_session_id,
         )
-        initiator = AgentRunInitiator.for_local_operator(command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+        initiator = AgentRunInitiator.for_local_operator(command_origin=surface.command_origin)
         authority_scope = sequential_agent_run_authority_scope(
             initiator=initiator,
             binding=binding,
@@ -384,6 +420,7 @@ def _prepare_local_cli_sequential_run(
                 authority_scope=authority_scope,
                 prepare_result=prepare_result,
                 request=request,
+                command_origin=surface.command_origin,
             )
         model = SequentialBoundModelEffectCustody(
             app_home=app_home,
@@ -408,8 +445,12 @@ def _prepare_local_cli_sequential_run(
             model=model,
             memory_owner=memory_owner,
         )
-        authority_scope_name = f"app_home:{app_home}"
-        prepared_challenge = _prepare_local_cli_sequential_run_initial_challenge(
+        prepare_challenge = (
+            _prepare_local_cli_sequential_run_initial_challenge
+            if surface.command_origin == LOCAL_CLI_COMMAND_ORIGIN
+            else _prepare_local_http_sequential_run_initial_challenge
+        )
+        prepared_challenge = prepare_challenge(
             app_home=app_home,
             authority_scope=authority_scope_name,
             prepare_result=prepare_result,
@@ -420,22 +461,41 @@ def _prepare_local_cli_sequential_run(
             now=_format_utc_second(issued),
         )
         if prepared_challenge.state is not SequentialRunInitialChallengePreparationState.PREPARED:
-            return _result(prepared_challenge.state)
-        prepared = _mint_prepared_local_cli_sequential_run(
-            app_home=app_home,
-            prepare_result=prepare_result,
-            prepared_challenge=prepared_challenge,
-            binding=binding,
-            computer_policy=computer.policy,
-            computer_limits=computer.limits,
-        )
+            return _surface_result(surface, prepared_challenge.state)
+        if surface.command_origin == LOCAL_CLI_COMMAND_ORIGIN:
+            prepared: PreparedLocalCliSequentialRun | PreparedLocalHttpSequentialRun = (
+                _mint_prepared_local_cli_sequential_run(
+                    app_home=app_home,
+                    prepare_result=prepare_result,
+                    prepared_challenge=prepared_challenge,
+                    binding=binding,
+                    computer_policy=computer.policy,
+                    computer_limits=computer.limits,
+                )
+            )
+        else:
+            prepared = _mint_prepared_local_http_sequential_run(
+                app_home=app_home,
+                prepare_result=prepare_result,
+                prepared_challenge=prepared_challenge,
+                binding=binding,
+                computer_policy=computer.policy,
+                computer_limits=computer.limits,
+                presenter_registry=surface.presenter_registry,
+                presenter_session=presenter_session,
+                shell_origin=surface.shell_origin,
+            )
         transferred = True
-        return _result(
+        return _surface_result(
+            surface,
             SequentialRunInitialChallengePreparationState.PREPARED,
             prepared=prepared,
         )
     except Exception:
-        return _result(SequentialRunInitialChallengePreparationState.UNAVAILABLE)
+        return _surface_result(
+            surface,
+            SequentialRunInitialChallengePreparationState.UNAVAILABLE,
+        )
     finally:
         if not transferred:
             _revoke_untransferred(
@@ -656,7 +716,9 @@ def _prepare_result_and_computer_plan(
     issued: datetime,
     challenge_expires: datetime,
     provisional_delegation_expires: datetime,
-    app_home: Path,
+    command_origin: str,
+    authority_scope: str,
+    presenter_session_id: str | None,
 ) -> tuple[SequentialRunPrepareResult, AgentRunSequentialComputerPlan]:
     memory_mode = binding.payload["memory_mode"]
     descriptor = computer._prepared_resource_for_currentness().mounted_resource.descriptor
@@ -667,7 +729,7 @@ def _prepare_result_and_computer_plan(
             "agent_provider_id": binding.payload["agent_provider_id"],
             "model_provider_id": binding.payload["model_provider_id"],
             "model_id": binding.payload["model_id"],
-            "presenter_session_id": None,
+            "presenter_session_id": presenter_session_id,
             "memory_mode": memory_mode,
             "memory_recall_provider_id": binding.payload["memory_recall_provider_id"],
             "memory_observe_provider_id": binding.payload["memory_observe_provider_id"],
@@ -695,14 +757,14 @@ def _prepare_result_and_computer_plan(
             "invocation_id": str(uuid4()),
             "host_generation_id": binding.payload["host_generation_id"],
             "command_name": SEQUENTIAL_RUN_COMMAND_NAME,
-            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+            "command_origin": command_origin,
             "actor_id": SEQUENTIAL_RUN_ACTOR_ID,
-            "authority_scope": f"app_home:{app_home}",
+            "authority_scope": authority_scope,
             "presenter_id": computer.policy.payload["presenter_id"],
             "approval_method": computer.policy.payload["approval_method"],
             "warning_id": computer.policy.payload["warning_id"],
             "presenter_nonce": generate_sequential_run_presenter_nonce(),
-            "presenter_session_id": None,
+            "presenter_session_id": presenter_session_id,
             "agent_worker_trust_class": SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
             "agent_worker_containment": SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
             "agent_provider_id": binding.payload["agent_provider_id"],
@@ -786,18 +848,6 @@ def _current_utc_second() -> datetime:
 
 def _format_utc_second(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def _result(
-    state: SequentialRunInitialChallengePreparationState,
-    *,
-    prepared: PreparedLocalCliSequentialRun | None = None,
-) -> LocalCliSequentialRunPreparationResult:
-    return LocalCliSequentialRunPreparationResult(
-        state=state,
-        reason=_preparation_reason(state),
-        prepared=prepared,
-    )
 
 
 def _revoke_untransferred(

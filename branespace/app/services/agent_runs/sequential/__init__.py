@@ -11,6 +11,17 @@ from branespace.app.services.agent_runs.sequential.foreground_execution import (
     invoke_prepared_memory_bound_local_cli_sequential_run,
     invoke_prepared_memory_disabled_local_cli_sequential_run,
 )
+from branespace.app.services.agent_runs.sequential.http_initial_challenge import (
+    abandon_prepared_local_http_sequential_run,
+    apply_verified_web_local_http_sequential_run_decision,
+    classify_local_http_sequential_run_initial_approval,
+    consume_approved_local_http_sequential_run,
+    preflight_local_http_sequential_run_start,
+)
+from branespace.app.services.agent_runs.sequential.http_preparation import (
+    prepare_memory_bound_local_http_sequential_run,
+    prepare_memory_disabled_local_http_sequential_run,
+)
 from branespace.app.services.agent_runs.sequential.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
@@ -42,7 +53,10 @@ from branespace.app.services.agent_runs.sequential.preparation import (
 from branespace.app.services.agent_runs.sequential.preparation_results import (
     LocalCliSequentialRunPreparationReason,
     LocalCliSequentialRunPreparationResult,
+    LocalHttpSequentialRunPreparationReason,
+    LocalHttpSequentialRunPreparationResult,
     PreparedLocalCliSequentialRun,
+    PreparedLocalHttpSequentialRun,
 )
 
 __all__ = [
@@ -69,15 +83,25 @@ __all__ = [
     "LocalCliSequentialRunInitialReason",
     "LocalCliSequentialRunPreparationReason",
     "LocalCliSequentialRunPreparationResult",
+    "LocalHttpSequentialRunPreparationReason",
+    "LocalHttpSequentialRunPreparationResult",
     "PreparedLocalCliSequentialRun",
+    "PreparedLocalHttpSequentialRun",
     "SequentialAgentRunLiveCancellation",
     "SequentialAgentRunLiveCancellationRequestResult",
     "create_sequential_agent_run_live_cancellation",
+    "abandon_prepared_local_http_sequential_run",
+    "apply_verified_web_local_http_sequential_run_decision",
+    "classify_local_http_sequential_run_initial_approval",
+    "consume_approved_local_http_sequential_run",
     "execute_consumed_sequential_agent_run_foreground",
     "invoke_prepared_memory_bound_local_cli_sequential_run",
     "invoke_prepared_memory_disabled_local_cli_sequential_run",
     "prepare_memory_bound_local_cli_sequential_run",
+    "prepare_memory_bound_local_http_sequential_run",
     "prepare_memory_disabled_local_cli_sequential_run",
+    "prepare_memory_disabled_local_http_sequential_run",
+    "preflight_local_http_sequential_run_start",
     "present_and_initialize_memory_bound_local_cli_sequential_run",
     "present_and_initialize_memory_disabled_local_cli_sequential_run",
 ]
