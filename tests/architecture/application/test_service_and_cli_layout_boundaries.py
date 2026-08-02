@@ -103,6 +103,51 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             defined_functions,
         )
 
+    def test_public_sequential_foreground_owns_coordinator_launch_and_cancel_seams(
+        self,
+    ) -> None:
+        protected = {
+            "branespace.app.services.agent_runs.sequential.coordinator": {
+                "SequentialAgentRunCoordinator",
+            },
+            ("branespace.app.services.agent_runs.sequential.production_execution_preparation"): {
+                "_claim_consumed_sequential_run_for_worker_launch",
+                "_launch_and_prepare_sequential_agent_run_execution",
+            },
+            "branespace.app.services.agent_runs.sequential.live_cancellation": {
+                "_create_sequential_agent_live_cancellation_control_slot",
+            },
+        }
+        importers = {
+            (module_name, symbol): set()
+            for module_name, symbols in protected.items()
+            for symbol in symbols
+        }
+        callers = {symbol: set() for symbols in protected.values() for symbol in symbols}
+
+        for path in python_source_files():
+            imported_names = set(imported_module_names(path))
+            relative_path = str(path.relative_to(PROJECT_ROOT))
+            for module_name, symbols in protected.items():
+                for symbol in symbols:
+                    if f"{module_name}.{symbol}" in imported_names:
+                        importers[(module_name, symbol)].add(relative_path)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                called_name = None
+                if isinstance(node.func, ast.Name):
+                    called_name = node.func.id
+                elif isinstance(node.func, ast.Attribute):
+                    called_name = node.func.attr
+                if called_name in callers:
+                    callers[called_name].add(relative_path)
+
+        facade = {"branespace/app/services/agent_runs/sequential/foreground_execution.py"}
+        self.assertTrue(all(paths == facade for paths in importers.values()))
+        self.assertTrue(all(paths == facade for paths in callers.values()))
+
     def test_app_services_use_explicit_package_layout(self) -> None:
         service_root = PACKAGE_ROOT / "app" / "services"
         root_modules = sorted(
