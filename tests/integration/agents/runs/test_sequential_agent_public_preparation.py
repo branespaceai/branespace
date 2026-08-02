@@ -69,6 +69,7 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
+from branespace.data_layer.sqlite.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.sequential_session_metadata import (
@@ -86,6 +87,7 @@ from tests.support.memory.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
     RETENTION_MODEL_ID,
 )
+from tests.support.models.openai_runtime import RecordingReadWriteVault
 
 _PRIVATE_GOAL = "public-preparation-private-goal-860d1cf2"
 _HANDLER_SOURCE = (
@@ -334,7 +336,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                     patch.object(gates, "begin_shutdown", wraps=gates.begin_shutdown) as begin,
                     patch.object(gates, "finish_shutdown", wraps=gates.finish_shutdown) as finish,
                 ):
-                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    result = _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                         live_cancellation=cancellation,
@@ -380,7 +383,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                     ) as duplicate_launch,
                     self.assertRaises(RuntimeError),
                 ):
-                    invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                     )
@@ -456,11 +460,12 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                     ),
                     patch.object(
                         foreground_module.SequentialAgentRunCoordinator,
-                        "execute",
+                        "run",
                         side_effect=unsafe_internal_result,
                     ) as execute,
                 ):
-                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    result = _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                     )
@@ -497,7 +502,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
         with (
             patch(
                 "branespace.app.services.agent_runs.sequential.foreground_execution."
-                "_SequentialAgentLiveCancellationControlSlot.wait_for_control",
+                "_SequentialAgentLiveCancellationControlSlot._wait_until_owner_settles",
                 return_value=_DispatchFailure(),
             ),
             ThreadPoolExecutor(max_workers=1) as executor,
@@ -528,7 +533,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
         with (
             patch(
                 "branespace.app.services.agent_runs.sequential.foreground_execution."
-                "_SequentialAgentLiveCancellationControlSlot.wait_for_control",
+                "_SequentialAgentLiveCancellationControlSlot._wait_until_owner_settles",
                 return_value=_UnknownWithRevision(),
             ),
             ThreadPoolExecutor(max_workers=1) as executor,
@@ -556,7 +561,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             try:
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     wrong_thread = executor.submit(
-                        invoke_prepared_memory_disabled_local_cli_sequential_run,
+                        _invoke_disabled,
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                         live_cancellation=cancellation,
@@ -576,7 +582,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                         "launch_agent_run_sequential_worker",
                     ) as worker_launch,
                 ):
-                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    result = _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                         live_cancellation=cancellation,
@@ -619,7 +626,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                     ) as worker_launch,
                     self.assertRaises(TypeError),
                 ):
-                    invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                     )
@@ -672,7 +680,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                         side_effect=failure,
                     ) as worker_launch,
                 ):
-                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    result = _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                     )
@@ -726,7 +735,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                         "launch_agent_run_sequential_worker",
                     ) as worker_launch,
                 ):
-                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    result = _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                     )
@@ -813,7 +823,8 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                         blocked_seal,
                     ),
                 ):
-                    result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+                    result = _invoke_disabled(
+                        fixture,
                         prepared=prepared,
                         computer_process_gates=gates,
                         live_cancellation=cancellation,
@@ -862,17 +873,38 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             self.assertEqual(len(catalog._preparations), live_before)  # noqa: SLF001
 
 
+def _invoke_disabled(
+    fixture: SequentialRuntimeFixture,
+    *,
+    prepared: PreparedLocalCliSequentialRun,
+    computer_process_gates: ComputerExecutionProcessGates,
+    live_cancellation: object | None = None,
+):
+    with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
+        result = invoke_prepared_memory_disabled_local_cli_sequential_run(
+            prepared=prepared,
+            computer_process_gates=computer_process_gates,
+            event_reader=SQLiteEventStore(connection),
+            live_cancellation=live_cancellation,
+        )
+        # The foreground facade borrows this reader and must not close it.
+        connection.execute("SELECT 1").fetchone()
+        return result
+
+
 def _prepare(
     fixture: SequentialRuntimeFixture,
     *,
     agent_provider_id: str = AGENT_PROVIDER_ID,
     computer_allowance: int = 2,
+    vault: object | None = None,
 ):
     return prepare_memory_disabled_local_cli_sequential_run(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         runtime_scope=fixture.runtime_scope,
+        vault=RecordingReadWriteVault() if vault is None else vault,
         agent_provider_id=agent_provider_id,
         model_provider_id=MODEL_INFER_PROVIDER_ID,
         model_id=RETENTION_MODEL_ID,
@@ -897,12 +929,17 @@ def _prepare(
     )
 
 
-def _prepare_bound(fixture: SequentialRuntimeFixture):
+def _prepare_bound(
+    fixture: SequentialRuntimeFixture,
+    *,
+    vault: object | None = None,
+):
     return prepare_memory_bound_local_cli_sequential_run(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         runtime_scope=fixture.runtime_scope,
+        vault=RecordingReadWriteVault() if vault is None else vault,
         agent_provider_id=AGENT_PROVIDER_ID,
         model_provider_id=MODEL_INFER_PROVIDER_ID,
         model_id=RETENTION_MODEL_ID,

@@ -1,16 +1,16 @@
 """Public foreground execution seam for one prepared local CLI sequential Run.
 
-The caller owns the mounted runtime, its operation scope, and the shared
-process-gate generation for the complete call.  This module consumes one exact
-prepared challenge, crosses the existing private production launch bridge
-once, and returns either a content-free initial outcome without proven launch
-custody or a fresh public projection in the execution-result schema.  It does
-not mount, stop, retry, resume, or format a surface response.
+The caller owns the mounted runtime, its operation scope, shared process-gate
+generation, and event reader for the complete call.  Mode-specific CLI
+wrappers perform trusted presentation, then a mode-agnostic consumed-custody
+tail crosses the existing private production launch bridge once.  This module
+does not mount, stop, close borrowed resources, retry, resume, or format a
+surface response.
 """
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import Lock, get_ident
@@ -31,6 +31,9 @@ from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengeState,
     _present_and_initialize_local_cli_sequential_run,
 )
+from branespace.app.services.agent_runs.sequential.initial_currentness import (
+    SequentialRunConsumedLiveCustody,
+)
 from branespace.app.services.agent_runs.sequential.live_cancellation import (
     _create_sequential_agent_live_cancellation_control_slot,
     _SequentialAgentLiveCancellationControlSlot,
@@ -48,11 +51,7 @@ from branespace.app.services.agent_runs.sequential.terminalization import (
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.events.store import SQLiteEventStore
+from branespace.kernel.services.agent_runs.fact_contracts import AgentRunEventReader
 
 _LIVE_CANCELLATION_GUARD = object()
 _LIVE_CANCELLATION_UNAVAILABLE = "foreground sequential Run cancellation is unavailable."
@@ -172,7 +171,7 @@ class SequentialAgentRunLiveCancellation:
                 return _cancellation_unavailable()
             self.__cancel_claimed = True
         try:
-            control = self.__slot.wait_for_control(timeout_seconds=2.0)
+            control = self.__slot._wait_until_owner_settles()
         except Exception:
             return _cancellation_unavailable()
         try:
@@ -219,25 +218,64 @@ def invoke_prepared_memory_disabled_local_cli_sequential_run(
     *,
     prepared: PreparedLocalCliSequentialRun,
     computer_process_gates: ComputerExecutionProcessGates,
+    event_reader: AgentRunEventReader,
     live_cancellation: SequentialAgentRunLiveCancellation | None = None,
 ) -> LocalCliSequentialRunForegroundResult:
-    """Present, initialize, launch, and execute one prepared foreground Run.
+    """Present, initialize, launch, and execute one Memory-disabled Run."""
+
+    return _invoke_prepared_local_cli_sequential_run(
+        prepared=prepared,
+        expected_memory_mode="disabled",
+        computer_process_gates=computer_process_gates,
+        event_reader=event_reader,
+        live_cancellation=live_cancellation,
+    )
+
+
+def invoke_prepared_memory_bound_local_cli_sequential_run(
+    *,
+    prepared: PreparedLocalCliSequentialRun,
+    computer_process_gates: ComputerExecutionProcessGates,
+    event_reader: AgentRunEventReader,
+    live_cancellation: SequentialAgentRunLiveCancellation | None = None,
+) -> LocalCliSequentialRunForegroundResult:
+    """Present, initialize, launch, and execute one correlated-Memory Run."""
+
+    return _invoke_prepared_local_cli_sequential_run(
+        prepared=prepared,
+        expected_memory_mode="bound",
+        computer_process_gates=computer_process_gates,
+        event_reader=event_reader,
+        live_cancellation=live_cancellation,
+    )
+
+
+def _invoke_prepared_local_cli_sequential_run(
+    *,
+    prepared: PreparedLocalCliSequentialRun,
+    expected_memory_mode: str,
+    computer_process_gates: ComputerExecutionProcessGates,
+    event_reader: AgentRunEventReader,
+    live_cancellation: SequentialAgentRunLiveCancellation | None,
+) -> LocalCliSequentialRunForegroundResult:
+    """Perform the TTY phase before transferring into live cancellation.
 
     The prepared owner and optional cancellation handle must belong to this
-    thread.  The caller must keep their mounted runtime and runtime scope live,
-    and remains solely responsible for process-gate and runtime shutdown.
+    thread.  The caller must keep its mounted runtime and runtime scope live,
+    and remains solely responsible for reader, process-gate, and runtime
+    shutdown.
     """
 
+    _require_foreground_execution_inputs(
+        computer_process_gates=computer_process_gates,
+        event_reader=event_reader,
+        live_cancellation=live_cancellation,
+    )
     if (
         type(prepared) is not PreparedLocalCliSequentialRun
-        or type(computer_process_gates) is not ComputerExecutionProcessGates
-        or (
-            live_cancellation is not None
-            and type(live_cancellation) is not SequentialAgentRunLiveCancellation
-        )
+        or expected_memory_mode not in {"disabled", "bound"}
+        or prepared.prepare_result.plan.payload["memory_mode"] != expected_memory_mode
     ):
-        raise TypeError("foreground sequential Run invocation is invalid.")
-    if prepared.prepare_result.plan.payload["memory_mode"] != "disabled":
         raise TypeError("foreground sequential Run invocation is invalid.")
 
     cancellation_slot = (
@@ -245,7 +283,7 @@ def invoke_prepared_memory_disabled_local_cli_sequential_run(
     )
     try:
         app_home, challenge, binding, policy, limits = prepared._claim_for_presentation()
-        if binding.payload["memory_mode"] != "disabled":
+        if binding.payload["memory_mode"] != expected_memory_mode:
             raise RuntimeError("foreground sequential Run profile is unavailable.")
         initialized = _present_and_initialize_local_cli_sequential_run(
             app_home=app_home,
@@ -260,39 +298,112 @@ def invoke_prepared_memory_disabled_local_cli_sequential_run(
         live_custody = initialized.live_custody
         if consumed is None or live_custody is None:
             raise RuntimeError("foreground sequential Run initialization lost custody.")
-        job_id = _required_identity(consumed.payload.get("job_id"))
-        run_id = _required_identity(consumed.payload.get("run_id"))
-
-        try:
-            with closing(connect_existing_database(database_path(app_home))) as connection:
-                launch_claim = _claim_consumed_sequential_run_for_worker_launch(live_custody)
-                launched = _launch_and_prepare_sequential_agent_run_execution(
-                    launch_claim=launch_claim,
-                    computer_process_gates=computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                    vault=None,
-                )
-                if launched.state != "prepared" or launched.custody is None:
-                    return _execution_result_from_launch(
-                        launched,
-                        job_id=job_id,
-                        run_id=run_id,
-                    )
-                executed = SequentialAgentRunCoordinator(
-                    _live_control_slot=cancellation_slot
-                ).execute(launched.custody)
-                return _project_execution_result(
-                    executed,
-                    job_id=job_id,
-                    run_id=run_id,
-                )
-        except Exception:
-            with suppress(BaseException):
-                live_custody._revoke_before_worker_launch()
-            return _worker_custody_unproven(job_id=job_id, run_id=run_id)
+        return _execute_consumed_sequential_agent_run_foreground(
+            live_custody=live_custody,
+            computer_process_gates=computer_process_gates,
+            event_reader=event_reader,
+            cancellation_slot=cancellation_slot,
+        )
     finally:
         if cancellation_slot is not None:
             cancellation_slot._close_from_owner()
+
+
+def execute_consumed_sequential_agent_run_foreground(
+    *,
+    live_custody: SequentialRunConsumedLiveCustody,
+    computer_process_gates: ComputerExecutionProcessGates,
+    event_reader: AgentRunEventReader,
+    live_cancellation: SequentialAgentRunLiveCancellation | None = None,
+) -> SequentialAgentRunExecutionResult:
+    """Launch and execute one exact consumed custody without selecting a mode.
+
+    The caller keeps the reader, runtime, scope, gates, and sealed vault live
+    until this synchronous call returns.  This tail claims no TTY presenter and
+    is therefore reusable only after a surface has produced exact consumed
+    custody.
+    """
+
+    _require_foreground_execution_inputs(
+        computer_process_gates=computer_process_gates,
+        event_reader=event_reader,
+        live_cancellation=live_cancellation,
+    )
+    if type(live_custody) is not SequentialRunConsumedLiveCustody:
+        raise TypeError("foreground sequential Run invocation is invalid.")
+    cancellation_slot = None
+    try:
+        cancellation_slot = (
+            None if live_cancellation is None else live_cancellation._claim_for_invocation()
+        )
+        return _execute_consumed_sequential_agent_run_foreground(
+            live_custody=live_custody,
+            computer_process_gates=computer_process_gates,
+            event_reader=event_reader,
+            cancellation_slot=cancellation_slot,
+        )
+    finally:
+        if cancellation_slot is not None:
+            cancellation_slot._close_from_owner()
+
+
+def _execute_consumed_sequential_agent_run_foreground(
+    *,
+    live_custody: SequentialRunConsumedLiveCustody,
+    computer_process_gates: ComputerExecutionProcessGates,
+    event_reader: AgentRunEventReader,
+    cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None,
+) -> SequentialAgentRunExecutionResult:
+    """Execute one already-validated custody with one owner-held control slot."""
+
+    job_id: str | None = None
+    run_id: str | None = None
+    try:
+        launch_claim = _claim_consumed_sequential_run_for_worker_launch(live_custody)
+        job_id, run_id = launch_claim._lifecycle_identity()
+        launched = _launch_and_prepare_sequential_agent_run_execution(
+            launch_claim=launch_claim,
+            computer_process_gates=computer_process_gates,
+            event_reader=event_reader,
+        )
+        if launched.state != "prepared" or launched.custody is None:
+            return _execution_result_from_launch(
+                launched,
+                job_id=job_id,
+                run_id=run_id,
+            )
+        executed = SequentialAgentRunCoordinator(_live_control_slot=cancellation_slot).run(
+            launched.custody
+        )
+        return _project_execution_result(
+            executed,
+            job_id=job_id,
+            run_id=run_id,
+        )
+    except Exception:
+        with suppress(BaseException):
+            live_custody._revoke_before_worker_launch()
+        if job_id is None or run_id is None:
+            raise RuntimeError("foreground sequential Run launch custody is unavailable.") from None
+        return _worker_custody_unproven(job_id=job_id, run_id=run_id)
+
+
+def _require_foreground_execution_inputs(
+    *,
+    computer_process_gates: object,
+    event_reader: object,
+    live_cancellation: object,
+) -> None:
+    if (
+        type(computer_process_gates) is not ComputerExecutionProcessGates
+        or not callable(getattr(event_reader, "get_event", None))
+        or not callable(getattr(event_reader, "list_events_by_type", None))
+        or (
+            live_cancellation is not None
+            and type(live_cancellation) is not SequentialAgentRunLiveCancellation
+        )
+    ):
+        raise TypeError("foreground sequential Run invocation is invalid.")
 
 
 def _initial_outcome(
@@ -439,12 +550,6 @@ def _cancellation_outcome_unknown() -> SequentialAgentRunLiveCancellationRequest
     )
 
 
-def _required_identity(value: object) -> str:
-    if type(value) is not str or not value:
-        raise RuntimeError("foreground sequential Run identity is unavailable.")
-    return value
-
-
 __all__ = (
     "LocalCliSequentialRunForegroundResult",
     "LocalCliSequentialRunInitialOutcome",
@@ -452,5 +557,7 @@ __all__ = (
     "SequentialAgentRunLiveCancellation",
     "SequentialAgentRunLiveCancellationRequestResult",
     "create_sequential_agent_run_live_cancellation",
+    "execute_consumed_sequential_agent_run_foreground",
+    "invoke_prepared_memory_bound_local_cli_sequential_run",
     "invoke_prepared_memory_disabled_local_cli_sequential_run",
 )

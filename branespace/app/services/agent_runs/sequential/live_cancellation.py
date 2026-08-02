@@ -117,6 +117,28 @@ class _SequentialAgentLiveCancellationControlSlot:
             self._state = "claimed"
             return control
 
+    def _wait_until_owner_settles(self) -> _SequentialAgentRunLiveCancellationControl:
+        """Wait until the owner publishes exact control or closes the slot.
+
+        Public foreground interruption uses this path after consumed custody
+        exists.  A launch or handshake longer than the private bounded polling
+        interval must not consume the one cancellation request prematurely.
+        """
+
+        if get_ident() == self._owner_thread_id:
+            raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+        self._event.wait()
+        with self._lock:
+            control = self._control
+            if (
+                self._state != "published"
+                or type(control) is not _SequentialAgentRunLiveCancellationControl
+            ):
+                raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)
+            self._control = None
+            self._state = "claimed"
+            return control
+
     def _close_from_owner(self) -> None:
         if get_ident() != self._owner_thread_id:
             raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE)

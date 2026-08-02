@@ -7,6 +7,8 @@ from branespace.app.services.agent_runs.sequential.foreground_execution import (
     SequentialAgentRunLiveCancellation,
     SequentialAgentRunLiveCancellationRequestResult,
     create_sequential_agent_run_live_cancellation,
+    execute_consumed_sequential_agent_run_foreground,
+    invoke_prepared_memory_bound_local_cli_sequential_run,
     invoke_prepared_memory_disabled_local_cli_sequential_run,
 )
 from branespace.app.services.agent_runs.sequential.lifecycle import (
@@ -32,7 +34,9 @@ from branespace.app.services.agent_runs.sequential.lifecycle_types import (
     SequentialMoveTerminalEvidence,
 )
 from branespace.app.services.agent_runs.sequential.preparation import (
+    prepare_memory_bound_local_cli_sequential_run,
     prepare_memory_disabled_local_cli_sequential_run,
+    present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
 from branespace.app.services.agent_runs.sequential.preparation_results import (
@@ -69,7 +73,11 @@ __all__ = [
     "SequentialAgentRunLiveCancellation",
     "SequentialAgentRunLiveCancellationRequestResult",
     "create_sequential_agent_run_live_cancellation",
+    "execute_consumed_sequential_agent_run_foreground",
+    "invoke_prepared_memory_bound_local_cli_sequential_run",
     "invoke_prepared_memory_disabled_local_cli_sequential_run",
+    "prepare_memory_bound_local_cli_sequential_run",
     "prepare_memory_disabled_local_cli_sequential_run",
+    "present_and_initialize_memory_bound_local_cli_sequential_run",
     "present_and_initialize_memory_disabled_local_cli_sequential_run",
 ]

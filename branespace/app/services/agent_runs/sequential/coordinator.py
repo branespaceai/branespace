@@ -118,7 +118,7 @@ class SequentialAgentRunCoordinator:
             raise TypeError("sequential live cancellation control slot is invalid.")
         self._live_control_slot = _live_control_slot
 
-    def execute(
+    def run(
         self,
         custody: _SequentialAgentRunExecutionCustody,
     ) -> SequentialAgentRunExecutionResult:
@@ -130,6 +130,8 @@ class SequentialAgentRunCoordinator:
         finally:
             if self._live_control_slot is not None:
                 self._live_control_slot._close_from_owner()
+
+    execute = run
 
     def _execute_prepared(
         self,

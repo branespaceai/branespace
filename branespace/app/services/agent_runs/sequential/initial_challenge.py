@@ -520,6 +520,9 @@ def _present_and_initialize_local_cli_sequential_run_common(
         return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
     except Exception:
         return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
+    except BaseException:
+        abandon(SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
+        raise
 
     try:
         decision_time = _current_utc_timestamp()

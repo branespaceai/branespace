@@ -146,7 +146,6 @@ class SequentialRunProductionLaunchClaim:
         *,
         computer_process_gates: ComputerExecutionProcessGates,
         event_reader: object,
-        vault: object | None,
     ) -> _SequentialRunProductionLaunchResult:
         try:
             with self._lock:
@@ -168,8 +167,25 @@ class SequentialRunProductionLaunchClaim:
             memory=memory,
             computer_process_gates=computer_process_gates,
             event_reader=event_reader,
-            vault=vault,
         )
+
+    def _lifecycle_identity(self) -> tuple[str, str]:
+        """Return the exact consumed Job/Run identity on the owner thread."""
+
+        with self._lock:
+            self._require_thread()
+            job_id = self._consumed_claim.challenge.payload.get("job_id")
+            run_id = self._consumed_claim.challenge.payload.get("run_id")
+            if (
+                type(job_id) is not str
+                or not job_id
+                or type(run_id) is not str
+                or not run_id
+                or job_id != self._session.job.id
+                or run_id != self._session.run.id
+            ):
+                raise RuntimeError(_PRODUCTION_PREPARATION_UNAVAILABLE)
+            return job_id, run_id
 
     def _require_thread(self) -> None:
         if get_ident() != self._owner_thread_id:
@@ -228,7 +244,6 @@ def _launch_and_prepare_sequential_agent_run_execution(
     launch_claim: SequentialRunProductionLaunchClaim,
     computer_process_gates: ComputerExecutionProcessGates,
     event_reader: object,
-    vault: object | None = None,
 ) -> _SequentialRunProductionLaunchResult:
     """Consume one launch claim; callers can neither select nor substitute a worker."""
 
@@ -240,7 +255,6 @@ def _launch_and_prepare_sequential_agent_run_execution(
     return launch_claim._launch_and_prepare_once(
         computer_process_gates=computer_process_gates,
         event_reader=event_reader,
-        vault=vault,
     )
 
 
@@ -253,7 +267,6 @@ def _launch_and_prepare_claimed_sequential_run(
     memory: SequentialBoundMemoryRunCustody | None,
     computer_process_gates: ComputerExecutionProcessGates,
     event_reader: object,
-    vault: object | None,
 ) -> _SequentialRunProductionLaunchResult:
     memory_runtime: _SequentialBoundMemoryRuntimeTransfer | None = None
     worker: AgentRunSequentialWorkerBootstrapSession | None = None
@@ -274,10 +287,12 @@ def _launch_and_prepare_claimed_sequential_run(
         ):
             raise ValueError
         if memory is not None:
+            if composition.model.vault is None:
+                raise ValueError
             memory_runtime = memory._build_runtime_owners(
                 session=session,
                 event_reader=event_reader,
-                vault=vault,
+                vault=composition.model.vault,
             )
         prelaunch = capture_sequential_agent_prelaunch_failure_currentness_custody(
             app_home=composition.app_home,

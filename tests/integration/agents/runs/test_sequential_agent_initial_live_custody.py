@@ -107,6 +107,7 @@ from tests.support.agents.sequential_runtime import (
     _binding,
     sequential_runtime_fixture,
 )
+from tests.support.models.openai_runtime import RecordingReadWriteVault
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _SOURCE = (
@@ -604,6 +605,7 @@ def _arranged_live_bound(
                 app_home=base.app_home,
                 plugin_source_roots=(base.source_root,),
                 child=base.model_child,
+                vault=RecordingReadWriteVault(),
             )
             currentness = _capture_sequential_run_initial_currentness_custody(
                 app_home=base.app_home,

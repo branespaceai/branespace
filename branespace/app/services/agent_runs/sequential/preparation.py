@@ -131,6 +131,7 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.ports.secrets import SecretVault
 
 __all__ = (
     "prepare_memory_bound_local_cli_sequential_run",
@@ -164,6 +165,7 @@ def prepare_memory_disabled_local_cli_sequential_run(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     runtime_scope: PluginRuntimeOperationScope,
+    vault: SecretVault,
     agent_provider_id: str,
     model_provider_id: str,
     model_id: str,
@@ -185,6 +187,7 @@ def prepare_memory_disabled_local_cli_sequential_run(
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         runtime_scope=runtime_scope,
+        vault=vault,
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
         model_id=model_id,
@@ -204,6 +207,7 @@ def prepare_memory_bound_local_cli_sequential_run(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     runtime_scope: PluginRuntimeOperationScope,
+    vault: SecretVault,
     agent_provider_id: str,
     model_provider_id: str,
     model_id: str,
@@ -229,6 +233,7 @@ def prepare_memory_bound_local_cli_sequential_run(
         plugin_source_roots=plugin_source_roots,
         mounted_runtime=mounted_runtime,
         runtime_scope=runtime_scope,
+        vault=vault,
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
         model_id=model_id,
@@ -252,6 +257,7 @@ def _prepare_local_cli_sequential_run(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     runtime_scope: PluginRuntimeOperationScope,
+    vault: SecretVault,
     agent_provider_id: str,
     model_provider_id: str,
     model_id: str,
@@ -273,6 +279,7 @@ def _prepare_local_cli_sequential_run(
     raw_computer: PreparedComputerResource | None = None
     transferred = False
     try:
+        exact_vault = _require_secret_vault(vault)
         selectors = _bound_memory_selections(memory_selectors)
         app_home = resolve_home(home)
         source_roots = _canonical_source_roots(plugin_source_roots)
@@ -382,6 +389,7 @@ def _prepare_local_cli_sequential_run(
             app_home=app_home,
             plugin_source_roots=source_roots,
             child=model_child,
+            vault=exact_vault,
         )
         currentness = _capture_sequential_run_initial_currentness_custody(
             app_home=app_home,
@@ -755,6 +763,21 @@ def _canonical_source_roots(value: Iterable[Path]) -> tuple[Path, ...]:
     if not roots or len(roots) != len(set(roots)) or any(not root.is_dir() for root in roots):
         raise ValueError
     return roots
+
+
+def _require_secret_vault(value: object) -> SecretVault:
+    """Validate the caller-owned vault shape without invoking or replacing it."""
+
+    required_methods = (
+        "has_secret",
+        "read_secret",
+        "store_secret",
+        "update_secret",
+        "delete_secret",
+    )
+    if any(not callable(getattr(value, method_name, None)) for method_name in required_methods):
+        raise TypeError("sequential Run secret vault is unavailable.")
+    return value
 
 
 def _current_utc_second() -> datetime:
