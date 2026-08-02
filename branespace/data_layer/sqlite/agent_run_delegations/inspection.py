@@ -173,7 +173,7 @@ class SQLiteSequentialInspectionReader:
         try:
             connection = connect_readonly_database(self._database_path)
             connection.execute("BEGIN")
-            rows = self._read_in_transaction(
+            rows = self.read_in_transaction(
                 connection,
                 job_id=job_id,
                 after_sequence=after_sequence,
@@ -206,15 +206,21 @@ class SQLiteSequentialInspectionReader:
             if connection is not None:
                 connection.close()
 
-    def _read_in_transaction(
+    def read_in_transaction(
         self,
         connection: sqlite3.Connection,
         *,
         job_id: str,
         after_sequence: int,
         page_limit: int,
-        move_chunk_validator: Callable[..., None] | None,
+        move_chunk_validator: Callable[..., None] | None = None,
     ) -> SQLiteSequentialInspectionRows | None:
+        """Read within a caller-owned transaction; the caller translates errors."""
+        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+            raise SQLiteSequentialInspectionReadError(
+                "sequential inspection requires an active caller transaction."
+            )
+        _require_bounds(after_sequence=after_sequence, page_limit=page_limit)
         runtime = SQLiteRuntimeStore(connection)
         job = runtime.get_job(job_id)
         if job is None:

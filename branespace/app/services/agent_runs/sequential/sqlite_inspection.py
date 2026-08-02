@@ -117,6 +117,7 @@ _VOCABULARY = SQLiteSequentialInspectionVocabulary(
     observation_claim_event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
     observation_terminal_event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
 )
+SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY = _VOCABULARY
 
 
 class SQLiteSequentialInspectionSnapshotReader:
@@ -130,7 +131,7 @@ class SQLiteSequentialInspectionSnapshotReader:
         home = resolve_home(app_home)
         self._reader = SQLiteSequentialInspectionReader(
             database_path(home),
-            vocabulary=_VOCABULARY,
+            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
         )
 
     def read_sequential_inspection_snapshot(
@@ -145,11 +146,11 @@ class SQLiteSequentialInspectionSnapshotReader:
                 job_id=job_id,
                 after_sequence=after_sequence,
                 page_limit=page_limit,
-                move_chunk_validator=_validate_move_chunk,
+                move_chunk_validator=validate_sequential_inspection_move_chunk,
             )
             if rows is None:
                 return None
-            return _snapshot_from_rows(rows)
+            return sequential_inspection_snapshot_from_sqlite_rows(rows)
         except SQLiteSequentialInspectionStructuralError as exc:
             raise SequentialInspectionStructuralInvalid(
                 "sequential inspection rows are contradictory."
@@ -166,7 +167,9 @@ class SQLiteSequentialInspectionSnapshotReader:
             ) from exc
 
 
-def _snapshot_from_rows(rows: SQLiteSequentialInspectionRows) -> SequentialInspectionSnapshot:
+def sequential_inspection_snapshot_from_sqlite_rows(
+    rows: SQLiteSequentialInspectionRows,
+) -> SequentialInspectionSnapshot:
     if type(rows) is not SQLiteSequentialInspectionRows or not rows.outer_shape_valid:
         raise SequentialInspectionStructuralInvalid("full Move prefix shape is invalid.")
     metadata = validate_sequential_agent_run_job_metadata(rows.job.payload)
@@ -243,7 +246,7 @@ def _snapshot_from_rows(rows: SQLiteSequentialInspectionRows) -> SequentialInspe
     )
 
 
-def _validate_move_chunk(
+def validate_sequential_inspection_move_chunk(
     *,
     job: object,
     delegation: object,
