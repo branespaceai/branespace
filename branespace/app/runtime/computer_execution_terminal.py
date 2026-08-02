@@ -1,9 +1,10 @@
-"""Private controlling-terminal custody for direct computer approval.
+"""Private controlling-terminal custody for trusted local approval.
 
 The caller receives neither a terminal path, descriptor, nor stream.  One
 process-local session owns the fixed ``/dev/tty`` descriptor, keeps approval
-packet input hidden while the packet is verified elsewhere, restores the exact
-terminal attributes before presentation, and consumes one bounded phrase line.
+packet input hidden while the packet is verified elsewhere, applies the exact
+bound selected by the trusted surface, restores the exact terminal attributes
+before presentation, and consumes one bounded phrase line.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ __all__ = (
 
 _CONTROLLING_TERMINAL_PATH = "/dev/tty"
 _MAX_APPROVAL_PACKET_CONTENT_BYTES = 131_072
+_MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES = 2_097_152
 _MAX_APPROVAL_PHRASE_CONTENT_BYTES = 80
 _MAX_EXACT_SELECTION_PHRASES = 256
 _READ_CHUNK_BYTES = 4_096
@@ -214,19 +216,36 @@ class ComputerExecutionControllingTerminalSession:
         raise TypeError("computer execution controlling-terminal sessions must be host-created.")
 
     def read_hidden_approval_packet(self) -> bytes:
-        """Read one bounded LF-terminated packet while echo remains disabled."""
+        """Read one direct-supervised packet under its unchanged exact bound."""
 
+        return self._read_hidden_packet(
+            maximum_content_bytes=_MAX_APPROVAL_PACKET_CONTENT_BYTES,
+        )
+
+    def read_hidden_sequential_run_challenge_packet(self) -> bytes:
+        """Read one ADR-123 challenge packet under its exact larger bound."""
+
+        return self._read_hidden_packet(
+            maximum_content_bytes=_MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES,
+        )
+
+    def _read_hidden_packet(self, *, maximum_content_bytes: int) -> bytes:
         packet: bytes | None = None
         packet_buffer: bytearray | None = None
         failure: str | None = None
         try:
+            if type(maximum_content_bytes) is not int or maximum_content_bytes not in (
+                _MAX_APPROVAL_PACKET_CONTENT_BYTES,
+                _MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES,
+            ):
+                raise RuntimeError("controlling-terminal packet bound is unavailable.")
             self._require_operation_custody(expected_state="opened")
             with self._lock:
                 self._require_operation_custody_locked(expected_state="opened")
                 self._enter_hidden_input_locked()
                 packet_buffer = _read_bounded_line(
                     self._descriptor_or_raise_locked(),
-                    maximum_content_bytes=_MAX_APPROVAL_PACKET_CONTENT_BYTES,
+                    maximum_content_bytes=maximum_content_bytes,
                 )
                 packet = bytes(packet_buffer)
                 if _queued_input_bytes(self._descriptor_or_raise_locked()) != 0:

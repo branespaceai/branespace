@@ -391,7 +391,7 @@ class ComputerExecutionControllingTerminalTests(unittest.TestCase):
             self.assertEqual(fake.attributes, _initial_attributes())
             self.assertEqual(fake.close_calls, [9])
 
-    def test_packet_accepts_exact_content_ceiling_plus_lf(self) -> None:
+    def test_direct_packet_accepts_exact_content_ceiling_plus_lf(self) -> None:
         packet = b"x" * terminal_module._MAX_APPROVAL_PACKET_CONTENT_BYTES
         with _fake_terminal(reads=[packet, b"\n"]) as fake:
             session = open_local_computer_execution_controlling_terminal()
@@ -399,7 +399,9 @@ class ComputerExecutionControllingTerminalTests(unittest.TestCase):
             session.close()
         self.assertEqual(fake.attributes, _initial_attributes())
 
-    def test_packet_rejects_over_limit_missing_lf_eof_and_same_read_suffix(self) -> None:
+    def test_direct_packet_rejects_over_limit_missing_lf_eof_and_same_read_suffix(
+        self,
+    ) -> None:
         cases = (
             [b"x" * (terminal_module._MAX_APPROVAL_PACKET_CONTENT_BYTES + 1)],
             [b"unterminated", b""],
@@ -421,6 +423,121 @@ class ComputerExecutionControllingTerminalTests(unittest.TestCase):
                     )
                 self.assertEqual(fake.attributes, _initial_attributes())
                 self.assertEqual(fake.close_calls, [9])
+
+    def test_sequential_packet_accepts_exact_two_mib_content_ceiling_plus_lf(
+        self,
+    ) -> None:
+        maximum = terminal_module._MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES
+        self.assertEqual(maximum, 2_097_152)
+        packet = b"s" * maximum
+        observed_buffers: list[bytearray] = []
+        real_wipe = terminal_module._wipe_bytearray
+
+        def wipe_and_retain(value: object) -> None:
+            real_wipe(value)
+            if type(value) is bytearray:
+                observed_buffers.append(value)
+
+        with _fake_terminal(reads=[packet, b"\n"]) as fake:
+            real_read = fake.read_descriptor
+            hidden_reads = 0
+
+            def read_while_hidden(descriptor: int, maximum_bytes: int) -> bytes:
+                nonlocal hidden_reads
+                hidden_reads += 1
+                self.assertEqual(
+                    fake.attributes[3]
+                    & (terminal_module._ECHO_FLAG | terminal_module._CANONICAL_INPUT_FLAG),
+                    0,
+                )
+                return real_read(descriptor, maximum_bytes)
+
+            with (
+                patch.object(terminal_module, "_READ_DESCRIPTOR", read_while_hidden),
+                patch.object(terminal_module, "_wipe_bytearray", wipe_and_retain),
+            ):
+                session = open_local_computer_execution_controlling_terminal()
+                self.assertEqual(
+                    session.read_hidden_sequential_run_challenge_packet(),
+                    packet,
+                )
+                session.close()
+
+        self.assertGreater(hidden_reads, 0)
+        self.assertEqual([len(buffer) for buffer in observed_buffers], [maximum])
+        self.assertTrue(all(not any(buffer) for buffer in observed_buffers))
+        self.assertEqual(
+            fake.open_calls,
+            [(terminal_module._CONTROLLING_TERMINAL_PATH, terminal_module._OPEN_FLAGS)],
+        )
+        self.assertEqual(fake.attributes, _initial_attributes())
+        self.assertEqual(fake.close_calls, [9])
+
+    def test_sequential_packet_rejects_one_byte_over_and_wipes_scratch(self) -> None:
+        maximum = terminal_module._MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES
+        observed_buffers: list[bytearray] = []
+        real_wipe = terminal_module._wipe_bytearray
+
+        def wipe_and_retain(value: object) -> None:
+            real_wipe(value)
+            if type(value) is bytearray:
+                observed_buffers.append(value)
+
+        with (
+            _fake_terminal(reads=[b"s" * (maximum + 1), b"\n"]) as fake,
+            patch.object(terminal_module, "_wipe_bytearray", wipe_and_retain),
+        ):
+            session = open_local_computer_execution_controlling_terminal()
+            with self.assertRaises(ComputerExecutionControllingTerminalInputError) as caught:
+                session.read_hidden_sequential_run_challenge_packet()
+            _assert_fixed_error(
+                self,
+                caught.exception,
+                ComputerExecutionControllingTerminalInputError,
+            )
+
+        self.assertEqual([len(buffer) for buffer in observed_buffers], [maximum + 1])
+        self.assertTrue(all(not any(buffer) for buffer in observed_buffers))
+        self.assertEqual(fake.attributes, _initial_attributes())
+        self.assertEqual(fake.close_calls, [9])
+
+    def test_sequential_packet_rejects_missing_lf_eof_and_same_read_suffix(
+        self,
+    ) -> None:
+        cases = (
+            [b"unterminated", b""],
+            [b""],
+            [_PACKET + b"\ntrailing"],
+        )
+        for reads in cases:
+            with self.subTest(reads=[len(value) for value in reads]):
+                with _fake_terminal(reads=list(reads)) as fake:
+                    session = open_local_computer_execution_controlling_terminal()
+                    with self.assertRaises(
+                        ComputerExecutionControllingTerminalInputError
+                    ) as caught:
+                        session.read_hidden_sequential_run_challenge_packet()
+                    _assert_fixed_error(
+                        self,
+                        caught.exception,
+                        ComputerExecutionControllingTerminalInputError,
+                    )
+                self.assertEqual(fake.attributes, _initial_attributes())
+                self.assertEqual(fake.close_calls, [9])
+
+    def test_sequential_larger_bound_does_not_widen_direct_packet_reader(self) -> None:
+        direct_maximum = terminal_module._MAX_APPROVAL_PACKET_CONTENT_BYTES
+        sequential_maximum = terminal_module._MAX_SEQUENTIAL_RUN_CHALLENGE_PACKET_CONTENT_BYTES
+        self.assertEqual(direct_maximum, 131_072)
+        self.assertGreater(sequential_maximum, direct_maximum)
+
+        with _fake_terminal(reads=[b"d" * (direct_maximum + 1), b"\n"]) as fake:
+            session = open_local_computer_execution_controlling_terminal()
+            with self.assertRaises(ComputerExecutionControllingTerminalInputError):
+                session.read_hidden_approval_packet()
+
+        self.assertEqual(fake.attributes, _initial_attributes())
+        self.assertEqual(fake.close_calls, [9])
 
     def test_packet_rejects_queued_suffix_before_presentation(self) -> None:
         with _fake_terminal(
