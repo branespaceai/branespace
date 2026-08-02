@@ -1,0 +1,305 @@
+"""Profile-aware, metadata-only inspection dispatch for durable agent Runs.
+
+The discriminator performs one fresh read of the requested Job before choosing
+an inspector.  It validates the complete profile-specific Job metadata rather
+than trusting one payload field.  Selection therefore cannot mount a plugin,
+resolve a provider, acquire a live owner, or turn corrupt metadata into a
+partially populated inspection result.
+"""
+
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from uuid import RFC_4122, UUID
+
+from branespace.app.services.agent_runs.core.dtos import AgentRunInspectionResult
+from branespace.app.services.agent_runs.core.inspection import inspect_agent_run
+from branespace.app.services.agent_runs.sequential.inspection import (
+    SEQUENTIAL_INSPECTION_DEFAULT_PAGE_LIMIT,
+    SEQUENTIAL_INSPECTION_MAX_PAGE_LIMIT,
+    SequentialAgentRunInspection,
+    SequentialAgentRunInspector,
+)
+from branespace.app.services.agent_runs.sequential.sqlite_inspection import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import (
+    connect_readonly_database,
+    database_path,
+    inspect_database,
+)
+from branespace.data_layer.sqlite.runtime.store import SQLiteRuntimeStore
+from branespace.kernel.domain.agents.agent_run_facts import (
+    parse_agent_run_job_metadata_payload,
+)
+from branespace.kernel.domain.agents.agent_run_primitives import (
+    AGENT_RUN_EXECUTION_PROFILE,
+    AGENT_RUN_JOB_TYPE,
+)
+from branespace.kernel.domain.agents.memory_aware_facts import (
+    parse_agent_run_memory_aware_job_metadata_payload,
+)
+from branespace.kernel.domain.agents.memory_aware_primitives import (
+    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential_requirements import (
+    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.agents.sequential_session_metadata import (
+    validate_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.domain.substrate.events import require_non_empty
+
+__all__ = (
+    "AgentRunInspectionDispatchReason",
+    "AgentRunInspectionProfileKind",
+    "ProfileAwareAgentRunInspectionResult",
+    "inspect_agent_run_by_profile",
+)
+
+_SIGNED_64_MAX = (1 << 63) - 1
+_LEGACY_EXECUTION_PROFILES = frozenset(
+    {
+        AGENT_RUN_EXECUTION_PROFILE,
+        AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
+    }
+)
+
+
+class AgentRunInspectionProfileKind(StrEnum):
+    """Closed dispatcher outcomes and inspector selections."""
+
+    LEGACY = "legacy"
+    SEQUENTIAL = "sequential"
+    INVALID = "invalid"
+    UNAVAILABLE = "unavailable"
+
+
+class AgentRunInspectionDispatchReason(StrEnum):
+    """Closed, content-free reasons emitted before inspector selection."""
+
+    DATABASE_MISSING = "database_missing"
+    DATABASE_UNAVAILABLE = "database_unavailable"
+    DATABASE_INCOMPATIBLE = "database_incompatible"
+    JOB_NOT_FOUND = "job_not_found"
+    PROFILE_INVALID = "agent_run_profile_invalid"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ProfileAwareAgentRunInspectionResult:
+    """Closed union over the existing legacy and ADR-123 inspection DTOs."""
+
+    app_home: Path
+    job_id: str
+    profile_kind: AgentRunInspectionProfileKind
+    execution_profile: str | None
+    legacy_inspection: AgentRunInspectionResult | None
+    sequential_inspection: SequentialAgentRunInspection | None
+    reason_code: AgentRunInspectionDispatchReason | None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.app_home, Path):
+            raise TypeError("app_home must be a path.")
+        normalized_job_id = require_non_empty("job_id", self.job_id)
+        object.__setattr__(self, "job_id", normalized_job_id)
+        if type(self.profile_kind) is not AgentRunInspectionProfileKind:
+            raise TypeError("profile_kind is invalid.")
+
+        if self.profile_kind is AgentRunInspectionProfileKind.LEGACY:
+            valid = (
+                self.execution_profile in _LEGACY_EXECUTION_PROFILES
+                and type(self.legacy_inspection) is AgentRunInspectionResult
+                and self.sequential_inspection is None
+                and self.reason_code is None
+                and self.legacy_inspection.app_home == self.app_home
+                and self.legacy_inspection.job_id == self.job_id
+            )
+        elif self.profile_kind is AgentRunInspectionProfileKind.SEQUENTIAL:
+            sequential_record = (
+                None
+                if type(self.sequential_inspection) is not SequentialAgentRunInspection
+                else self.sequential_inspection.record
+            )
+            valid = (
+                self.execution_profile == AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE
+                and self.legacy_inspection is None
+                and type(self.sequential_inspection) is SequentialAgentRunInspection
+                and self.reason_code is None
+                and (sequential_record is None or sequential_record.get("job_id") == self.job_id)
+            )
+        elif self.profile_kind is AgentRunInspectionProfileKind.INVALID:
+            valid = (
+                self.execution_profile is None
+                and self.legacy_inspection is None
+                and self.sequential_inspection is None
+                and self.reason_code is AgentRunInspectionDispatchReason.PROFILE_INVALID
+            )
+        else:
+            valid = (
+                self.profile_kind is AgentRunInspectionProfileKind.UNAVAILABLE
+                and self.execution_profile is None
+                and self.legacy_inspection is None
+                and self.sequential_inspection is None
+                and self.reason_code
+                in {
+                    AgentRunInspectionDispatchReason.DATABASE_MISSING,
+                    AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE,
+                    AgentRunInspectionDispatchReason.DATABASE_INCOMPATIBLE,
+                    AgentRunInspectionDispatchReason.JOB_NOT_FOUND,
+                }
+            )
+        if not valid:
+            raise ValueError("profile-aware agent Run inspection result is invalid.")
+
+
+def inspect_agent_run_by_profile(
+    home: Path | None,
+    job_id: str,
+    *,
+    after_sequence: int = 0,
+    page_limit: int = SEQUENTIAL_INSPECTION_DEFAULT_PAGE_LIMIT,
+) -> ProfileAwareAgentRunInspectionResult:
+    """Select one metadata-only inspector from one freshly validated Job root."""
+
+    normalized_job_id = require_non_empty("job_id", job_id)
+    _require_paging_bounds(
+        after_sequence=after_sequence,
+        page_limit=page_limit,
+    )
+    app_home = resolve_home(home)
+    profile, unavailable_reason = _read_validated_execution_profile(
+        app_home=app_home,
+        job_id=normalized_job_id,
+    )
+    if unavailable_reason is not None:
+        return _dispatch_failure(
+            app_home=app_home,
+            job_id=normalized_job_id,
+            reason=unavailable_reason,
+        )
+    if profile is None:
+        return _dispatch_failure(
+            app_home=app_home,
+            job_id=normalized_job_id,
+            reason=AgentRunInspectionDispatchReason.PROFILE_INVALID,
+        )
+    if profile in _LEGACY_EXECUTION_PROFILES:
+        return ProfileAwareAgentRunInspectionResult(
+            app_home=app_home,
+            job_id=normalized_job_id,
+            profile_kind=AgentRunInspectionProfileKind.LEGACY,
+            execution_profile=profile,
+            legacy_inspection=inspect_agent_run(app_home, normalized_job_id),
+            sequential_inspection=None,
+            reason_code=None,
+        )
+    if not _is_canonical_uuid(normalized_job_id):
+        return _dispatch_failure(
+            app_home=app_home,
+            job_id=normalized_job_id,
+            reason=AgentRunInspectionDispatchReason.PROFILE_INVALID,
+        )
+
+    sequential = SequentialAgentRunInspector(
+        SQLiteSequentialInspectionSnapshotReader(app_home=app_home)
+    ).inspect(
+        job_id=normalized_job_id,
+        after_sequence=after_sequence,
+        page_limit=page_limit,
+    )
+    return ProfileAwareAgentRunInspectionResult(
+        app_home=app_home,
+        job_id=normalized_job_id,
+        profile_kind=AgentRunInspectionProfileKind.SEQUENTIAL,
+        execution_profile=profile,
+        legacy_inspection=None,
+        sequential_inspection=sequential,
+        reason_code=None,
+    )
+
+
+def _read_validated_execution_profile(
+    *,
+    app_home: Path,
+    job_id: str,
+) -> tuple[str | None, AgentRunInspectionDispatchReason | None]:
+    path = database_path(app_home)
+    try:
+        database = inspect_database(path)
+    except Exception:
+        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE
+    if not database.exists:
+        return None, AgentRunInspectionDispatchReason.DATABASE_MISSING
+    if not database.reachable:
+        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE
+    if database.migration_problem is not None:
+        return None, AgentRunInspectionDispatchReason.DATABASE_INCOMPATIBLE
+
+    try:
+        with closing(connect_readonly_database(path)) as connection:
+            job = SQLiteRuntimeStore(connection).get_job(job_id)
+    except Exception:
+        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE
+    if job is None:
+        return None, AgentRunInspectionDispatchReason.JOB_NOT_FOUND
+    if job.job_type != AGENT_RUN_JOB_TYPE:
+        return None, None
+
+    try:
+        profile = job.payload.get("execution_profile")
+        if profile == AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE:
+            validate_sequential_agent_run_job_metadata(job.payload)
+        elif profile == AGENT_RUN_EXECUTION_PROFILE:
+            parse_agent_run_job_metadata_payload(job.payload)
+        elif profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
+            parse_agent_run_memory_aware_job_metadata_payload(job.payload)
+        else:
+            return None, None
+    except Exception:
+        return None, None
+    return profile, None
+
+
+def _require_paging_bounds(*, after_sequence: int, page_limit: int) -> None:
+    if type(after_sequence) is not int or after_sequence < 0 or after_sequence > _SIGNED_64_MAX:
+        raise ValueError("after_sequence must be a nonnegative signed-64-bit integer.")
+    if (
+        type(page_limit) is not int
+        or page_limit < 1
+        or page_limit > SEQUENTIAL_INSPECTION_MAX_PAGE_LIMIT
+    ):
+        raise ValueError("page_limit must be between 1 and 256.")
+
+
+def _is_canonical_uuid(value: str) -> bool:
+    try:
+        parsed = UUID(value)
+    except AttributeError, ValueError:
+        return False
+    return str(parsed) == value and parsed.variant == RFC_4122
+
+
+def _dispatch_failure(
+    *,
+    app_home: Path,
+    job_id: str,
+    reason: AgentRunInspectionDispatchReason,
+) -> ProfileAwareAgentRunInspectionResult:
+    kind = (
+        AgentRunInspectionProfileKind.INVALID
+        if reason is AgentRunInspectionDispatchReason.PROFILE_INVALID
+        else AgentRunInspectionProfileKind.UNAVAILABLE
+    )
+    return ProfileAwareAgentRunInspectionResult(
+        app_home=app_home,
+        job_id=job_id,
+        profile_kind=kind,
+        execution_profile=None,
+        legacy_inspection=None,
+        sequential_inspection=None,
+        reason_code=reason,
+    )

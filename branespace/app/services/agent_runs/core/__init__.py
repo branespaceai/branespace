@@ -25,6 +25,12 @@ from branespace.app.services.agent_runs.core.dtos import (
     AgentRunInvocationResult,
 )
 from branespace.app.services.agent_runs.core.inspection import inspect_agent_run
+from branespace.app.services.agent_runs.core.profile_inspection import (
+    AgentRunInspectionDispatchReason,
+    AgentRunInspectionProfileKind,
+    ProfileAwareAgentRunInspectionResult,
+    inspect_agent_run_by_profile,
+)
 
 __all__ = [
     "AgentRunAuthorityCommandError",
@@ -32,13 +38,17 @@ __all__ = [
     "AgentRunBindingError",
     "AgentRunContextUnavailable",
     "AgentRunHandlerMissingError",
+    "AgentRunInspectionDispatchReason",
+    "AgentRunInspectionProfileKind",
     "AgentRunInspectionResult",
     "AgentRunInvocationResult",
     "AgentRunOperationBindingContext",
     "AgentRunProviderInvocationContext",
     "PreparedAgentRunBinding",
+    "ProfileAwareAgentRunInspectionResult",
     "grant_agent_run_authority",
     "inspect_agent_run",
+    "inspect_agent_run_by_profile",
     "invoke_agent_run",
     "invoke_agent_run_from_local_operator",
     "prepare_agent_run_binding",
