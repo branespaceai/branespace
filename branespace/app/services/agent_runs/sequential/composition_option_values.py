@@ -188,12 +188,28 @@ class SequentialRunCompositionOptions:
             self.model_options,
             option_type=SequentialRunModelCompositionOption,
             maximum=SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MODEL_OPTIONS,
+            snapshot=lambda option: SequentialRunModelCompositionOption(
+                model_provider_id=object.__getattribute__(option, "model_provider_id"),
+                model_id=object.__getattribute__(option, "model_id"),
+                model_provider_class=object.__getattribute__(option, "model_provider_class"),
+                model_data_egress_class=object.__getattribute__(option, "model_data_egress_class"),
+            ),
             identity=lambda option: (option.model_provider_id, option.model_id),
         )
         _validate_option_tuple(
             self.memory_bound_options,
             option_type=SequentialRunMemoryBoundCompositionOption,
             maximum=SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MEMORY_CANDIDATES,
+            snapshot=lambda option: SequentialRunMemoryBoundCompositionOption(
+                memory_recall_provider_id=object.__getattribute__(
+                    option, "memory_recall_provider_id"
+                ),
+                memory_observe_provider_id=object.__getattribute__(
+                    option, "memory_observe_provider_id"
+                ),
+                memory_plugin_id=object.__getattribute__(option, "memory_plugin_id"),
+                memory_scope_id=object.__getattribute__(option, "memory_scope_id"),
+            ),
             identity=lambda option: (
                 option.memory_recall_provider_id,
                 option.memory_observe_provider_id,
@@ -204,6 +220,10 @@ class SequentialRunCompositionOptions:
             self.computer_options,
             option_type=SequentialRunComputerCompositionOption,
             maximum=COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
+            snapshot=lambda option: SequentialRunComputerCompositionOption(
+                resource_reference=object.__getattribute__(option, "resource_reference"),
+                descriptor=object.__getattribute__(option, "descriptor"),
+            ),
             identity=lambda option: (option.resource_reference,),
         )
 
@@ -290,6 +310,7 @@ def _validate_option_tuple(
     *,
     option_type: type,
     maximum: int,
+    snapshot: Callable[[Any], Any],
     identity: Callable[[Any], tuple[str, ...]],
 ) -> None:
     if (
@@ -298,7 +319,12 @@ def _validate_option_tuple(
         or any(type(option) is not option_type for option in value)
     ):
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
-    identities = tuple(identity(option) for option in value)
+    snapshots = tuple(snapshot(option) for option in value)
+    if any(
+        snapshot_value != option for snapshot_value, option in zip(snapshots, value, strict=True)
+    ):
+        raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
+    identities = tuple(identity(option) for option in snapshots)
     if len(identities) != len(set(identities)) or tuple(sorted(identities)) != identities:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
 

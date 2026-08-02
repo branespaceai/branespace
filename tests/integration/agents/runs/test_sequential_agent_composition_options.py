@@ -10,7 +10,9 @@ from branespace.app.services.agent_runs.sequential.composition_options import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MEMORY_CANDIDATES,
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
+    SequentialRunCompositionOptions,
     SequentialRunCompositionOptionsState,
+    SequentialRunMemoryBoundCompositionOption,
     SequentialRunMemoryScopeCandidate,
     SequentialRunModelCompositionOption,
     _ModelWitness,
@@ -364,6 +366,36 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
         self.assertIs(
             forged_result.state,
             SequentialRunCompositionOptionsState.UNAVAILABLE,
+        )
+
+        forged_option = object.__new__(SequentialRunMemoryBoundCompositionOption)
+        object.__setattr__(
+            forged_option,
+            "memory_recall_provider_id",
+            "memory.recall.example",
+        )
+        object.__setattr__(
+            forged_option,
+            "memory_observe_provider_id",
+            "memory.observe.example",
+        )
+        object.__setattr__(forged_option, "memory_plugin_id", "memory.plugin.example")
+        object.__setattr__(forged_option, "memory_scope_id", "invalid scope")
+        with self.assertRaises(ValueError) as forged_output_error:
+            SequentialRunCompositionOptions(
+                schema_id=SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
+                schema_version=1,
+                execution_profile=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                host_generation_id="00000000-0000-4000-8000-000000000001",
+                agent_provider_id="agent.example",
+                model_options=(),
+                memory_disabled_available=True,
+                memory_bound_options=(forged_option,),
+                computer_options=(),
+            )
+        self.assertEqual(
+            str(forged_output_error.exception),
+            SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON,
         )
 
         candidates = tuple(
