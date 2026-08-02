@@ -21,14 +21,21 @@ from branespace.app.services.agent_runs.core import (
     ProfileAwareAgentRunInspectionResult,
     inspect_agent_run_by_profile,
 )
+from branespace.app.services.agent_runs.sequential.initial_challenge_cli_approval import (
+    approve_sequential_run_challenge_from_local_controlling_terminal,
+)
 from branespace.kernel.domain.agents.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_COMPUTER_PREDICATE_SCHEMA_ID,
 )
 from branespace.kernel.domain.agents.sequential_run_challenges import (
     SEQUENTIAL_RUN_MAX_AGENT_REQUEST_BYTES,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
+    SequentialRunApprovalDecisionResult,
+    SequentialRunApprovalDecisionResultState,
     SequentialRunPrepareRequest,
+    validate_sequential_run_approval_decision_result_payload,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 CommandHandler = Callable[[argparse.Namespace], int]
@@ -261,11 +268,22 @@ def _read_bounded_utf8_stdin() -> str:
 
 
 def run_agent_runs_sequential_approve(args: argparse.Namespace) -> int:
-    """Keep packet transport off argv/stdin until the terminal service is wired."""
+    """Approve one packet through the service-owned controlling terminal."""
 
-    del args
-    print("Sequential agent run approval is unavailable.", file=sys.stderr)
-    return 1
+    try:
+        result = approve_sequential_run_challenge_from_local_controlling_terminal(
+            home=args.home,
+        )
+        if type(result) is not SequentialRunApprovalDecisionResult:
+            raise ValueError("sequential Run approval result is unavailable.")
+        payload = validate_sequential_run_approval_decision_result_payload(result.payload)
+        output = canonical_json_bytes(payload).decode("utf-8")
+        state = SequentialRunApprovalDecisionResultState(payload["state"])
+    except Exception, KeyboardInterrupt:
+        print("Sequential agent run approval is unavailable.", file=sys.stderr)
+        return 1
+    print(output)
+    return 0 if state is SequentialRunApprovalDecisionResultState.APPROVED else 1
 
 
 def run_agent_runs_inspect(args: argparse.Namespace) -> int:
