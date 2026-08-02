@@ -54,6 +54,32 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         allowed_routes = {
             ("features/agent_runs/model_only_routes.py", "/agent-runs", "post"): 1,
             ("features/agent_runs/memory_aware_routes.py", "/memory-aware", "post"): 1,
+            (
+                "features/agent_runs/sequential_routes.py",
+                "/sequential/challenges",
+                "post",
+            ): 1,
+            (
+                "features/agent_runs/sequential_routes.py",
+                "/sequential/challenges/{challenge_id}/approval-decisions",
+                "post",
+            ): 1,
+            (
+                "features/agent_runs/sequential_routes.py",
+                "/sequential",
+                "post",
+            ): 1,
+            (
+                "features/agent_runs/sequential_routes.py",
+                "/sequential/challenges/{challenge_id}/computer-operation-approvals/"
+                "{approval_id}/decisions",
+                "post",
+            ): 1,
+            (
+                "features/agent_runs/sequential_routes.py",
+                "/sequential/{job_id}/cancellations",
+                "post",
+            ): 1,
             ("features/capabilities/routes.py", "/capability-invocations", "post"): 1,
             ("features/connections/routes.py", "/connections", "post"): 1,
             (
@@ -160,7 +186,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            50,
+            57,
         )
         self.assertEqual(
             tuple(
