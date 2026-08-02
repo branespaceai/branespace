@@ -5,13 +5,20 @@ import math
 from collections.abc import Awaitable, Callable
 from typing import Protocol
 
+from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+    SequentialHttpChallengeShutdownEvidence,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownResult,
+    ComputerExecutionProcessGateShutdownState,
 )
 
 # Internal process-composition budget for settling operation custody before the
 # mounted runtime tears down its exact provider supervisors.
 COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS = 5.0
+
+_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE = "sequential HTTP challenge custody shutdown is incomplete."
+_COMPUTER_EXECUTION_SHUTDOWN_INCOMPLETE = "computer execution process-gate shutdown is incomplete."
 
 
 class _MountedRuntimeLifecycle(Protocol):
@@ -36,6 +43,12 @@ class _ComputerExecutionShutdown(Protocol):
     ) -> ComputerExecutionProcessGateShutdownResult: ...
 
 
+class _SequentialHttpChallengeCustodyShutdown(Protocol):
+    def begin_shutdown(self) -> None: ...
+
+    def finish_shutdown(self) -> SequentialHttpChallengeShutdownEvidence: ...
+
+
 class _WebShellPresenterRegistryShutdown(Protocol):
     def close(self) -> None: ...
 
@@ -50,6 +63,7 @@ class AppServerLifespan:
         computer_executions: _ComputerExecutionShutdown,
         memory_wake_worker: _MemoryWakeLifecycle | None,
         web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
+        sequential_http_challenge_custody: (_SequentialHttpChallengeCustodyShutdown | None) = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -64,11 +78,21 @@ class AppServerLifespan:
         self._computer_executions = computer_executions
         self._memory_wake_worker = memory_wake_worker
         self._web_shell_presenter_registry = web_shell_presenter_registry
+        self._sequential_http_challenge_custody = sequential_http_challenge_custody
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
+
+        self._shutdown_started = False
         self._shutdown_completed = False
+        self._sequential_admission_fenced = sequential_http_challenge_custody is None
+        self._presenter_registry_closed = web_shell_presenter_registry is None
+        self._sequential_custody_settled = sequential_http_challenge_custody is None
+        self._memory_wake_stopped = memory_wake_worker is None
+        self._computer_admission_fenced = False
+        self._computer_custody_settled = False
+        self._mounted_runtime_stopped = False
 
     async def start(self) -> None:
-        if self._shutdown_completed:
+        if self._shutdown_started:
             raise RuntimeError("mounted server generation is already stopped.")
         await self._mounted_runtime.start()
         if self._memory_wake_worker is None:
@@ -82,94 +106,99 @@ class AppServerLifespan:
     async def stop(self) -> None:
         if self._shutdown_completed:
             return
+        self._shutdown_started = True
+        await self._stop_to_settlement(task_context="server-shutdown")
+
+    async def _rollback_start(self) -> None:
+        self._shutdown_started = True
+        await self._stop_to_settlement(task_context="server-start-rollback")
+
+    async def _stop_to_settlement(self, *, task_context: str) -> None:
         cancellation: asyncio.CancelledError | None = None
-        first_error: BaseException | None = None
 
-        if self._web_shell_presenter_registry is not None:
+        if not self._sequential_admission_fenced:
             try:
-                self._web_shell_presenter_registry.close()
+                custody = self._sequential_http_challenge_custody
+                if custody is None:
+                    raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                custody.begin_shutdown()
             except BaseException as error:
-                first_error = _first_error(first_error, error)
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._sequential_admission_fenced = True
 
-        if self._memory_wake_worker is not None:
+        if not self._presenter_registry_closed:
             try:
+                registry = self._web_shell_presenter_registry
+                if registry is None:
+                    raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                registry.close()
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._presenter_registry_closed = True
+
+        if not self._sequential_custody_settled:
+            try:
+                custody = self._sequential_http_challenge_custody
+                if custody is None:
+                    raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                evidence, step_cancellation = await _run_sync_to_settlement(
+                    custody.finish_shutdown,
+                    task_name=f"sequential-http-custody-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+                _require_complete_sequential_shutdown(evidence)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._sequential_custody_settled = True
+
+        if not self._memory_wake_stopped:
+            try:
+                wake_worker = self._memory_wake_worker
+                if wake_worker is None:
+                    raise RuntimeError("memory wake-worker shutdown is unavailable.")
                 _, step_cancellation = await _run_async_to_settlement(
-                    self._memory_wake_worker.stop,
-                    task_name="memory-revectorization-server-stop",
+                    wake_worker.stop,
+                    task_name=f"memory-revectorization-{task_context}",
                 )
                 cancellation = _first_cancellation(cancellation, step_cancellation)
             except BaseException as error:
-                first_error = _first_error(first_error, error)
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._memory_wake_stopped = True
 
-        try:
-            self._computer_executions.begin_shutdown()
-        except BaseException as error:
-            first_error = _first_error(first_error, error)
-
-        try:
-            _, step_cancellation = await _run_sync_to_settlement(
-                self._computer_executions.finish_shutdown,
-                timeout_seconds=self._computer_shutdown_timeout_seconds,
-                task_name="computer-execution-server-shutdown",
-            )
-            cancellation = _first_cancellation(cancellation, step_cancellation)
-        except BaseException as error:
-            first_error = _first_error(first_error, error)
-
-        try:
-            _, step_cancellation = await _run_async_to_settlement(
-                self._mounted_runtime.stop,
-                task_name="mounted-plugin-runtime-server-stop",
-            )
-            cancellation = _first_cancellation(cancellation, step_cancellation)
-        except BaseException as error:
-            first_error = _first_error(first_error, error)
-
-        if first_error is None:
-            self._shutdown_completed = True
-        if cancellation is not None:
-            raise cancellation
-        if first_error is not None:
-            raise first_error
-
-    async def _rollback_start(self) -> None:
-        cancellation: asyncio.CancelledError | None = None
-        first_error: BaseException | None = None
-        if self._web_shell_presenter_registry is not None:
+        if not self._computer_admission_fenced:
             try:
-                self._web_shell_presenter_registry.close()
+                self._computer_executions.begin_shutdown()
             except BaseException as error:
-                first_error = _first_error(first_error, error)
-        try:
-            self._computer_executions.begin_shutdown()
-        except BaseException as error:
-            first_error = _first_error(first_error, error)
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._computer_admission_fenced = True
 
-        try:
-            _, step_cancellation = await _run_sync_to_settlement(
-                self._computer_executions.finish_shutdown,
-                timeout_seconds=self._computer_shutdown_timeout_seconds,
-                task_name="computer-execution-server-start-rollback",
-            )
-            cancellation = _first_cancellation(cancellation, step_cancellation)
-        except BaseException as error:
-            first_error = _first_error(first_error, error)
+        if not self._computer_custody_settled:
+            try:
+                result, step_cancellation = await _run_sync_to_settlement(
+                    self._computer_executions.finish_shutdown,
+                    timeout_seconds=self._computer_shutdown_timeout_seconds,
+                    task_name=f"computer-execution-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+                _require_complete_computer_shutdown(result)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._computer_custody_settled = True
 
-        try:
-            _, step_cancellation = await _run_async_to_settlement(
-                self._mounted_runtime.stop,
-                task_name="mounted-plugin-runtime-start-rollback",
-            )
-            cancellation = _first_cancellation(cancellation, step_cancellation)
-        except BaseException as error:
-            first_error = _first_error(first_error, error)
+        if not self._mounted_runtime_stopped:
+            try:
+                _, step_cancellation = await _run_async_to_settlement(
+                    self._mounted_runtime.stop,
+                    task_name=f"mounted-plugin-runtime-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._mounted_runtime_stopped = True
 
-        if first_error is None:
-            self._shutdown_completed = True
+        self._shutdown_completed = True
         if cancellation is not None:
             raise cancellation
-        if first_error is not None:
-            raise first_error
 
     def __repr__(self) -> str:
         return "<Branespace server lifespan>"
@@ -228,8 +257,31 @@ def _first_cancellation(
     return current if current is not None else candidate
 
 
-def _first_error(
-    current: BaseException | None,
-    candidate: BaseException,
-) -> BaseException:
-    return current if current is not None else candidate
+def _require_complete_sequential_shutdown(
+    evidence: SequentialHttpChallengeShutdownEvidence,
+) -> None:
+    if (
+        type(evidence) is not SequentialHttpChallengeShutdownEvidence
+        or evidence.complete is not True
+    ):
+        raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+
+
+def _require_complete_computer_shutdown(
+    result: ComputerExecutionProcessGateShutdownResult,
+) -> None:
+    if (
+        type(result) is not ComputerExecutionProcessGateShutdownResult
+        or result.state is not ComputerExecutionProcessGateShutdownState.COMPLETE
+    ):
+        raise RuntimeError(_COMPUTER_EXECUTION_SHUTDOWN_INCOMPLETE)
+
+
+def _raise_stage_error(
+    *,
+    error: BaseException,
+    cancellation: asyncio.CancelledError | None,
+) -> None:
+    if cancellation is not None:
+        raise cancellation from None
+    raise error

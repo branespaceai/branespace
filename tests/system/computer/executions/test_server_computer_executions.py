@@ -15,12 +15,16 @@ from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
+from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
+    SequentialHttpChallengeShutdownEvidence,
+)
 from branespace.app.services.computer_executions.dtos import (
     PrepareSupervisedComputerCommandResult,
     PrepareSupervisedComputerCommandState,
 )
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
+    ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -366,12 +370,14 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         runtime = _LifecycleRuntime(events)
         wake_worker = _LifecycleWakeWorker(events)
         computer = _LifecycleComputerExecution(events)
+        sequential_custody = _LifecycleSequentialHttpCustody(events)
         presenter_registry = _LifecyclePresenterRegistry(events)
         lifespan = AppServerLifespan(
             mounted_runtime=runtime,
             memory_wake_worker=wake_worker,
             computer_executions=computer,
             web_shell_presenter_registry=presenter_registry,
+            sequential_http_challenge_custody=sequential_custody,
         )
 
         await lifespan.start()
@@ -383,7 +389,9 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "wake.start",
+                "sequential.begin_shutdown",
                 "presenter.close",
+                "sequential.finish_shutdown",
                 "wake.stop",
                 "computer.begin_shutdown",
                 "computer.finish_shutdown",
@@ -436,10 +444,14 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         runtime = _LifecycleRuntime(events)
         wake_worker = _FailingLifecycleWakeWorker(events)
         computer = _LifecycleComputerExecution(events)
+        sequential_custody = _LifecycleSequentialHttpCustody(events)
+        presenter_registry = _LifecyclePresenterRegistry(events)
         lifespan = AppServerLifespan(
             mounted_runtime=runtime,
             memory_wake_worker=wake_worker,
             computer_executions=computer,
+            web_shell_presenter_registry=presenter_registry,
+            sequential_http_challenge_custody=sequential_custody,
         )
 
         with self.assertRaisesRegex(RuntimeError, "wake unavailable"):
@@ -450,6 +462,10 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "wake.start",
+                "sequential.begin_shutdown",
+                "presenter.close",
+                "sequential.finish_shutdown",
+                "wake.stop",
                 "computer.begin_shutdown",
                 "computer.finish_shutdown",
                 "runtime.stop",
@@ -486,6 +502,7 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
             [
                 "runtime.start",
                 "wake.start",
+                "wake.stop",
                 "computer.begin_shutdown",
                 "computer.finish_shutdown",
                 "runtime.stop",
@@ -635,11 +652,15 @@ class _LifecycleComputerExecution:
     def begin_shutdown(self) -> None:
         self.events.append("computer.begin_shutdown")
 
-    def finish_shutdown(self, *, timeout_seconds: float) -> object:
+    def finish_shutdown(
+        self,
+        *,
+        timeout_seconds: float,
+    ) -> ComputerExecutionProcessGateShutdownResult:
         self.events.append("computer.finish_shutdown")
         self.finish_timeouts.append(timeout_seconds)
         self.finish_thread_id = threading.get_ident()
-        return object()
+        return _complete_computer_shutdown_result()
 
 
 class _LifecyclePresenterRegistry:
@@ -652,6 +673,18 @@ class _LifecyclePresenterRegistry:
         self.close_count += 1
 
 
+class _LifecycleSequentialHttpCustody:
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+
+    def begin_shutdown(self) -> None:
+        self.events.append("sequential.begin_shutdown")
+
+    def finish_shutdown(self) -> SequentialHttpChallengeShutdownEvidence:
+        self.events.append("sequential.finish_shutdown")
+        return _complete_sequential_shutdown_evidence()
+
+
 class _BlockingLifecycleComputerExecution(_LifecycleComputerExecution):
     def __init__(self, events: list[str]) -> None:
         super().__init__(events)
@@ -659,13 +692,35 @@ class _BlockingLifecycleComputerExecution(_LifecycleComputerExecution):
         self.release = threading.Event()
         self.finished = threading.Event()
 
-    def finish_shutdown(self, *, timeout_seconds: float) -> object:
+    def finish_shutdown(
+        self,
+        *,
+        timeout_seconds: float,
+    ) -> ComputerExecutionProcessGateShutdownResult:
         self.events.append("computer.finish_shutdown")
         self.finish_timeouts.append(timeout_seconds)
         self.entered.set()
         self.release.wait(timeout=2)
         self.finished.set()
-        return object()
+        return _complete_computer_shutdown_result()
+
+
+def _complete_sequential_shutdown_evidence() -> SequentialHttpChallengeShutdownEvidence:
+    return SequentialHttpChallengeShutdownEvidence(
+        admission_fenced=True,
+        owner_lanes_observed=0,
+        owner_threads_closed=0,
+        destructive_settlement_failures=0,
+    )
+
+
+def _complete_computer_shutdown_result() -> ComputerExecutionProcessGateShutdownResult:
+    return ComputerExecutionProcessGateShutdownResult(
+        state=ComputerExecutionProcessGateShutdownState.COMPLETE,
+        active_http_leases=0,
+        active_physical_leases=0,
+        newly_quarantined_physical_resources=0,
+    )
 
 
 async def _wait_for_thread_event(event: threading.Event) -> None:
