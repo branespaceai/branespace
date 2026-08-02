@@ -234,7 +234,10 @@ def _validate_evidence_shape(value: SequentialHttpDurableMetadataEvidence) -> No
                 "durable metadata observation lane is incoherent."
             )
     elif (
-        (value.namespace is AgentRunSequentialCommandNamespace.CANCELLATION and value.invocation_id)
+        (
+            value.namespace is AgentRunSequentialCommandNamespace.CANCELLATION
+            and value.invocation_id is not None
+        )
         or any(item is not None for item in (value.job_id, value.run_id, value.delegation_id))
         or value.resource_quarantined
         or value.observation_lane_state is not None

@@ -28,6 +28,9 @@ from branespace.app.services.agent_runs.sequential.coordinator import (
 from branespace.app.services.agent_runs.sequential.coordinator_results import (
     SequentialAgentRunExecutionResult,
 )
+from branespace.app.services.agent_runs.sequential.http_coordinator_hooks import (
+    _SequentialHttpCoordinatorHooks,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     SequentialRunInitialChallengeResult,
     SequentialRunInitialChallengeState,
@@ -356,9 +359,17 @@ def _execute_consumed_sequential_agent_run_foreground(
     computer_process_gates: ComputerExecutionProcessGates,
     event_reader: AgentRunEventReader,
     cancellation_slot: _SequentialAgentLiveCancellationControlSlot | None,
+    approval_presenter_factory: Callable[..., object] | None = None,
+    live_control_ready: Callable[..., None] | None = None,
 ) -> SequentialAgentRunExecutionResult:
     """Execute one already-validated custody with one owner-held control slot."""
 
+    if (
+        (approval_presenter_factory is None) != (live_control_ready is None)
+        or (approval_presenter_factory is not None and not callable(approval_presenter_factory))
+        or (live_control_ready is not None and not callable(live_control_ready))
+    ):
+        raise TypeError("foreground sequential HTTP ownership hooks are incomplete.")
     job_id: str | None = None
     run_id: str | None = None
     try:
@@ -375,9 +386,17 @@ def _execute_consumed_sequential_agent_run_foreground(
                 job_id=job_id,
                 run_id=run_id,
             )
-        executed = SequentialAgentRunCoordinator(_live_control_slot=cancellation_slot).run(
-            launched.custody
-        )
+        executed = SequentialAgentRunCoordinator(
+            _live_control_slot=cancellation_slot,
+            _http_hooks=(
+                None
+                if approval_presenter_factory is None or live_control_ready is None
+                else _SequentialHttpCoordinatorHooks(
+                    approval_presenter_factory=approval_presenter_factory,
+                    live_control_ready=live_control_ready,
+                )
+            ),
+        ).run(launched.custody)
         return _project_execution_result(
             executed,
             job_id=job_id,
@@ -389,6 +408,12 @@ def _execute_consumed_sequential_agent_run_foreground(
         if job_id is None or run_id is None:
             raise RuntimeError("foreground sequential Run launch custody is unavailable.") from None
         return _worker_custody_unproven(job_id=job_id, run_id=run_id)
+
+
+def _open_sequential_http_live_execution_slot() -> _SequentialAgentLiveCancellationControlSlot:
+    """Keep private cancellation-slot minting owned by the foreground facade."""
+
+    return _create_sequential_agent_live_cancellation_control_slot()
 
 
 def _require_foreground_execution_inputs(

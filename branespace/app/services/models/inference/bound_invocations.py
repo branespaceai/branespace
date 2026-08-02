@@ -148,6 +148,39 @@ class _PresealedModelInferenceChild:
             raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON) from None
 
 
+def _preseal_model_inference_child(
+    *,
+    caller_activation: ActivatedPluginManifestDigest,
+    provider: ActiveCapabilityProviderDescriptor,
+    provider_activation: ActivatedPluginManifestDigest,
+    provider_contract: ProviderContractSidecarResult,
+    authority_scope: ModelInferenceAuthorityScope,
+    loading_result: PluginRuntimeLoadingResult,
+) -> _PresealedModelInferenceChild:
+    """Keep provider binding context construction inside the model service boundary."""
+
+    plan = plan_model_inference_provider_bindings(
+        active_capabilities=handler_ready_active_capabilities(
+            loading_result,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+        ),
+        primary_provider_id=provider.provider_id,
+        downstream_provider_id=None,
+        downstream_requirements=loading_result.model_inference_downstream_requirements,
+    )
+    binding_context = model_inference_provider_binding_context_from_plan(plan)
+    if binding_context is None:
+        raise ValueError
+    return _PresealedModelInferenceChild(
+        caller_activation=caller_activation,
+        provider=provider,
+        provider_activation=provider_activation,
+        provider_contract=provider_contract,
+        authority_scope=authority_scope,
+        binding_context=binding_context,
+    )
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _BoundModelInferenceInvocationResult:
     invocation_state: str

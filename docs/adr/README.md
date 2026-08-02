@@ -247,15 +247,16 @@ before any provider can claim or execute the profile. The source package,
 semantic document, schemas, and four digests now exist. The external Agentic
 Engine `0.3.0` source candidate carries the exact reference, sidecar, and
 worker-only handler identity and has a current-Core exact-source proof of three
-ordered computer -> model -> computer Moves. Core's production-shaped private
-`local.cli` application path now performs real one-use initial consent,
-optional per-operation consent, atomic computer T1/T2 custody, shared physical
-locking and quarantine, cancellation races, one-shot result delivery, and
-metadata-only non-resuming restart inspection. It remains publicly unexposed:
-there is no sequential CLI command, HTTP route, Web Shell presenter proof, or
-profile-eligibility path, and the proof supplies no production OS computer
-provider. Source candidates, pins, and matrices remain conformance evidence,
-not release authority.
+ordered computer -> model -> computer Moves. Core now exposes the accepted
+production CLI commands, sequential inspection dispatch, authenticated local
+HTTP route family, and host-owned Web Shell presenter handoff/session/proof
+path over one transport-neutral application service. That completes the public
+Core surface, not production eligibility: release still requires the external
+Agentic Engine, a real leaf model/provider, and the real macOS current-user
+computer provider to operate together against final exact clean Core and
+plugin pins, with the complete scoped matrix and external review passing.
+Source candidates, surfaces, pins, and matrices remain conformance evidence,
+not release authority by themselves.
 
 ## Proposed Decisions
 

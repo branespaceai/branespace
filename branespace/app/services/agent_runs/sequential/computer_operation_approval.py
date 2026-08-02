@@ -503,6 +503,7 @@ class SequentialComputerOperationApprovalCeremony:
         approvals: SequentialComputerOperationApprovalStore,
         process_gates: SequentialComputerOperationApprovalProcessGate,
         presenter: SequentialComputerOperationApprovalPresenter | None = None,
+        allow_absent_presenter: bool = False,
         timestamp_now: Callable[[], str] | None = None,
         new_uuid: Callable[[], str] | None = None,
         nonce_entropy: Callable[[], bytes] | None = None,
@@ -514,10 +515,12 @@ class SequentialComputerOperationApprovalCeremony:
         _require_approval_store(approvals)
         if not callable(getattr(process_gates, "is_physical_resource_quarantined", None)):
             raise TypeError("operation approval process gate is incomplete.")
-        exact_presenter = (
-            LocalSequentialComputerOperationApprovalPresenter() if presenter is None else presenter
-        )
-        if not callable(getattr(exact_presenter, "present", None)):
+        if type(allow_absent_presenter) is not bool:
+            raise TypeError("operation approval presenter absence policy is invalid.")
+        exact_presenter = presenter
+        if presenter is None and not allow_absent_presenter:
+            exact_presenter = LocalSequentialComputerOperationApprovalPresenter()
+        if exact_presenter is not None and not callable(getattr(exact_presenter, "present", None)):
             raise TypeError("operation approval presenter is incomplete.")
         self._identity = identity
         self._transactions = transactions
@@ -561,6 +564,10 @@ class SequentialComputerOperationApprovalCeremony:
                 )
             self._require_owner_matches_delegation(exact_delegation)
             _require_t0_delegation(exact_delegation)
+            if self._presenter is None:
+                raise SequentialComputerOperationApprovalUnavailable(
+                    "computer operation presenter is unavailable."
+                )
             operation_id = _require_uuid("operation_id", preparation.operation_id)
             revalidated = revalidate_computer_execution_request_against_limits(
                 exact_request,
@@ -951,7 +958,7 @@ _CUSTODY_GUARD = object()
 
 
 def _presenter_session_id(
-    presenter: SequentialComputerOperationApprovalPresenter,
+    presenter: SequentialComputerOperationApprovalPresenter | None,
 ) -> str | None:
     try:
         value = getattr(presenter, "presenter_session_id", None)

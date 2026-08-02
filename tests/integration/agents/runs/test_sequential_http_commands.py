@@ -3,7 +3,6 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -30,11 +29,7 @@ from branespace.app.services.agent_runs.sequential.http_command_idempotency impo
 from branespace.app.services.agent_runs.sequential.http_command_metadata import (
     SequentialHttpDurableMetadataEvidence,
     SequentialHttpDurableMetadataState,
-    SequentialHttpDurableMetadataValidationError,
     SequentialHttpMetadataReadPurpose,
-)
-from branespace.app.services.agent_runs.sequential.http_command_projections import (
-    project_sequential_http_cancellation_control_result,
 )
 from branespace.app.services.agent_runs.sequential.http_commands import (
     SequentialHttpAgentRunCommandCoordinator,
@@ -69,6 +64,9 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )
 from tests.integration.agents.runs import test_sequential_http_challenge_custody as custody
+from tests.support.agents.sequential_http_cancellation import (
+    FakeSequentialHttpCancellationPreflightReader,
+)
 from tests.support.substrate.command_idempotency import initialize_home
 
 AUTHORITY_SCOPE = "app_home:/tmp/brane"
@@ -336,12 +334,17 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
         classifier = _Classifier(classifier_state)
         start_preflight_reader = _StartPreflightReader(self.start_input)
         self.start_preflight_reader = start_preflight_reader
+        cancellation_preflight_reader = FakeSequentialHttpCancellationPreflightReader(
+            delegation_id=self.cancellation_input.delegation_id,
+        )
+        self.cancellation_preflight_reader = cancellation_preflight_reader
         idempotency = SequentialHttpIdempotencyCoordinator(home=self.home)
         coordinator = SequentialHttpAgentRunCommandCoordinator(
             custody_manager=manager,  # type: ignore[arg-type]
             idempotency_coordinator=idempotency,
             metadata_classifier=classifier,
             start_preflight_reader=start_preflight_reader,
+            cancellation_preflight_reader=cancellation_preflight_reader,
             timestamp_now=_Clock(),
         )
         return self.home, manager, classifier, idempotency, coordinator
@@ -835,121 +838,6 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
             classifier.start_calls,
             [SequentialHttpMetadataReadPurpose.FRESH_OUTCOME_UNKNOWN],
         )
-
-    def test_metadata_evidence_lanes_distinguish_running_from_terminal_reads(self) -> None:
-        with self.assertRaises(SequentialHttpDurableMetadataValidationError):
-            replace(
-                _metadata(
-                    self.start_input,
-                    SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-                    SequentialHttpDurableMetadataState.RUNNING,
-                ),
-                observation_lane_state=AgentRunSequentialObservationLaneState.SUCCEEDED,
-            )
-        terminal = replace(
-            _metadata(
-                self.start_input,
-                SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-                SequentialHttpDurableMetadataState.COMPLETED,
-            ),
-            observation_lane_state=AgentRunSequentialObservationLaneState.IN_PROGRESS,
-        )
-        self.assertIs(
-            terminal.observation_lane_state,
-            AgentRunSequentialObservationLaneState.IN_PROGRESS,
-        )
-
-    def test_live_cancellation_projection_requires_exact_durable_state_and_lane(self) -> None:
-        purpose = SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION
-        cases = (
-            (
-                SequentialHttpDurableMetadataState.CANCELLED,
-                "cancelled",
-                "operator_cancelled",
-                AgentRunSequentialCommandResultState.CANCELLED,
-            ),
-            (
-                SequentialHttpDurableMetadataState.CANCELLATION_IN_PROGRESS,
-                "cancellation_in_progress",
-                "cancellation_in_progress",
-                AgentRunSequentialCommandResultState.CANCELLATION_IN_PROGRESS,
-            ),
-            (
-                SequentialHttpDurableMetadataState.REVISION_CONFLICT,
-                "revision_conflict",
-                "delegation_revision_changed",
-                AgentRunSequentialCommandResultState.REVISION_CONFLICT,
-            ),
-            (
-                SequentialHttpDurableMetadataState.COMPLETED,
-                "already_terminal",
-                "already_terminal",
-                AgentRunSequentialCommandResultState.ALREADY_TERMINAL,
-            ),
-            (
-                SequentialHttpDurableMetadataState.READ_UNAVAILABLE,
-                "unavailable",
-                "structural_invalid",
-                AgentRunSequentialCommandResultState.UNAVAILABLE,
-            ),
-            (
-                SequentialHttpDurableMetadataState.OUTCOME_UNKNOWN,
-                "outcome_unknown",
-                "internal detail",
-                AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN,
-            ),
-        )
-        for metadata_state, raw_state, reason, expected in cases:
-            with self.subTest(state=raw_state):
-                result = project_sequential_http_cancellation_control_result(
-                    command_input=self.cancellation_input,
-                    evidence=_metadata(self.cancellation_input, purpose, metadata_state),
-                    state=raw_state,
-                    reason_code=reason,
-                )
-                self.assertIs(result.state, expected)
-                self.assertIsNone(result.response)
-
-        incomplete_terminal = replace(
-            _metadata(
-                self.cancellation_input,
-                purpose,
-                SequentialHttpDurableMetadataState.CANCELLED,
-            ),
-            observation_lane_state=AgentRunSequentialObservationLaneState.IN_PROGRESS,
-        )
-        for evidence, raw_state in (
-            (
-                _metadata(
-                    self.cancellation_input,
-                    purpose,
-                    SequentialHttpDurableMetadataState.RUNNING,
-                ),
-                "cancelled",
-            ),
-            (
-                _metadata(
-                    self.cancellation_input,
-                    SequentialHttpMetadataReadPurpose.DUPLICATE_COMPLETED,
-                    SequentialHttpDurableMetadataState.CANCELLED,
-                ),
-                "cancelled",
-            ),
-            (incomplete_terminal, "cancelled"),
-            (incomplete_terminal, "revoked"),
-        ):
-            with self.subTest(mismatch=raw_state, lane=evidence.observation_lane_state):
-                result = project_sequential_http_cancellation_control_result(
-                    command_input=self.cancellation_input,
-                    evidence=evidence,
-                    state=raw_state,
-                    reason_code="operator_cancelled",
-                )
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialCommandResultState.OUTCOME_UNKNOWN,
-                )
-                self.assertIsNone(result.response)
 
     def _seed_reservation(
         self,

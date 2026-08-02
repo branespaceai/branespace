@@ -71,8 +71,11 @@ critical-authority, no-containment, non-resumption, and plugin-boundary rules.
 - All request/response objects are closed, bounded, and revalidated at surface
   boundaries; every sensitive response is `Cache-Control: no-store`.
 - Raw `approved`, `confirmed`, equivalent Boolean fields, bearer-only approval,
-  missing/mismatched Origin, presenter replay, and stale generation all fail
-  before an effect.
+  presenter replay, and stale generation all fail before an effect. Presenter
+  bootstrap and both approval-decision POSTs reject missing or mismatched
+  Origin. Only the authenticated, read-only operation-approval GET admits an
+  absent Origin for same-origin proxy browser requests; if supplied, Origin
+  must still exactly match the trusted Shell Origin.
 - The presenter handoff, session key, proof, challenge token, goal, model text,
   command request/output, provider exception, and worker handles do not become
   Core-managed durable content or logs.

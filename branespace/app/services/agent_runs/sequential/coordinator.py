@@ -19,6 +19,7 @@ from branespace.app.runtime.agent_run_worker import (
     AgentRunSequentialWorkerProtocolInvalidError,
     AgentRunSequentialWorkerUnavailableError,
 )
+from branespace.app.services.agent_runs.sequential import http_coordinator_hooks as _http
 from branespace.app.services.agent_runs.sequential.cancellation import (
     SequentialCancellationResult,
 )
@@ -105,18 +106,20 @@ from branespace.kernel.services.runtime.service import RuntimeService
 class SequentialAgentRunCoordinator:
     """Execute one exact private sequential custody to a proven terminal or uncertainty."""
 
-    __slots__ = ("_live_control_slot",)
+    __slots__ = "_http_hooks", "_live_control_slot"
 
     def __init__(
         self,
         *,
         _live_control_slot: _SequentialAgentLiveCancellationControlSlot | None = None,
+        _http_hooks: _http._SequentialHttpCoordinatorHooks | None = None,
     ) -> None:
         if _live_control_slot is not None and (
             type(_live_control_slot) is not _SequentialAgentLiveCancellationControlSlot
         ):
             raise TypeError("sequential live cancellation control slot is invalid.")
         self._live_control_slot = _live_control_slot
+        self._http_hooks = _http.revalidate(_http_hooks, _live_control_slot)
 
     def run(
         self,
@@ -220,6 +223,7 @@ class SequentialAgentRunCoordinator:
                 branes=branes,
                 operator_interrupt_event=operator_interrupt_event,
                 operator_interrupt_resolution=operator_interrupt_resolution,
+                approval_presenter_factory=_http.presenter_factory(self._http_hooks),
             )
             host = SequentialAgentWorkerHostSession(
                 run=run,
@@ -272,6 +276,8 @@ class SequentialAgentRunCoordinator:
                         delegation=delegation,
                     )
                     self._live_control_slot._publish_from_owner(control)
+                    if self._http_hooks is not None:
+                        self._http_hooks.ready(control, computer.approval_presenter)
                 worker_execute = prepared.worker.execute
                 worker_result = worker_execute(
                     semantic_input=prepared.semantic_input,
@@ -291,6 +297,7 @@ class SequentialAgentRunCoordinator:
                 )
                 if cancellation_result is not None:
                     return cancellation_result
+                host.finish_execution_ownership()
             else:
                 host.finish_execution_ownership()
 
@@ -466,6 +473,8 @@ def _finish_requested_cancellation(
             observation,
             reason="cancellation_outcome_unknown",
         )
+    if continuation is None:
+        return None
     if (
         type(continuation) is not SequentialAgentCancellationContinuation
         or continuation.run_id != prepared.session.run.id

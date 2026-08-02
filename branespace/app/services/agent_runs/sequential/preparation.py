@@ -74,18 +74,14 @@ from branespace.app.services.computer_executions.queries import (
 from branespace.app.services.local_access.web_shell_presenter import (
     WebShellPresenterSessionBinding,
 )
-from branespace.app.services.models.inference.bindings import (
-    model_inference_provider_binding_context_from_plan,
-    plan_model_inference_provider_bindings,
-)
 from branespace.app.services.models.inference.bound_invocations import (
+    _preseal_model_inference_child,
     _PresealedModelInferenceChild,
 )
 from branespace.app.services.plugin_runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScope,
-    handler_ready_active_capabilities,
 )
 from branespace.app.services.plugin_runtime.computer_mounts import (
     MountedComputerResourceCatalog,
@@ -143,7 +139,6 @@ from branespace.kernel.domain.agents.sequential_worker_contracts import (
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
 )
-from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
@@ -582,25 +577,13 @@ def _model_child(evidence: _SequentialOuterEvidence) -> _PresealedModelInference
         data_egress_class=model.authority_snapshot.data_egress_class,
         connection_type_id=model.authority_snapshot.connection_type_id,
     )
-    plan = plan_model_inference_provider_bindings(
-        active_capabilities=handler_ready_active_capabilities(
-            evidence.loading_result,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-        ),
-        primary_provider_id=model.provider_snapshot.provider_id,
-        downstream_provider_id=None,
-        downstream_requirements=evidence.loading_result.model_inference_downstream_requirements,
-    )
-    binding_context = model_inference_provider_binding_context_from_plan(plan)
-    if binding_context is None:
-        raise ValueError
-    return _PresealedModelInferenceChild(
+    return _preseal_model_inference_child(
         caller_activation=evidence.agent.activation,
         provider=model.provider,
         provider_activation=model.activation,
         provider_contract=model.contract_sidecar,
         authority_scope=authority_scope,
-        binding_context=binding_context,
+        loading_result=evidence.loading_result,
     )
 
 

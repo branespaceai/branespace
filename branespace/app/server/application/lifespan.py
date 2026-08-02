@@ -3,8 +3,13 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Awaitable, Callable
+from concurrent.futures import Executor, ThreadPoolExecutor
+from functools import partial
 from typing import Protocol
 
+from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+    SequentialHttpServerExecutionLanes,
+)
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     SequentialHttpChallengeShutdownEvidence,
 )
@@ -64,6 +69,7 @@ class AppServerLifespan:
         memory_wake_worker: _MemoryWakeLifecycle | None,
         web_shell_presenter_registry: _WebShellPresenterRegistryShutdown | None = None,
         sequential_http_challenge_custody: (_SequentialHttpChallengeCustodyShutdown | None) = None,
+        sequential_http_execution_lanes: SequentialHttpServerExecutionLanes | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -74,11 +80,21 @@ class AppServerLifespan:
             or computer_shutdown_timeout_seconds < 0.0
         ):
             raise ValueError("computer execution server shutdown timeout is invalid.")
+        if sequential_http_execution_lanes is not None and (
+            sequential_http_challenge_custody is None
+            or type(sequential_http_execution_lanes) is not SequentialHttpServerExecutionLanes
+        ):
+            raise ValueError("sequential HTTP server execution lanes are unavailable.")
         self._mounted_runtime = mounted_runtime
         self._computer_executions = computer_executions
+        self._computer_shutdown_executor = ThreadPoolExecutor(
+            max_workers=1,
+            thread_name_prefix="branespace-computer-shutdown",
+        )
         self._memory_wake_worker = memory_wake_worker
         self._web_shell_presenter_registry = web_shell_presenter_registry
         self._sequential_http_challenge_custody = sequential_http_challenge_custody
+        self._sequential_http_execution_lanes = sequential_http_execution_lanes
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
         self._shutdown_started = False
@@ -86,9 +102,11 @@ class AppServerLifespan:
         self._sequential_admission_fenced = sequential_http_challenge_custody is None
         self._presenter_registry_closed = web_shell_presenter_registry is None
         self._sequential_custody_settled = sequential_http_challenge_custody is None
+        self._sequential_execution_lanes_closed = sequential_http_execution_lanes is None
         self._memory_wake_stopped = memory_wake_worker is None
         self._computer_admission_fenced = False
         self._computer_custody_settled = False
+        self._computer_shutdown_executor_closed = False
         self._mounted_runtime_stopped = False
 
     async def start(self) -> None:
@@ -121,6 +139,8 @@ class AppServerLifespan:
                 custody = self._sequential_http_challenge_custody
                 if custody is None:
                     raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                if self._sequential_http_execution_lanes is not None:
+                    self._sequential_http_execution_lanes.begin_shutdown()
                 custody.begin_shutdown()
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
@@ -143,6 +163,11 @@ class AppServerLifespan:
                     raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
                 evidence, step_cancellation = await _run_sync_to_settlement(
                     custody.finish_shutdown,
+                    executor=(
+                        self._sequential_http_execution_lanes.custody_shutdown_executor
+                        if self._sequential_http_execution_lanes is not None
+                        else None
+                    ),
                     task_name=f"sequential-http-custody-{task_context}",
                 )
                 cancellation = _first_cancellation(cancellation, step_cancellation)
@@ -150,6 +175,16 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._sequential_custody_settled = True
+
+        if not self._sequential_execution_lanes_closed:
+            try:
+                lanes = self._sequential_http_execution_lanes
+                if lanes is None or not self._sequential_custody_settled:
+                    raise RuntimeError(_SEQUENTIAL_HTTP_SHUTDOWN_INCOMPLETE)
+                lanes.close_after_custody_settlement()
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._sequential_execution_lanes_closed = True
 
         if not self._memory_wake_stopped:
             try:
@@ -177,6 +212,7 @@ class AppServerLifespan:
                 result, step_cancellation = await _run_sync_to_settlement(
                     self._computer_executions.finish_shutdown,
                     timeout_seconds=self._computer_shutdown_timeout_seconds,
+                    executor=self._computer_shutdown_executor,
                     task_name=f"computer-execution-{task_context}",
                 )
                 cancellation = _first_cancellation(cancellation, step_cancellation)
@@ -184,6 +220,18 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._computer_custody_settled = True
+
+        if not self._computer_shutdown_executor_closed:
+            try:
+                if not self._computer_custody_settled:
+                    raise RuntimeError(_COMPUTER_EXECUTION_SHUTDOWN_INCOMPLETE)
+                self._computer_shutdown_executor.shutdown(
+                    wait=True,
+                    cancel_futures=False,
+                )
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._computer_shutdown_executor_closed = True
 
         if not self._mounted_runtime_stopped:
             try:
@@ -208,13 +256,17 @@ async def _run_sync_to_settlement[**P, T](
     operation: Callable[P, T],
     /,
     *args: P.args,
+    executor: Executor | None = None,
     task_name: str,
     **kwargs: P.kwargs,
 ) -> tuple[T, asyncio.CancelledError | None]:
-    task = asyncio.create_task(
-        asyncio.to_thread(operation, *args, **kwargs),
-        name=task_name,
-    )
+    async def invoke() -> T:
+        if executor is None:
+            return await asyncio.to_thread(operation, *args, **kwargs)
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(executor, partial(operation, *args, **kwargs))
+
+    task = asyncio.create_task(invoke(), name=task_name)
     return await _settle_task(task)
 
 

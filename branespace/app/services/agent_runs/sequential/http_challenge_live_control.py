@@ -52,7 +52,6 @@ class _SequentialHttpLiveControlSlot:
     __slots__ = (
         "_closed",
         "_control",
-        "_host_shutdown_dispatched",
         "_lane",
         "_lock",
     )
@@ -62,7 +61,6 @@ class _SequentialHttpLiveControlSlot:
         self._lock = Lock()
         self._control: SequentialHttpLiveRunControl | None = None
         self._closed = False
-        self._host_shutdown_dispatched = False
 
     def publish_from_owner(self, control: SequentialHttpLiveRunControl) -> None:
         _require_live_control(control)
@@ -78,16 +76,13 @@ class _SequentialHttpLiveControlSlot:
 
     def drive_host_shutdown(self) -> None:
         with self._lock:
-            if self._closed or self._host_shutdown_dispatched or self._control is None:
+            if self._closed or self._control is None:
                 return
             control = self._control
         try:
             control.request_host_shutdown()
         except BaseException:
             return
-        with self._lock:
-            if self._control is control:
-                self._host_shutdown_dispatched = True
 
     def close_from_owner_thread(self) -> None:
         with self._lock:

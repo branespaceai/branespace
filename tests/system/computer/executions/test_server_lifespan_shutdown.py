@@ -1,10 +1,28 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import multiprocessing
+import os
+import signal
+import socket
+import tempfile
 import threading
+import time
 import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.server.application.lifespan import AppServerLifespan
+from branespace.app.server.application.main import (
+    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+    run_server,
+)
+from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+    SequentialHttpServerExecutionLanes,
+)
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     SequentialHttpChallengeOwnerShutdownError,
     SequentialHttpChallengeShutdownEvidence,
@@ -13,6 +31,20 @@ from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
+from branespace.app.services.local_access.http_command_authority import (
+    LocalHttpCommandAuthorityVerifier,
+)
+from branespace.kernel.domain.agents.sequential_run_challenges import (
+    SequentialRunChallengeToken,
+    new_sequential_run_challenge_packet,
+    parse_sequential_run_prepare_request,
+)
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.services import HttpServices
+from tests.support.computer.resource_descriptors import _descriptor
+from tests.support.http.fakes import StaticStatusService
 
 
 class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
@@ -246,6 +278,126 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(events[-2:], ["computer.finish_shutdown", "runtime.stop"])
 
 
+class ServerProcessSignalShutdownTests(unittest.TestCase):
+    def test_one_sigterm_reaches_lifespan_with_blocking_shielded_start(self) -> None:
+        context = multiprocessing.get_context("spawn")
+        port = _reserve_loopback_port()
+        request_finished = threading.Event()
+        request_outcomes: list[tuple[int | None, str | None, object | None]] = []
+        observed_events: list[str] = []
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            event_path = Path(tmpdir) / "server-lifecycle-events"
+            process = context.Process(
+                target=_serve_blocking_start_fixture,
+                args=(port, tmpdir, str(event_path)),
+            )
+            process.start()
+            request_thread: threading.Thread | None = None
+            signal_sent = False
+            try:
+                _wait_for_http_ready(port=port, process=process)
+
+                def issue_blocking_start() -> None:
+                    request = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/v1/agent-runs/sequential",
+                        data=json.dumps(_signal_start_payload()).encode("utf-8"),
+                        headers={
+                            "Authorization": "Bearer local-secret",
+                            "Content-Type": "application/json",
+                            "Idempotency-Key": "signal-shutdown-start-key",
+                        },
+                        method="POST",
+                    )
+                    try:
+                        with urllib.request.urlopen(request, timeout=8.0) as response:
+                            response.read()
+                        request_outcomes.append(
+                            (response.status, response.headers.get("Cache-Control"), None)
+                        )
+                    except urllib.error.HTTPError as error:
+                        try:
+                            request_outcomes.append(
+                                (
+                                    error.code,
+                                    error.headers.get("Cache-Control"),
+                                    json.loads(error.read().decode("utf-8")),
+                                )
+                            )
+                        finally:
+                            error.close()
+                    except OSError, urllib.error.URLError:
+                        request_outcomes.append((None, None, None))
+                    finally:
+                        request_finished.set()
+
+                request_thread = threading.Thread(
+                    target=issue_blocking_start,
+                    name="test-blocking-sequential-http-request",
+                    daemon=True,
+                )
+                request_thread.start()
+                _wait_for_process_event(
+                    event_path=event_path,
+                    process=process,
+                    expected="start.enter",
+                    observed=observed_events,
+                )
+
+                signal_started = time.monotonic()
+                os.kill(process.pid, signal.SIGTERM)
+                signal_sent = True
+                process.join(timeout=6.0)
+                signal_elapsed = time.monotonic() - signal_started
+
+                self.assertFalse(process.is_alive(), observed_events)
+                # Uvicorn deliberately restores and re-raises the initiating
+                # signal after its graceful lifecycle has fully completed.
+                self.assertEqual(process.exitcode, -signal.SIGTERM, observed_events)
+                self.assertTrue(request_finished.wait(timeout=2.0))
+                observed_events[:] = _read_process_events(event_path)
+
+                expected_order = (
+                    "runtime.start",
+                    "start.enter",
+                    "sequential.begin_shutdown",
+                    "sequential.finish_shutdown.enter",
+                    "start.exit",
+                    "sequential.finish_shutdown.exit",
+                    "computer.begin_shutdown",
+                    "computer.finish_shutdown",
+                    "runtime.stop",
+                    "lifespan.stop.complete",
+                )
+                positions = [observed_events.index(event) for event in expected_order]
+                self.assertEqual(positions, sorted(positions), observed_events)
+                self.assertEqual(
+                    request_outcomes,
+                    [
+                        (
+                            503,
+                            "no-store",
+                            {"detail": "Sequential agent Run endpoint is unavailable."},
+                        )
+                    ],
+                )
+                self.assertLess(
+                    signal_elapsed,
+                    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS + 4.0,
+                )
+            finally:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=2.0)
+                if process.is_alive():
+                    process.kill()
+                    process.join(timeout=2.0)
+                if request_thread is not None:
+                    request_thread.join(timeout=2.0)
+
+            self.assertTrue(signal_sent)
+
+
 class _LifecycleRuntime:
     def __init__(self, events: list[str]) -> None:
         self.events = events
@@ -416,6 +568,216 @@ def _complete_computer_shutdown_result() -> ComputerExecutionProcessGateShutdown
         active_physical_leases=0,
         newly_quarantined_physical_resources=0,
     )
+
+
+def _serve_blocking_start_fixture(
+    port: int,
+    app_home: str,
+    event_path: str,
+) -> None:
+    lanes = SequentialHttpServerExecutionLanes(
+        start_max_workers=1,
+        control_max_workers=1,
+    )
+    release_start = threading.Event()
+    start_finished = threading.Event()
+    event_file = Path(event_path)
+    event_lock = threading.Lock()
+
+    def record(event: str) -> None:
+        with event_lock, event_file.open("a", encoding="utf-8") as stream:
+            stream.write(f"{event}\n")
+
+    class Runtime:
+        async def start(self) -> None:
+            record("runtime.start")
+
+        async def stop(self) -> None:
+            record("runtime.stop")
+
+    class SequentialCustody:
+        def begin_shutdown(self) -> None:
+            record("sequential.begin_shutdown")
+
+        def finish_shutdown(self) -> SequentialHttpChallengeShutdownEvidence:
+            record("sequential.finish_shutdown.enter")
+            release_start.set()
+            if not start_finished.wait(timeout=3.0):
+                raise RuntimeError("blocking start did not settle under host custody")
+            record("sequential.finish_shutdown.exit")
+            return SequentialHttpChallengeShutdownEvidence(
+                admission_fenced=True,
+                owner_lanes_observed=1,
+                owner_threads_closed=1,
+                destructive_settlement_failures=0,
+            )
+
+    class ComputerShutdown:
+        def begin_shutdown(self) -> None:
+            record("computer.begin_shutdown")
+
+        def finish_shutdown(
+            self,
+            *,
+            timeout_seconds: float,
+        ) -> ComputerExecutionProcessGateShutdownResult:
+            del timeout_seconds
+            record("computer.finish_shutdown")
+            return _complete_computer_shutdown_result()
+
+    def blocking_start() -> None:
+        record("start.enter")
+        if not release_start.wait(timeout=6.0):
+            raise RuntimeError("host custody did not release blocking start")
+        record("start.exit")
+        start_finished.set()
+
+    class BlockingSequentialEndpoint:
+        async def start(self, **_kwargs: object) -> None:
+            await lanes.run_start(blocking_start)
+
+    custody = SequentialCustody()
+    lifecycle = AppServerLifespan(
+        mounted_runtime=Runtime(),
+        computer_executions=ComputerShutdown(),
+        memory_wake_worker=None,
+        sequential_http_challenge_custody=custody,
+        sequential_http_execution_lanes=lanes,
+    )
+
+    class RecordingLifecycle:
+        async def start(self) -> None:
+            await lifecycle.start()
+
+        async def stop(self) -> None:
+            await lifecycle.stop()
+            record("lifespan.stop.complete")
+
+    status = KernelStatus(
+        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+    )
+    app = create_asgi_app(
+        services=HttpServices(
+            status_service=StaticStatusService(status),
+            lifespan_startup_service=RecordingLifecycle(),
+            local_http_command_authority_verifier=LocalHttpCommandAuthorityVerifier(
+                expected_token="local-secret",
+                authority_scope=f"app_home:{app_home}",
+            ),
+            sequential_agent_runs_http_endpoint=BlockingSequentialEndpoint(),
+        )
+    )
+
+    @app.get("/ready")
+    async def ready() -> dict[str, bool]:
+        return {"ready": True}
+
+    with patch(
+        "branespace.app.server.application.main.create_server_app",
+        return_value=app,
+    ):
+        run_server(
+            app_home=Path(app_home),
+            host="127.0.0.1",
+            port=port,
+        )
+
+
+def _signal_start_payload() -> object:
+    descriptor = _descriptor()
+    prepare_request = parse_sequential_run_prepare_request(
+        {
+            "schema_id": "agent.run.prepare_request.sequential_trusted_host.v1",
+            "schema_version": 1,
+            "agent_provider_id": "agent.example",
+            "model_provider_id": "model.example",
+            "model_id": "model-a",
+            "presenter_session_id": None,
+            "memory_mode": "disabled",
+            "memory_recall_provider_id": None,
+            "memory_observe_provider_id": None,
+            "memory_scope_id": None,
+            "resource_reference": descriptor.resource_reference,
+            "computer_cwd": "/tmp",
+            "computer_predicates": [
+                {
+                    "schema_id": "computer.execute.predicate.run_delegated.v1",
+                    "schema_version": 1,
+                    "predicate_ordinal": 1,
+                    "approval_requirement": "run_delegated",
+                    "predicate_kind": "exact_executable",
+                    "executable": "/usr/bin/printf",
+                }
+            ],
+            "computer_allowance": 1,
+            "delegation_lifetime_seconds": 60,
+            "request": {
+                "schema_version": 1,
+                "goal": [{"type": "text", "text": "signal shutdown"}],
+            },
+        }
+    )
+    packet = new_sequential_run_challenge_packet(
+        challenge_id="00000000-0000-4000-8000-000000000001",
+        safe_computer_resource_descriptor=descriptor,
+        prepare_request=prepare_request,
+        challenge_token=SequentialRunChallengeToken.from_transport_value(
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        ),
+    )
+    return to_json_compatible(packet.to_transport_payload())
+
+
+def _reserve_loopback_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def _wait_for_http_ready(
+    *,
+    port: int,
+    process: multiprocessing.Process,
+) -> None:
+    deadline = time.monotonic() + 6.0
+    url = f"http://127.0.0.1:{port}/ready"
+    while time.monotonic() < deadline:
+        if not process.is_alive():
+            raise AssertionError(f"server process exited early with {process.exitcode}")
+        try:
+            with urllib.request.urlopen(url, timeout=0.2) as response:
+                if response.status == 200:
+                    return
+        except OSError, urllib.error.URLError:
+            time.sleep(0.02)
+    raise AssertionError("server process did not become ready")
+
+
+def _wait_for_process_event(
+    *,
+    event_path: Path,
+    process: multiprocessing.Process,
+    expected: str,
+    observed: list[str],
+) -> None:
+    deadline = time.monotonic() + 4.0
+    while time.monotonic() < deadline:
+        if not process.is_alive():
+            raise AssertionError(
+                f"server process exited before {expected}: {process.exitcode}; {observed}"
+            )
+        observed[:] = _read_process_events(event_path)
+        if expected in observed:
+            return
+        time.sleep(0.02)
+    raise AssertionError(f"server process did not emit {expected}: {observed}")
+
+
+def _read_process_events(event_path: Path) -> list[str]:
+    try:
+        return event_path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
 
 
 async def _wait_for_thread_event(event: threading.Event) -> None:

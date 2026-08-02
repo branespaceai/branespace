@@ -30,11 +30,15 @@ from .computer_callback_ledger import SequentialComputerFactLedgerAdapter
 from .computer_operation_approval import (
     SequentialComputerOperationApprovalCeremony,
     SequentialComputerOperationApprovalOwnerIdentity,
+    SequentialComputerOperationApprovalPresenter,
 )
 from .computer_operation_approval_presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
 from .coordinator_preparation import _SequentialPreparedExecution
+from .http_coordinator_hooks import (
+    _SequentialComputerOperationApprovalPresenterFactory,
+)
 from .lifecycle import SequentialAgentMoveLifecycleOwner
 from .live_cancellation_contracts import SequentialAgentRunLiveCancellationRequestResult
 
@@ -44,6 +48,7 @@ class _SequentialComputerCoordinatorComposition:
     callback: SequentialAgentComputerCallback
     operations: SQLiteSequentialRunComputerExecutionStore
     approvals: SQLiteSequentialComputerOperationApprovalStore
+    approval_presenter: SequentialComputerOperationApprovalPresenter | None
 
 
 def _compose_sequential_computer_callback(
@@ -61,6 +66,9 @@ def _compose_sequential_computer_callback(
     operator_interrupt_resolution: (
         Callable[[], SequentialAgentRunLiveCancellationRequestResult] | None
     ) = None,
+    approval_presenter_factory: (
+        _SequentialComputerOperationApprovalPresenterFactory | None
+    ) = None,
 ) -> _SequentialComputerCoordinatorComposition:
     """Build one exact callback plus the stores used by its terminal fence."""
 
@@ -71,6 +79,7 @@ def _compose_sequential_computer_callback(
             and not callable(operator_interrupt_resolution)
         )
         or ((operator_interrupt_event is None) != (operator_interrupt_resolution is None))
+        or (approval_presenter_factory is not None and not callable(approval_presenter_factory))
     ):
         raise TypeError("sequential computer operator interrupt Event is invalid.")
 
@@ -83,25 +92,38 @@ def _compose_sequential_computer_callback(
         transactions=transactions,
     )
     identity = _computer_identity(prepared, metadata)
-    approval_ceremony = SequentialComputerOperationApprovalCeremony(
-        identity=SequentialComputerOperationApprovalOwnerIdentity(
-            invocation_id=identity.invocation_id,
-            job_id=identity.job_id,
-            run_id=identity.run_id,
-            delegation_id=identity.delegation_id,
-            worker_generation_id=identity.worker_generation_id,
-        ),
-        transactions=transactions,
-        delegations=delegations,
-        approvals=approvals,
-        process_gates=prepared.computer_process_gates,
-        presenter=(
+    approval_identity = SequentialComputerOperationApprovalOwnerIdentity(
+        invocation_id=identity.invocation_id,
+        job_id=identity.job_id,
+        run_id=identity.run_id,
+        delegation_id=identity.delegation_id,
+        worker_generation_id=identity.worker_generation_id,
+    )
+    approval_presenter = (
+        approval_presenter_factory(prepared, approval_identity)
+        if approval_presenter_factory is not None
+        else (
             None
             if operator_interrupt_event is None
             else LocalSequentialComputerOperationApprovalPresenter(
                 interruption_event=operator_interrupt_event,
                 interrupt_resolution=operator_interrupt_resolution,
             )
+        )
+    )
+    if approval_presenter is not None and not callable(
+        getattr(approval_presenter, "present", None)
+    ):
+        raise TypeError("sequential computer approval presenter is invalid.")
+    approval_ceremony = SequentialComputerOperationApprovalCeremony(
+        identity=approval_identity,
+        transactions=transactions,
+        delegations=delegations,
+        approvals=approvals,
+        process_gates=prepared.computer_process_gates,
+        presenter=approval_presenter,
+        allow_absent_presenter=(
+            approval_presenter_factory is not None and approval_presenter is None
         ),
     )
     callback = SequentialAgentComputerCallback(
@@ -127,6 +149,7 @@ def _compose_sequential_computer_callback(
         callback=callback,
         operations=operations,
         approvals=approvals,
+        approval_presenter=approval_presenter,
     )
 
 

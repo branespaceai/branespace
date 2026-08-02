@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -86,6 +87,14 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
         requires_no_store = _requires_no_store(request.url.path)
         try:
             response = await call_next(request)
+        except asyncio.CancelledError:
+            if not requires_no_store:
+                raise
+            return JSONResponse(
+                status_code=503,
+                content={"detail": _sensitive_surface_unavailable_detail(request.url.path)},
+                headers={"Cache-Control": "no-store"},
+            )
         except Exception:
             if not requires_no_store:
                 raise

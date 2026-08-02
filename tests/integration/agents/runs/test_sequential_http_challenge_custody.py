@@ -114,6 +114,7 @@ class _Behavior:
         abandon_always_fails: bool = False,
         close_always_fails: bool = False,
         ignore_host_shutdown: bool = False,
+        host_shutdown_failures: int = 0,
         start_error: SequentialHttpChallengeStartError | None = None,
     ) -> None:
         self.preparation = preparation
@@ -122,6 +123,7 @@ class _Behavior:
         self.abandon_always_fails = abandon_always_fails
         self.close_always_fails = close_always_fails
         self.ignore_host_shutdown = ignore_host_shutdown
+        self.host_shutdown_failures = host_shutdown_failures
         self.start_error = start_error
         self.lock = threading.Lock()
         self.owner_calls: list[tuple[str, int]] = []
@@ -314,7 +316,11 @@ class _FakeLiveControl:
 
     def request_host_shutdown(self) -> None:
         with self._behavior.lock:
+            if self._behavior.host_shutdown_count > self._behavior.host_shutdown_failures:
+                return
             self._behavior.host_shutdown_count += 1
+            if self._behavior.host_shutdown_count <= self._behavior.host_shutdown_failures:
+                return
         if not self._behavior.ignore_host_shutdown:
             self._behavior.finish_start.set()
 
@@ -813,7 +819,7 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
 
     def test_shutdown_of_claimed_lane_uses_published_control_and_joins(self) -> None:
         preparation = _preparation(web=True)
-        behavior = _Behavior(preparation, block_start=True)
+        behavior = _Behavior(preparation, block_start=True, host_shutdown_failures=1)
         manager = _manager(behavior)
         self.addCleanup(_safe_close, manager)
         self.addCleanup(behavior.finish_start.set)
@@ -839,12 +845,11 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
             self.assertTrue(behavior.start_entered.wait(1.0))
             manager.begin_shutdown()
             evidence = manager.finish_shutdown()
-            self.assertIs(
-                start.result(timeout=1.0).state, AgentRunSequentialCommandResultState.FAILED
-            )
-
+            with self.assertRaises(SequentialHttpChallengeStartError) as start_error:
+                start.result(timeout=1.0)
+            self.assertEqual(start_error.exception.disposition.value, "outcome_unknown")
         self.assertTrue(evidence.complete)
-        self.assertEqual(behavior.host_shutdown_count, 1)
+        self.assertEqual(behavior.host_shutdown_count, 2)
 
     def test_shutdown_evidence_blocks_teardown_while_any_owner_thread_is_live(self) -> None:
         preparation = _preparation(web=True)

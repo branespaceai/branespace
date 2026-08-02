@@ -2,6 +2,14 @@ version = 1
 
 [[exceptions]]
 rule = "package_direct_children"
+path = "branespace/app/cli"
+ceiling = 18
+owner = "ADR-123"
+reason = "Keep the public sequential command parser and foreground runtime composition isolated from the existing shared CLI entrypoint and command families."
+review_by = 2026-10-31
+
+[[exceptions]]
+rule = "package_direct_children"
 path = "branespace/app/runtime"
 ceiling = 24
 owner = "ADR-123"
@@ -11,9 +19,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/app/services/agent_runs/sequential"
-ceiling = 71
+ceiling = 97
 owner = "ADR-123"
-reason = "Keep the internal sequential runtime split across lifecycle, consumption authority, explicit fixture seams, currentness, Memory generation custody and preparation, model and computer callbacks, trusted approval, cancellation, terminal integrity, inspection, composition owners, and the public preparation/foreground-execution custody boundaries."
+reason = "Keep the sequential runtime split across lifecycle, composition, challenge and idempotency custody, HTTP authority and command coordination, CLI control, Memory, model and computer callbacks, trusted approval, cancellation, terminal integrity, inspection, and foreground worker ownership."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -27,9 +35,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "branespace/kernel/domain/agents"
-ceiling = 33
+ceiling = 35
 owner = "ADR-123"
-reason = "Keep the closed sequential agent, challenge, computer delegation, approval, inspection, and session contracts as focused profile-specific domain modules."
+reason = "Keep the closed sequential agent, challenge, HTTP idempotency, command-result, computer delegation, approval, inspection, and session contracts as focused profile-specific domain modules."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -43,9 +51,9 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/integration/agents/runs"
-ceiling = 39
+ceiling = 57
 owner = "ADR-123"
-reason = "Keep ADR-123 lifecycle, transactional authority, currentness, Memory, model, challenge expiry, computer approval, cancellation, session, inspection, terminalization, and disabled/bound public preparation conformance in focused integration modules."
+reason = "Keep ADR-123 lifecycle, authority, currentness, Memory, model, challenge, Web approval and cancellation, HTTP command, idempotency, endpoint, inspection, terminalization, and public preparation conformance in focused integration modules."
 review_by = 2026-10-31
 
 [[exceptions]]
@@ -59,7 +67,7 @@ review_by = 2026-10-31
 [[exceptions]]
 rule = "package_direct_children"
 path = "tests/system/agents/runs"
-ceiling = 22
+ceiling = 26
 owner = "ADR-123"
-reason = "Keep independently runnable ADR-123 worker execution, cancellation, Memory, computer callback, cross-role, restart-inspection, and dynamic-Move proofs with focused harness modules."
+reason = "Keep independently runnable ADR-123 worker execution, public CLI control, cancellation, Memory, computer callback, cross-role, restart-inspection, and dynamic-Move proofs in focused modules."
 review_by = 2026-10-31

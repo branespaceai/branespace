@@ -6,6 +6,9 @@ import hmac
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.services.agent_runs.sequential.http_authority_scope import (
+    constant_time_text_equal,
+)
 from branespace.app.services.agent_runs.sequential.initial_challenge import (
     PreparedSequentialRunInitialChallenge,
     SequentialRunInitialChallengeResult,
@@ -301,7 +304,7 @@ def preflight_local_http_sequential_run_start(
     ) = prepared._approval_inputs()
     prepare_result = prepared.prepare_result
     _require_exact_packet(challenge_packet, expected=prepare_result.challenge_packet)
-    if type(verified_authority_scope) is not str or not hmac.compare_digest(
+    if not constant_time_text_equal(
         verified_authority_scope,
         initial.challenge.payload["authority_scope"],
     ):

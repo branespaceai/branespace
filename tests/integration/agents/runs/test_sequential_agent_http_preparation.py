@@ -90,7 +90,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
-                Path(temporary),
+                Path(temporary) / "uživatel-žluťoučký",
                 handler_source=_HANDLER_SOURCE,
                 goal_text=_PRIVATE_GOAL,
             ) as fixture,
@@ -375,7 +375,7 @@ class SequentialAgentHttpPreparationTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as temporary,
             sequential_runtime_fixture(
-                Path(temporary),
+                Path(temporary) / "uživatel-žluťoučký",
                 handler_source=_HANDLER_SOURCE,
                 goal_text=_PRIVATE_GOAL,
             ) as fixture,

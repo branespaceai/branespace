@@ -9,6 +9,9 @@ from typing import Any
 
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     SequentialHttpCancellationCommand,
+    SequentialHttpCancellationDurablePreflightReader,
+    SequentialHttpCancellationDurablePreflightResult,
+    SequentialHttpCancellationDurablePreflightState,
     SequentialHttpChallengeCancellationDisposition,
     SequentialHttpChallengeCancellationError,
     SequentialHttpChallengeStartDisposition,
@@ -70,6 +73,7 @@ class SequentialHttpAgentRunCommandCoordinator:
 
     __slots__ = (
         "_classifier",
+        "_cancellation_preflight_reader",
         "_custody",
         "_idempotency",
         "_start_preflight_reader",
@@ -83,6 +87,7 @@ class SequentialHttpAgentRunCommandCoordinator:
         idempotency_coordinator: SequentialHttpIdempotencyCoordinator,
         metadata_classifier: SequentialHttpDurableMetadataClassifier,
         start_preflight_reader: SequentialHttpStartDurablePreflightReader,
+        cancellation_preflight_reader: SequentialHttpCancellationDurablePreflightReader,
         timestamp_now: Callable[[], str] | None = None,
     ) -> None:
         _require_methods(
@@ -105,6 +110,7 @@ class SequentialHttpAgentRunCommandCoordinator:
         )
         _require_methods(metadata_classifier, ("classify_start", "classify_cancellation"))
         _require_methods(start_preflight_reader, ("preflight_start",))
+        _require_methods(cancellation_preflight_reader, ("preflight_cancellation",))
         clock = _default_timestamp_now if timestamp_now is None else timestamp_now
         if not callable(clock):
             raise TypeError("sequential HTTP timestamp clock is incomplete.")
@@ -112,6 +118,7 @@ class SequentialHttpAgentRunCommandCoordinator:
         self._idempotency = idempotency_coordinator
         self._classifier = metadata_classifier
         self._start_preflight_reader = start_preflight_reader
+        self._cancellation_preflight_reader = cancellation_preflight_reader
         self._timestamp_now = clock
 
     def start(
@@ -179,20 +186,29 @@ class SequentialHttpAgentRunCommandCoordinator:
         """Execute one HTTP cancellation; duplicates never signal again."""
 
         try:
-            preflight = self._custody.preflight_cancellation(
+            exact_key = validate_sequential_http_idempotency_key(idempotency_key)
+            raw_durable = self._cancellation_preflight_reader.preflight_cancellation(
+                command,
+                verified_authority_scope=verified_authority_scope,
+            )
+            durable = _revalidate_cancellation_durable_preflight(
+                raw_durable,
                 command=command,
                 verified_authority_scope=verified_authority_scope,
-                idempotency_key=idempotency_key,
             )
         except Exception:
             return sequential_http_unavailable_result(
                 AgentRunSequentialCommandNamespace.CANCELLATION
             )
-        if type(preflight) is not SequentialHttpCancellationPreflight:
+        if durable.state is SequentialHttpCancellationDurablePreflightState.UNAVAILABLE:
             return sequential_http_unavailable_result(
                 AgentRunSequentialCommandNamespace.CANCELLATION
             )
-        value = preflight.idempotency_input
+        value = durable.idempotency_input
+        if value is None:  # pragma: no cover - exact durable result invariant
+            return sequential_http_unavailable_result(
+                AgentRunSequentialCommandNamespace.CANCELLATION
+            )
         try:
             now = self._now()
         except Exception:
@@ -202,7 +218,7 @@ class SequentialHttpAgentRunCommandCoordinator:
         try:
             reservation = self._idempotency.reserve_cancellation(
                 value=value,
-                idempotency_key=idempotency_key,
+                idempotency_key=exact_key,
                 now=now,
             )
         except Exception:
@@ -220,7 +236,13 @@ class SequentialHttpAgentRunCommandCoordinator:
             )
         if not reservation.is_fresh:
             return self._project_nonfresh(reservation, command_input=value)
-        result = self._perform_fresh_cancellation(preflight, reservation)
+        result = self._perform_fresh_cancellation(
+            command=command,
+            verified_authority_scope=verified_authority_scope,
+            idempotency_key=exact_key,
+            durable_input=value,
+            reservation=reservation,
+        )
         return self._finalize_cancellation(reservation, result)
 
     def _project_nonfresh(
@@ -313,10 +335,31 @@ class SequentialHttpAgentRunCommandCoordinator:
 
     def _perform_fresh_cancellation(
         self,
-        preflight: SequentialHttpCancellationPreflight,
+        *,
+        command: SequentialHttpCancellationCommand,
+        verified_authority_scope: str,
+        idempotency_key: str,
+        durable_input: SequentialHttpCancelIdempotencyInput,
         reservation: SequentialHttpIdempotencyReservationEvidence,
     ) -> AgentRunSequentialCommandResult:
-        value = preflight.idempotency_input
+        try:
+            preflight = self._custody.preflight_cancellation(
+                command=command,
+                verified_authority_scope=verified_authority_scope,
+                idempotency_key=idempotency_key,
+            )
+            if (
+                type(preflight) is not SequentialHttpCancellationPreflight
+                or preflight.idempotency_input != durable_input
+            ):
+                raise ValueError("live cancellation preflight drifted.")
+        except Exception:
+            evidence = self._classify(
+                command_input=durable_input,
+                purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
+            )
+            return _classified_or_unknown(durable_input, evidence)
+        value = durable_input
         try:
             raw = self._custody.cancel_run(preflight=preflight, reservation=reservation)
         except SequentialHttpChallengeCancellationError as exc:
@@ -470,6 +513,41 @@ def _reservation_matches(
     except TypeError, ValueError:
         return False
     return value.namespace is namespace and value.command_input == command_input
+
+
+def _revalidate_cancellation_durable_preflight(
+    value: object,
+    *,
+    command: SequentialHttpCancellationCommand,
+    verified_authority_scope: str,
+) -> SequentialHttpCancellationDurablePreflightResult:
+    if (
+        type(command) is not SequentialHttpCancellationCommand
+        or type(verified_authority_scope) is not str
+        or type(value) is not SequentialHttpCancellationDurablePreflightResult
+    ):
+        raise ValueError("sequential HTTP durable cancellation preflight is unavailable.")
+    try:
+        command.__post_init__()
+        snapshot = SequentialHttpCancellationDurablePreflightResult(
+            state=value.state,
+            idempotency_input=value.idempotency_input,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError("sequential HTTP durable cancellation preflight is unavailable.") from exc
+    if snapshot != value:
+        raise ValueError("sequential HTTP durable cancellation preflight drifted.")
+    exact = value.idempotency_input
+    if value.state is SequentialHttpCancellationDurablePreflightState.UNAVAILABLE:
+        return value
+    if exact is None or (
+        exact.authority_scope != verified_authority_scope
+        or exact.job_id != command.job_id
+        or exact.run_id != command.run_id
+        or exact.expected_delegation_revision != command.expected_delegation_revision
+    ):
+        raise ValueError("sequential HTTP durable cancellation preflight is uncorrelated.")
+    return value
 
 
 def _finalization_matches(

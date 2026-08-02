@@ -11,7 +11,11 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.server.application.main import create_server_app, run_server
+from branespace.app.server.application.main import (
+    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+    create_server_app,
+    run_server,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
@@ -359,6 +363,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                     return_value=StubMemoryRevectorizationWakeWorker(),
                 ),
                 patch(
+                    "branespace.app.server.application.main.ProductionSequentialHttpChallengeOwnerFactory"
+                ),
+                patch(
                     "branespace.app.server.application.main.generate_local_http_command_authority_token",
                     side_effect=generate_authority_token,
                 ),
@@ -407,11 +414,21 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 events.append("create_server_app")
                 return sentinel_app
 
-            def fake_uvicorn_run(app: object, *, host: str, port: int) -> None:
+            def fake_uvicorn_run(
+                app: object,
+                *,
+                host: str,
+                port: int,
+                timeout_graceful_shutdown: int,
+            ) -> None:
                 events.append("uvicorn_run")
                 self.assertIs(app, sentinel_app)
                 self.assertEqual(host, "127.0.0.1")
                 self.assertEqual(port, 8765)
+                self.assertEqual(
+                    timeout_graceful_shutdown,
+                    SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+                )
                 self.assertFalse(hasattr(sentinel_app.state, "shell_authority_handoff_launch_url"))
 
             with (
@@ -462,7 +479,12 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 "local_shell_authority_handoff_code",
                 create_app.call_args.kwargs,
             )
-            uvicorn_run.assert_called_once_with(sentinel_app, host="127.0.0.1", port=8765)
+            uvicorn_run.assert_called_once_with(
+                sentinel_app,
+                host="127.0.0.1",
+                port=8765,
+                timeout_graceful_shutdown=(SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS),
+            )
 
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
         self,

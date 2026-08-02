@@ -36,7 +36,8 @@ class StartupSecretIsolationArchitectureTests(unittest.TestCase):
         self.assertIn("local_shell_authority_handoff_ttl_seconds", parameter_names)
         self.assertNotIn("local_http_command_authority_token", function_source)
         self.assertNotIn("local_shell_authority_handoff_code", function_source)
-        self.assertNotIn("factory", function_source)
+        self.assertNotIn("local_http_command_authority_factory", function_source)
+        self.assertNotIn("local_shell_authority_handoff_factory", function_source)
 
     def test_asgi_lifespan_accepts_startup_service_not_http_services(self) -> None:
         tree = ast.parse((HTTP_APPLICATION_ROOT / "asgi.py").read_text())

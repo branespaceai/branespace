@@ -294,44 +294,67 @@ class _SequentialRunLiveSigintControl:
         self._owner_settled = False
         self._previous_handler: Any = None
         self._handler_installed = False
+        self._interrupt_dispatched = False
 
     def start(self) -> None:
         self._control_thread.start()
 
     def bind_live_cancellation(self, live_cancellation: Any) -> None:
-        interrupt_event = live_cancellation.interrupt_event_for_owner()
         with self._condition:
             if self._owner_settled or self._live_cancellation is not None:
                 raise RuntimeError("Sequential agent Run live control is unavailable.")
+            interrupt_event = live_cancellation.interrupt_event_for_owner()
+
+            def handle_sigint(_signal_number: int, _frame: FrameType | None) -> None:
+                interrupt_event.set()
+
+            previous_handler = signal.signal(signal.SIGINT, handle_sigint)
+            self._previous_handler = previous_handler
+            self._handler_installed = True
             self._live_cancellation = live_cancellation
             self._interrupt_event = interrupt_event
             self._condition.notify_all()
 
-        def handle_sigint(_signal_number: int, _frame: FrameType | None) -> None:
-            interrupt_event.set()
-
-        self._previous_handler = signal.getsignal(signal.SIGINT)
-        self._handler_installed = True
-        self._previous_handler = signal.signal(signal.SIGINT, handle_sigint)
-
     def settle(self) -> bool:
         with self._condition:
-            self._owner_settled = True
             interrupt_event = self._interrupt_event
-            self._condition.notify_all()
-        if interrupt_event is not None:
+            interrupt_latched = interrupt_event is not None and interrupt_event.is_set()
+        restore_failed = False
+        # Successful restoration closes this bridge before the no-interrupt
+        # owner-settled transition; a SIGINT up to that point remains live.
+        if self._handler_installed and not interrupt_latched:
+            try:
+                signal.signal(signal.SIGINT, self._previous_handler)
+            except Exception:
+                restore_failed = True
+            else:
+                self._handler_installed = False
+        with self._condition:
+            interrupt_latched = interrupt_event is not None and interrupt_event.is_set()
+            if not interrupt_latched:
+                self._owner_settled = True
+                self._condition.notify_all()
+        if interrupt_event is not None and not interrupt_latched:
             interrupt_event.set()
         while self._control_thread.is_alive():
             try:
                 self._control_thread.join(_CONTROL_THREAD_JOIN_TIMEOUT_SECONDS)
             except BaseException:
+                if not self._handler_installed:
+                    raise
                 continue
         if self._handler_installed:
             try:
                 signal.signal(signal.SIGINT, self._previous_handler)
-            except BaseException:
-                return True
-        return False
+            except Exception:
+                restore_failed = True
+            else:
+                self._handler_installed = False
+        with self._condition:
+            self._owner_settled = True
+            interrupt_lost = interrupt_latched and not self._interrupt_dispatched
+            self._condition.notify_all()
+        return restore_failed or interrupt_lost
 
     def _request_cancellation(self) -> None:
         with self._condition:
@@ -347,6 +370,8 @@ class _SequentialRunLiveSigintControl:
         with self._condition:
             if self._owner_settled:
                 return
+            self._interrupt_dispatched = True
+            self._condition.notify_all()
         try:
             live_cancellation.cancel()
         except BaseException:

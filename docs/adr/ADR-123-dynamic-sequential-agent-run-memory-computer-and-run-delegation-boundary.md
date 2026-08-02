@@ -29,6 +29,15 @@ response-schema role while keeping ADR-116's host-synthesized
 the identifier-grammar contradiction only; it does not publish this profile's
 package or digests, prove conformance, or grant eligibility.
 
+Clarified on 2026-08-02: only the authenticated, read-only live
+computer-operation approval GET used through the same-origin Web Shell proxy
+may omit the request `Origin` header, because ordinary browser GET requests
+may not send it. If present, `Origin` must exactly match the configured trusted
+Shell Origin. Presenter bootstrap and both approval-decision POSTs still
+require that exact Origin. The command bearer, exact live Run-bound presenter
+session selector, no-store response, and no-effect query semantics remain
+unchanged; this narrow transport clarification grants no approval authority.
+
 Package implementation evidence finalized on 2026-08-01: the inert
 `ai.branespace.core.agent_runtime` `0.1.3` manifest now publishes the exact
 profile package with package digest
@@ -50,9 +59,9 @@ keeping raw command markers out of Core-managed SQLite and marking response
 content non-persisted. This is
 source and conformance evidence, not release or execution authority by itself.
 
-Trusted-host implementation evidence recorded on 2026-08-01: Core now has a
-production-shaped but private `local.cli` application path that prepares and
-persists a real one-use, content-free initial challenge, performs the exact
+Trusted-host implementation evidence recorded on 2026-08-01 first established
+a production-shaped, then-private `local.cli` application path that prepares
+and persists a real one-use, content-free initial challenge, performs the exact
 controlling-terminal `run <fingerprint>` ceremony, and atomically consumes the
 same live challenge custody with Job, Run, and finite delegation creation.
 There is no lifecycle or worker launch before consumption, and restart cannot
@@ -73,12 +82,17 @@ one-shot delivery gate. Cancellation invalidates pending approval and shares
 the delegation revision fence; uncertainty and fresh-process inspection remain
 fail-closed, quarantined where required, metadata-only, and non-resuming.
 
-This remains intentionally private and not production-eligible. No public
-`agent-runs sequential-*` CLI command, HTTP route, Web Shell presenter session
-or proof, or profile-eligibility path exposes it, and the proof does not supply
-a production OS computer provider. Any clean cross-repository pin and test
-matrix are conformance evidence only; the complete eligibility matrix and
-external review continue to govern release.
+Public-surface implementation evidence recorded on 2026-08-02: Core now
+exposes the profile through `agent-runs sequential-invoke`,
+`agent-runs sequential-approve`, sequential inspection dispatch, the accepted
+authenticated local HTTP route family, and the host-owned Web Shell presenter
+handoff/session/proof path over the same transport-neutral application service.
+This removes the public-Core-surface gate only. Production eligibility still
+requires the external Agentic Engine, a real leaf model/provider, and the real
+macOS current-user computer provider to operate together against the final
+exact clean Core and plugin pins, with the complete scoped matrix and external
+review passing. Until then, the public surface and existing source proofs are
+conformance evidence, not release authority.
 
 Architecture review deliberately accepts this ADR above 400 lines because one
 security boundary must reconcile the agent, optional Memory, computer,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -145,7 +146,11 @@ def _prepare_request(
     )
 
 
-def _prepare_result(*, web: bool = True) -> SequentialRunPrepareResult:
+def _prepare_result(
+    *,
+    web: bool = True,
+    authority_scope: str = _AUTHORITY_SCOPE,
+) -> SequentialRunPrepareResult:
     descriptor = _descriptor()
     request = _prepare_request(web=web)
     packet = new_sequential_run_challenge_packet(
@@ -175,7 +180,7 @@ def _prepare_result(*, web: bool = True) -> SequentialRunPrepareResult:
             "command_name": "kernel.agent_runs.invoke",
             "command_origin": "local.http",
             "actor_id": "local.node.operator",
-            "authority_scope": _AUTHORITY_SCOPE,
+            "authority_scope": authority_scope,
             "presenter_id": presenter_id,
             "approval_method": approval_method,
             "warning_id": SEQUENTIAL_RUN_COMPUTER_WARNING_ID,
@@ -394,12 +399,14 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
         self,
         *,
         web: bool = True,
+        home: Path = _APP_HOME,
+        authority_scope: str = _AUTHORITY_SCOPE,
     ) -> ProductionSequentialHttpChallengeOwnerFactory:
         return ProductionSequentialHttpChallengeOwnerFactory(
-            home=_APP_HOME,
+            home=home,
             plugin_source_roots=(),
             mounted_runtime=self.runtime,
-            verified_authority_scope=_AUTHORITY_SCOPE,
+            verified_authority_scope=authority_scope,
             consumed_run_executor=self.executor,
             presenter_registry=_presenter_registry() if web else None,
             shell_origin=_SHELL_ORIGIN if web else None,
@@ -444,6 +451,47 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
         self.assertEqual(
             repr(factory), "<ProductionSequentialHttpChallengeOwnerFactory material=redacted>"
         )
+
+    def test_factory_retains_an_absolute_alias_scope_resolving_to_the_same_home(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            real_root = Path(directory) / "real"
+            real_root.mkdir()
+            alias_root = Path(directory) / "alias"
+            alias_root.symlink_to(real_root, target_is_directory=True)
+            home = real_root / ".branespace"
+            alias_scope = f"app_home:{alias_root / '.branespace'}"
+
+            factory = ProductionSequentialHttpChallengeOwnerFactory(
+                home=home,
+                plugin_source_roots=(),
+                mounted_runtime=self.runtime,
+                verified_authority_scope=alias_scope,
+                consumed_run_executor=self.executor,
+                presenter_registry=None,
+                shell_origin=None,
+            )
+            self.assertEqual(factory._app_home, home.resolve())
+            self.assertEqual(factory._verified_authority_scope, alias_scope)
+
+    def test_factory_rejects_foreign_or_malformed_home_scopes(self) -> None:
+        rejected_scopes = (
+            "app_home:/private/tmp/foreign",
+            "app_home:",
+            "app_home:relative",
+            "app_home:/private/tmp/brane\x00suffix",
+            "other:/private/tmp/brane",
+        )
+        for scope in rejected_scopes:
+            with self.subTest(scope=repr(scope)), self.assertRaises(TypeError):
+                ProductionSequentialHttpChallengeOwnerFactory(
+                    home=_APP_HOME,
+                    plugin_source_roots=(),
+                    mounted_runtime=self.runtime,
+                    verified_authority_scope=scope,
+                    consumed_run_executor=self.executor,
+                    presenter_registry=None,
+                    shell_origin=None,
+                )
 
     def test_disabled_cli_selected_http_preparation_omits_web_context(self) -> None:
         result = _prepare_result(web=False)
@@ -548,21 +596,35 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
                 self._close_stub_owner(owner)
 
     def test_start_preflight_returns_only_exact_correlated_input(self) -> None:
-        owner, result = self._prepared_owner()
-        expected = _start_input(result)
-        command = SequentialHttpStartCommand(result.challenge_packet)
-        with patch.object(
-            owner_module,
-            "preflight_local_http_sequential_run_start",
-            return_value=expected,
-        ) as preflight:
-            observed = owner.preflight_start(
-                command,
-                verified_authority_scope=_AUTHORITY_SCOPE,
-            )
-        self.assertEqual(observed, expected)
-        preflight.assert_called_once()
-        self._close_stub_owner(owner)
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "uživatel-žluťoučký" / ".branespace"
+            authority_scope = f"app_home:{home}"
+            result = _prepare_result(web=False, authority_scope=authority_scope)
+            owner = self._factory(
+                web=False,
+                home=home,
+                authority_scope=authority_scope,
+            ).create_owner()
+            with patch.object(
+                owner_module,
+                "prepare_memory_disabled_local_http_sequential_run",
+                return_value=_preparation(result),
+            ):
+                owner.prepare(result.challenge_packet.prepare_request)
+            expected = _start_input(result)
+            command = SequentialHttpStartCommand(result.challenge_packet)
+            with patch.object(
+                owner_module,
+                "preflight_local_http_sequential_run_start",
+                return_value=expected,
+            ) as preflight:
+                observed = owner.preflight_start(
+                    command,
+                    verified_authority_scope=authority_scope,
+                )
+            self.assertEqual(observed, expected)
+            preflight.assert_called_once()
+            self._close_stub_owner(owner)
 
     def test_start_consumes_before_exact_identity_and_opaque_custody_handoff(self) -> None:
         owner, result = self._prepared_owner()

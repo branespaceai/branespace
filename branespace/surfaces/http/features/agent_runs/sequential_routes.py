@@ -46,11 +46,10 @@ from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
 )
 from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
     MAX_CANCEL_BYTES,
-    MAX_CHALLENGE_PACKET_BYTES,
+    MAX_HTTP_PREPARE_START_BODY_BYTES,
     MAX_HTTP_RESPONSE_BYTES,
     MAX_INITIAL_DECISION_BYTES,
     MAX_OPERATION_DECISION_BYTES,
-    MAX_PREPARE_REQUEST_BYTES,
     MAX_SIGNED_64,
 )
 from branespace.surfaces.http.features.agent_runs.sequential_schemas import (
@@ -83,6 +82,7 @@ _JOB_ID_MAX_BYTES = 255
 _IDEMPOTENCY_KEY_MAX_BYTES = 128
 _CHALLENGE_TOKEN_SHAPED_KEY = re.compile(r"^[A-Za-z0-9_-]{43}$", re.ASCII)
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_RESERVED_PROFILE_PATH_SEGMENTS = frozenset({"memory-aware", "sequential"})
 
 
 @router.get(
@@ -131,7 +131,7 @@ async def post_sequential_run_challenge(
     shell_origin = require_shell_origin(origin, required=False)
     body = await parse_bounded_json_object(
         request,
-        maximum=MAX_PREPARE_REQUEST_BYTES,
+        maximum=MAX_HTTP_PREPARE_START_BODY_BYTES,
         label="Sequential agent Run challenge request",
     )
     prepare_request = validate_body(SequentialRunPrepareRequestSchema, body)
@@ -228,7 +228,7 @@ async def post_sequential_run_start(
     )
     body = await parse_bounded_json_object(
         request,
-        maximum=MAX_CHALLENGE_PACKET_BYTES,
+        maximum=MAX_HTTP_PREPARE_START_BODY_BYTES,
         label="Sequential agent Run start request",
     )
     packet = validate_body(SequentialRunStartRequestSchema, body)
@@ -265,7 +265,7 @@ async def get_sequential_computer_operation_approval(
     ] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    shell_origin = require_shell_origin(origin, required=True)
+    shell_origin = require_shell_origin(origin, required=False)
     exact_challenge_id = require_canonical_uuid("challenge_id", challenge_id)
     exact_session_id = require_exact_presenter_session_id(presenter_session_id)
     endpoint = require_endpoint(services)
@@ -400,6 +400,12 @@ async def get_profile_aware_agent_run_inspection(
     services: Annotated[HttpServices, Depends(get_http_services)],
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
 ) -> JSONResponse:
+    if job_id in _RESERVED_PROFILE_PATH_SEGMENTS:
+        raise HTTPException(
+            status_code=405,
+            detail="Method Not Allowed",
+            headers={**NO_STORE_HEADERS, "Allow": "POST"},
+        )
     require_authority(services, authorization)
     exact_job_id = require_legacy_job_id(job_id)
     query = require_inspection_query(request)
@@ -432,13 +438,13 @@ def require_prepare_presenter_cross_product(
 ) -> None:
     presenter_session_id = prepare_request.presenter_session_id
     if presenter_session_id is None:
-        if shell_origin is not None or any(
+        if any(
             predicate.approval_requirement != "run_delegated"
             for predicate in prepare_request.computer_predicates
         ):
             raise_http_error(
                 422,
-                "A null presenter session requires no Origin and only Run-delegated predicates.",
+                "A null presenter session requires only Run-delegated predicates.",
             )
         return
     if shell_origin is None:

@@ -408,6 +408,93 @@ class SequentialAgentLiveCancellationSystemTests(unittest.TestCase):
                 expected_move_states=(MoveState.COMPLETED,),
             )
 
+    def test_stale_revision_releases_attempt_for_host_shutdown(self) -> None:
+        source = (
+            "def handle(request, context):\n"
+            "    context.seal_base_blocks(tuple(request['goal']))\n"
+            "    return {'schema_version': 1, 'output': "
+            "[{'type': 'text', 'text': 'must-not-return'}]}\n"
+        )
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=source,
+            ) as arranged,
+        ):
+            slot = _create_sequential_agent_live_cancellation_control_slot()
+            callback_entered = threading.Event()
+            release_callback = threading.Event()
+            cancellation_results: list[SequentialCancellationResult] = []
+            cancellation_failures: list[BaseException] = []
+            exact_seal = SequentialAgentWorkerHostSession.seal_base_blocks
+
+            def blocked_seal(
+                host: SequentialAgentWorkerHostSession,
+                *,
+                operation_ordinal: int,
+                payload,
+            ):
+                callback_entered.set()
+                release_callback.wait(timeout=10)
+                return exact_seal(
+                    host,
+                    operation_ordinal=operation_ordinal,
+                    payload=payload,
+                )
+
+            def cancel() -> None:
+                try:
+                    control = slot.wait_for_control(timeout_seconds=2)
+                    if not callback_entered.wait(timeout=10):
+                        raise AssertionError("first callback barrier was not reached")
+                    with closing(
+                        connect_existing_database(database_path(arranged.app_home))
+                    ) as connection:
+                        current_revision = connection.execute(
+                            "SELECT revision FROM agent_run_sequential_delegations"
+                        ).fetchone()[0]
+                    cancellation_results.append(
+                        control.cancel(
+                            reason_code="operator_cancelled",
+                            expected_delegation_revision=current_revision + 1,
+                        )
+                    )
+                    cancellation_results.append(control.cancel(reason_code="host_shutdown"))
+                except BaseException as exc:
+                    cancellation_failures.append(exc)
+                finally:
+                    release_callback.set()
+
+            canceller = threading.Thread(target=cancel)
+            canceller.start()
+            with patch.object(
+                SequentialAgentWorkerHostSession,
+                "seal_base_blocks",
+                blocked_seal,
+            ):
+                result = SequentialAgentRunCoordinator(_live_control_slot=slot).execute(
+                    arranged.custody
+                )
+            canceller.join(timeout=10)
+
+            self.assertFalse(canceller.is_alive())
+            self.assertEqual(cancellation_failures, [])
+            self.assertEqual(
+                [(item.state, item.reason_code) for item in cancellation_results],
+                [
+                    ("revision_conflict", "delegation_revision_changed"),
+                    ("revoked", "host_shutdown"),
+                ],
+            )
+            self.assertEqual((result.state, result.reason_code), ("cancelled", "host_shutdown"))
+            self._assert_cancelled_aggregate(
+                arranged.app_home,
+                job_id=result.job_id,
+                run_id=result.run_id,
+                expected_move_states=(),
+            )
+
     def test_computer_t1_and_cancellation_have_two_serialized_orders(self) -> None:
         for cancellation_first in (True, False):
             with self.subTest(cancellation_first=cancellation_first):

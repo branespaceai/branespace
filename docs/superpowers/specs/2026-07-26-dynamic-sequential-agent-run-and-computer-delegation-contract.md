@@ -3021,6 +3021,11 @@ material. No live owner returns metadata-only
 trusted Web presenter session at prepare. The out-of-process CLI approval path
 remains eligible only when every predicate is `run_delegated`.
 
+For this same-origin proxy GET only, an absent request `Origin` is admitted;
+if `Origin` is supplied, it must exactly match the configured trusted Shell
+Origin. Presenter bootstrap and both approval-decision POSTs still require the
+exact trusted Shell Origin.
+
 Only HTTP invocation and cancellation require `Idempotency-Key`, in separate
 command namespaces. Invocation scope binds origin, HTTP authority scope,
 challenge, exact profile/binding, plan commitment, and key. Its request digest
@@ -3566,18 +3571,20 @@ one closed private computer -> model -> computer strategy. Its exact staged
 source completes three ordered just-in-time Moves through current Core without
 importing Core or another plugin.
 
-Core's production-shaped private `local.cli` path now owns a real one-use
-initial challenge, exact controlling-terminal consent, and atomic challenge,
-Job, Run, and finite-delegation consumption. Its computer callback implements
-both Run-delegated and exact per-operation consent, content-free T0 custody,
-atomic T1 allowance/Move/intent/operation/shared-lock admission, exactly one
-ADR-122 supervised attempt, atomic known-response T2, and serialized one-shot
-delivery. Cancellation, shared quarantine, and fresh-process inspection remain
-fail-closed and non-resuming as required above.
+Core now exposes the same coordinator through the accepted production
+`agent-runs sequential-invoke` and `agent-runs sequential-approve` commands,
+sequential inspection dispatch, authenticated local HTTP route family, and
+host-owned Web Shell presenter handoff/session/proof path. The shared
+transport-neutral service retains real one-use initial consent, exact
+per-operation consent, atomic challenge/Job/Run/delegation consumption,
+content-free T0 custody, atomic computer T1 admission, exactly one ADR-122
+supervised attempt, atomic known-response T2, serialized one-shot delivery,
+fail-closed cancellation and quarantine, and non-resuming inspection.
 
-The remaining public gates are unchanged. No public sequential CLI command,
-HTTP route, Web Shell presenter session/proof, or profile-eligibility path
-exposes this private coordinator, and the proof supplies no production OS
-computer provider. Source candidates, exact proofs, clean pins, and test
-matrices are conformance evidence only; the complete eligibility matrix and
-external review continue to govern any migration or release claim.
+That implementation clears the public Core surface gate only. The profile is
+not production-eligible until the external Agentic Engine, a real leaf
+model/provider, and the real macOS current-user computer provider operate
+together against final exact clean Core and plugin pins, and the complete
+scoped conformance matrix and external review pass. Source candidates, public
+surfaces, exact proofs, pins, and test matrices remain conformance evidence;
+none is release authority by itself.

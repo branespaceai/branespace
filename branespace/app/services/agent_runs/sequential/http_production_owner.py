@@ -9,13 +9,16 @@ handoff into the separately composed live HTTP execution wrapper.
 
 from __future__ import annotations
 
-import hmac
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock, get_ident
 from typing import NoReturn, Protocol
 
+from branespace.app.services.agent_runs.sequential.http_authority_scope import (
+    authority_scope_resolves_to_home,
+    constant_time_text_equal,
+)
 from branespace.app.services.agent_runs.sequential.http_challenge_contracts import (
     HTTP_OWNER_UNAVAILABLE,
     SequentialHttpChallengeAbandonReason,
@@ -173,11 +176,12 @@ class ProductionSequentialHttpChallengeOwnerFactory:
     ) -> None:
         app_home = resolve_home(home)
         source_roots = _canonical_source_roots(plugin_source_roots)
-        expected_scope = f"app_home:{app_home}"
         if (
             type(mounted_runtime) is not MountedPluginRuntime
-            or type(verified_authority_scope) is not str
-            or not hmac.compare_digest(verified_authority_scope, expected_scope)
+            or not authority_scope_resolves_to_home(
+                verified_authority_scope,
+                app_home=app_home,
+            )
             or not callable(getattr(consumed_run_executor, "execute_consumed_run", None))
             or (presenter_registry is None) != (shell_origin is None)
             or (
@@ -415,7 +419,10 @@ class ProductionSequentialHttpChallengeOwner:
             exact != value
             or exact.challenge_id != plan["challenge_id"]
             or exact.invocation_id != plan["invocation_id"]
-            or not hmac.compare_digest(exact.authority_scope, self._verified_authority_scope)
+            or not constant_time_text_equal(
+                exact.authority_scope,
+                self._verified_authority_scope,
+            )
         ):
             raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
         return exact

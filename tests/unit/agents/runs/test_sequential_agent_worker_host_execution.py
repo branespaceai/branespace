@@ -163,29 +163,59 @@ class SequentialAgentWorkerHostExecutionTests(unittest.TestCase):
             delegation_revision=2,
         )
         host.publish_cancellation_result(reservation, result)
+        self.assertFalse(host.cancellation_requested())
+        retry = host.reserve_cancellation_attempt()
+        self.assertIsNotNone(retry)
+        assert retry is not None
+        host.publish_cancellation_result(
+            retry,
+            SequentialCancellationResult(
+                state="unavailable",
+                reason_code="sequential agent cancellation is unavailable.",
+            ),
+        )
         host.mark_worker_execution_returned()
-        self.assertIsNotNone(host.claim_cancellation_continuation(timeout_seconds=0))
+        self.assertIsNone(host.claim_cancellation_continuation(timeout_seconds=0))
         host.finish_execution_ownership()
 
-    def test_non_custody_result_is_distinct_from_no_cancellation_request(self) -> None:
+    def test_no_effect_result_releases_owner_wait_after_worker_return(self) -> None:
         host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
         host.mark_worker_execution_started()
-        reservation = host.reserve_cancellation_attempt()
-        assert reservation is not None
+        reserved = threading.Event()
+        release = threading.Event()
+        failures: list[BaseException] = []
         result = SequentialCancellationResult(
             state="revision_conflict",
             reason_code="delegation_revision_changed",
             delegation_revision=2,
         )
-        host.publish_cancellation_result(reservation, result)
-        host.mark_worker_execution_returned()
 
-        self.assertTrue(host.cancellation_requested())
-        continuation = host.claim_cancellation_continuation(timeout_seconds=0)
-        self.assertIsNotNone(continuation)
-        assert continuation is not None
-        self.assertIs(continuation.result, result)
-        self.assertIsNone(continuation.custody)
+        def classify_without_signal() -> None:
+            try:
+                reservation = host.reserve_cancellation_attempt()
+                if reservation is None:
+                    raise AssertionError("cancellation reservation was unavailable")
+                reserved.set()
+                if not release.wait(timeout=2):
+                    raise AssertionError("no-effect release was not permitted")
+                host.publish_cancellation_result(reservation, result)
+            except BaseException as exc:
+                failures.append(exc)
+
+        classifier = threading.Thread(target=classify_without_signal)
+        classifier.start()
+        self.assertTrue(reserved.wait(timeout=2))
+        host.mark_worker_execution_returned()
+        timer = threading.Timer(0.05, release.set)
+        timer.start()
+        continuation = host.claim_cancellation_continuation(timeout_seconds=1)
+        timer.join(timeout=2)
+        classifier.join(timeout=2)
+
+        self.assertFalse(classifier.is_alive())
+        self.assertEqual(failures, [])
+        self.assertFalse(host.cancellation_requested())
+        self.assertIsNone(continuation)
         host.finish_execution_ownership()
 
     def test_worker_return_wins_barrier_and_late_cancellation_cannot_signal(self) -> None:

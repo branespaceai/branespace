@@ -132,14 +132,20 @@ exact bound model/egress or transient initiating-operator result.
 
 The source package now exists, and the external Agentic Engine `0.3.0` source
 candidate has an exact current-Core computer -> model -> computer proof through
-its clean-exec worker. Core's production-shaped private path now performs real
-one-use initial controlling-terminal consent, optional exact per-operation
-controlling-terminal consent, atomic computer T1/T2 custody, shared physical
-locking and quarantine, cancellation races, one-shot result delivery, and
-metadata-only non-resuming restart inspection. These are private conformance
-and implementation facts, not a public product surface or release authority:
-there is no public sequential CLI command, HTTP route, Web Shell presenter
-proof flow, or production OS computer provider yet.
+its clean-exec worker. Core now exposes the profile through the production
+`agent-runs sequential-invoke` and `agent-runs sequential-approve` CLI path,
+sequential inspection dispatch, the authenticated local HTTP route family, and
+the host-owned Web Shell presenter handoff/session/proof path. Those surfaces
+share the transport-neutral application service and preserve one-use consent,
+optional exact per-operation consent, computer T1/T2 custody, shared physical
+locking and quarantine, cancellation, no-content duplicate projection, and
+metadata-only non-resuming inspection.
+
+This public Core path is conformance evidence, not release authority.
+Production eligibility still requires the external Agentic Engine, a real leaf
+model/provider, and the real macOS current-user computer provider to operate
+together against final exact clean Core and plugin pins, with the scoped
+acceptance matrix and external review passing.
 
 ## Development Environment
 

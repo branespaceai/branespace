@@ -469,6 +469,22 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         self.assertIs(expired.state, SequentialComputerOperationApprovalState.EXPIRED)
         self._assert_no_t1_facts()
 
+    def test_explicit_absent_presenter_fails_before_t0(self) -> None:
+        with self.assertRaises(SequentialComputerOperationApprovalUnavailable):
+            self._ceremony(
+                presenter=None,
+                clock=_Clock("2026-07-26T12:01:00Z"),
+                allow_absent_presenter=True,
+            ).approve_operation(
+                delegation=self.delegation,
+                preparation=_Preparation(_id(101)),
+                request=_request(),
+                callback_ordinal=1,
+                predicate_ordinal=1,
+            )
+        self.assertEqual(self._count("agent_run_sequential_computer_operation_approvals"), 0)
+        self._assert_no_t1_facts()
+
     def test_approved_custody_expiry_before_t1_terminalizes_without_facts(self) -> None:
         custody = self._ceremony(
             presenter=_Presenter(True),
@@ -734,6 +750,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         clock: _Clock,
         approval_id: str = _id(200),
         gate: _ProcessGate | None = None,
+        allow_absent_presenter: bool = False,
     ) -> SequentialComputerOperationApprovalCeremony:
         nonce_octet = int(approval_id[-3:]) % 256
         return SequentialComputerOperationApprovalCeremony(
@@ -749,6 +766,7 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
             approvals=self.approvals,
             process_gates=_ProcessGate() if gate is None else gate,
             presenter=presenter,
+            allow_absent_presenter=allow_absent_presenter,
             timestamp_now=clock,
             new_uuid=lambda: approval_id,
             nonce_entropy=lambda count: bytes((nonce_octet,)) * count,

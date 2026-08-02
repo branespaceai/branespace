@@ -162,6 +162,14 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
         expected_mutating_routes = {
             "/api/v1/agent-runs": {"POST"},
             "/api/v1/agent-runs/memory-aware": {"POST"},
+            "/api/v1/agent-runs/sequential": {"POST"},
+            "/api/v1/agent-runs/sequential/challenges": {"POST"},
+            "/api/v1/agent-runs/sequential/challenges/{challenge_id}/approval-decisions": {"POST"},
+            (
+                "/api/v1/agent-runs/sequential/challenges/{challenge_id}/"
+                "computer-operation-approvals/{approval_id}/decisions"
+            ): {"POST"},
+            "/api/v1/agent-runs/sequential/{job_id}/cancellations": {"POST"},
             "/api/v1/capability-invocations": {"POST"},
             "/api/v1/connection-defaults/global": {"PUT"},
             "/api/v1/connections": {"POST"},
@@ -178,6 +186,7 @@ class LocalHttpCommandAuthorityTests(unittest.TestCase):
             "/api/v1/secrets/store": {"POST"},
             "/api/v1/secrets/update": {"POST"},
             handoff_path: {"POST"},
+            "/api/v1/shell/presenter-sessions": {"POST"},
         }
         observed_mutating_routes: dict[str, set[str]] = {}
         for path, methods in route_entries:

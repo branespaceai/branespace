@@ -242,7 +242,7 @@ class SequentialAgentRunsHttpEndpoint(Protocol):
         self,
         *,
         authority_scope: str,
-        shell_origin: str,
+        shell_origin: str | None,
         challenge_id: str,
         presenter_session_id: str,
     ) -> SequentialComputerOperationApprovalQueryProjection: ...

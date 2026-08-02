@@ -369,9 +369,7 @@ class SequentialHttpChallengeCustodyManager:
                 with self._lock:
                     self._require_admitting_locked()
                     if preflight not in self._nonlive_cancellation_preflights:
-                        raise SequentialHttpChallengeOwnerUnavailableError(
-                            HTTP_OWNER_UNAVAILABLE
-                        )
+                        raise SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
                     self._nonlive_cancellation_preflights.remove(preflight)
             except SequentialHttpChallengeOwnerUnavailableError:
                 raise SequentialHttpChallengeCancellationError(

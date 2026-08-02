@@ -42,6 +42,9 @@ _NO_CUSTODY_RESULT_REASONS = {
         }
     ),
 }
+_NO_EFFECT_RESULT_STATES = frozenset(
+    {"already_terminal", "cancellation_in_progress", "revision_conflict", "unavailable"}
+)
 _RESERVATION_SEAL = object()
 _CONTINUATION_SEAL = object()
 _UNAVAILABLE_MESSAGE = "sequential agent worker-host execution is unavailable."
@@ -284,6 +287,7 @@ class _SequentialHostExecutionCoordination:
             if (
                 state.execution_phase != "executing"
                 or state.attempt_admission_closed
+                or state.active_reservation is not None
                 or state.request_seen
                 or state.handoff_closed
             ):
@@ -382,7 +386,7 @@ class _SequentialHostExecutionCoordination:
         result: SequentialCancellationResult,
         /,
     ) -> None:
-        """Consume one exact reservation by publishing every exact begin result."""
+        """Settle a reservation; release no-effect or publish an owner handoff."""
 
         state = self._execution_state()
         with state.condition:
@@ -403,6 +407,10 @@ class _SequentialHostExecutionCoordination:
                 result=result,
             )
             state.active_reservation = None
+            if result.state in _NO_EFFECT_RESULT_STATES:
+                state.request_seen = False
+                state.condition.notify_all()
+                return
             state.handoff_result = result
             state.condition.notify_all()
 
@@ -428,6 +436,8 @@ class _SequentialHostExecutionCoordination:
                     break
                 state.condition.wait(timeout=remaining)
             result = state.handoff_result
+            if result is None and state.active_reservation is None and not state.request_seen:
+                return None
             if result is None:
                 state.active_reservation = None
                 state.handoff_closed = True

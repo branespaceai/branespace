@@ -63,6 +63,9 @@ _CONTROL_WAIT_MAX_SECONDS = 2.0
 _CANCELLATION_REASONS = frozenset(
     {"operator_cancelled", "outer_authority_revoked", "host_shutdown"}
 )
+_NO_EFFECT_RESULT_STATES = frozenset(
+    {"already_terminal", "cancellation_in_progress", "revision_conflict", "unavailable"}
+)
 _CONTROL_UNAVAILABLE = "sequential agent live cancellation is unavailable."
 
 
@@ -243,7 +246,7 @@ class _SequentialAgentLiveCancellationControlSlot:
 
 
 class _SequentialAgentRunLiveCancellationControl:
-    """One-use bridge from external control to one live worker-host owner."""
+    """Serialized bridge consumed only by destructive or uncertain cancellation."""
 
     __slots__ = (
         "_app_home",
@@ -302,10 +305,18 @@ class _SequentialAgentRunLiveCancellationControl:
         self._lock = Lock()
         self._used = False
 
-    def cancel(self, *, reason_code: str) -> SequentialCancellationResult:
+    def cancel(
+        self,
+        *,
+        reason_code: str,
+        expected_delegation_revision: int | None = None,
+    ) -> SequentialCancellationResult:
         """Reserve first, then begin cancellation on this caller's SQLite connection."""
 
-        if reason_code not in _CANCELLATION_REASONS:
+        if reason_code not in _CANCELLATION_REASONS or (
+            expected_delegation_revision is not None
+            and (type(expected_delegation_revision) is not int or expected_delegation_revision < 1)
+        ):
             raise ValueError("sequential cancellation reason is invalid.")
         with self._lock:
             if self._used:
@@ -314,6 +325,7 @@ class _SequentialAgentRunLiveCancellationControl:
 
         reservation = self._host_session.reserve_cancellation_attempt()
         if reservation is None:
+            self._release_after_no_effect()
             return _unavailable_result()
 
         result: SequentialCancellationResult
@@ -339,7 +351,11 @@ class _SequentialAgentRunLiveCancellationControl:
                     job_id=self._delegation.scope.job_id,
                     run_id=self._delegation.scope.run_id,
                     delegation_id=self._delegation.delegation_id,
-                    expected_delegation_revision=latest.revision,
+                    expected_delegation_revision=(
+                        latest.revision
+                        if expected_delegation_revision is None
+                        else expected_delegation_revision
+                    ),
                     owner=self._host_session,
                     reason_code=reason_code,
                     revoked_at=timestamp,
@@ -354,7 +370,13 @@ class _SequentialAgentRunLiveCancellationControl:
             self._host_session.publish_cancellation_result(reservation, result)
         except Exception:
             raise SequentialAgentLiveCancellationUnavailable(_CONTROL_UNAVAILABLE) from None
+        if result.state in _NO_EFFECT_RESULT_STATES:
+            self._release_after_no_effect()
         return result
+
+    def _release_after_no_effect(self) -> None:
+        with self._lock:
+            self._used = False
 
     def __repr__(self) -> str:
         return "<sequential agent live cancellation control>"

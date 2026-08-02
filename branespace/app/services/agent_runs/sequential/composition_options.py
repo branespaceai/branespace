@@ -48,6 +48,9 @@ from branespace.app.services.agent_runs.sequential.composition_option_values imp
     _memory_candidate_snapshot,
     _unavailable_result,
 )
+from branespace.app.services.agent_runs.sequential.host_custody import (
+    _sequential_exact_host_loading_result,
+)
 from branespace.app.services.agent_runs.sequential.memory_outer_prebinding import (
     _resolve_sequential_agent_role,
 )
@@ -205,7 +208,8 @@ def _exact_mounted_runtime(
 ) -> PluginRuntimeLoadingResult:
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
-    runtime = mounted_runtime.loading_result_for_host(
+    runtime = _sequential_exact_host_loading_result(
+        mounted_runtime=mounted_runtime,
         app_home=app_home,
         source_roots=source_roots,
     )

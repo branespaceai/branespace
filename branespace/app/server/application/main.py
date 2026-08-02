@@ -16,6 +16,9 @@ from branespace.app.server.features.agent_runs.composition import (
 from branespace.app.server.features.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
+from branespace.app.server.features.agent_runs.sequential_execution_lanes import (
+    SequentialHttpServerExecutionLanes,
+)
 from branespace.app.server.features.capabilities.composition import (
     AppCapabilityCatalogReader,
     AppCapabilityInvocationCommand,
@@ -65,6 +68,24 @@ from branespace.app.server.features.substrate_inspection.composition import (
     AppRuntimeReader,
     AppSettingRegistryReader,
 )
+from branespace.app.services.agent_runs.sequential.http_challenge_custody import (
+    SequentialHttpChallengeCustodyManager,
+)
+from branespace.app.services.agent_runs.sequential.http_command_idempotency import (
+    SequentialHttpIdempotencyCoordinator,
+)
+from branespace.app.services.agent_runs.sequential.http_commands import (
+    SequentialHttpAgentRunCommandCoordinator,
+)
+from branespace.app.services.agent_runs.sequential.http_live_execution import (
+    ProductionSequentialHttpConsumedRunExecutor,
+)
+from branespace.app.services.agent_runs.sequential.http_production_owner import (
+    ProductionSequentialHttpChallengeOwnerFactory,
+)
+from branespace.app.services.agent_runs.sequential.sqlite_http_command_metadata import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
+)
 from branespace.app.services.computer_executions.process_gates import (
     ComputerExecutionProcessGates,
 )
@@ -97,6 +118,10 @@ from branespace.data_layer.sqlite.database.manager import database_path, inspect
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
+# Give ordinary request tasks a brief drain window, then let Uvicorn cancel the
+# transport task and enter ASGI lifespan shutdown. Long sequential work is
+# shielded from transport cancellation and is settled there by host custody.
+SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS = 1
 SERVER_EXTRA_INSTALL_HINT = 'Install with: python -m pip install -e ".[server]"'
 SHELL_AUTHORITY_HANDOFF_LAUNCH_URL_ERROR = (
     "shell_url must be an http or https URL with a network location."
@@ -179,6 +204,7 @@ def create_server_app(
     shell_authority_handoff_url = None
     web_shell_presenter_bootstrap_command = None
     web_shell_presenter_registry = None
+    trusted_shell_origin = None
     if should_create_shell_authority_handoff:
         handoff_code = _require_valid_shell_authority_handoff_code(_generate_shell_handoff_secret())
         shell_authority_handoff_command = AppShellAuthorityHandoffCommand(
@@ -192,18 +218,20 @@ def create_server_app(
             presenter_handoff_code = _generate_web_shell_presenter_handoff_secret()
             if hmac.compare_digest(handoff_code, presenter_handoff_code):
                 raise RuntimeError("Trusted Web Shell bootstrap material is unavailable.")
-            shell_origin = shell_origin_from_launch_url(local_shell_authority_handoff_shell_url)
+            trusted_shell_origin = shell_origin_from_launch_url(
+                local_shell_authority_handoff_shell_url
+            )
             host_generation_id = mounted_runtime.computer_resources.host_generation_id
             web_shell_presenter_registry = InMemoryWebShellPresenterRegistry(
                 host_generation_id=host_generation_id,
-                shell_origin=shell_origin,
+                shell_origin=trusted_shell_origin,
                 actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
                 authority_scope=authority_scope,
                 handoff_code=presenter_handoff_code,
             )
             web_shell_presenter_bootstrap_command = AppWebShellPresenterBootstrapCommand(
                 registry=web_shell_presenter_registry,
-                shell_origin=shell_origin,
+                shell_origin=trusted_shell_origin,
                 actor_id=WEB_SHELL_PRESENTER_ACTOR_ID,
                 host_generation_id=host_generation_id,
             )
@@ -212,11 +240,53 @@ def create_server_app(
                 handoff_code=handoff_code,
                 presenter_handoff_code=presenter_handoff_code,
             )
+    sequential_http_metadata = SQLiteSequentialHttpDurableMetadataAdapter(
+        app_home=app_home,
+    )
+    sequential_http_executor = ProductionSequentialHttpConsumedRunExecutor(
+        app_home=app_home,
+        verified_authority_scope=authority_scope,
+        computer_process_gates=computer_execution_process_gates,
+        metadata_classifier=sequential_http_metadata,
+    )
+    sequential_http_owner_factory = ProductionSequentialHttpChallengeOwnerFactory(
+        home=app_home,
+        plugin_source_roots=tuple(Path(root) for root in source_roots),
+        mounted_runtime=mounted_runtime,
+        verified_authority_scope=authority_scope,
+        consumed_run_executor=sequential_http_executor,
+        presenter_registry=web_shell_presenter_registry,
+        shell_origin=trusted_shell_origin,
+    )
+    sequential_http_challenge_custody = SequentialHttpChallengeCustodyManager(
+        owner_factory=sequential_http_owner_factory,
+        cancellation_preflight_reader=sequential_http_metadata,
+    )
+    sequential_http_commands = SequentialHttpAgentRunCommandCoordinator(
+        custody_manager=sequential_http_challenge_custody,
+        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(home=app_home),
+        metadata_classifier=sequential_http_metadata,
+        start_preflight_reader=sequential_http_metadata,
+        cancellation_preflight_reader=sequential_http_metadata,
+    )
+    sequential_http_execution_lanes = SequentialHttpServerExecutionLanes()
+    sequential_http_endpoint = AppSequentialAgentRunsHttpEndpoint(
+        app_home=app_home,
+        plugin_source_roots=source_roots,
+        mounted_runtime=mounted_runtime,
+        authority_scope=authority_scope,
+        challenge_custody=sequential_http_challenge_custody,
+        command_coordinator=sequential_http_commands,
+        execution_lanes=sequential_http_execution_lanes,
+        shell_origin=trusted_shell_origin,
+    )
     lifespan_service = AppServerLifespan(
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
         memory_wake_worker=memory_wake_worker,
         web_shell_presenter_registry=web_shell_presenter_registry,
+        sequential_http_challenge_custody=sequential_http_challenge_custody,
+        sequential_http_execution_lanes=sequential_http_execution_lanes,
     )
     services = HttpServices(
         status_service=local_status_service(
@@ -331,12 +401,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),
-        sequential_agent_runs_http_endpoint=AppSequentialAgentRunsHttpEndpoint(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            authority_scope=authority_scope,
-        ),
+        sequential_agent_runs_http_endpoint=sequential_http_endpoint,
         setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
     )
     app = create_asgi_app(services=services)
@@ -371,7 +436,12 @@ def run_server(
         print(f"Trusted Web Shell launch URL: {launch_url}")
         delattr(app.state, "shell_authority_handoff_launch_url")
         del launch_url
-    uvicorn.run(app, host=host, port=port)
+    uvicorn.run(
+        app,
+        host=host,
+        port=port,
+        timeout_graceful_shutdown=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+    )
     return 0
 
 

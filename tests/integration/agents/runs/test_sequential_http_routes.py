@@ -4,14 +4,12 @@ import unittest
 from dataclasses import replace
 from types import MappingProxyType
 
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from httpx import Response
 from pydantic import BaseModel
 
 from branespace.kernel.domain.agents.sequential_command_results import (
     AgentRunSequentialCommandNamespace,
-    AgentRunSequentialCommandResultState,
     parse_agent_run_sequential_command_result,
 )
 from branespace.kernel.domain.agents.sequential_computer_execution_authority import (
@@ -59,16 +57,9 @@ from branespace.surfaces.http.features.agent_runs.sequential_contracts import (
     SequentialRunChallengePreparationProjection,
     SequentialRunChallengePreparationState,
 )
-from branespace.surfaces.http.features.agent_runs.sequential_routes import (
-    approval_decision_status_code,
-    no_store_json,
-    operation_decision_status_code,
-    operation_query_status_code,
-    preparation_status_code,
-    sequential_command_status_code,
-)
 from branespace.surfaces.http.features.agent_runs.sequential_schema_primitives import (
-    MAX_HTTP_RESPONSE_BYTES,
+    MAX_HTTP_PREPARE_START_BODY_BYTES,
+    MAX_PREPARE_REQUEST_BYTES,
 )
 from tests.support.computer.resource_descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
@@ -494,7 +485,7 @@ class SequentialHttpRouteTests(unittest.TestCase):
         )
         operation_query = self.client.get(
             f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-            headers=self._headers(origin=True, presenter_session=True),
+            headers=self._headers(presenter_session=True),
         )
         operation_decision = self.client.post(
             f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
@@ -558,6 +549,7 @@ class SequentialHttpRouteTests(unittest.TestCase):
         self.assertEqual(calls["initial_decision"]["challenge_id"], _id(1))
         self.assertEqual(calls["start"]["idempotency_key"], "start-key")
         self.assertEqual(calls["operation_query"]["presenter_session_id"], _id(14))
+        self.assertIsNone(calls["operation_query"]["shell_origin"])
         self.assertEqual(calls["operation_decision"]["approval_id"], _id(12))
         self.assertEqual(calls["cancel"]["job_id"], _id(3))
         self.assertEqual(
@@ -573,9 +565,19 @@ class SequentialHttpRouteTests(unittest.TestCase):
             json=_prepare_request_payload(web=False),
         )
         self.assertEqual(cli.status_code, 201, cli.text)
+        cli_with_origin = self.client.post(
+            CHALLENGES,
+            headers=self._headers(origin=True),
+            json=_prepare_request_payload(web=False),
+        )
+        self.assertEqual(cli_with_origin.status_code, 201, cli_with_origin.text)
+        prepare_calls = [values for name, values in self.endpoint.calls if name == "prepare"]
+        self.assertEqual(
+            [values["shell_origin"] for values in prepare_calls],
+            [None, ORIGIN],
+        )
 
         cases = (
-            (self._headers(origin=True), _prepare_request_payload(web=False), 422),
             (self._headers(), _prepare_request_payload(web=True), 401),
             (
                 self._headers(),
@@ -729,10 +731,24 @@ class SequentialHttpRouteTests(unittest.TestCase):
             headers=self._headers(),
             content=b"[]",
         )
-        prepare_oversized = self.client.post(
+        maximum_noncanonical_envelope = (b" " * (MAX_HTTP_PREPARE_START_BODY_BYTES - 2)) + b"{}"
+        self.assertEqual(
+            len(maximum_noncanonical_envelope),
+            MAX_HTTP_PREPARE_START_BODY_BYTES,
+        )
+        self.assertGreater(
+            len(maximum_noncanonical_envelope),
+            MAX_PREPARE_REQUEST_BYTES,
+        )
+        prepare_noncanonical_envelope = self.client.post(
             CHALLENGES,
             headers=self._headers(),
-            content=b'{"x":"' + (b"a" * 2_000_001) + b'"}',
+            content=maximum_noncanonical_envelope,
+        )
+        prepare_transport_oversized = self.client.post(
+            CHALLENGES,
+            headers=self._headers(),
+            content=b" " * (MAX_HTTP_PREPARE_START_BODY_BYTES + 1),
         )
         initial_oversized = self.client.post(
             f"{CHALLENGES}/{_id(1)}/approval-decisions",
@@ -742,7 +758,12 @@ class SequentialHttpRouteTests(unittest.TestCase):
         start_oversized = self.client.post(
             START,
             headers=self._headers(idempotency_key="start-key"),
-            content=b'{"x":"' + (b"a" * 2_097_153) + b'"}',
+            content=b" " * (MAX_HTTP_PREPARE_START_BODY_BYTES + 1),
+        )
+        start_noncanonical_envelope = self.client.post(
+            START,
+            headers=self._headers(idempotency_key="start-boundary-key"),
+            content=maximum_noncanonical_envelope,
         )
         operation_oversized = self.client.post(
             f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
@@ -759,9 +780,11 @@ class SequentialHttpRouteTests(unittest.TestCase):
             (duplicate_response, 422),
             (float_response, 422),
             (non_object, 422),
-            (prepare_oversized, 413),
+            (prepare_noncanonical_envelope, 422),
+            (prepare_transport_oversized, 413),
             (initial_oversized, 413),
             (start_oversized, 413),
+            (start_noncanonical_envelope, 422),
             (operation_oversized, 413),
             (cancel_oversized, 413),
         )
@@ -805,7 +828,6 @@ class SequentialHttpRouteTests(unittest.TestCase):
                 "Branespace-Presenter-Session-Id": "not-a-uuid",
             },
         )
-
         for response in (
             initial_path_mismatch,
             initial_origin_mismatch,
@@ -906,213 +928,6 @@ class SequentialHttpRouteTests(unittest.TestCase):
         self.assertEqual(malformed.status_code, 503, malformed.text)
         self.assert_no_store(malformed)
         self.assertNotIn("PRIVATE", malformed.text)
-
-    def test_endpoint_response_identities_and_response_ceiling_fail_closed(self) -> None:
-        self.endpoint.prepare_result = _prepare_result(web=False)
-        prepare = self.client.post(
-            CHALLENGES,
-            headers=self._headers(origin=True),
-            json=_prepare_request_payload(),
-        )
-
-        self.endpoint.initial_result = new_sequential_run_approval_decision_result(
-            challenge_id=_id(99),
-            state=SequentialRunApprovalDecisionResultState.APPROVED,
-        )
-        initial = self.client.post(
-            f"{CHALLENGES}/{_id(1)}/approval-decisions",
-            headers=self._headers(origin=True),
-            json=_initial_decision_payload(),
-        )
-
-        self.endpoint.start_result = replace(
-            _command_result(cancellation=False),
-            challenge_id=_id(99),
-        )
-        start = self.client.post(
-            START,
-            headers=self._headers(idempotency_key="start-key"),
-            json=to_json_compatible(_prepare_result().challenge_packet.to_transport_payload()),
-        )
-
-        operation_query = self.client.get(
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-            headers={
-                "Authorization": AUTHORIZATION,
-                "Origin": ORIGIN,
-                "Branespace-Presenter-Session-Id": _id(15),
-            },
-        )
-
-        self.endpoint.operation_decision = SequentialComputerOperationApprovalDecisionProjection(
-            approval_id=_id(99),
-            state=SequentialComputerOperationApprovalDecisionState.APPROVED,
-        )
-        operation_decision = self.client.post(
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
-            headers=self._headers(origin=True),
-            json=_operation_decision_payload(),
-        )
-
-        self.endpoint.cancel_result = replace(
-            _command_result(cancellation=True),
-            job_id=_id(99),
-        )
-        cancel = self.client.post(
-            f"{START}/{_id(3)}/cancellations",
-            headers=self._headers(idempotency_key="cancel-key"),
-            json=_cancel_payload(),
-        )
-
-        self.endpoint.inspection_result = _legacy_inspection("another-job")
-        inspection = self.client.get(
-            f"{BASE}/legacy-id",
-            headers=self._headers(),
-        )
-
-        for response in (
-            prepare,
-            initial,
-            start,
-            operation_query,
-            operation_decision,
-            cancel,
-            inspection,
-        ):
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assert_no_store(response)
-
-        oversized_payload = dict(_legacy_inspection("legacy-id").legacy_payload or {})
-        oversized_payload["errors"] = ["PRIVATE" + ("x" * MAX_HTTP_RESPONSE_BYTES)]
-        oversized_endpoint = _Endpoint()
-        oversized_endpoint.inspection_result = ProfileAwareAgentRunInspectionProjection(
-            profile_kind=ProfileAwareAgentRunInspectionKind.LEGACY,
-            execution_profile=None,
-            sequential_payload=None,
-            legacy_payload=MappingProxyType(oversized_payload),
-        )
-        oversized = self._client(oversized_endpoint, _Verifier()).get(
-            f"{BASE}/legacy-id",
-            headers=self._headers(),
-        )
-        self.assertEqual(oversized.status_code, 503, oversized.text)
-        self.assert_no_store(oversized)
-        self.assertLessEqual(len(oversized.content), MAX_HTTP_RESPONSE_BYTES)
-        self.assertNotIn("PRIVATE", oversized.text)
-
-        with self.assertRaises(HTTPException) as raised:
-            no_store_json(
-                _UnboundedResponseModel(value="x" * MAX_HTTP_RESPONSE_BYTES),
-                status_code=200,
-            )
-        self.assertEqual(raised.exception.status_code, 503)
-        self.assertEqual(raised.exception.headers, {"Cache-Control": "no-store"})
-
-    def test_status_mappings_are_closed_for_every_result_state(self) -> None:
-        self.assertEqual(
-            {
-                state.value: sequential_command_status_code(state)
-                for state in AgentRunSequentialCommandResultState
-            },
-            {
-                "command_denied": 422,
-                "unavailable": 503,
-                "challenge_required": 409,
-                "challenge_expired": 410,
-                "approval_denied": 403,
-                "duplicate_in_progress": 202,
-                "duplicate_completed": 200,
-                "duplicate_failed": 200,
-                "idempotency_conflict": 409,
-                "already_running": 409,
-                "cancellation_in_progress": 409,
-                "revision_conflict": 409,
-                "already_terminal": 409,
-                "cancelled": 200,
-                "failed": 200,
-                "outcome_unknown": 503,
-                "succeeded": 200,
-            },
-        )
-        self.assertEqual(
-            {
-                state.value: preparation_status_code(state)
-                for state in SequentialRunChallengePreparationState
-            },
-            {
-                "prepared": 201,
-                "resource_quarantined": 423,
-                "approved_exists": 409,
-                "active_limit_reached": 409,
-                "unavailable": 503,
-                "outcome_unknown": 503,
-            },
-        )
-        self.assertEqual(
-            {
-                state.value: approval_decision_status_code(state)
-                for state in SequentialRunApprovalDecisionResultState
-            },
-            {
-                "approved": 200,
-                "denied": 200,
-                "expired": 410,
-                "already_decided": 409,
-                "unavailable": 503,
-                "outcome_unknown": 503,
-            },
-        )
-        self.assertEqual(
-            {
-                state.value: operation_query_status_code(state)
-                for state in SequentialComputerOperationApprovalQueryState
-            },
-            {"pending": 200, "none": 200, "unavailable": 503, "outcome_unknown": 503},
-        )
-        self.assertEqual(
-            {
-                state.value: operation_decision_status_code(state)
-                for state in SequentialComputerOperationApprovalDecisionState
-            },
-            {
-                "approved": 200,
-                "denied": 200,
-                "expired": 410,
-                "already_decided": 409,
-                "unavailable": 503,
-                "outcome_unknown": 503,
-            },
-        )
-
-    def test_framework_redirects_and_method_errors_are_no_store_and_do_no_work(self) -> None:
-        route_paths = (
-            CHALLENGES,
-            f"{CHALLENGES}/{_id(1)}/approval-decisions",
-            START,
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
-            f"{START}/{_id(3)}/cancellations",
-            f"{BASE}/legacy-id",
-        )
-        for route_path in route_paths:
-            with self.subTest(route_path=route_path):
-                redirect = self.client.get(
-                    f"{route_path}/",
-                    headers=self._headers(),
-                    follow_redirects=False,
-                )
-                self.assertEqual(redirect.status_code, 307, redirect.text)
-                self.assert_no_store(redirect)
-        wrong_method = self.client.put(START, headers=self._headers())
-        self.assertEqual(wrong_method.status_code, 405, wrong_method.text)
-        self.assert_no_store(wrong_method)
-        missing = self.client.get(
-            f"{BASE}/sequential/not/a/route",
-            headers=self._headers(),
-        )
-        self.assertEqual(missing.status_code, 404, missing.text)
-        self.assert_no_store(missing)
-        self.assertEqual(self.endpoint.calls, [])
 
     def assert_no_store(self, response: Response) -> None:
         self.assertEqual(response.headers["cache-control"], "no-store")
